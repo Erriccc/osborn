@@ -493,7 +493,19 @@ export default function Dashboard() {
     }
 
     // Asking a cloud machine that is not running wakes it (Fly auto-start, #730); the poll's switch to running fetches.
-    if (connectionMode === 'cloud' && sandboxStatusRef.current !== 'running') return
+    if (connectionMode === 'cloud' && sandboxStatusRef.current !== 'running') {
+      // Show the last list, however old, so Recent is not stuck loading while the machine boots.
+      try {
+        const raw = localStorage.getItem(SESSIONS_CACHE_KEY)
+        if (raw) {
+          const { data } = JSON.parse(raw)
+          setSessions(data.sessions || [])
+          setBaseCwd(typeof data.baseCwd === 'string' && data.baseCwd ? data.baseCwd : null)
+          setSessionsLoading(false)
+        }
+      } catch {}
+      return
+    }
 
     setSessionsLoading(true)
     try {
