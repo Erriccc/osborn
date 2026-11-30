@@ -728,7 +728,7 @@ export function LogsDrawer({ messages, onCircleBack, onLike, onDislike, backgrou
       )}
       </div>
 
-      {/* Collapsible panel with three tabs: Log, Running, Machine. Inline under the
+      {/* Collapsible panel with four tabs: Log, Running, Machine, Browser. Inline under the
           chat from lg up; below lg a bottom sheet over the transcript, so opening it
           never squeezes the chat into a strip. The backdrop and the close button
           shut it, which gives the composer back. */}
@@ -753,25 +753,20 @@ export function LogsDrawer({ messages, onCircleBack, onLike, onDislike, backgrou
           {/* Tab switcher */}
           {(() => {
             const runningCount = (backgroundFlows ?? []).filter((f) => f.status === 'running').length
+            const tabClass = (tab: typeof activeTab) => `px-3 py-1.5 text-xs font-medium rounded-t transition-colors border-b-2 ${
+              activeTab === tab ? 'text-gray-200 border-violet-400 bg-transparent' : 'text-gray-500 hover:text-gray-300 border-transparent'
+            }`
             return (
               <div className="flex items-center gap-0 px-3 pt-1 pb-0 border-b border-gray-700/50">
                 <button
                   onClick={() => setActiveTab('log')}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-t transition-colors ${
-                    activeTab === 'log'
-                      ? 'text-gray-200 border-b-2 border-violet-400 bg-transparent'
-                      : 'text-gray-500 hover:text-gray-300 border-b-2 border-transparent'
-                  }`}
+                  className={tabClass('log')}
                 >
                   Log
                 </button>
                 <button
                   onClick={() => setActiveTab('running')}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-t transition-colors ${
-                    activeTab === 'running'
-                      ? 'text-gray-200 border-b-2 border-violet-400 bg-transparent'
-                      : 'text-gray-500 hover:text-gray-300 border-b-2 border-transparent'
-                  }`}
+                  className={`flex items-center gap-1.5 ${tabClass('running')}`}
                 >
                   Running
                   {runningCount > 0 ? (
@@ -784,21 +779,13 @@ export function LogsDrawer({ messages, onCircleBack, onLike, onDislike, backgrou
                 </button>
                 <button
                   onClick={() => setActiveTab('machine')}
-                  className={`flex items-center px-3 py-1.5 text-xs font-medium rounded-t transition-colors ${
-                    activeTab === 'machine'
-                      ? 'text-gray-200 border-b-2 border-violet-400 bg-transparent'
-                      : 'text-gray-500 hover:text-gray-300 border-b-2 border-transparent'
-                  }`}
+                  className={`flex items-center ${tabClass('machine')}`}
                 >
                   Machine
                 </button>
                 <button
                   onClick={() => setActiveTab('browser')}
-                  className={`flex items-center px-3 py-1.5 text-xs font-medium rounded-t transition-colors ${
-                    activeTab === 'browser'
-                      ? 'text-gray-200 border-b-2 border-violet-400 bg-transparent'
-                      : 'text-gray-500 hover:text-gray-300 border-b-2 border-transparent'
-                  }`}
+                  className={`flex items-center ${tabClass('browser')}`}
                 >
                   Browser
                 </button>

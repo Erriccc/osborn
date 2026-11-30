@@ -12,6 +12,9 @@ the in-app product surface over it.
 - **`/browser`** — the in-app page hosting the panel (auth-gated by middleware).
   The link to a run is this page's URL, so it's shareable. Reached from the
   Browser Screen Recorder landing page ("Watch & drive the live engine →").
+- **`/browser/embed`** — the same panel without page chrome, watching (so waking the
+  engine) on load; the chat drawer's Browser tab (`LogsDrawer.tsx`) iframes it only
+  while that tab is shown (#602).
 - **`components/BrowserPanel.tsx`** — live MJPEG stream, engine status, controls,
   and this run's task links. Talks only to the proxy.
 - **`app/api/browser/[action]/route.ts`** — the server proxy. Auth-gated; injects
