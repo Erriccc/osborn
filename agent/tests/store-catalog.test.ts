@@ -120,6 +120,18 @@ const run = async () => {
     const shasAtOld = async () => shasOf(fx.files)
     assert.equal((await findUpdates([rt2], root, ['react-testing'], [], atOld, shasAtOld)).length, 1, 'legacy install: old text differs, so an update shows')
     assert.equal((await findUpdates([{ ...rt, sha: newSha }], root, ['react-testing'], [], atOld, shasAtOld)).length, 0, 'legacy install: same text, no update')
+    // The blob listing cannot be had (API and git both failed): no update is offered, and nothing throws.
+    const nullShas = async () => null
+    prov.sha = 'e'.repeat(40)  // another commit, so the earlier read is not cached
+    writeFileSync(join(root, 'react-testing', PROVENANCE_FILE), JSON.stringify(prov))
+    assert.deepEqual(await findUpdates([rt2], root, ['react-testing'], [], () => async (p: string) => { const t = await read(p); return t == null ? t : t + 'x' }, nullShas), [], 'legacy install: shasAt null gives no update')
+    // A provenance sha that is not a full commit id is never fetched.
+    const bad = JSON.parse(readFileSync(join(root, 'react-testing', PROVENANCE_FILE), 'utf-8'))
+    bad.sha = '../x'
+    writeFileSync(join(root, 'react-testing', PROVENANCE_FILE), JSON.stringify(bad))
+    let reads = 0
+    assert.deepEqual(await findUpdates([rt2], root, ['react-testing'], [], () => async () => { reads++; return null }, shasAtOld), [], 'odd provenance sha: no update')
+    assert.equal(reads, 0, 'odd provenance sha: nothing is read')
   } finally { rmSync(root, { recursive: true, force: true }) }
 
   // Agent updates: matched by the row's forked_from; the old rev is read at the pinned commit.
