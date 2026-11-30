@@ -30,13 +30,15 @@ export default function ProjectFiling({ request, ready = true }: { request: Agen
   if (!state) return error ? <SettingsRow label="GitHub filing" sublabel={error} /> : null
   const name = projectName(state.dir)
   const confirm = () => void apply({ repo: repoInput.trim() })
+  // issue-gate.ts: public allows a push to any remote; a pull request only on the folder's own github.com origin.
+  const ships = state.via === 'origin' ? 'On also lets the agent push and open pull requests, each through your approval mode.' : 'On also lets the agent push, through your approval mode.'
   return (
     <>
       <SettingsRow
         label={`File to GitHub: ${name}`}
         sublabel={state.repo
-          ? `${state.on ? 'Follow-through items go to' : 'Off. Linked to'} ${state.repo}. On a public repo only what you asked for out loud is filed, and anything security-related is held. On also lets the agent push and open pull requests, each through your approval mode.`
-          : state.on ? 'On, but no repo is linked, so nothing is filed. On also lets the agent push and open pull requests, each through your approval mode.' : 'Off. No repo is linked, so nothing is filed.'}>
+          ? `${state.on ? 'Follow-through items go to' : 'Off. Linked to'} ${state.repo}. On a public repo only what you asked for out loud is filed, and anything security-related is held. ${ships}`
+          : state.on ? `On, but no repo is linked, so nothing is filed. ${ships}` : 'Off. No repo is linked, so nothing is filed.'}>
         {(state.repo || state.on) && <Switch checked={state.on} disabled={busy} label={`File ${name} items to GitHub`} onChange={() => void apply({ mode: state.on ? 'incognito' : 'public' })} />}
       </SettingsRow>
       {!state.repo && (
