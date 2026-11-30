@@ -163,6 +163,7 @@ export async function normaliseSource(src: CatalogSource, snap: Snapshot, read: 
 
 const GH_API = 'https://api.github.com'
 const GH_RAW = 'https://raw.githubusercontent.com'
+const COMMIT_SHA = /^[0-9a-f]{40}$/  // also keeps a hand-edited provenance sha out of URLs and git's argv
 const ghHeaders = (): Record<string, string> => ({
   'User-Agent': 'osborn-store',
   ...(process.env.GITHUB_TOKEN ? { Authorization: `Bearer ${process.env.GITHUB_TOKEN}` } : {}),
@@ -172,7 +173,7 @@ async function snapshotViaApi(repo: string): Promise<Snapshot> {
   const c = await fetch(`${GH_API}/repos/${repo}/commits/HEAD`, { headers: { ...ghHeaders(), Accept: 'application/vnd.github.sha' }, signal: AbortSignal.timeout(15000) })
   if (!c.ok) throw new Error(`commit lookup ${c.status}`)
   const sha = (await c.text()).trim()
-  if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error('bad commit sha')
+  if (!COMMIT_SHA.test(sha)) throw new Error('bad commit sha')
   return treeAt(repo, sha)
 }
 
@@ -192,36 +193,27 @@ const blobShasAt = (repo: string, sha: string) => {
   let p = treeShas.get(key)
   if (!p) {
     if (treeShas.size >= 50) treeShas.clear()
-    p = treeAt(repo, sha).then((s) => s.shas, () => shasViaGit(repo, sha)).catch(() => null)  // API blocked: ask git
+    p = treeAt(repo, sha).catch(() => snapshotViaGit(repo, sha)).then((s) => s.shas, () => null)  // API blocked: ask git
     p.then((r) => { if (!r) treeShas.delete(key) })  // a failure is retried by the pinned-read backoff
     treeShas.set(key, p)
   }
   return p
 }
 
-const gitShas = async (d: string, ref: string) => {
-  const ls = (await run('git', ['-C', d, 'ls-tree', '-r', ref], { maxBuffer: 32 * 1024 * 1024 })).stdout
-  const rows = ls.split('\n').flatMap((l) => { const m = /^\d+ blob ([0-9a-f]+)\t(.+)$/.exec(l); return m ? [{ sha: m[1], path: m[2] }] : [] })
-  return { paths: rows.map((r) => r.path), shas: Object.fromEntries(rows.map((r) => [r.path, r.sha])) as Record<string, string> }
-}
-
-/** Fallback when the API is rate-limited or blocked: a blobless depth-1 clone, file names only. */
-async function snapshotViaGit(repo: string): Promise<Snapshot> {
+/** Fallback when the API is rate-limited or blocked: a blobless depth-1 clone, file names only.
+ *  With a pinned commit, a blobless fetch of just that commit instead (git 2.30+). */
+async function snapshotViaGit(repo: string, pinned?: string): Promise<Snapshot> {
   const d = mkdtempSync(join(tmpdir(), 'osborn-store-'))
   try {
-    await run('git', ['clone', '-q', '--depth', '1', '--filter=blob:none', '--no-checkout', `https://github.com/${repo}`, d], { timeout: 60000 })
-    const sha = (await run('git', ['-C', d, 'rev-parse', 'HEAD'])).stdout.trim()
-    return { sha, ...(await gitShas(d, 'HEAD')) }
-  } finally { rmSync(d, { recursive: true, force: true }) }
-}
-
-/** The same for one pinned commit: a blobless fetch of just that commit (git 2.30+). */
-async function shasViaGit(repo: string, sha: string): Promise<Record<string, string>> {
-  const d = mkdtempSync(join(tmpdir(), 'osborn-store-'))
-  try {
-    await run('git', ['init', '-q', d], { timeout: 10000 })
-    await run('git', ['-C', d, 'fetch', '-q', '--depth', '1', '--filter=blob:none', `https://github.com/${repo}`, sha], { timeout: 60000 })
-    return (await gitShas(d, 'FETCH_HEAD')).shas
+    if (pinned) {
+      await run('git', ['init', '-q', d], { timeout: 10000 })
+      await run('git', ['-C', d, 'fetch', '-q', '--depth', '1', '--filter=blob:none', `https://github.com/${repo}`, pinned], { timeout: 60000 })
+    } else await run('git', ['clone', '-q', '--depth', '1', '--filter=blob:none', '--no-checkout', `https://github.com/${repo}`, d], { timeout: 60000 })
+    const ref = pinned ? 'FETCH_HEAD' : 'HEAD'
+    const sha = pinned || (await run('git', ['-C', d, 'rev-parse', 'HEAD'])).stdout.trim()
+    const ls = (await run('git', ['-C', d, 'ls-tree', '-r', ref], { maxBuffer: 32 * 1024 * 1024 })).stdout
+    const rows = ls.split('\n').flatMap((l) => { const m = /^\d+ blob ([0-9a-f]+)\t(.+)$/.exec(l); return m ? [{ sha: m[1], path: m[2] }] : [] })
+    return { sha, paths: rows.map((r) => r.path), shas: Object.fromEntries(rows.map((r) => [r.path, r.sha])) }
   } finally { rmSync(d, { recursive: true, force: true }) }
 }
 
@@ -421,7 +413,7 @@ export async function findUpdates(
     const p = readProvenance(skillsDir, folder)
     const e = p && entries.find((x) => x.kind === 'skill' && x.source === p.source && x.path === p.path)
     // A skill renamed upstream would install into another folder, so it is not offered as an update.
-    if (e && /^[0-9a-f]{40}$/.test(p.sha) && p.sha !== e.sha && storeName(e.name) === folder) checks.push({ e, target: folder, sha: p.sha, rev: p.rev, files: p.files })
+    if (e && COMMIT_SHA.test(p.sha) && p.sha !== e.sha && storeName(e.name) === folder) checks.push({ e, target: folder, sha: p.sha, rev: p.rev, files: p.files })
   }
   for (const a of agents) {
     const e = byOrigin.get(unpinnedOrigin(a.origin))
