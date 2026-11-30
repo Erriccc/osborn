@@ -406,6 +406,7 @@ export default function Dashboard() {
   // agents live in Settings → Agents & Skills).
   useEffect(() => {
     if (!showSettings || !agentUrl) return
+    if (connectionMode === 'cloud' && sandboxStatus !== 'running') return  // asking a stopped machine wakes it (#730)
     const base = agentUrl.replace(/\/$/, '')
     // Connected API keys — status only (agent never returns raw values).
     // Requires the per-user sync token; older agents (<0.9.224) 404 and the
@@ -416,7 +417,7 @@ export default function Dashboard() {
         .then((d) => { if (Array.isArray(d?.secrets)) setDashSecrets(d.secrets) })
         .catch(() => {})
     }
-  }, [showSettings, agentUrl, syncToken])
+  }, [showSettings, agentUrl, syncToken, connectionMode, sandboxStatus])
 
   // Machine location (agent /health region, 0.9.100+) — fetched whenever the
   // agent URL resolves, shown in the Cloud badge + machine card.
@@ -477,14 +478,15 @@ export default function Dashboard() {
 
     // Asking a cloud machine that is not running wakes it (Fly auto-start, #730); the poll's switch to running fetches.
     // Then the last list is shown however old, so Recent is not stuck loading while the machine boots.
-    const notRunning = connectionMode === 'cloud' && sandboxStatusRef.current !== 'running'
+    // A forced refresh follows an action that already reached the machine, so it fetches.
+    const notRunning = !force && connectionMode === 'cloud' && sandboxStatusRef.current !== 'running'
     // Serve from cache if fresh and not forced
-    if (!force || notRunning) {
+    if (!force) {
       try {
         const raw = localStorage.getItem(SESSIONS_CACHE_KEY)
         if (raw) {
           const { data, ts } = JSON.parse(raw)
-          const fresh = !force && Date.now() - ts < SESSIONS_CACHE_TTL
+          const fresh = Date.now() - ts < SESSIONS_CACHE_TTL
           if (fresh || notRunning) {
             setSessions(data.sessions || [])
             setBaseCwd(typeof data.baseCwd === 'string' && data.baseCwd ? data.baseCwd : null)
@@ -495,7 +497,7 @@ export default function Dashboard() {
         }
       } catch {}
     }
-    if (notRunning) return
+    if (notRunning) { setSessionsLoading(false); return }
 
     setSessionsLoading(true)
     try {
