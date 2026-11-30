@@ -459,6 +459,9 @@ export default function Dashboard() {
     return true
   }, [agentUrl, connectionMode])
 
+  const sandboxStatusRef = useRef<string | null>(null)
+  sandboxStatusRef.current = sandboxStatus
+
   const SESSIONS_CACHE_KEY = `osborn-sessions-cache-${agentUrl}`
   const SESSIONS_CACHE_TTL = 45_000  // 45s — fresh enough, avoids crawl on every tab open
 
@@ -488,6 +491,10 @@ export default function Dashboard() {
         }
       } catch {}
     }
+
+    // A cloud machine that is not running is never asked: the request would wake it (Fly
+    // auto-start). The fetch runs when the status poll reports it running (#730).
+    if (connectionMode === 'cloud' && sandboxStatusRef.current !== 'running') return
 
     setSessionsLoading(true)
     try {
