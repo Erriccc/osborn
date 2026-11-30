@@ -838,7 +838,8 @@ async function main() {
   // The driver's current tab only while it is theirs: what their /status, /stream and /audio show.
   const ownedTab = (driver: string): Page | null => { const t = driverTab(driver); return t && ownerOf(t) === driver ? t : null }
   // The tab list and one tab as `viewer` may see them (/status and every /tab reply).
-  const tabListFor = (viewer: string) => tabsFor(allPages(), ownerOf, (p) => p.url(), viewer).map((t) => ({ ...t, ...deviceOf(allPages()[t.i]) }))
+  // `take`: whether the viewer may take control of the tab (personMayTake), so the /browser panel never copies the rule.
+  const tabListFor = (viewer: string) => { const pages = allPages(); return tabsFor(pages, ownerOf, (p) => p.url(), viewer).map((t) => ({ ...t, ...deviceOf(pages[t.i]), take: personMayTake(viewer, t.i, ownerOf(pages[t.i]), pageProfile.get(pages[t.i])) })) }
   const tabSeenBy = (viewer: string, p: Page | null) => (!p ? null : { ...activeTab(p), owner: ownerSeenBy(ownerOf(p), viewer), ...(seesTab(viewer, p) ? {} : { url: '' }) })
   // When each driver last sent a command: a driver counts as still working for 10 minutes.
   const driverSeen = new Map<string, number>()

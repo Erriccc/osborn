@@ -46,7 +46,7 @@ type Status = {
   // The engine reports the active tab as { i, url }; older shapes used a bare
   // number/string. Handle both so the readout never renders "[object Object]".
   activeTab?: number | string | { i?: number; url?: string } | null
-  tabs?: Array<{ i: number; url: string }>
+  tabs?: Array<{ i: number; url: string; take?: boolean }>
   lastFrameAgeMs?: number
   journey?: { name?: string; goal?: string } | string | null
   // #49/#81: when the auto-joined chat agent can't be reached the engine reports
@@ -480,17 +480,15 @@ export function BrowserPanel({ autoWatch = false }: { autoWatch?: boolean } = {}
       )}
 
       {/* Tabs, like a browser's tab bar: your own tabs are chips, an agent's tab is a
-          Take control chip (no URL); other people's tabs are one count, with no ids or owners. */}
+          Take control chip (no URL); other tabs in use are one count, with no ids or owners. */}
       {watching && (() => {
         const all = status?.tabs ?? []
         const ownerOfTab = (i: number) => status?.tabsByOwner?.find((x) => x.i === i)?.owner
         const mine = all.filter((t) => !!me && ownerOfTab(t.i) === me)
-        // Unowned tabs (the room, a released tab) are not "in use". Other people show as "person" or "person:…".
-        const othersOwn = (o: string | null | undefined): o is string => !!o && o !== me
-        const isPerson = (o: string) => o === 'person' || o.startsWith('person:')
-        // The engine lets a person take over an agent's tab, never tab 0 (the voice room; personMayTake).
-        const agentTabs = all.filter((t) => { const o = ownerOfTab(t.i); return t.i > 0 && othersOwn(o) && !isPerson(o) })
-        const others = all.filter((t) => { const o = ownerOfTab(t.i); return othersOwn(o) && isPerson(o) }).length
+        // Unowned tabs (the room, a released tab) are not "in use". The engine says which tabs you may take (`take`).
+        const othersOwn = (t: { i: number }) => { const o = ownerOfTab(t.i); return !!o && o !== me }
+        const agentTabs = all.filter((t) => othersOwn(t) && t.take)
+        const others = all.filter((t) => othersOwn(t) && !t.take).length
         if (!all.length) return null
         return (
           <div className="flex items-center gap-2">
@@ -498,9 +496,9 @@ export function BrowserPanel({ autoWatch = false }: { autoWatch?: boolean } = {}
               <div className="flex min-w-0 gap-1 overflow-x-auto">
                 {agentTabs.map((t) => (
                   <button key={t.i} onClick={() => takeControl(t.i)} disabled={!!busy}
-                    title="A tab the agent is driving. Take control pauses the agent so you can sign in yourself; hand back when done."
+                    title="A tab an agent is driving. Take control pauses the agent so you can sign in yourself; hand back when done."
                     className="flex shrink-0 items-center gap-1 rounded-t-lg border border-border-subtle bg-surface px-2 py-1 text-xs text-text-secondary hover:bg-surface-2 disabled:opacity-50">
-                    Agent’s tab · Take control
+                    {label(ownerOfTab(t.i))}’s tab · Take control
                   </button>
                 ))}
               </div>
