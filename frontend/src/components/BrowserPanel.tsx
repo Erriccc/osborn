@@ -373,7 +373,7 @@ export function BrowserPanel({ autoWatch = false }: { autoWatch?: boolean } = {}
     return () => window.removeEventListener('pagehide', bye)
   }, [inControl, shownTakeover, activeI])
   const copyShare = async () => {
-    try { await navigator.clipboard.writeText(window.location.href); setNote('Link copied') } catch { setNote('Copy failed') }
+    try { await navigator.clipboard.writeText(`${window.location.origin}/browser`); setNote('Link copied') } catch { setNote('Copy failed') }
   }
 
   if (signedOut) {
@@ -382,7 +382,7 @@ export function BrowserPanel({ autoWatch = false }: { autoWatch?: boolean } = {}
       <SignInCard className="w-full max-w-md"
         icon={<svg className="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 9h18" /></svg>}
         title="Sign in to use the browser" body="The live browser view is for signed-in accounts."
-        href={signInHref('/browser')} label="Sign in" />
+        href={signInHref('/browser')} label="Sign in" target={autoWatch ? '_top' : undefined} />
       </div>
     )
   }
