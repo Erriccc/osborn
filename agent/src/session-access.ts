@@ -175,7 +175,7 @@
  * ═══════════════════════════════════════════════════════════════════════════════
  */
 
-import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, statSync, watch } from 'fs'
+import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, readdirSync, statSync, watch } from 'fs'
 import { homedir } from 'os'
 import { join, basename } from 'path'
 
@@ -564,22 +564,48 @@ function readJsonl(filePath: string): SessionMessage[] {
   if (!existsSync(filePath)) return []
 
   try {
-    const content = readFileSync(filePath, 'utf-8')
-    const lines = content.trim().split('\n').filter(Boolean)
-    const messages: SessionMessage[] = []
-
-    for (const line of lines) {
-      try {
-        const raw = JSON.parse(line)
-        messages.push(parseLine(raw))
-      } catch {
-        // Skip malformed lines
-      }
-    }
-
-    return messages
+    return parseJsonlLines(readFileSync(filePath, 'utf-8').split('\n'))
   } catch {
     return []
+  }
+}
+
+/** Parse JSONL lines into messages, keeping only `types` when given; blank and malformed lines are skipped. */
+function parseJsonlLines(lines: string[], types?: SessionMessage['type'][]): SessionMessage[] {
+  const messages: SessionMessage[] = []
+  for (const line of lines) {
+    if (!line.trim()) continue
+    try {
+      const m = parseLine(JSON.parse(line))
+      if (!types || types.includes(m.type)) messages.push(m)
+    } catch { /* skip malformed or partial lines */ }
+  }
+  return messages
+}
+
+/**
+ * Read only the end of a JSONL file: the last `lastN` messages whose type is in `types`.
+ * Starts with a 256 KB window and doubles it until enough messages match or the whole
+ * file has been read, so a 139 MB session costs one small read, not a full parse (#720).
+ */
+function readJsonlTail(filePath: string, lastN: number, types?: SessionMessage['type'][]): SessionMessage[] {
+  let fd: number | undefined
+  try {
+    fd = openSync(filePath, 'r')
+    const size = fstatSync(fd).size
+    for (let window = 256 * 1024; ; window *= 2) {
+      const start = Math.max(0, size - window)
+      const buf = Buffer.alloc(size - start)
+      readSync(fd, buf, 0, buf.length, start)
+      let lines = buf.toString('utf-8').split('\n')
+      if (start > 0) lines = lines.slice(1) // first line is cut mid-record
+      const out = parseJsonlLines(lines, types)
+      if (out.length >= lastN || start === 0) return out.slice(-lastN)
+    }
+  } catch {
+    return []
+  } finally {
+    if (fd !== undefined) try { closeSync(fd) } catch { /* ignore */ }
   }
 }
 
@@ -633,14 +659,11 @@ export function readSessionHistory(
   }
 ): SessionMessage[] {
   const paths = getSessionPaths(sessionId, projectDir, { claudeDir: opts?.claudeDir })
+  if (opts?.lastN) return readJsonlTail(paths.conversation, opts.lastN, opts.types)
   let messages = readJsonl(paths.conversation)
 
   if (opts?.types) {
     messages = messages.filter(m => opts.types!.includes(m.type))
-  }
-
-  if (opts?.lastN) {
-    messages = messages.slice(-opts.lastN)
   }
 
   return messages
