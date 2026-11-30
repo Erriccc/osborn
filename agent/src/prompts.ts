@@ -1793,6 +1793,9 @@ export function getTruncatedInputNote(lastWords: string): string {
   return `<system-reminder>\nThis message may have been cut off: it is long and ends without finishing ("...${lastWords}"). Do not act on it as if complete. Say in one short sentence what you last heard (those last words) and ask the user for the rest.\n</system-reminder>`
 }
 
+/** A text block after a hub user turn while a screen share is live but no frame is attached (#472); a <system-reminder> so history, titles and recall strip it (lens-strip). */
+export const SCREEN_NO_FRAME_NOTE = `<system-reminder>\nThe user's screen share is live but no current frame is attached to this turn. Do not describe the screen from an earlier frame.\n</system-reminder>`
+
 /** The next turn after buffered unspoken reply text expired: the user never heard it. */
 export function getDroppedUnspokenNote(chars: number): string {
   return `<system-reminder>

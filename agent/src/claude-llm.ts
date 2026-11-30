@@ -12,7 +12,7 @@ import { query, type Options, type McpServerConfig, type SDKMessage, type SDKUse
 import { EventEmitter } from 'events'
 import { saveSessionMetadata, getSessionWorkspace } from './config.js'
 import { statusManager } from './status-manager.js'
-import { getResearchSystemPrompt, getDirectModeResearchPrompt, getTurnShapeReminder, SPEAK_CADENCE_N, getSpeakCadenceNudge, getStewardPrompt, getChainReminder, getGroundingBlock, getRecalledContextBlock, getFollowThroughRecap, getPointsChecklist, getLongLocalWriteNote, PHONE_TOOLS_DENIED } from './prompts.js'
+import { getResearchSystemPrompt, getDirectModeResearchPrompt, getTurnShapeReminder, SPEAK_CADENCE_N, getSpeakCadenceNudge, getStewardPrompt, getChainReminder, getGroundingBlock, getRecalledContextBlock, getFollowThroughRecap, getPointsChecklist, getLongLocalWriteNote, PHONE_TOOLS_DENIED, SCREEN_NO_FRAME_NOTE } from './prompts.js'
 import { dispatchCallRefusal, DISPATCH_TOOL } from './dispatch.js'
 import { steersTurn } from './content/transcript-sanitizer.js'
 import { phoneToolPolicy } from './data-sender-auth.js'
@@ -2360,7 +2360,7 @@ export class ClaudeLLM extends llm.LLM {
         role: 'user',
         content: [
           { type: 'text', text: userText },
-          ...(!pushOpts?.image && pushOpts?.shareNoFrame ? [{ type: 'text', text: '[screen share is live but no current frame is attached to this turn; do not describe the screen from an earlier frame]' }] : []),
+          ...(!pushOpts?.image && pushOpts?.shareNoFrame ? [{ type: 'text', text: SCREEN_NO_FRAME_NOTE }] : []),
           ...(pushOpts?.image ? [{ type: 'image', source: { type: 'base64', media_type: pushOpts.image.mediaType, data: pushOpts.image.data } }] : []),
         ],
       } as any,
