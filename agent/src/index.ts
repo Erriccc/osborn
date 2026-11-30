@@ -13,6 +13,7 @@ import { staleIdOnConsume, isStaleBlock, heardSlice, expiredChars, isExpired, Re
 import {
   Room, RoomEvent, RemoteParticipant, LocalParticipant, DisconnectReason, ParticipantKind,
 } from '@livekit/rtc-node'
+import { startScreenCapture, stopScreenCapture, isScreenShareVideo, trackLabel } from './screen-frame.js'
 import { AccessToken, type VideoGrant } from 'livekit-server-sdk'
 
 // Initialize logger before anything else
@@ -5773,6 +5774,7 @@ async function main() {
   // the SAME LiveKit room name so any in-flight frontend token stays valid.
   const handleRoomDisconnected = () => {
     console.log('👋 Disconnected from room')
+    stopScreenCapture()
     const disconnectedRoomName = activeRoomName
     // Clean up active research and voice queue
     voiceQueue.length = 0
@@ -5891,7 +5893,8 @@ async function main() {
     })
     room.on(RoomEvent.TrackSubscribed, (track: any, publication: any, participant: any) => {
       try {
-        console.log(`📥 [ROOM-TRACK-SUBSCRIBED] participant=${participant?.identity} kind=${track?.kind} source=${publication?.source} sid=${publication?.sid} t=${new Date().toISOString()}`)
+        console.log(`📥 [ROOM-TRACK-SUBSCRIBED] participant=${participant?.identity} ${trackLabel(track?.kind, publication?.source)} sid=${publication?.sid} t=${new Date().toISOString()}`)
+        if (isScreenShareVideo(track, publication)) startScreenCapture(track, publication.sid)
         // Auth-prompt race fix: the "Connect Claude" prompt is published in the
         // ParticipantConnected handler ~5-6s before the browser's data channel
         // finishes subscribing, so a no-auth user never receives it (reliable
@@ -5909,7 +5912,8 @@ async function main() {
     })
     room.on(RoomEvent.TrackUnsubscribed, (track: any, publication: any, participant: any) => {
       try {
-        console.log(`📤 [ROOM-TRACK-UNSUBSCRIBED] participant=${participant?.identity} kind=${track?.kind} source=${publication?.source} sid=${publication?.sid} t=${new Date().toISOString()}`)
+        console.log(`📤 [ROOM-TRACK-UNSUBSCRIBED] participant=${participant?.identity} ${trackLabel(track?.kind, publication?.source)} sid=${publication?.sid} t=${new Date().toISOString()}`)
+        if (isScreenShareVideo(track, publication)) stopScreenCapture(publication.sid)
       } catch {}
     })
 

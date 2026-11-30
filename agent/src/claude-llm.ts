@@ -38,6 +38,7 @@ import { isOwnApiCurl } from './canvas-key.js'
 import { currentIdOnPush } from './stale-turn.js'
 import { markPush, markHookDone } from './turn-timing.js'
 import { envWholeNumber } from './env-keys.js'
+import { latestScreenImage, turnTakesFrame, MAX_FRAMES_PER_SESSION, type ScreenImage } from './screen-frame.js'
 
 // Directory of this module — used to locate co-located prompt files (e.g., compact-learnings instruction).
 const __claudeLlmDir = dirname(fileURLToPath(import.meta.url))
@@ -2319,6 +2320,20 @@ export class ClaudeLLM extends llm.LLM {
     this.chat({ chatCtx: new llm.ChatContext(), primeOnly: true })
   }
 
+  #framesSent = 0
+
+  /** The share's newest frame for a hub user turn, or null (no share, tagged turn, background slot, cap reached). One per turn. */
+  async screenFrameFor(userText: string): Promise<ScreenImage | null> {
+    if (!this.#opts.hubTools || !turnTakesFrame(userText)) return null
+    if (this.#framesSent >= MAX_FRAMES_PER_SESSION) return null
+    const image = await latestScreenImage()
+    if (image) {
+      this.#framesSent++
+      console.log(`🖥️ [SCREEN-FRAME] attached to user turn (${Math.round(image.data.length / 1024)} KB base64, ${this.#framesSent}/${MAX_FRAMES_PER_SESSION})`)
+    }
+    return image
+  }
+
   pushMessage(
     userText: string,
     sdkOptions: Options,
@@ -2330,7 +2345,7 @@ export class ClaudeLLM extends llm.LLM {
     // Progressive-interrupt ladder: the SDK's own queue delivers mid-turn
     // messages at the next tool boundary (native fold) — default. 'now' =
     // native interrupt-and-redirect; 'later' = wait for the turn to finish.
-    pushOpts?: { priority?: 'now' | 'next' | 'later' },
+    pushOpts?: { priority?: 'now' | 'next' | 'later'; image?: ScreenImage | null },
   ): void {
     // (Compaction/1M env is set once at module load — see ENABLE_1M_CONTEXT /
     // CLAUDE_AUTOCOMPACT_PCT_OVERRIDE near ensureCompactionSettings(). Setting it
@@ -2338,7 +2353,13 @@ export class ClaudeLLM extends llm.LLM {
 
     const userMessage: SDKUserMessage = {
       type: 'user',
-      message: { role: 'user', content: [{ type: 'text', text: userText }] } as any,
+      message: {
+        role: 'user',
+        content: [
+          { type: 'text', text: userText },
+          ...(pushOpts?.image ? [{ type: 'image', source: { type: 'base64', media_type: pushOpts.image.mediaType, data: pushOpts.image.data } }] : []),
+        ],
+      } as any,
       parent_tool_use_id: null,
       session_id: this.#sessionId || '',
       ...(pushOpts?.priority && { priority: pushOpts.priority }),
@@ -3727,11 +3748,12 @@ class ClaudeLLMStream extends llm.LLMStream {
           && steersTurn(userText)               // meeting chunks, [SYSTEM notes and spoke reports never abort a turn
           && !this.#llmRef.permissionPending    // don't abort the turn awaiting the user's answer
           && !this.#llmRef.compacting           // don't cancel an in-flight compaction
+        const image = await this.#llmRef.screenFrameFor(userText)
         this.#llmRef.pushMessage(userText, sdkOptions, {
           onSessionId: this.#onSessionId,
           onCheckpoint: this.#onCheckpoint,
           eventEmitter: this.#eventEmitter,
-        }, steerNow ? { priority: 'now' } : undefined)
+        }, { ...(steerNow ? { priority: 'now' as const } : {}), image })
 
         // Return immediately — queue closes, pipeline completes, say() handles play
         console.log('🚀 Direct mode: Claude query running in background, pipeline released')
