@@ -40,7 +40,7 @@ import { isRedundantFinal } from '@/lib/claude-output'
 import { isAgentIdentity, isAuthGateTerminal } from '@/lib/connect-gate'
 import { newClientMsgId, rememberTyped, takeTypedEcho, isRapidDoubleSend, userBubbleText, fastBrainQuote, type PendingTyped } from '@/lib/chat-echo'
 import { historyTurns, isControlNotice } from '@/lib/control-text'
-import { MIC_DENIED_EVENT, SCREEN_SHARE_UNAVAILABLE, canShowScreenShare, isMicDenied, micErrorKind, micShownMuted, noteMicBannerShown, setMicDenied, shouldAutoEnableMic, shouldShowMicBanner, type KV, type MicErrorKind } from '@/lib/mic-permission'
+import { MIC_DENIED_EVENT, isMicDenied, micErrorKind, micShownMuted, noteMicBannerShown, setMicDenied, shouldAutoEnableMic, shouldShowMicBanner, type KV, type MicErrorKind } from '@/lib/mic-permission'
 import { InstancesPanel } from './voice/InstancesPanel'
 import { AudioControls } from './voice/AudioControls'
 import { RoomsSidebar, RoomsBar, type Room } from './voice/RoomsRail'
@@ -1033,12 +1033,12 @@ function VoiceRoomInner({
     }
   }, [localParticipant, shownMuted])
 
-  // Screen share (#472, #623): any browser with getDisplayMedia (canShowScreenShare).
+  // Screen share (#472, #623): shown wherever the browser has getDisplayMedia (feature detection, never the user agent).
   // setScreenShareEnabled opens the browser's picker; a cancelled picker rejects and is ignored.
   // Stopping it, or the browser's "Stop sharing" bar, unpublishes the track (LiveKit LocalParticipant).
   const [canShareScreen, setCanShareScreen] = useState(false)
   useEffect(() => {
-    setCanShareScreen(canShowScreenShare({ hasGetDisplayMedia: !!navigator.mediaDevices?.getDisplayMedia }))
+    setCanShareScreen(!!navigator.mediaDevices?.getDisplayMedia)
   }, [])
   const toggleScreenShare = async () => {
     if (!localParticipant) return
@@ -4660,7 +4660,7 @@ function VoiceRoomInner({
           pendingPermission={pendingPermission}
           onPermissionRespond={handlePermissionResponse}
           reviewMode={approvalMode === 'auto-review'}
-          corner={<CallPill muted={shownMuted} onToggleMute={toggleMute} onEnd={onDisconnect ? handleEnd : undefined} sharing={screenSharing} onToggleShare={canShareScreen ? toggleScreenShare : undefined} shareUnavailable={!canShareScreen ? SCREEN_SHARE_UNAVAILABLE : undefined} />}
+          corner={<CallPill muted={shownMuted} onToggleMute={toggleMute} onEnd={onDisconnect ? handleEnd : undefined} sharing={screenSharing} onToggleShare={canShareScreen ? toggleScreenShare : undefined} />}
         />
 
         {/* Logs drawer */}
