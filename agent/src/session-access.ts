@@ -175,7 +175,7 @@
  * ═══════════════════════════════════════════════════════════════════════════════
  */
 
-import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, statSync, watch } from 'fs'
+import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, readdirSync, statSync, watch } from 'fs'
 import { homedir } from 'os'
 import { join, basename } from 'path'
 
@@ -580,6 +580,45 @@ function readJsonl(filePath: string): SessionMessage[] {
     return messages
   } catch {
     return []
+  }
+}
+
+/**
+ * Read only the end of a JSONL file: the last `lastN` messages whose type is in `types`.
+ * Starts with a 256 KB window and doubles it until enough messages match or the whole
+ * file has been read, so a 139 MB session costs one small read, not a full parse.
+ */
+export function readJsonlTail(
+  filePath: string,
+  opts: { lastN: number; types?: SessionMessage['type'][]; startBytes?: number },
+): SessionMessage[] {
+  if (!existsSync(filePath)) return []
+  let fd: number | undefined
+  try {
+    fd = openSync(filePath, 'r')
+    const size = fstatSync(fd).size
+    let window = Math.max(1024, opts.startBytes ?? 256 * 1024)
+    for (;;) {
+      const start = Math.max(0, size - window)
+      const buf = Buffer.alloc(size - start)
+      readSync(fd, buf, 0, buf.length, start)
+      let lines = buf.toString('utf-8').split('\n')
+      if (start > 0) lines = lines.slice(1) // first line is cut mid-record
+      const out: SessionMessage[] = []
+      for (const line of lines) {
+        if (!line.trim()) continue
+        try {
+          const m = parseLine(JSON.parse(line))
+          if (!opts.types || opts.types.includes(m.type)) out.push(m)
+        } catch { /* skip malformed or partial lines */ }
+      }
+      if (out.length >= opts.lastN || start === 0) return out.slice(-opts.lastN)
+      window *= 2
+    }
+  } catch {
+    return []
+  } finally {
+    if (fd !== undefined) try { closeSync(fd) } catch { /* ignore */ }
   }
 }
 

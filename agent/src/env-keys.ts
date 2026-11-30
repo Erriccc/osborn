@@ -138,3 +138,15 @@ export function parseAecWarmupMs(value: string | undefined): number | undefined 
 export function isUserSecretKey(key: string): boolean {
   return USER_SECRET_KEYS.includes(key)
 }
+
+/**
+ * OSBORN_INTERRUPTION_MODE: the LiveKit interruption detector. Default 'vad' (the 1100 ms / 2 word rule decides;
+ * the adaptive classifier otherwise holds STT text and calls overlaps backchannel, #720). 'adaptive' restores the
+ * SDK's implicit choice (returns undefined = leave unset); 'off' disables SDK interruption.
+ */
+export function parseInterruptionMode(value: string | undefined): 'vad' | false | undefined {
+  const v = String(value ?? '').trim().toLowerCase()
+  if (v === 'adaptive' || v === 'default' || v === 'sdk') return undefined
+  if (v === 'off' || v === 'false' || v === '0' || v === 'none') return false
+  return 'vad'
+}

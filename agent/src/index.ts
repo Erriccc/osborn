@@ -77,7 +77,7 @@ import { sessionListEntry, cleanHistoryRows, userEchoText, TypedEchoTracker, Cli
 import { getRecallClient } from './recall-client.js'
 import { synthMeetingAudio, selectMeetingTtsProviders, isSonioxLimit } from './meeting-tts.js'
 import { MeetingTranscriptPoller } from './meeting-transcript-poller.js'
-import { envWholeNumber, missingRequiredEnv, parseAecWarmupMs } from './env-keys.js'
+import { envWholeNumber, missingRequiredEnv, parseAecWarmupMs, parseInterruptionMode } from './env-keys.js'
 import { armPermissionPush, handleWatchAck, setWatchResultHandler, osbornFrontendUrl, notifyPhone, isWatchBridgeEnabled, phonePushPending, settlePermissionPush } from './pushover.js'
 import { startWatchGateway } from './watch-gateway.js'
 import { noiseGate, isShhCue } from './noise-gate.js'
@@ -4152,11 +4152,13 @@ async function main() {
     const sessionId = currentLLM?.sessionId
     if (sessionId) {
       try {
-        const { readSessionHistory } = await import('./session-access.js')
-        const history = readSessionHistory(sessionId, workingDir, {
+        const { getSessionPaths, readJsonlTail } = await import('./session-access.js')
+        const readStart = Date.now()
+        const history = readJsonlTail(getSessionPaths(sessionId, workingDir).conversation, {
           lastN: 10,
           types: ['assistant', 'tool_use'],  // tool_use entries also carry Claude's spoken text
         })
+        console.log(`[interrupt-ctx] tail read ${Date.now() - readStart}ms (${history.length} messages)`)
         recentMessages = history
           .filter((m: any) => m.text)
           .map((m: any) => m.text)
@@ -5683,6 +5685,9 @@ async function main() {
         // a full 3s window to keep talking before deciding it was false and
         // resuming. Other two knobs left at SDK defaults.
         interruption: {
+          ...(parseInterruptionMode(process.env.OSBORN_INTERRUPTION_MODE) !== undefined
+            ? { mode: parseInterruptionMode(process.env.OSBORN_INTERRUPTION_MODE) as any }
+            : {}),  // #720: explicit 'vad' so the adaptive classifier cannot hold STT and rule overlaps backchannel
           minDuration: 1100,                  // default 500  — 1.1s sustained speech; 800 was triggering on mid-sentence continuations
           minWords: 2,                        // default 0    — require ≥2 words; single "um"/"uh" resumptions no longer gate as interruption
           falseInterruptionTimeout: 3500,     // default 2000 — 3.5s false-interrupt window
