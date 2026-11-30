@@ -75,8 +75,9 @@ export function gatherEvidence(cwd: string, sinceMs: number): EvidenceRow[] {
   const rows: EvidenceRow[] = []
   const since = new Date(sinceMs).toISOString()
   const day = since.slice(0, 10)
-  const base = sh('git', ['rev-parse', '--verify', '-q', 'origin/HEAD'], cwd).trim() || 'HEAD'
-  for (const line of sh('git', ['log', base, `--since=${since}`, '--format=%H%x09%ct%x09%s'], cwd).split('\n')) {
+  // Default branch only (local refs, not fetched): unmerged branch commits are not evidence.
+  const base = ['origin/HEAD', 'origin/main'].find((r) => sh('git', ['rev-parse', '--verify', '-q', r], cwd).trim())
+  for (const line of (base ? sh('git', ['log', base, `--since=${since}`, '--format=%H%x09%ct%x09%s'], cwd) : '').split('\n')) {
     const [sha, ct, ...s] = line.split('\t')
     if (sha && ct) rows.push({ kind: 'commit', ref: sha.slice(0, 8), text: s.join('\t'), at: +ct * 1000 })
   }
