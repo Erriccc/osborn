@@ -127,14 +127,14 @@ const makeCtx = (text: string) => {
 // ── M4 — steer-priority guard in claude-llm.ts (anchored) ──────────────────
 {
   const llmSrc = readSource('agent/src/claude-llm.ts')
-  const guard = anchoredSlice(llmSrc, 'const steerNow = ', { endAnchor: "steerNow ? { priority: 'now' } : undefined" })
+  const guard = anchoredSlice(llmSrc, 'const steerNow = ', { endAnchor: "steerNow ? { priority: 'now' as const } : {}" })
   check('M4a', guard.includes("!userText.startsWith('[MEETING')"), "steer guard excludes '[MEETING' prefixed text")
   check('M4b', guard.includes("!userText.startsWith('[SYSTEM')"), "steer guard excludes '[SYSTEM' prefixed text")
   check('M4c', guard.includes('permissionPending'), 'steer guard suppressed while permissionPending')
   check('M4d', guard.includes('compacting'), 'steer guard suppressed while compacting')
   check('M4e', guard.includes("process.env.OSBORN_MSG_PRIORITY !== 'off'"), 'OSBORN_MSG_PRIORITY=off escape hatch kept')
-  check('M4f', guard.includes("steerNow ? { priority: 'now' } : undefined"),
-    "pushMessage gets priority 'now' only when steerNow — undefined otherwise")
+  check('M4f', guard.includes("steerNow ? { priority: 'now' as const } : {}"),
+    "pushMessage gets priority 'now' only when steerNow — no priority otherwise")
   // the guard state must actually be maintained somewhere real:
   check('M4g', llmSrc.includes('permissionPending = true') && llmSrc.includes('permissionPending = false'),
     'permissionPending is set on pending dialog and cleared on resolution')
