@@ -1,16 +1,19 @@
 // Run: npx tsx agent/tests/soniox-limit.test.ts
 import assert from 'node:assert/strict'
-import { isSonioxLimitError } from '../src/soniox-limit.js'
+import { isSonioxLimit } from '../src/meeting-tts.js'
 
-const cfg = { stt: 'soniox', tts: 'soniox' }
-assert.equal(isSonioxLimitError({ type: 'tts_error', error: { message: 'Soniox TTS error 429: too many streams' } }, cfg), true)
-assert.equal(isSonioxLimitError({ type: 'tts_error', error: { statusCode: 429, message: 'failed' } }, cfg), true)
-assert.equal(isSonioxLimitError({ type: 'stt_error', error: { error: { status: 429 }, message: 'x' } }, cfg), true)
-assert.equal(isSonioxLimitError({ type: 'tts_error', error: { label: 'livekit.plugins.soniox.TTS', message: 'concurrent stream limit' } }, { tts: 'openai' }), true)
+// live pipeline: the plugin labels (soniox.TTS / soniox.STT) with an APIStatusError status
+assert.equal(isSonioxLimit('soniox.TTS', 429, 'failed'), true)
+assert.equal(isSonioxLimit('soniox.STT', 429), true)
+assert.equal(isSonioxLimit('soniox.SynthesizeStream', -1, 'too many concurrent streams'), true)
+assert.equal(isSonioxLimit('soniox.TTS', -1, 'concurrent stream limit reached'), true)
+// meeting TTS request labels
+assert.equal(isSonioxLimit('soniox tts-rt-v1/Victoria', 429), true)
+assert.equal(isSonioxLimit('openai tts-1-hd/fable', 429), false)
 // not a limit
-assert.equal(isSonioxLimitError({ type: 'tts_error', error: { message: 'socket closed' } }, cfg), false)
-// a limit from another provider stays untagged
-assert.equal(isSonioxLimitError({ type: 'tts_error', error: { statusCode: 429, message: 'rate limit' } }, { tts: 'openai' }), false)
-assert.equal(isSonioxLimitError({ type: 'llm_error', error: { statusCode: 429, message: 'rate limit' } }, cfg), false)
-assert.equal(isSonioxLimitError(undefined, cfg), false)
-console.log('soniox-limit: 8 passed')
+assert.equal(isSonioxLimit('soniox.TTS', 500, 'socket closed'), false)
+assert.equal(isSonioxLimit('soniox.TTS', undefined), false)
+// another provider's limit stays untagged
+assert.equal(isSonioxLimit('openai.TTS', 429, 'rate limit'), false)
+assert.equal(isSonioxLimit('', 429, 'rate limit'), false)
+console.log('soniox-limit: 10 passed')
