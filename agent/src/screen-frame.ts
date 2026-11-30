@@ -6,6 +6,7 @@ import { llm } from '@livekit/agents'
 import { TrackKind, TrackSource, VideoStream, type RemoteTrack } from '@livekit/rtc-node'
 
 const SCREEN_MAX_EDGE = 1280
+const MAX_IMAGE_BASE64 = 5 * 1024 * 1024
 /** Images per ClaudeLLM instance; past this a turn goes without a frame. */
 export const MAX_FRAMES_PER_SESSION = 20
 
@@ -64,6 +65,11 @@ export async function latestScreenImage(): Promise<ScreenImage | null> {
       inferenceHeight: height,
     }))
     if (!ser.base64Data) return null
+    // The API refuses an image over 5 MB; send the turn without it rather than a turn that fails.
+    if (ser.base64Data.length > MAX_IMAGE_BASE64) {
+      console.warn(`⚠️ screen frame skipped: ${Math.round(ser.base64Data.length / 1024)} KB base64 is over the API's 5 MB image limit`)
+      return null
+    }
     return { mediaType: ser.mimeType || 'image/png', data: ser.base64Data }
   } catch (e) {
     console.warn(`⚠️ screen frame encode failed: ${(e as Error)?.message || e}`)
