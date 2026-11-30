@@ -15,7 +15,7 @@ import {
   LOOPS_LOCK, LOOPS_LOCK_TTL_MS, appendLoopRecord, fileableLoops, getLoopsPath, loopKey, readLoopRecords, repoFromCwd,
 } from './loops-ledger.js'
 import { osbornFrontendUrl } from './pushover.js'
-import { readPublicSince } from './config.js'
+import { readProjectLink, readPublicSince } from './config.js'
 
 export type FlushStatus = 'locked' | 'incognito' | 'nothing' | 'no-repo' | 'no-token' | 'error' | 'done'
 
@@ -29,6 +29,8 @@ export interface FlushDeps {
   defaultRepo?: string
   /** Test seam: when the project went public, ISO (default: the saved one; undefined = incognito). */
   publicSince?: (cwd: string) => string | undefined
+  /** Test seam: the cwd's linked repo (default: the saved link). */
+  linkedRepo?: (cwd: string) => string | undefined
   now?: number
 }
 
@@ -43,7 +45,7 @@ function inGitCheckout(cwd: string): boolean {
   }
 }
 
-export async function flushSession(sessionId: string, cwd: string, deps: FlushDeps = {}): Promise<{ status: FlushStatus; filed: number; repo?: string; via?: 'origin' | 'default'; detail?: string }> {
+export async function flushSession(sessionId: string, cwd: string, deps: FlushDeps = {}): Promise<{ status: FlushStatus; filed: number; repo?: string; via?: 'origin' | 'link' | 'default'; detail?: string }> {
   // Incognito (the default) files nothing; a public project files only what was recorded after the switch.
   const since = (deps.publicSince ?? readPublicSince)(cwd)
   if (!since) return { status: 'incognito', filed: 0 }
@@ -53,13 +55,14 @@ export async function flushSession(sessionId: string, cwd: string, deps: FlushDe
     const records = readLoopRecords(sessionId, cwd)
     const open = fileableLoops(records).filter((i) => i.at >= since)
     if (!open.length) return { status: 'nothing', filed: 0 }
-    // The cwd's own origin wins; a multi-project folder with none falls back to the configured default
+    // The cwd's own origin wins, then the project's linked repo (#685); a multi-project folder with neither falls back to the configured default
     // (validated by the route, whose refusal the worker logs).
     const origin = (deps.repoFor ?? repoFromCwd)(cwd)
-    // Only a folder that is not a git checkout at all: a repo with a non-GitHub origin never files elsewhere.
+    // The default repo applies only outside a git checkout; an explicit projectModes link applies to any folder with no github.com origin.
     const fallback = inGitCheckout(cwd) ? undefined : deps.defaultRepo ?? (process.env.OSBORN_FOLLOW_THROUGH_DEFAULT_REPO?.trim() || undefined)
-    const repo = origin ?? fallback
-    const via = origin ? 'origin' as const : 'default' as const
+    const linked = origin ? undefined : (deps.linkedRepo ?? readProjectLink)(cwd)
+    const repo = origin ?? linked ?? fallback
+    const via = origin ? 'origin' as const : linked ? 'link' as const : 'default' as const
     if (!repo) return { status: 'no-repo', filed: 0 }
     // Once this repo has held an item back it is known public: inferred items, and any ask it held
     // (a security-sounding one), are not re-sent (they would only be held again; if the repo later
