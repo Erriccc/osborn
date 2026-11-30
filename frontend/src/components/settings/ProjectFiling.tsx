@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import { SettingsRow, Switch } from './ui'
+import { SettingsRow, Switch, inputClass, primaryClass } from './ui'
 import { agentError, UNREACHABLE, type AgentRequest } from '@/lib/agent-read'
 
 // The focused project's GitHub filing (#685, #663): on/off and the repo it files to. The first "on" with no
@@ -35,7 +35,7 @@ export default function ProjectFiling({ request, ready = true }: { request: Agen
       <SettingsRow
         label={`File to GitHub: ${name}`}
         sublabel={state.repo
-          ? `${state.on ? 'Follow-through items go to' : 'Off. Linked to'} ${state.repo}. On a public repo only what you asked for out loud is filed, and anything security-related is held.`
+          ? `${state.on ? 'Follow-through items go to' : 'Off. Linked to'} ${state.repo}. On a public repo only what you asked for out loud is filed, and anything security-related is held. On also lets the agent push and open pull requests, each with your approval.`
           : 'Off. No repo is linked, so nothing is filed.'}>
         {state.repo && <Switch checked={state.on} disabled={busy} label={`File ${name} items to GitHub`} onChange={() => void apply({ mode: state.on ? 'incognito' : 'public' })} />}
       </SettingsRow>
@@ -43,9 +43,8 @@ export default function ProjectFiling({ request, ready = true }: { request: Agen
         <SettingsRow stacked label="Confirm a repo" sublabel={`File ${name}'s items to this GitHub repo. Confirming turns filing on; you can turn it off here at any time.`}>
           <div className="flex gap-2">
             <input value={repoInput} onChange={(e) => setRepoInput(e.target.value)} placeholder="owner/name" aria-label="GitHub repo, owner/name"
-              className="min-w-0 flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-2)] px-3 py-2 text-[13px] text-[var(--text-primary)]" />
-            <button type="button" disabled={busy || !repoInput.trim()} onClick={confirm}
-              className="rounded-lg bg-[var(--accent)] px-3 py-2 text-[13px] font-medium text-white disabled:opacity-50">Confirm</button>
+              className={`${inputClass} min-w-0 flex-1`} />
+            <button type="button" disabled={busy || !repoInput.trim()} onClick={confirm} className={primaryClass}>Confirm</button>
           </div>
         </SettingsRow>
       )}

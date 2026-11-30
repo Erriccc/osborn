@@ -7,6 +7,11 @@ import type { ReactNode } from 'react'
 // the theme tokens (--background/--surface/--surface-2/
 // --border-subtle/--accent/--text-*, font-display serif headings).
 
+// Text input and buttons inside a stacked row (inputs follow EmailOtpLogin).
+export const inputClass = 'min-h-[44px] w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--background)] px-2.5 text-[15px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]'
+export const primaryClass = 'min-h-[44px] rounded-lg bg-[var(--accent)] px-3 text-[13px] font-semibold text-[var(--background)] disabled:opacity-50'
+export const secondaryClass = 'min-h-[44px] rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-2)] px-3 text-[13px] font-medium text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]'
+
 // A titled section with a serif heading + optional description. Content is a
 // flush-divider stack of rows.
 export function SettingsSection({

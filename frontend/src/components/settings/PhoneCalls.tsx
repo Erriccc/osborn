@@ -2,21 +2,17 @@
 
 import type { SupabaseClient, User } from '@supabase/supabase-js'
 import { useState } from 'react'
-import { SettingsRow } from '@/components/settings/ui'
+import { SettingsRow, inputClass, primaryClass, secondaryClass } from '@/components/settings/ui'
 import { toUsE164 } from '@/lib/phone'
 
 /**
  * Settings → Account → Phone calls (#361). One step, two records: the number
  * is verified with a code on WhatsApp (Supabase phone change, so it lands in
  * auth.users.phone), and the consent box stamps instances.call_consent_at
- * through set_call_consent (migration 021). Inputs follow EmailOtpLogin.
+ * through set_call_consent (migration 021).
  */
 
 const SHARED_NUMBER = process.env.NEXT_PUBLIC_OSBORN_PHONE_NUMBER || ''
-
-const inputClass = 'min-h-[44px] w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--background)] px-2.5 text-[15px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]'
-const primaryClass = 'min-h-[44px] rounded-lg bg-[var(--accent)] px-3 text-[13px] font-semibold text-[var(--background)] disabled:opacity-50'
-const secondaryClass = 'min-h-[44px] rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-2)] px-3 text-[13px] font-medium text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]'
 
 export default function PhoneCalls({ supabase, user, consentAt, onUser, onConsent }: {
   supabase: SupabaseClient
