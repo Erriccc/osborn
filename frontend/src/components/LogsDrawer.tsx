@@ -129,6 +129,8 @@ interface LogsDrawerProps {
   ideError?: string | null
   /** Bump to open the drawer on its Machine tab (the phone menu's Machine row). */
   requestOpen?: number
+  /** The tab `requestOpen` opens on (default Machine). */
+  requestTab?: 'machine' | 'browser'
   /** A permission prompt is waiting: below lg the sheet closes so its backdrop never hides the prompt. */
   promptPending?: boolean
 }
@@ -568,14 +570,14 @@ export function MachineChipBadge({ ramPct, procCount }: { ramPct: number; procCo
   )
 }
 
-export function LogsDrawer({ messages, onCircleBack, onLike, onDislike, backgroundFlows, onStopDispatch, machineData, agentMemory, onMachineTabActive, ideState = 'stopped', ideUrl, onEditorOpen, onEditorStop, onEditorRestart, machineChipRamPct, machineChipProcCount, ideError, approvals, requestOpen, promptPending }: LogsDrawerProps) {
+export function LogsDrawer({ messages, onCircleBack, onLike, onDislike, backgroundFlows, onStopDispatch, machineData, agentMemory, onMachineTabActive, ideState = 'stopped', ideUrl, onEditorOpen, onEditorStop, onEditorRestart, machineChipRamPct, machineChipProcCount, ideError, approvals, requestOpen, requestTab = 'machine', promptPending }: LogsDrawerProps) {
   const [isOpen, setIsOpen] = useState(false)
-  const [activeTab, setActiveTab] = useState<'log' | 'running' | 'machine'>('log')
+  const [activeTab, setActiveTab] = useState<'log' | 'running' | 'machine' | 'browser'>('log')
   useEffect(() => {
     if (!requestOpen) return
-    setActiveTab('machine')
+    setActiveTab(requestTab)
     setIsOpen(true)
-  }, [requestOpen])
+  }, [requestOpen, requestTab])
   // Below lg the drawer is a modal sheet over the chat (backdrop, Esc, focus moves
   // into it); from lg up it stays an inline panel.
   const [asSheet, setAsSheet] = useState(false)
@@ -790,6 +792,16 @@ export function LogsDrawer({ messages, onCircleBack, onLike, onDislike, backgrou
                 >
                   Machine
                 </button>
+                <button
+                  onClick={() => setActiveTab('browser')}
+                  className={`flex items-center px-3 py-1.5 text-xs font-medium rounded-t transition-colors ${
+                    activeTab === 'browser'
+                      ? 'text-gray-200 border-b-2 border-violet-400 bg-transparent'
+                      : 'text-gray-500 hover:text-gray-300 border-b-2 border-transparent'
+                  }`}
+                >
+                  Browser
+                </button>
                 {/* Jump to latest sits in this row, never over a card's own buttons. */}
                 {activeTab === 'log' && showJumpPill && (
                   <button
@@ -937,6 +949,19 @@ export function LogsDrawer({ messages, onCircleBack, onLike, onDislike, backgrou
                 })
               })()}
             </div>
+          )}
+
+          {/* Browser tab: the shared browser page, one browser the user and the agent both drive.
+              Mounted only while the tab is shown, so closing it hands a taken-over tab back. */}
+          {activeTab === 'browser' && (
+            <iframe
+              src="/browser/embed"
+              title="Browser"
+              data-testid="drawer-browser"
+              allow="clipboard-write"
+              className="w-full border-0 bg-neutral-950"
+              style={{ height: drawerHeight }}
+            />
           )}
 
           {/* Machine tab content — memory bar + process list (view-only) */}

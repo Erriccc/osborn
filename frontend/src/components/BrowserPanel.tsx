@@ -91,9 +91,9 @@ async function jget<T>(action: string, qs = ''): Promise<T | null> {
   }
 }
 
-export function BrowserPanel() {
+export function BrowserPanel({ autoWatch = false }: { autoWatch?: boolean } = {}) {
   const [engine, setEngine] = useState<EngineState | null>(null)
-  const [watching, setWatching] = useState(false)
+  const [watching, setWatching] = useState(autoWatch)
   const [streamBroken, setStreamBroken] = useState(false)
   const [status, setStatus] = useState<Status | null>(null)
   const [tasks, setTasks] = useState<Task[]>([])
