@@ -3745,11 +3745,11 @@ class ClaudeLLMStream extends llm.LLMStream {
           })
           return
         }
+        const image = await this.#llmRef.screenFrameFor(userText)  // before the guards below, so they read state at push time
         const steerNow = process.env.OSBORN_MSG_PRIORITY !== 'off'
           && steersTurn(userText)               // meeting chunks, [SYSTEM notes and spoke reports never abort a turn
           && !this.#llmRef.permissionPending    // don't abort the turn awaiting the user's answer
           && !this.#llmRef.compacting           // don't cancel an in-flight compaction
-        const image = await this.#llmRef.screenFrameFor(userText)
         this.#llmRef.pushMessage(userText, sdkOptions, {
           onSessionId: this.#onSessionId,
           onCheckpoint: this.#onCheckpoint,
