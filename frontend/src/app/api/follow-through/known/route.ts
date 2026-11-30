@@ -11,8 +11,10 @@ import { bearerToken } from '@/lib/sync-token-auth'
 export async function POST(request: Request) {
   const token = bearerToken(request)
   if (token.length < 16) return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
+  const raw = await request.text()
+  if (raw.length > 1024) return NextResponse.json({ error: 'body too large' }, { status: 413 })
   let body: { repo?: unknown } = {}
-  try { body = JSON.parse(await request.text()) } catch {}
+  try { body = JSON.parse(raw) } catch {}
   const repo = body.repo
   if (typeof repo !== 'string' || repo.length > 140) return NextResponse.json({ error: 'invalid request' }, { status: 400 })
   const auth = await authorizeFollowThrough(token, repo)

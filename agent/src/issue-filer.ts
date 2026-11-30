@@ -8,11 +8,11 @@
  * files exactly as before.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { today } from './content/content-llm.js'
+import { ledgerDir, today } from './content/content-llm.js'
+import { cleanEnvKey } from './env-key.js'
 import { envWholeNumber } from './env-keys.js'
-import { outboundText, type KnownIssue } from './follow-through-client.js'
+import { outboundText, type FollowThroughItem, type KnownIssue } from './follow-through-client.js'
 import { getIssueFilerPrompt } from './prompts.js'
 
 const MODEL = 'claude-haiku-5-5'
@@ -24,7 +24,7 @@ export function filerDailyCap(env: NodeJS.ProcessEnv = process.env): number | nu
   return envWholeNumber(env.OSBORN_ISSUE_FILER_DAILY_CAP) || null
 }
 
-const capFile = () => join(homedir(), '.osborn', 'issue-filer-cap.json')
+const capFile = () => join(ledgerDir(), 'issue-filer-cap.json')
 
 /** Issues the filer created today (UTC), kept on this machine. */
 export function filedToday(now = Date.now(), path = capFile()): number {
@@ -42,7 +42,7 @@ export function addFiledToday(n: number, now = Date.now(), path = capFile()): vo
   } catch { /* best effort: the server's own daily cap still applies */ }
 }
 
-export interface FilerItem { key: string; kind: string; text: string; source: string }
+export type FilerItem = Pick<FollowThroughItem, 'key' | 'kind' | 'text' | 'source'>
 export type FilerDecision =
   | { key: string; action: 'file' }
   | { key: string; action: 'duplicate'; issue: number }
@@ -89,7 +89,7 @@ export async function runIssueFiler(
   items: FilerItem[], known: KnownIssue[],
   opts: { apiKey?: string; fetchFn?: typeof fetch } = {},
 ): Promise<FilerDecision[] | null> {
-  const apiKey = opts.apiKey ?? process.env.ANTHROPIC_API_KEY
+  const apiKey = opts.apiKey ?? cleanEnvKey(process.env.ANTHROPIC_API_KEY)
   if (!apiKey || !items.length) return null
   try {
     const r = await (opts.fetchFn ?? fetch)('https://api.anthropic.com/v1/messages', {
