@@ -31,7 +31,7 @@ assert.equal(judge(item('x', 1), []).verdict, 'not done')
 // A row older than the item is no evidence.
 assert.equal(judge(item('add retry backoff webhook', 0), [{ ...ev[0], at: now - 5 * 864e5 }]).verdict, 'not done')
 const out = render(r)
-assert.match(out, /^## u\/proj$/m)
+assert.match(out, /^## proj$/m)
 assert.ok(out.indexOf('[not done] ask: rename') < out.indexOf('[done]'))
 assert.ok(!out.includes('/home/u'))
 assert.equal(scrubText('see /home/runner/work/x/y.ts and ~/a/b.md'), 'see <path> and <path>')
