@@ -124,14 +124,6 @@ export function micPlatform(env: { ua: string; maxTouchPoints?: number }): MicPl
   return 'other'
 }
 
-/** Screen share (#472, #623): shown wherever the browser has getDisplayMedia (feature detection, never the
- *  user agent), so laptops in any desktop browser and iPads show it. Phones lack the API, so they hide it. */
-export function canShowScreenShare(env: { hasGetDisplayMedia: boolean }): boolean {
-  return env.hasGetDisplayMedia
-}
-
-export const SCREEN_SHARE_UNAVAILABLE = "Screen sharing isn't supported in this browser (it has no getDisplayMedia)."
-
 function iosAppName(ua: string): string {
   if (/CriOS\//.test(ua)) return 'Chrome'
   if (/FxiOS\//.test(ua)) return 'Firefox'

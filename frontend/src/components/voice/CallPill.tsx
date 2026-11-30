@@ -9,17 +9,19 @@
 const PILL_BTN = 'w-11 min-h-11 py-1.5 flex flex-col items-center justify-center gap-0.5 rounded-full transition-colors'
 const PILL_IDLE = 'text-gray-200 hover:bg-gray-700/70'
 
-export function CallPill({ muted, onToggleMute, onEnd, sharing, onToggleShare, shareUnavailable }: {
+// Shown in place of Share when the browser has no getDisplayMedia (#472).
+const SHARE_UNAVAILABLE = "Screen sharing isn't supported in this browser (it has no getDisplayMedia)."
+
+export function CallPill({ muted, onToggleMute, onEnd, sharing, onToggleShare }: {
   muted: boolean
   onToggleMute: () => void
   onEnd?: () => void
   sharing?: boolean
+  /** Omitted when the browser cannot share; the pill then says why (hover title, screen readers). */
   onToggleShare?: () => void
-  /** Why there is no share button (the browser lacks getDisplayMedia); read by assistive tech and shown on hover. */
-  shareUnavailable?: string
 }) {
   return (
-    <div role="group" aria-label="Call controls" title={onToggleShare ? undefined : shareUnavailable}
+    <div role="group" aria-label="Call controls" title={onToggleShare ? undefined : SHARE_UNAVAILABLE}
       className="flex flex-row lg:flex-col items-center gap-1 p-1 rounded-full bg-gray-800/90 border border-gray-700/60 shadow-lg backdrop-blur-sm">
       {onEnd && (
         <button onClick={onEnd} aria-label="End call" title="Hang up (the session stays resumable)"
@@ -39,7 +41,7 @@ export function CallPill({ muted, onToggleMute, onEnd, sharing, onToggleShare, s
         </svg>
         <span className="text-[10px] font-medium leading-none">{muted ? 'Muted' : 'Mic'}</span>
       </button>
-      {!onToggleShare && shareUnavailable && <span className="sr-only">{shareUnavailable}</span>}
+      {!onToggleShare && <span className="sr-only">{SHARE_UNAVAILABLE}</span>}
       {onToggleShare && (
         <button onClick={onToggleShare} aria-label={sharing ? 'Stop screen share' : 'Share screen'} aria-pressed={!!sharing} title={sharing ? 'Stop sharing' : 'Share your screen, window or tab'}
           className={`${PILL_BTN} ${sharing ? 'bg-emerald-500/20 text-emerald-400' : PILL_IDLE}`}>

@@ -7,7 +7,7 @@
 // Safari / Firefox, iOS, Android) and never say "iPhone" on a desktop.
 import {
   micErrorKind, shouldShowMicBanner, noteMicBannerShown, isMicDenied, setMicDenied,
-  shouldAutoEnableMic, micPlatform, canShowScreenShare, micHelp, MIC_BANNER_KEY_PREFIX, MIC_DENIED_KEY,
+  shouldAutoEnableMic, micPlatform, micHelp, MIC_BANNER_KEY_PREFIX, MIC_DENIED_KEY,
   micDeniedAfterCheck, reconcileMicDenied, micShownMuted,
   type KV,
 } from '../src/lib/mic-permission'
@@ -35,11 +35,6 @@ const UA = {
   iphoneChrome: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/130.0 Mobile/15E148 Safari/604.1',
   android: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36',
 }
-
-t('screen share follows getDisplayMedia, not the user agent (#472)', () => {
-  ok(canShowScreenShare({ hasGetDisplayMedia: true }), 'API present shows (laptop any browser, iPad any browser)')
-  ok(!canShowScreenShare({ hasGetDisplayMedia: false }), 'API missing hides (phones, old iPadOS)')
-})
 
 t('DOMException names map to kinds', () => {
   eq(micErrorKind('NotAllowedError'), 'denied', 'denied')
