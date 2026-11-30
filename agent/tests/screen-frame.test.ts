@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { TrackKind, TrackSource } from '@livekit/rtc-node'
 import { fitWithin, isScreenShareVideo, turnTakesFrame, screenShareLive, latestScreenImage, stopScreenCapture } from '../src/screen-frame.js'
-import { getInterruptedNote, getSuppressedNote, getNoiseCancelNote } from '../src/prompts.js'
+import { getInterruptedNote, getSuppressedNote, getNoiseCancelNote, SCREEN_NO_FRAME_NOTE } from '../src/prompts.js'
+import { cleanTurnText } from '../src/content/transcript-sanitizer.js'
 
 assert.deepEqual(fitWithin(1920, 1080), { width: 1280, height: 720 })
 assert.deepEqual(fitWithin(800, 600), { width: 800, height: 600 })
@@ -18,6 +19,9 @@ for (const t of [ask, `[time: 2026-11-30 10:00 local] ${ask}`, '[time: 2026-11-3
   getInterruptedNote({ spokenText: 'Sure, so', userText: ask, liveSubagents: [] }), getSuppressedNote(ask, 'Sure')]) assert.equal(takesFrame(t), true, t)
 for (const t of ['[MEETING — x]: hi', '[SYSTEM] x', getNoiseCancelNote(true), '[NOTIFICATION] x', '[EMERGENCY STOP] x',
   '[time: 2026-11-30 10:00 local] [liked] "x"', '[time: 2026-11-30 10:00 local] [welcome-back] x']) assert.equal(takesFrame(t), false, t)
+
+// the no-frame note is stripped from history like other reminders, never read back as the user's words
+assert.equal(cleanTurnText(`${ask}\n${SCREEN_NO_FRAME_NOTE}`), ask)
 
 // no share: no image
 assert.equal(await latestScreenImage(), null)
