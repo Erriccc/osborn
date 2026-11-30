@@ -1,4 +1,4 @@
-// Pure rules for the sign-in code controls (EmailOtpLogin).
+// Pure rules for the sign-in code controls (EmailOtpLogin). EMAIL_RE is also used by session sharing.
 // Supabase allows one OTP email per address every 60 seconds by default.
 const RESEND_COOLDOWN_MS = 60_000
 
@@ -26,6 +26,9 @@ export function resendLabel(secondsLeft: number, sending: boolean): string {
   if (sending) return 'Sending…'
   return secondsLeft > 0 ? `Resend code in ${secondsLeft}s` : 'Resend code'
 }
+
+/** Email shape: one @, no spaces, a dot in the domain (stricter than the browser's check, which accepts `a@b`). */
+export const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/
 
 const isNetwork = (e: NonNullable<AuthErr>) => e.name === 'AuthRetryableFetchError' || /failed to fetch/i.test(e.message ?? '')
 

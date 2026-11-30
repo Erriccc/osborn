@@ -13,10 +13,10 @@
 
 import { createSupabaseBrowser } from './supabase-browser'
 import { agentReadUrl, isLocalAgentUrl } from './agent-read'
+import { EMAIL_RE } from './otp-resend'
 
 const BUCKET = 'session-shares'
 const SIGNED_URL_TTL_SECONDS = 60 * 60 * 24 * 30 // 30 days
-const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/
 
 export interface SharedSession {
   id: string
