@@ -348,6 +348,25 @@ async function findFollowUpByLabel(tok: string, repo: string, tokenStr: string):
   }
 }
 
+/** The repo's most recently updated issues, open and closed (never pull requests), for the issue filer's duplicate check. */
+export interface KnownIssue { number: number; title: string; state: 'open' | 'closed'; notPlanned?: boolean; url: string }
+export async function listKnownIssues(repo: string, limit = 100): Promise<KnownIssue[] | null> {
+  const tok = token()
+  if (!tok) return null
+  try {
+    const url = `${GITHUB_API}/repos/${repo}/issues?state=all&sort=updated&direction=desc&per_page=${limit}`
+    const res = await fetch(url, { headers: ghHeaders(tok), ...withTimeout(FOLLOW_UP_FETCH_MS) })
+    if (!res.ok) return null
+    const rows = (await res.json()) as Array<IssueRow & { title?: string }>
+    if (!Array.isArray(rows)) return null
+    return rows
+      .filter((it) => !it.pull_request && typeof it.title === 'string')
+      .map((it) => ({ number: it.number, title: it.title!.slice(0, 200), state: it.state === 'closed' ? 'closed' as const : 'open' as const, ...(it.state_reason === 'not_planned' ? { notPlanned: true } : {}), url: hitOf(repo, it).url }))
+  } catch {
+    return null
+  }
+}
+
 export type FollowUpResult = { ok: true; action: 'created' | 'skipped'; url: string } | { ok: false; error: string }
 
 /**

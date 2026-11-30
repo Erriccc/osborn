@@ -64,7 +64,7 @@ const mocks: Record<string, any> = {
 
 // ── GitHub stub ──
 type Issue = { number: number; html_url: string; body: string; state: string; state_reason?: string; labels: string[]; title: string; payload: any }
-const row = (i: Issue) => ({ number: i.number, html_url: i.html_url, body: i.body, state: i.state, state_reason: i.state_reason ?? null })
+const row = (i: Issue) => ({ title: i.title, number: i.number, html_url: i.html_url, body: i.body, state: i.state, state_reason: i.state_reason ?? null })
 const gh = { issues: new Map<string, Issue[]>(), labelPosts: [] as string[], creates: [] as any[], calls: [] as string[] }
 const privacy: Record<string, boolean | 'error' | 'readonly'> = { 'acme/public-repo': false, 'acme/private-repo': true, 'acme/broken-repo': 'error', 'acme/readonly-repo': 'readonly' }
 const json = (o: any, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json' } })
@@ -366,6 +366,31 @@ async function main() {
     // An open duplicate gets a comment, as before.
     const again = await mirror.mirrorReportToGitHub({ type: 'bug', severity: 'high', title: 'Mic loops', description: 'Again.' })
     ok(again.ok && again.action === 'commented', JSON.stringify(again))
+  })
+
+  // /api/follow-through/known (#457): the issue filer's duplicate list.
+  const known: any = await import('../src/app/api/follow-through/known/route')
+  const askKnown = (body: any, token: string | null = GOOD_TOKEN) => known.POST(req(body, token))
+
+  await t('known: lists open and closed issues with their title, state and not-planned', async () => {
+    reset()
+    gh.issues.set('acme/private-repo', [
+      { number: 1, html_url: 'https://github.com/acme/private-repo/issues/1', body: '', state: 'open', labels: [], title: 'Open one', payload: {} },
+      { number: 2, html_url: 'https://github.com/acme/private-repo/issues/2', body: '', state: 'closed', state_reason: 'not_planned', labels: [], title: 'Dismissed', payload: {} },
+    ])
+    const r = await askKnown({ repo: 'acme/private-repo' })
+    ok(r.status === 200, `status ${r.status}`)
+    ok(JSON.stringify(r.body.issues.map((i: any) => [i.number, i.state, !!i.notPlanned, i.title])) === JSON.stringify([[1, 'open', false, 'Open one'], [2, 'closed', true, 'Dismissed']]), JSON.stringify(r.body))
+  })
+
+  await t('known: the same gates as filing (401, 403 for a repo the server cannot push to, 400 for a bad body)', async () => {
+    reset()
+    ok((await askKnown({ repo: 'acme/private-repo' }, null)).status === 401, 'no token')
+    ok((await askKnown({ repo: 'someone/else' })).status === 403, 'unreachable repo')
+    ok((await askKnown({ repo: 'acme/readonly-repo' })).status === 403, 'no push access')
+    ok((await askKnown({ nope: 1 })).status === 400, 'bad body')
+    process.env.ADMIN_EMAILS = 'nobody@example.com'
+    ok((await askKnown({ repo: 'acme/private-repo' })).status === 403, 'not an admin')
   })
 
   let failed = 0

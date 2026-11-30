@@ -65,7 +65,7 @@ export type LoopKind =
   | 'question' | 'question_answered'
   | 'permission_pending' | 'permission_settled'
   | 'slot_refused' | 'budget_denied' | 'open_loop' | 'queued' | 'started'
-  | 'filed' | 'recapped' | 'held'
+  | 'filed' | 'recapped' | 'held' | 'judged'
   | 'work_opened' | 'work_result' | 'work_surfaced' | 'work_delivered' | 'work_dropped'
 
 export interface LoopRecord {
@@ -118,6 +118,8 @@ export interface LoopItem {
   filedUrl?: string
   filedAt?: string
   recapped?: boolean
+  /** The issue filer decided not to file it (finished, noise or already handled): never judged again. */
+  judged?: boolean
   /** `work_*` rows only: derived by the fold. */
   state?: WorkState
   owner?: string
@@ -240,6 +242,11 @@ export function foldLoops(records: LoopRecord[]): Map<string, LoopItem> {
       if (it) { it.filedUrl = r.url; it.filedAt = r.at; it.recapped = false }
       continue
     }
+    if (r.kind === 'judged') {
+      const it = items.get(r.id)
+      if (it) it.judged = true
+      continue
+    }
     if (r.kind === 'recapped') {
       const it = items.get(r.id)
       if (it) it.recapped = true
@@ -270,7 +277,7 @@ export function foldLoops(records: LoopRecord[]): Map<string, LoopItem> {
 
 /** Items still open and not yet filed. */
 export function openLoops(records: LoopRecord[]): LoopItem[] {
-  return [...foldLoops(records).values()].filter((i) => i.open && !i.filedUrl && !!i.text)
+  return [...foldLoops(records).values()].filter((i) => i.open && !i.filedUrl && !i.judged && !!i.text)
 }
 
 /** Open items this machine may file: written by the foreground voice session only. */

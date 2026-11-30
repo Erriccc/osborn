@@ -1,10 +1,8 @@
 import { NextResponse } from 'next/server'
-import { serviceClient } from '@/lib/sandbox-claims'
-import { fileFollowUp, githubConfigured, repoAccess } from '@/lib/github-issue-mirror'
-import { MAX_ITEMS, accountLimiter, cleanItem, mayFile, validRepo } from '@/lib/follow-through'
-import { isAdminEmail } from '@/lib/admin'
-import { accountEmail } from '@/lib/phone-code'
-import { bearerToken, syncTokenUserId } from '@/lib/sync-token-auth'
+import { fileFollowUp } from '@/lib/github-issue-mirror'
+import { MAX_ITEMS, accountLimiter, cleanItem, mayFile } from '@/lib/follow-through'
+import { authorizeFollowThrough } from '@/lib/follow-through-auth'
+import { bearerToken } from '@/lib/sync-token-auth'
 
 /**
  * POST /api/follow-through — file a voice session's open items as GitHub issues (#378).
@@ -36,20 +34,10 @@ export async function POST(request: Request) {
   if (typeof repo !== 'string' || repo.length > 140 || !Array.isArray(items) || items.length === 0 || items.length > MAX_ITEMS) {
     return NextResponse.json({ error: 'invalid request' }, { status: 400 })
   }
-  const admin = serviceClient()
-  if (!admin) return NextResponse.json({ error: 'not configured' }, { status: 503 })
-  const userId = await syncTokenUserId(admin, token)
-  if (!userId) return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
-
-  if (!isAdminEmail(await accountEmail(admin, userId))) return NextResponse.json({ error: 'not allowed' }, { status: 403 })
-  if (!validRepo(repo)) return NextResponse.json({ error: 'repo not allowed' }, { status: 403 })
-  if (!githubConfigured()) return NextResponse.json({ error: 'not configured' }, { status: 503 })
-
+  const auth = await authorizeFollowThrough(token, repo)
+  if ('refusal' in auth) return auth.refusal
+  const { userId, repoPrivate } = auth
   const started = Date.now()
-  // Fail closed: a repo we cannot read counts as no push access and public.
-  const access = await repoAccess(repo)
-  if (!access.canPush) return NextResponse.json({ error: 'repo not allowed' }, { status: 403 })
-  const repoPrivate = access.isPrivate
   const results: Array<{ key: string; action: 'created' | 'skipped' | 'held' | 'error'; url?: string }> = []
   let sent = 0
   for (const rawItem of items) {

@@ -82,3 +82,34 @@ export async function postFollowThrough(
     return 'error'
   }
 }
+
+export interface KnownIssue { number: number; title: string; state: 'open' | 'closed'; notPlanned?: boolean; url: string }
+
+/** The repo's recent issues, open and closed, for the issue filer's duplicate check. Null on any failure (the flush then files nothing). */
+export async function fetchKnownIssues(
+  frontendUrl: string,
+  syncToken: string | undefined,
+  repo: string,
+  fetchFn: typeof fetch = fetch,
+  timeoutMs = FOLLOW_THROUGH_TIMEOUT_MS,
+): Promise<KnownIssue[] | null> {
+  if (!syncToken || !frontendUrl || !repo) return null
+  try {
+    const r = await fetchFn(`${frontendUrl}/api/follow-through/known`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${syncToken}` },
+      body: JSON.stringify({ repo }),
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+    const body: any = await r.json().catch(() => null)
+    if (r.status !== 200 || !Array.isArray(body?.issues)) return null
+    const out: KnownIssue[] = []
+    for (const i of body.issues) {
+      if (!Number.isInteger(i?.number) || typeof i?.title !== 'string' || (i.state !== 'open' && i.state !== 'closed') || typeof i?.url !== 'string' || !/^https:\/\/github\.com\//.test(i.url)) return null
+      out.push({ number: i.number, title: i.title, state: i.state, ...(i.notPlanned === true ? { notPlanned: true } : {}), url: i.url })
+    }
+    return out
+  } catch {
+    return null
+  }
+}
