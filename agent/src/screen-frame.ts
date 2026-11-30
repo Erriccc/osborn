@@ -4,8 +4,9 @@
 
 import { llm } from '@livekit/agents'
 import { TrackKind, TrackSource, VideoStream, type RemoteTrack } from '@livekit/rtc-node'
+import { steersTurn } from './content/transcript-sanitizer.js'
 
-export const SCREEN_MAX_EDGE = 1280
+const SCREEN_MAX_EDGE = 1280
 /** Images per ClaudeLLM instance; past this a turn goes without a frame. */
 export const MAX_FRAMES_PER_SESSION = 20
 
@@ -13,21 +14,7 @@ export interface ScreenImage { mediaType: string; data: string }
 
 type Frame = { width: number; height: number }
 
-let current: { sid: string; stream: VideoStream; latest: Frame | null } | null = null
-
-const KIND_NAMES: Record<number, string> = { [TrackKind.KIND_AUDIO]: 'audio', [TrackKind.KIND_VIDEO]: 'video' }
-const SOURCE_NAMES: Record<number, string> = {
-  [TrackSource.SOURCE_CAMERA]: 'camera',
-  [TrackSource.SOURCE_MICROPHONE]: 'microphone',
-  [TrackSource.SOURCE_SCREENSHARE]: 'screen_share',
-  [TrackSource.SOURCE_SCREENSHARE_AUDIO]: 'screen_share_audio',
-}
-
-/** `kind=2 source=3` is unreadable in a log; `kind=video(2) source=screen_share(3)`. */
-export function trackLabel(kind: number | undefined, source: number | undefined): string {
-  const name = (m: Record<number, string>, v: number | undefined) => (v === undefined ? 'unknown' : `${m[v] ?? 'other'}(${v})`)
-  return `kind=${name(KIND_NAMES, kind)} source=${name(SOURCE_NAMES, source)}`
-}
+let current: { sid: string; reader: ReadableStreamDefaultReader<any>; latest: Frame | null } | null = null
 
 export function isScreenShareVideo(track: { kind?: number } | undefined, publication: { source?: number } | undefined): boolean {
   return track?.kind === TrackKind.KIND_VIDEO && publication?.source === TrackSource.SOURCE_SCREENSHARE
@@ -44,14 +31,15 @@ export function fitWithin(width: number, height: number, max = SCREEN_MAX_EDGE):
 /** Open a stream on a subscribed screen-share track and keep only its newest frame. */
 export function startScreenCapture(track: RemoteTrack, sid: string): void {
   stopScreenCapture()
-  const stream = new VideoStream(track)
-  const entry = { sid, stream, latest: null as any }
+  const reader = new VideoStream(track).getReader()
+  const entry = { sid, reader, latest: null as Frame | null }
   current = entry
   ;(async () => {
     try {
-      for await (const ev of stream as any) {
-        if (current !== entry) break
-        entry.latest = ev.frame
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done || current !== entry) break
+        entry.latest = value.frame
       }
     } catch {}
   })()
@@ -60,12 +48,10 @@ export function startScreenCapture(track: RemoteTrack, sid: string): void {
 /** Drop the frame and close the stream. With a sid, only if that track is the one being read. */
 export function stopScreenCapture(sid?: string): void {
   if (!current || (sid && current.sid !== sid)) return
-  const { stream } = current
+  const { reader } = current
   current = null
-  try { (stream as any).cancel?.() } catch {}
+  reader.cancel().catch(() => {})
 }
-
-export function screenShareActive(): boolean { return !!current }
 
 /** The newest frame as an image block, or null when no share is live or it has no frame yet. */
 export async function latestScreenImage(): Promise<ScreenImage | null> {
@@ -86,7 +72,8 @@ export async function latestScreenImage(): Promise<ScreenImage | null> {
   }
 }
 
-/** A voice or typed user turn; the tagged ones ([MEETING, [SYSTEM, [NOTIFICATION, [EMERGENCY STOP]) never carry a frame. */
+/** A voice or typed user turn (typed ones lead with "[time: …]", enriched ones with [INTERRUPTED]/[CONTEXT]).
+ *  Meeting chunks, [SYSTEM notes, [NOTIFICATION]s (steersTurn) and [EMERGENCY STOP] never carry a frame. */
 export function turnTakesFrame(userText: string): boolean {
-  return !userText.trimStart().startsWith('[')
+  return steersTurn(userText) && !userText.startsWith('[EMERGENCY STOP]')
 }
