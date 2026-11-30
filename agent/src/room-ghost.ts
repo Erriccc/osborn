@@ -1,39 +1,39 @@
 /**
  * Server-side cleanup after a hung room.disconnect(): the local Room instance is
  * abandoned, but LiveKit may still hold the agent as a ghost participant. Remove
- * it; if no one else is in the room, delete the room.
+ * it; if no one else is in the room (viewers do not count), delete the room.
  */
 import { RoomServiceClient } from 'livekit-server-sdk'
+import { roomOccupants } from './data-sender-auth.js'
 
 type GhostClient = Pick<RoomServiceClient, 'removeParticipant' | 'listParticipants' | 'deleteRoom'>
 
 export async function cleanupGhostRoom(
   roomName: string | null | undefined,
   agentIdentity: string | null | undefined,
-  client: GhostClient | null = defaultClient(),
+  client: GhostClient | null = defaultRoomService(),
 ): Promise<'deleted' | 'removed' | 'failed' | 'skipped'> {
   if (!client || !roomName) return 'skipped'
-  try {
-    if (agentIdentity) {
-      try { await client.removeParticipant(roomName, agentIdentity) } catch (e) {
-        console.warn(`👻 removeParticipant ${agentIdentity} in ${roomName}: ${(e as Error).message}`)
-      }
+  let removed = false
+  if (agentIdentity) {
+    try { await client.removeParticipant(roomName, agentIdentity); removed = true } catch (e) {
+      console.warn(`👻 removeParticipant ${agentIdentity} in ${roomName}: ${(e as Error).message}`)
     }
-    const left = await client.listParticipants(roomName)
-    if (left.length === 0) {
+  }
+  try {
+    const left = roomOccupants((await client.listParticipants(roomName)).map((p) => p.identity).filter((id) => id !== agentIdentity))
+    if (left === 0) {
       await client.deleteRoom(roomName)
-      console.log(`👻 ghost cleanup: deleted empty room ${roomName}`)
       return 'deleted'
     }
-    console.log(`👻 ghost cleanup: removed agent from ${roomName}; ${left.length} participant(s) remain`)
-    return 'removed'
+    return removed ? 'removed' : 'failed'
   } catch (e) {
     console.warn(`👻 ghost cleanup failed for ${roomName}: ${(e as Error).message}`)
-    return 'failed'
+    return removed ? 'removed' : 'failed'
   }
 }
 
-function defaultClient(): GhostClient | null {
+export function defaultRoomService(): RoomServiceClient | null {
   const { LIVEKIT_URL: url, LIVEKIT_API_KEY: key, LIVEKIT_API_SECRET: secret } = process.env
   return url && key && secret ? new RoomServiceClient(url, key, secret) : null
 }

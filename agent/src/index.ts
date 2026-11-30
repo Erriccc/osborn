@@ -1,5 +1,4 @@
 // Load environment variables FIRST before any other imports
-import { cleanupGhostRoom } from './room-ghost.js'
 import 'dotenv/config'
 // Then hydrate volume-persisted user secrets into process.env, BEFORE any
 // module that reads its keys at load time (recall-client's RECALL_REGION const,
@@ -15,6 +14,7 @@ import {
   Room, RoomEvent, RemoteParticipant, LocalParticipant, DisconnectReason, ParticipantKind,
 } from '@livekit/rtc-node'
 import { AccessToken, type VideoGrant } from 'livekit-server-sdk'
+import { cleanupGhostRoom } from './room-ghost.js'
 
 // Initialize logger before anything else
 initializeLogger({ pretty: true, level: 'info' })
@@ -8512,8 +8512,8 @@ async function main() {
       if (result === 'timeout') {
         console.error('⚠️ room.disconnect() still pending after 10s (zombie WS) — abandoning the instance')
         try { (room as any).ffiHandle?.dispose?.() } catch {}
-        const outcome = await cleanupGhostRoom(ghostRoomName, ghostIdentity)
-        console.log(`👻 hung disconnect cleanup for ${ghostRoomName}: ${outcome}`)
+        // Not awaited: the next room has a fresh name, and slow API calls must not hold up a reconnect.
+        void cleanupGhostRoom(ghostRoomName, ghostIdentity).then((outcome) => console.log(`👻 hung disconnect cleanup for ${ghostRoomName}: ${outcome}`))
       }
     } catch (e) {
       console.error('destroyRoomSession room.disconnect failed:', e)
