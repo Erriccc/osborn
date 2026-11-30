@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { projectModeOf, readPublicSince, writeProjectMode } from '../src/config.js'
+import { projectModeOf, readProjectLink, readPublicSince, writeProjectMode } from '../src/config.js'
 
 const dir = mkdtempSync(join(tmpdir(), 'osb-pmode-'))
 try {
@@ -27,6 +27,16 @@ try {
   writeFileSync(file, 'projectModes:\napprovalMode: ask\n')
   assert.equal(writeProjectMode('/p/d', 'public', file, t0), true, 'empty projectModes key')
   assert.equal(readPublicSince('/p/d', file), t0.toISOString())
+  // A linked repo (#685) is kept when filing is switched off and back on.
+  writeFileSync(file, `projectModes:\n  /p/e: { mode: public, since: "${t0.toISOString()}", repo: o/r }\n`)
+  assert.equal(readProjectLink('/p/e', file), 'o/r')
+  assert.equal(writeProjectMode('/p/e', 'incognito', file), true)
+  assert.equal(projectModeOf('/p/e', file), 'incognito')
+  assert.equal(readProjectLink('/p/e', file), 'o/r', 'link kept while filing is off')
+  assert.equal(writeProjectMode('/p/e', 'public', file, new Date('2026-12-01T00:00:00Z')), true)
+  assert.equal(readPublicSince('/p/e', file), '2026-12-01T00:00:00.000Z')
+  assert.equal(readProjectLink('/p/e', file), 'o/r')
+  assert.equal(readProjectLink('/p/f', file), undefined)
   writeFileSync(file, 'a: [unclosed\n')
   assert.equal(writeProjectMode('/p/c', 'public', file), false, 'unreadable config is not overwritten')
   console.log('project-mode: ok')

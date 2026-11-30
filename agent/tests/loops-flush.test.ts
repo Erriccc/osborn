@@ -158,6 +158,13 @@ await t('no origin in the cwd: the configured default repo is used and reported;
   assert.deepEqual([sent[0].repo, own.via], ['o/r', 'origin'])
 })
 
+await t('no origin: the repo the user confirmed (#685) is used before the default', async () => {
+  seed('s-link'); sent = []
+  const r = await flushSession('s-link', cwd, deps({ repoFor: () => undefined, linkedRepo: () => 'o/linked', defaultRepo: 'o/default' }))
+  assert.equal(r.status, 'done')
+  assert.deepEqual([sent[0].repo, r.via], ['o/linked', 'link'])
+})
+
 await t('the env default is used when no seam is given', async () => {
   seed('s-env'); sent = []
   process.env.OSBORN_FOLLOW_THROUGH_DEFAULT_REPO = ' o/env '

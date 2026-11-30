@@ -58,8 +58,11 @@ export interface OsbornConfig {
   crossProjectRecall?: boolean
 
   // Per-project privacy mode (#663), keyed by absolute project folder: { "/abs/folder": { mode: public, since: "<ISO time>" } }.
-  projectModes?: Record<string, { mode?: string; since?: string }>
+  projectModes?: Record<string, { mode?: string; since?: string; repo?: string }>
 }
+
+/** The config.yaml `projectModes` entry for this folder; throws when the file is unreadable. */
+const projectEntry = (cwd: string, file: string) => (parse(readFileSync(file, 'utf-8')) as OsbornConfig | null)?.projectModes?.[resolve(cwd)]
 
 /**
  * When the project was switched to public mode (config.yaml `projectModes`), as an ISO time; undefined
@@ -68,8 +71,18 @@ export interface OsbornConfig {
  */
 export function readPublicSince(cwd: string, file = CONFIG_FILE): string | undefined {
   try {
-    const m = (parse(readFileSync(file, 'utf-8')) as OsbornConfig | null)?.projectModes?.[resolve(cwd)]
+    const m = projectEntry(cwd, file)
     return m?.mode === 'public' && typeof m.since === 'string' ? new Date(m.since).toISOString() : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** The project's linked repo (#685, `projectModes.<dir>.repo`, `owner/name`, validated by the follow-through route); kept when filing is switched off. */
+export function readProjectLink(cwd: string, file = CONFIG_FILE): string | undefined {
+  try {
+    const repo = projectEntry(cwd, file)?.repo
+    return typeof repo === 'string' && repo.trim() ? repo.trim() : undefined
   } catch {
     return undefined
   }
@@ -147,17 +160,19 @@ export function writeApprovalMode(mode: ApprovalMode, configFile = CONFIG_FILE):
 
 /**
  * Saves a project's privacy mode (#663, #688). Public records `since` now, so switching never back-fills
- * what piled up while incognito; incognito removes the entry, which is the default.
+ * what piled up while incognito; incognito removes the entry (the default) but keeps a linked repo (#685).
  */
 export function writeProjectMode(cwd: string, mode: ProjectMode, configFile = CONFIG_FILE, now = new Date()): boolean {
   const dir = resolve(cwd)
+  const repo = readProjectLink(dir, configFile)
   return editConfigDoc((doc) => {
     if (mode === 'public') {
       if (readPublicSince(dir, configFile)) return
       if (!isMap(doc.get('projectModes'))) doc.set('projectModes', doc.createNode({}))
-      doc.setIn(['projectModes', dir], doc.createNode({ mode: 'public', since: now.toISOString() }))
+      doc.setIn(['projectModes', dir], doc.createNode({ mode: 'public', since: now.toISOString(), ...(repo ? { repo } : {}) }))
     } else if (doc.hasIn(['projectModes', dir])) {
-      doc.deleteIn(['projectModes', dir])
+      if (repo) doc.setIn(['projectModes', dir], doc.createNode({ mode: 'incognito', repo }))
+      else doc.deleteIn(['projectModes', dir])
     }
   }, 'project privacy mode', configFile)
 }
