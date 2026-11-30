@@ -99,7 +99,8 @@ export function contentCaps(): ContentCaps {
 }
 export const genModel = (): string => (process.env.OSBORN_CONTENT_MODEL || '').trim() || DEFAULT_GEN_MODEL
 
-const today = (now = Date.now()) => new Date(now).toISOString().slice(0, 10)
+/** The UTC day of `now` (YYYY-MM-DD): the key of every daily cap on this machine. */
+export const today = (now = Date.now()) => new Date(now).toISOString().slice(0, 10)
 
 /** Machine-scoped ledger dir: $OSBORN_HOME, else ~/.osborn. The DAY cap is per machine, not per project. */
 export function ledgerDir(): string {

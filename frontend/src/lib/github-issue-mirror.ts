@@ -167,7 +167,7 @@ async function ensureLabel(tok: string, repo: string, label: { name: string; col
 }
 
 type IssueHit = { number: number; url: string }
-type IssueRow = { number: number; html_url?: string; body?: string; pull_request?: unknown; state?: string; state_reason?: string | null }
+type IssueRow = { number: number; title?: string; html_url?: string; body?: string; pull_request?: unknown; state?: string; state_reason?: string | null }
 const withTimeout = (ms?: number): { signal?: AbortSignal } => (ms ? { signal: AbortSignal.timeout(ms) } : {})
 const hitOf = (repo: string, it: IssueRow): IssueHit => ({ number: it.number, url: it.html_url || `https://github.com/${repo}/issues/${it.number}` })
 
@@ -334,18 +334,35 @@ function buildFollowUpContent(item: FollowUpItem): { title: string; body: string
   return { title, body: lines.join('\n'), labels: [FOLLOW_THROUGH_LABEL, explicit ? PROPOSED_LABEL : NOTED_LABEL], assignees: [] }
 }
 
-// Search can lag behind a just-created issue; the newest follow-through issues by label are listed directly too.
-async function findFollowUpByLabel(tok: string, repo: string, tokenStr: string): Promise<IssueHit | null> {
+/** One page of the repo's issues (`query` is the list endpoint's query string), pull requests dropped; null on any failure. */
+async function listIssueRows(tok: string, repo: string, query: string): Promise<IssueRow[] | null> {
   try {
-    const url = `${GITHUB_API}/repos/${repo}/issues?labels=${encodeURIComponent(FOLLOW_THROUGH_LABEL)}&state=all&sort=created&direction=desc&per_page=50`
-    const res = await fetch(url, { headers: ghHeaders(tok), ...withTimeout(FOLLOW_UP_FETCH_MS) })
+    const res = await fetch(`${GITHUB_API}/repos/${repo}/issues?${query}`, { headers: ghHeaders(tok), ...withTimeout(FOLLOW_UP_FETCH_MS) })
     if (!res.ok) return null
     const rows = (await res.json()) as IssueRow[]
-    const hit = Array.isArray(rows) ? rows.find((it) => !it.pull_request && typeof it.body === 'string' && it.body.includes(tokenStr) && blocksRefiling(it)) : undefined
-    return hit ? hitOf(repo, hit) : null
+    return Array.isArray(rows) ? rows.filter((it) => !it.pull_request) : null
   } catch {
     return null
   }
+}
+
+// Search can lag behind a just-created issue; the newest follow-through issues by label are listed directly too.
+async function findFollowUpByLabel(tok: string, repo: string, tokenStr: string): Promise<IssueHit | null> {
+  const rows = await listIssueRows(tok, repo, `labels=${encodeURIComponent(FOLLOW_THROUGH_LABEL)}&state=all&sort=created&direction=desc&per_page=50`)
+  const hit = rows?.find((it) => typeof it.body === 'string' && it.body.includes(tokenStr) && blocksRefiling(it))
+  return hit ? hitOf(repo, hit) : null
+}
+
+/** The wire shape of POST /api/follow-through/known; the agent reads it as `KnownIssue` in follow-through-client.ts. */
+export interface KnownIssue { number: number; title: string; state: 'open' | 'closed'; notPlanned?: boolean; url: string }
+/** The repo's 100 most recently updated issues, open and closed (never pull requests), for the issue filer's duplicate check. */
+export async function listKnownIssues(repo: string): Promise<KnownIssue[] | null> {
+  const tok = token()
+  if (!tok) return null
+  const rows = await listIssueRows(tok, repo, 'state=all&sort=updated&direction=desc&per_page=100')
+  return rows && rows
+    .filter((it) => typeof it.title === 'string')
+    .map((it) => ({ number: it.number, title: it.title!, state: it.state === 'closed' ? 'closed' as const : 'open' as const, ...(it.state_reason === 'not_planned' ? { notPlanned: true } : {}), url: hitOf(repo, it).url }))
 }
 
 export type FollowUpResult = { ok: true; action: 'created' | 'skipped'; url: string } | { ok: false; error: string }

@@ -10,14 +10,15 @@
 import { existsSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { acquireLock, releaseLock } from './content/lens-paths.js'
-import { postFollowThrough, type FollowThroughItem } from './follow-through-client.js'
+import { fetchKnownIssues, postFollowThrough, type FollowThroughItem } from './follow-through-client.js'
+import { addFiledToday, filedToday, filerDailyCap, runIssueFiler } from './issue-filer.js'
 import {
   LOOPS_LOCK, LOOPS_LOCK_TTL_MS, appendLoopRecord, fileableLoops, getLoopsPath, loopKey, readLoopRecords, repoFromCwd,
 } from './loops-ledger.js'
 import { osbornFrontendUrl } from './pushover.js'
 import { readProjectLink, readPublicSince } from './config.js'
 
-export type FlushStatus = 'locked' | 'incognito' | 'nothing' | 'no-repo' | 'no-token' | 'error' | 'done'
+export type FlushStatus = 'locked' | 'incognito' | 'nothing' | 'no-repo' | 'no-token' | 'error' | 'capped' | 'done'
 
 export interface FlushDeps {
   fetchFn?: typeof fetch
@@ -31,6 +32,10 @@ export interface FlushDeps {
   publicSince?: (cwd: string) => string | undefined
   /** Test seam: the cwd's linked repo (default: the saved link). */
   linkedRepo?: (cwd: string) => string | undefined
+  /** Test seam: the issue filer's daily cap (default: OSBORN_ISSUE_FILER_DAILY_CAP; null = the filer is off, the flush files as before). */
+  filerCap?: number | null
+  /** Test seam: the issue filer's model call. */
+  filer?: typeof runIssueFiler
   now?: number
 }
 
@@ -89,8 +94,35 @@ export async function flushSession(sessionId: string, cwd: string, deps: FlushDe
     }
     if (!payload.length) return { status: 'nothing', filed: 0 }
 
+    // The issue filer (#457) runs here, at the flush point, only when a daily cap is set: it merges duplicates against the
+    // repo's open and closed issues and drops what is finished or noise. Capped or unreadable: nothing is filed, items stay open.
+    const cap = deps.filerCap !== undefined ? deps.filerCap : filerDailyCap()
+    const frontendUrl = deps.frontendUrl ?? osbornFrontendUrl()
+    const merged = new Map<string, string>()
+    let created = 0
+    if (cap) {
+      const room = cap - filedToday(deps.now)
+      if (room <= 0) return { status: 'capped', filed: 0, repo, via }
+      const known = await fetchKnownIssues(frontendUrl, syncToken, repo, deps.fetchFn)
+      if (!known) return { status: 'error', filed: 0, repo, via, detail: 'known issues unreadable' }
+      const decisions = await (deps.filer ?? runIssueFiler)(payload, known)
+      if (!decisions) return { status: 'error', filed: 0, repo, via, detail: 'issue filer gave no usable answer' }
+      const keep: FollowThroughItem[] = []
+      for (const d of decisions) {
+        const id = byKey.get(d.key)!
+        const it = payload.find((p) => p.key === d.key)!
+        if (d.action === 'skip') appendLoopRecord(sessionId, cwd, { kind: 'judged', id })
+        // Not 'filed': the recap would tell the user it was filed, and the issue may be closed.
+        else if (d.action === 'duplicate') appendLoopRecord(sessionId, cwd, { kind: 'judged', id })
+        else if (d.action === 'merge') merged.set(id, d.into)
+        else if (keep.length < room) keep.push(it)
+      }
+      payload.splice(0, payload.length, ...keep)
+      if (!payload.length) return { status: 'done', filed: 0, repo, via }
+    }
+
     let detail: string | undefined
-    const results = await postFollowThrough(deps.frontendUrl ?? osbornFrontendUrl(), syncToken, repo, payload, deps.fetchFn, undefined, (d) => { detail = d })
+    const results = await postFollowThrough(frontendUrl, syncToken, repo, payload, deps.fetchFn, undefined, (d) => { detail = d })
     if (results === 'error') return { status: 'error', filed: 0, repo, via, ...(detail ? { detail } : {}) }
     let filed = 0
     for (const r of results) {
@@ -100,7 +132,11 @@ export async function flushSession(sessionId: string, cwd: string, deps: FlushDe
       if (r.action === 'held') appendLoopRecord(sessionId, cwd, { kind: 'held', id, repo })
       if (!r.url || (r.action !== 'created' && r.action !== 'skipped')) continue
       if (appendLoopRecord(sessionId, cwd, { kind: 'filed', id, url: r.url })) filed++
+      if (r.action === 'created') created++
+      // Items the filer merged into this one are covered by its issue.
+      for (const [from, into] of merged) if (into === r.key) appendLoopRecord(sessionId, cwd, { kind: 'filed', id: from, url: r.url })
     }
+    if (cap) addFiledToday(created, deps.now)
     return { status: 'done', filed, repo, via }
   } finally {
     releaseLock(lockDir, LOOPS_LOCK)
