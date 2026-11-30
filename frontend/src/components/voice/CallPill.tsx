@@ -9,17 +9,19 @@
 const PILL_BTN = 'w-11 min-h-11 py-1.5 flex flex-col items-center justify-center gap-0.5 rounded-full transition-colors'
 const PILL_IDLE = 'text-gray-200 hover:bg-gray-700/70'
 
+const SHARE_UNAVAILABLE = "Screen sharing isn't available in this browser."
+
 export function CallPill({ muted, onToggleMute, onEnd, sharing, onToggleShare, shareUnsupported }: {
   muted: boolean
   onToggleMute: () => void
   onEnd?: () => void
   sharing?: boolean
   onToggleShare?: () => void
-  /** No onToggleShare because the browser has no getDisplayMedia: Share shows disabled with the reason. */
+  /** No onToggleShare because the browser has no getDisplayMedia: Share is hidden and the reason is given as a tooltip and screen-reader text. */
   shareUnsupported?: boolean
 }) {
   return (
-    <div role="group" aria-label="Call controls"
+    <div role="group" aria-label="Call controls" title={shareUnsupported ? SHARE_UNAVAILABLE : undefined}
       className="flex flex-row lg:flex-col items-center gap-1 p-1 rounded-full bg-gray-800/90 border border-gray-700/60 shadow-lg backdrop-blur-sm">
       {onEnd && (
         <button onClick={onEnd} aria-label="End call" title="Hang up (the session stays resumable)"
@@ -39,11 +41,10 @@ export function CallPill({ muted, onToggleMute, onEnd, sharing, onToggleShare, s
         </svg>
         <span className="text-[10px] font-medium leading-none">{muted ? 'Muted' : 'Mic'}</span>
       </button>
-      {(onToggleShare || shareUnsupported) && (
-        <button onClick={onToggleShare} disabled={!onToggleShare}
-          aria-label={!onToggleShare ? 'Share screen (unavailable)' : sharing ? 'Stop screen share' : 'Share screen'} aria-pressed={onToggleShare ? !!sharing : undefined}
-          title={!onToggleShare ? "Screen sharing isn't available in this browser." : sharing ? 'Stop sharing' : 'Share your screen, window or tab'}
-          className={`${PILL_BTN} ${!onToggleShare ? 'text-gray-500 opacity-60 cursor-not-allowed' : sharing ? 'bg-emerald-500/20 text-emerald-400' : PILL_IDLE}`}>
+      {shareUnsupported && <span className="sr-only">{SHARE_UNAVAILABLE}</span>}
+      {onToggleShare && (
+        <button onClick={onToggleShare} aria-label={sharing ? 'Stop screen share' : 'Share screen'} aria-pressed={!!sharing} title={sharing ? 'Stop sharing' : 'Share your screen, window or tab'}
+          className={`${PILL_BTN} ${sharing ? 'bg-emerald-500/20 text-emerald-400' : PILL_IDLE}`}>
           <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
             <path strokeLinecap="round" strokeLinejoin="round" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
           </svg>
