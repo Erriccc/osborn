@@ -1,6 +1,6 @@
 // Report-only transcript sweep (#452). Reads the per-session loop ledgers on this machine
 // and checks repo evidence (commit subjects, PR and issue titles) for each open item.
-// Writes nothing, files nothing, posts nothing: it prints one summary per theme (project).
+// Writes nothing, files nothing, posts nothing: it prints one summary per repo (else folder).
 // Run daily or weekly: `npx tsx scripts/transcript-sweep.ts [--json] [--days 14]`.
 import { execFileSync } from 'node:child_process'
 import { basename } from 'node:path'
@@ -12,12 +12,12 @@ import { DAY, shared } from './issue-sweep.js'
 
 const DEFAULT_DAYS = 14
 
-export interface EvidenceRow { kind: 'commit' | 'pr' | 'issue'; ref: string; text: string; at: number; url?: string }
-export interface Ledger { sessionId: string; cwd?: string; items: LoopItem[]; evidence: EvidenceRow[] }
-export type Verdict = 'done' | 'partly' | 'not done'
-export interface Finding { sessionId: string; text: string; kind: string; verdict: Verdict; evidence?: string }
+interface EvidenceRow { kind: 'commit' | 'pr' | 'issue'; ref: string; text: string; at: number; url?: string }
+interface Ledger { sessionId: string; cwd?: string; items: LoopItem[]; evidence: EvidenceRow[] }
+type Verdict = 'done' | 'partly' | 'not done'
+interface Finding { sessionId: string; text: string; kind: string; verdict: Verdict; evidence?: string }
 
-/** done: an evidence row from after the item shares 3+ terms (or most of a short item's); partly: 2 shared; else not done. */
+/** done: an evidence row from after the item shares 3+ terms (all of a two-term item); partly: 2 shared; else not done. */
 export function judge(item: LoopItem, evidence: EvidenceRow[]): { verdict: Verdict; row?: EvidenceRow } {
   const want = terms(item.text)
   const since = Date.parse(item.at)
@@ -71,7 +71,7 @@ function sh(cmd: string, args: string[], cwd?: string): string {
 }
 
 /** Commit subjects (default branch) since `sinceMs` in `cwd`, and (when `gh` works there) PR and issue titles. */
-export function gatherEvidence(cwd: string, sinceMs: number): EvidenceRow[] {
+function gatherEvidence(cwd: string, sinceMs: number): EvidenceRow[] {
   const rows: EvidenceRow[] = []
   const since = new Date(sinceMs).toISOString()
   const day = since.slice(0, 10)
