@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { TrackKind, TrackSource } from '@livekit/rtc-node'
-import { fitWithin, isScreenShareVideo, latestScreenImage, stopScreenCapture } from '../src/screen-frame.js'
-import { cleanTurnText, steersTurn } from '../src/content/transcript-sanitizer.js'
+import { fitWithin, isScreenShareVideo, turnTakesFrame, screenShareLive, latestScreenImage, stopScreenCapture } from '../src/screen-frame.js'
 import { getInterruptedNote, getSuppressedNote, getNoiseCancelNote } from '../src/prompts.js'
 
 assert.deepEqual(fitWithin(1920, 1080), { width: 1280, height: 720 })
@@ -14,7 +13,7 @@ assert.equal(isScreenShareVideo({ kind: TrackKind.KIND_AUDIO }, { source: TrackS
 
 // The frame rule (ClaudeLLM.screenFrameFor): only a turn with the user's own words takes a frame.
 const ask = 'what is on my screen?'
-const takesFrame = (t: string) => steersTurn(t) && cleanTurnText(t) !== null
+const takesFrame = turnTakesFrame
 for (const t of [ask, `[time: 2026-11-30 10:00 local] ${ask}`, '[time: 2026-11-30 10:00 local] [SYSTEM design] fix login',
   getInterruptedNote({ spokenText: 'Sure, so', userText: ask, liveSubagents: [] }), getSuppressedNote(ask, 'Sure')]) assert.equal(takesFrame(t), true, t)
 for (const t of ['[MEETING — x]: hi', '[SYSTEM] x', getNoiseCancelNote(true), '[NOTIFICATION] x', '[EMERGENCY STOP] x',
@@ -22,5 +21,6 @@ for (const t of ['[MEETING — x]: hi', '[SYSTEM] x', getNoiseCancelNote(true), 
 
 // no share: no image
 assert.equal(await latestScreenImage(), null)
+assert.equal(screenShareLive(), false)
 stopScreenCapture()
 console.log('screen-frame ok')
