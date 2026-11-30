@@ -38,5 +38,5 @@ assert.ok(!out.includes('/home/u'))
 assert.equal(scrubText('see /home/runner/work/x/y.ts and ~/a/b.md'), 'see <path> and <path>')
 assert.ok(!scrubText('k sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789 a@b.co').match(/abcdefghij|a@b\.co/))
 // Item text in the report goes through the same scrubber as follow-through.
-assert.equal(sweepTranscripts({ now, ledgers: [{ sessionId: 's', cwd: '/p/q', evidence: [], items: [item('mail a@b.co about /home/u/x.ts', 1)] }] }).themes.q[0].text, 'mail <email> about <path>')
+assert.equal(sweepTranscripts({ now, ledgers: [{ sessionId: 's', cwd: '/p/q', evidence: [], items: [item('mail a@b.co about /home/u/x.ts', 1)] }] }).themes['p/q'][0].text, 'mail <email> about <path>')
 console.log('transcript-sweep ok')
