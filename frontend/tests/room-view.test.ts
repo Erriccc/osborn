@@ -76,7 +76,8 @@ t('dashboard asks for the live session on demand, never on a timer, and in the c
   const block = dash.slice(i, dash.indexOf('// A machine known to be offline', i))
   assert.ok(i > 0 && block.includes('view-token'))
   assert.doesNotMatch(block, /setInterval|setTimeout/)
-  assert.match(block, /connectionMode === 'local' \? agentOnline === true : sandboxStatus === 'running'/)
+  assert.match(block, /connectionMode === 'local' \? agentOnline === true : !cloudAsleep/)
+  assert.match(dash, /const cloudAsleep = connectionMode === 'cloud' && sandboxStatus !== 'running'/)
   assert.match(block, /if \(!mayAskMachine \|\| !canFetchAgent\(\)\)/)
 })
 
