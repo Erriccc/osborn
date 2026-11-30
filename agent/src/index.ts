@@ -5956,8 +5956,9 @@ async function main() {
     // A read-only viewer (#383) leaving ends nothing.
     room.on(RoomEvent.ParticipantDisconnected, (p: RemoteParticipant) => {
       if (isViewerIdentity(p.identity)) return
-      // The canvas leaving is not the user leaving: no user teardown.
-      if (p.identity === MEETING_CANVAS_IDENTITY) { if (room.remoteParticipants.has(MEETING_CANVAS_IDENTITY)) return; meetingCanvasInRoom = false; console.log('📽️ meeting-canvas left the LiveKit room'); return }
+      // The canvas leaving is not the user leaving: no user teardown. A reload evicts the old canvas
+      // (DUPLICATE_IDENTITY) while the new one stays, so the flag stays on.
+      if (p.identity === MEETING_CANVAS_IDENTITY) { if (p.disconnectReason === DisconnectReason.DUPLICATE_IDENTITY) return; meetingCanvasInRoom = false; console.log('📽️ meeting-canvas left the LiveKit room'); return }
       handleParticipantDisconnected(p)
     })
     room.on(RoomEvent.DataReceived, handleDataReceived)
@@ -8509,9 +8510,9 @@ async function main() {
     activeRoom = null
     activeRoomName = null
     phoneRoomName = null
-    meetingCanvasInRoom = false
     clearPhoneCode()
     if (aloneTimer) { clearTimeout(aloneTimer); aloneTimer = null }
+    meetingCanvasInRoom = false
     cancelFastLeaveTimer()
     intentionalLeave = true  // suppress the Disconnected handler's auto-rejoin
     console.log(`🚪 Destroying room session (${reason}) — disconnecting + discarding Room instance`)

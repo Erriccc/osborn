@@ -80,7 +80,7 @@ t('the meeting canvas and a phone line player (ingress) are not people; the watc
 })
 
 t('index.ts: the canvas leaving runs no user teardown (#728)', () => {
-  assert.match(src, /p\.identity === MEETING_CANVAS_IDENTITY\) \{[^\n]*meetingCanvasInRoom = false[^\n]*return \}/)
+  assert.match(src, /p\.identity === MEETING_CANVAS_IDENTITY\) \{ if \(p\.disconnectReason === DisconnectReason\.DUPLICATE_IDENTITY\) return; meetingCanvasInRoom = false;[^\n]*return \}/)
 })
 
 // Wiring in index.ts.
