@@ -36,8 +36,8 @@ export default function ProjectFiling({ request, ready = true }: { request: Agen
         label={`File to GitHub: ${name}`}
         sublabel={state.repo
           ? `${state.on ? 'Follow-through items go to' : 'Off. Linked to'} ${state.repo}. On a public repo only what you asked for out loud is filed, and anything security-related is held. On also lets the agent push and open pull requests, each through your approval mode.`
-          : 'Off. No repo is linked, so nothing is filed.'}>
-        {state.repo && <Switch checked={state.on} disabled={busy} label={`File ${name} items to GitHub`} onChange={() => void apply({ mode: state.on ? 'incognito' : 'public' })} />}
+          : state.on ? 'On, but no repo is linked, so nothing is filed. On also lets the agent push and open pull requests, each through your approval mode.' : 'Off. No repo is linked, so nothing is filed.'}>
+        {(state.repo || state.on) && <Switch checked={state.on} disabled={busy} label={`File ${name} items to GitHub`} onChange={() => void apply({ mode: state.on ? 'incognito' : 'public' })} />}
       </SettingsRow>
       {!state.repo && (
         <SettingsRow stacked label="Confirm a repo" sublabel={`File ${name}'s items to this GitHub repo. Confirming turns filing on; you can turn it off here at any time.`}>
