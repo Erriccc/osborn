@@ -51,6 +51,7 @@ export function startScreenCapture(track: RemoteTrack, sid: string): void {
         entry.latest = value.frame
       }
     } catch {}
+    if (current === entry) current = null  // the stream ended without an unsubscribe: no stale frame
   })()
 }
 
