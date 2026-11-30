@@ -5,6 +5,8 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
+  isFilingQuestion,
+  sayFiling,
   matchVoiceAction,
   normalizeUtterance,
   phoneMayChangeMode,
@@ -332,6 +334,15 @@ t('pipeline-direct-llm: a handled voice action stops before any enrichment or mo
 t('prompts: no tool called respond_permission is referenced', () => {
   const prompts = readFileSync(join(here, '..', 'src', 'prompts.ts'), 'utf8')
   assert.doesNotMatch(prompts, /respond_permission/)
+})
+
+t('filing question (#685): the whole question only, and the answer names state and repo', () => {
+  for (const q of ['Is filing on for this project?', 'is filing on', 'Hey Osborn, is filing on for this project please', 'am I incognito', 'is this project public', 'tell me is filing on']) assert.ok(isFilingQuestion(q), q)
+  for (const q of ['is filing on the table for the budget meeting', 'turn filing on', 'file an issue', 'is the build on', 'filing cabinet']) assert.ok(!isFilingQuestion(q), q)
+  assert.match(sayFiling({ on: true, repo: 'o/r' }), /^Yes\. Filing is on .*o\/r.*held/)
+  assert.match(sayFiling({ on: false, repo: 'o/r' }), /^No\. Filing is off .*o\/r/)
+  assert.match(sayFiling({ on: false }), /no repo is linked/)
+  assert.match(sayFiling({ on: true }), /no repo to file to/)
 })
 
 void Promise.all(asyncTests).then(() => console.log(`\n${pass} passed${process.exitCode ? ", some FAILED" : ""}`))

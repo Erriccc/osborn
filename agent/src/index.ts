@@ -66,7 +66,7 @@ import { makeOfferer } from './loops-offer.js'
 import { decideNextSession, planSwitch, resolveSessionCwd, keepNonConversationItems, recoverySessionId as pickRecoverySessionId, warmParkKey, sessionMessagesDir, createSwitchGuard, scanSlugCwd, connectWorkingDir } from './session-switch.js'
 import { createSmitheryProxy, destroySmitheryProxy, parseSmitheryUrl, isSmitheryUrl, SmitheryAuthorizationError } from './smithery-proxy.js'
 import { DIRECT_MODE_PROMPT, PHONE_PERMISSION_DENIED, getSpokeReport, getUndeliveredNote, getInterruptedWorkNote, getNoiseCancelNote, getDroppedUnspokenNote } from './prompts.js'
-import { MCP_CATALOG, readApprovalMode, isProjectMode, projectModeOf, writeApprovalMode, writeProjectMode } from './config.js'
+import { MCP_CATALOG, readApprovalMode, isProjectMode, projectModeOf, writeApprovalMode, writeProjectMode, confirmProjectLink, isRepoSlug } from './config.js'
 import { launchLibraryOnSessionEnd, launchLibrarySweep, librarySweepHealth, setLibraryLiveSessions, isContentLensEnabled, launchLoopsFlush, flushLastSessionThenExit } from './content/lens-launch.js'
 import { hasContentModelKey } from './content/content-llm.js'
 import { resolveIngestConfig } from './content/lens-ingest.js'
@@ -88,7 +88,8 @@ import { AGENT_SELF_IDENTITY, CONNECT_ROOM_MAX_BODY, PHONE_ACTION_TYPES, PHONE_K
 import { SlotRegistry, buildSlotEnv, cleanUpSlotOnFailure, type SessionSlot as SlotRecord } from './slot-manager.js'
 import { PHONE_CODE_HANGUP_GRACE_MS, PHONE_CODE_TIMEOUT_MS, addCodeDigit, checkPhoneCode, heldCode, isPhoneLinePlayer as isLinePlayer, offerPhoneCode, phoneCallerAdmission, phoneCodeAction, removePhoneCaller } from './phone-code.js'
 import { alwaysScope, answerPending, answerPendingWithoutId, approvalModeAnnouncement, approvalModeLabel, autoApproval, describePermission, isAlwaysAllowed, isApprovalMode, newSessionAllows, phoneApprovalPrompt, speakablePermission, type ApprovalMode, type PermissionAnswer } from './approval-policy.js'
-import { matchVoiceAction, phoneMayChangeMode, promptHeard, sayBlocked, sayModeChanged, sayOutputs, saySessions, sayStatus, saySwitchOutcome, type SessionChoice, type VoiceAction } from './phone-voice-actions.js'
+import { filingRepo } from './loops-flush.js'
+import { isFilingQuestion, sayFiling, matchVoiceAction, phoneMayChangeMode, promptHeard, sayBlocked, sayModeChanged, sayOutputs, saySessions, sayStatus, saySwitchOutcome, type SessionChoice, type VoiceAction } from './phone-voice-actions.js'
 import { readVolumeSyncStatus } from './volume-sync-status.js'
 import { llm } from '@livekit/agents'
 import { z } from 'zod'
@@ -169,7 +170,7 @@ const STORE_REPLY_TYPES: Record<string, string> = {
 // core prompts, the user's skills and the catalog. Neither answers every site's CORS. The
 // room view's token route (#383) is guarded the same way: its token hears every broadcast.
 const STORE_WRITE_PATHS = new Set(['/skills/fork', '/skills/remove', '/store/install'])
-const STORE_PATHS = new Set([...STORE_WRITE_PATHS, '/skills', '/skills/content', '/store/catalog', '/store/entry', '/agents', '/view-token'])
+const STORE_PATHS = new Set([...STORE_WRITE_PATHS, '/skills', '/skills/content', '/store/catalog', '/store/entry', '/agents', '/view-token', '/project-filing'])
 
 // Skills shipped with the package (core: maintained by Voice Native).
 const PKG_SKILLS_DIR = join(__dirname, '..', '.claude', 'skills')
@@ -373,6 +374,10 @@ let canvasKey: string | null = null
 // Read-only room view (#383): what the live session is doing, and with
 // `withToken` a hidden, subscribe-only LiveKit token (`viewer-*`) to watch its
 // broadcast stream. Null when no room is live. Set from main().
+// The live project folder (set in main), for routes that act on the focused project (#685).
+let projectDirHook: (() => string) | null = null
+/** Whether the project files to GitHub and where: the follow-through route's own target (`filingRepo`). */
+const filingState = (cwd: string) => ({ on: projectModeOf(cwd) === 'public', ...filingRepo(cwd) })
 let viewTokenHook: ((withToken: boolean) => Promise<Record<string, unknown> | null>) | null = null
 let leaveRoomHook: ((reason: string) => Promise<void>) | null = null
 // Hook for the bug-reporter skill. The /report-bug HTTP endpoint validates the
@@ -859,6 +864,30 @@ function startApiServer(workingDir: string, port: number): void {
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
       res.end(JSON.stringify(out ?? { live: false }))
       return
+    }
+
+    if (url.pathname === '/project-filing') {
+      // Settings' per-project filing switch (#685): the focused project's state (GET), or on/off (POST {mode}); a first
+      // "on" with no repo to file to needs the owner's confirmed {repo}, which also turns filing on.
+      if (unauthorized()) return
+      const dir = projectDirHook?.() ?? workingDir
+      if (req.method === 'GET') {
+        if (storeRefused(true)) return
+        return reply(200, { ...filingState(dir), dir })
+      }
+      if (req.method !== 'POST') return reply(405, { error: 'method not allowed' })
+      if (storeRefused()) return
+      let body: any
+      try { body = JSON.parse((await readBodyCapped(req.iterator({ destroyOnReturn: false }), 4096)) ?? '') } catch { return reply(400, { error: 'bad request' }) }
+      if (body?.repo !== undefined) {
+        if (!isRepoSlug(body.repo)) return reply(400, { error: 'repo must look like owner/name' })
+        if (!confirmProjectLink(dir, body.repo)) return reply(500, { error: 'config.yaml could not be written' })
+      } else if (isProjectMode(body?.mode)) {
+        if (body.mode === 'public' && !filingState(dir).repo) return reply(409, { error: 'no repo to file to: confirm one first' })
+        if (!writeProjectMode(dir, body.mode)) return reply(500, { error: 'config.yaml could not be written' })
+      } else return reply(400, { error: 'send {mode} or {repo}' })
+      console.log(`🕶️ Project filing: ${JSON.stringify(filingState(dir))}`)
+      return reply(200, { ...filingState(dir), dir })
     }
 
     if (req.method === 'GET' && url.pathname === '/skills') {
@@ -8189,6 +8218,10 @@ async function main() {
   /** Spoken commands handled before the model turn: the phone actions, then "shh" (#587, any room; the gate's 'state' event tells the frontend). */
   function takeVoiceCommand(text: string): boolean {
     if (takePhoneVoiceAction(text)) return true
+    if (isFilingQuestion(text)) {
+      void (currentSession as any)?.say?.(sayFiling(filingState(workingDir)))
+      return true
+    }
     // On a call the caller gets no confirmation and has no voice way off: the classifier would drop directed speech.
     if (inPhoneRoom() || !isShhCue(text)) return false
     console.log('🤫 [shh] side-conversation filter on, no reply')
@@ -8496,6 +8529,7 @@ async function main() {
     return { token, url: process.env.LIVEKIT_URL || '', room: activeRoomName }
   }
 
+  projectDirHook = () => workingDir
   viewTokenHook = async (withToken) => {
     if (!activeRoom || !activeRoomName) return null
     const llm = currentLLM as any

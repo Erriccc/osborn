@@ -11,7 +11,7 @@ process.env.HOME = home // the saved project mode is read from ~/.osborn/config.
 const cwd = join(home, 'proj')
 mkdirSync(cwd, { recursive: true })
 const L = await import('../src/loops-ledger.js')
-const { flushSession } = await import('../src/loops-flush.js')
+const { flushSession, filingRepo } = await import('../src/loops-flush.js')
 const { readPublicSince } = await import('../src/config.js')
 const { acquireLock, releaseLock } = await import('../src/content/lens-paths.js')
 
@@ -163,6 +163,12 @@ await t('no origin: the repo the user confirmed (#685) is used before the defaul
   const r = await flushSession('s-link', cwd, deps({ repoFor: () => undefined, linkedRepo: () => 'o/linked', defaultRepo: 'o/default' }))
   assert.equal(r.status, 'done')
   assert.deepEqual([sent[0].repo, r.via], ['o/linked', 'link'])
+})
+
+await t('filingRepo (#685): origin, then link, then default; none is empty', () => {
+  assert.deepEqual(filingRepo(cwd, { repoFor: () => 'o/r', linkedRepo: () => 'o/l' }), { repo: 'o/r', via: 'origin' })
+  assert.deepEqual(filingRepo(cwd, { repoFor: () => undefined, linkedRepo: () => 'o/l', defaultRepo: 'o/d' }), { repo: 'o/l', via: 'link' })
+  assert.deepEqual(filingRepo(cwd, { repoFor: () => undefined, linkedRepo: () => undefined, defaultRepo: 'o/d' }), { repo: 'o/d', via: 'default' })
 })
 
 await t('the env default is used when no seam is given', async () => {

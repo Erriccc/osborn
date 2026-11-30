@@ -19,8 +19,8 @@ import { createSupabaseServer } from '@/lib/supabase-server'
 import { agentTimeoutMs } from '@/lib/agent-read'
 
 // Agent & skill store (agent/src/index.ts): listing, prompts, skill changes and the catalog.
-const STORE_GET = ['agents', 'skills', 'skills/content', 'store/catalog', 'store/entry']
-const STORE_POST = ['skills/fork', 'skills/remove', 'store/install']
+const STORE_GET = ['project-filing', 'agents', 'skills', 'skills/content', 'store/catalog', 'store/entry']
+const STORE_POST = ['project-filing', 'skills/fork', 'skills/remove', 'store/install']
 // view-token: the read-only room view's hidden, subscribe-only LiveKit token and live status (#383).
 const PROXYABLE_GET = new Set(['sessions', 'session-messages', 'sessions/export-one', 'view-token', ...STORE_GET])
 const PROXYABLE_POST = new Set(['sessions/import', ...STORE_POST])

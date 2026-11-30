@@ -177,6 +177,23 @@ export function writeProjectMode(cwd: string, mode: ProjectMode, configFile = CO
   }, 'project privacy mode', configFile)
 }
 
+/** `owner/name` as GitHub spells it. */
+export const isRepoSlug = (s: unknown): s is string => typeof s === 'string' && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(s) && !s.includes('..')
+
+/**
+ * The owner's one-time confirmation "file this project's items to <repo>?" (#685): saves the link and turns
+ * filing on, like `writeProjectMode(public)`. Never touches the GitHub repo itself. False for a bad slug or an unwritable config.
+ */
+export function confirmProjectLink(cwd: string, repo: string, configFile = CONFIG_FILE, now = new Date()): boolean {
+  if (!isRepoSlug(repo)) return false
+  const dir = resolve(cwd)
+  const since = readPublicSince(dir, configFile) ?? now.toISOString()
+  return editConfigDoc((doc) => {
+    if (!isMap(doc.get('projectModes'))) doc.set('projectModes', doc.createNode({}))
+    doc.setIn(['projectModes', dir], doc.createNode({ mode: 'public', since, repo }))
+  }, 'project repo link', configFile)
+}
+
 interface McpServerConfigYaml {
   enabled?: boolean
   command?: string
