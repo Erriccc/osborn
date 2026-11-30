@@ -251,6 +251,6 @@ export function isFilingQuestion(text: string): boolean {
 
 /** The spoken answer: on or off for this project, and which repo it files to. */
 export function sayFiling(f: { on: boolean; repo?: string }): string {
-  if (f.on) return f.repo ? `Yes. Filing is on for this project: follow-through items go to ${f.repo}. Anything security-sensitive or private is held and never filed publicly.` : `Filing is on for this project, but it has no repo to file to yet, so nothing is filed. Link a repo in Settings.`
+  if (f.on) return f.repo ? `Yes. Filing is on for this project: follow-through items go to ${f.repo}. On a public repo only what you asked for out loud is filed, and anything that sounds security-related is held.` : `Filing is on for this project, but it has no repo to file to yet, so nothing is filed. Link a repo in Settings.`
   return f.repo ? `No. Filing is off for this project; it is linked to ${f.repo}. Turn it on in Settings.` : `No. Filing is off for this project and no repo is linked. Nothing is filed on GitHub.`
 }

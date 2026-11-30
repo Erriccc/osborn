@@ -161,15 +161,17 @@ export function writeApprovalMode(mode: ApprovalMode, configFile = CONFIG_FILE):
 /**
  * Saves a project's privacy mode (#663, #688). Public records `since` now, so switching never back-fills
  * what piled up while incognito; incognito removes the entry (the default) but keeps a linked repo (#685).
+ * `link` (public only) is the owner's confirmed repo (#685): saved as the link, keeping an earlier `since`.
  */
-export function writeProjectMode(cwd: string, mode: ProjectMode, configFile = CONFIG_FILE, now = new Date()): boolean {
+export function writeProjectMode(cwd: string, mode: ProjectMode, configFile = CONFIG_FILE, now = new Date(), link?: string): boolean {
   const dir = resolve(cwd)
-  const repo = readProjectLink(dir, configFile)
+  const repo = link ?? readProjectLink(dir, configFile)
+  const since = readPublicSince(dir, configFile)
   return editConfigDoc((doc) => {
     if (mode === 'public') {
-      if (readPublicSince(dir, configFile)) return
+      if (since && !link) return
       if (!isMap(doc.get('projectModes'))) doc.set('projectModes', doc.createNode({}))
-      doc.setIn(['projectModes', dir], doc.createNode({ mode: 'public', since: now.toISOString(), ...(repo ? { repo } : {}) }))
+      doc.setIn(['projectModes', dir], doc.createNode({ mode: 'public', since: since ?? now.toISOString(), ...(repo ? { repo } : {}) }))
     } else if (doc.hasIn(['projectModes', dir])) {
       if (repo) doc.setIn(['projectModes', dir], doc.createNode({ mode: 'incognito', repo }))
       else doc.deleteIn(['projectModes', dir])
@@ -179,20 +181,6 @@ export function writeProjectMode(cwd: string, mode: ProjectMode, configFile = CO
 
 /** `owner/name` as GitHub spells it. */
 export const isRepoSlug = (s: unknown): s is string => typeof s === 'string' && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(s) && !s.includes('..')
-
-/**
- * The owner's one-time confirmation "file this project's items to <repo>?" (#685): saves the link and turns
- * filing on, like `writeProjectMode(public)`. Never touches the GitHub repo itself. False for a bad slug or an unwritable config.
- */
-export function confirmProjectLink(cwd: string, repo: string, configFile = CONFIG_FILE, now = new Date()): boolean {
-  if (!isRepoSlug(repo)) return false
-  const dir = resolve(cwd)
-  const since = readPublicSince(dir, configFile) ?? now.toISOString()
-  return editConfigDoc((doc) => {
-    if (!isMap(doc.get('projectModes'))) doc.set('projectModes', doc.createNode({}))
-    doc.setIn(['projectModes', dir], doc.createNode({ mode: 'public', since, repo }))
-  }, 'project repo link', configFile)
-}
 
 interface McpServerConfigYaml {
   enabled?: boolean

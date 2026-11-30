@@ -66,7 +66,7 @@ import { makeOfferer } from './loops-offer.js'
 import { decideNextSession, planSwitch, resolveSessionCwd, keepNonConversationItems, recoverySessionId as pickRecoverySessionId, warmParkKey, sessionMessagesDir, createSwitchGuard, scanSlugCwd, connectWorkingDir } from './session-switch.js'
 import { createSmitheryProxy, destroySmitheryProxy, parseSmitheryUrl, isSmitheryUrl, SmitheryAuthorizationError } from './smithery-proxy.js'
 import { DIRECT_MODE_PROMPT, PHONE_PERMISSION_DENIED, getSpokeReport, getUndeliveredNote, getInterruptedWorkNote, getNoiseCancelNote, getDroppedUnspokenNote } from './prompts.js'
-import { MCP_CATALOG, readApprovalMode, isProjectMode, projectModeOf, writeApprovalMode, writeProjectMode, confirmProjectLink, isRepoSlug } from './config.js'
+import { MCP_CATALOG, readApprovalMode, isProjectMode, projectModeOf, writeApprovalMode, writeProjectMode, isRepoSlug } from './config.js'
 import { launchLibraryOnSessionEnd, launchLibrarySweep, librarySweepHealth, setLibraryLiveSessions, isContentLensEnabled, launchLoopsFlush, flushLastSessionThenExit } from './content/lens-launch.js'
 import { hasContentModelKey } from './content/content-llm.js'
 import { resolveIngestConfig } from './content/lens-ingest.js'
@@ -371,13 +371,13 @@ const fastBrainErrors = { count: 0, lastAt: null as string | null }
 let canvasTokenHook: (() => Promise<{ token: string; url: string; room: string } | null>) | null = null
 // Per-meeting key the canvas page presents to /canvas-token (canvas-key.ts); null when no meeting is live.
 let canvasKey: string | null = null
-// Read-only room view (#383): what the live session is doing, and with
-// `withToken` a hidden, subscribe-only LiveKit token (`viewer-*`) to watch its
-// broadcast stream. Null when no room is live. Set from main().
 // The live project folder (set in main), for routes that act on the focused project (#685).
 let projectDirHook: (() => string) | null = null
 /** Whether the project files to GitHub and where: the follow-through route's own target (`filingRepo`). */
 const filingState = (cwd: string) => ({ on: projectModeOf(cwd) === 'public', ...filingRepo(cwd) })
+// Read-only room view (#383): what the live session is doing, and with
+// `withToken` a hidden, subscribe-only LiveKit token (`viewer-*`) to watch its
+// broadcast stream. Null when no room is live. Set from main().
 let viewTokenHook: ((withToken: boolean) => Promise<Record<string, unknown> | null>) | null = null
 let leaveRoomHook: ((reason: string) => Promise<void>) | null = null
 // Hook for the bug-reporter skill. The /report-bug HTTP endpoint validates the
@@ -881,7 +881,7 @@ function startApiServer(workingDir: string, port: number): void {
       try { body = JSON.parse((await readBodyCapped(req.iterator({ destroyOnReturn: false }), 4096)) ?? '') } catch { return reply(400, { error: 'bad request' }) }
       if (body?.repo !== undefined) {
         if (!isRepoSlug(body.repo)) return reply(400, { error: 'repo must look like owner/name' })
-        if (!confirmProjectLink(dir, body.repo)) return reply(500, { error: 'config.yaml could not be written' })
+        if (!writeProjectMode(dir, 'public', undefined, undefined, body.repo)) return reply(500, { error: 'config.yaml could not be written' })
       } else if (isProjectMode(body?.mode)) {
         if (body.mode === 'public' && !filingState(dir).repo) return reply(409, { error: 'no repo to file to: confirm one first' })
         if (!writeProjectMode(dir, body.mode)) return reply(500, { error: 'config.yaml could not be written' })

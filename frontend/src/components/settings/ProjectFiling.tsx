@@ -5,11 +5,10 @@ import { SettingsRow, Switch } from './ui'
 import { agentError, UNREACHABLE, type AgentRequest } from '@/lib/agent-read'
 
 // The focused project's GitHub filing (#685, #663): on/off and the repo it files to. The first "on" with no
-// repo is the one-time confirmation, which also turns filing on. Held items (security-sounding, private)
-// stay local whatever this says, and nothing here changes the repo's own visibility.
+// repo is the one-time confirmation, which also turns filing on. What a public repo may receive is the
+// follow-through route's rule (`mayFile`); nothing here changes the repo's own visibility.
 export interface ProjectFilingState { on: boolean; repo?: string; via?: 'origin' | 'link' | 'default'; dir?: string }
 
-const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
 const projectName = (dir?: string) => dir?.split('/').filter(Boolean).pop() || 'this project'
 
 export default function ProjectFiling({ request, ready = true }: { request: AgentRequest; ready?: boolean }) {
@@ -30,13 +29,13 @@ export default function ProjectFiling({ request, ready = true }: { request: Agen
 
   if (!state) return error ? <SettingsRow label="GitHub filing" sublabel={error} /> : null
   const name = projectName(state.dir)
-  const confirm = () => { if (REPO.test(repoInput.trim())) void apply({ repo: repoInput.trim() }) }
+  const confirm = () => void apply({ repo: repoInput.trim() })
   return (
     <>
       <SettingsRow
         label={`File to GitHub: ${name}`}
         sublabel={state.repo
-          ? `${state.on ? 'Follow-through items go to' : 'Off. Linked to'} ${state.repo}. Security-sensitive and private items are never filed publicly.`
+          ? `${state.on ? 'Follow-through items go to' : 'Off. Linked to'} ${state.repo}. On a public repo only what you asked for out loud is filed, and anything security-related is held.`
           : 'Off. No repo is linked, so nothing is filed.'}>
         {state.repo && <Switch checked={state.on} disabled={busy} label={`File ${name} items to GitHub`} onChange={() => void apply({ mode: state.on ? 'incognito' : 'public' })} />}
       </SettingsRow>
@@ -45,7 +44,7 @@ export default function ProjectFiling({ request, ready = true }: { request: Agen
           <div className="flex gap-2">
             <input value={repoInput} onChange={(e) => setRepoInput(e.target.value)} placeholder="owner/name" aria-label="GitHub repo, owner/name"
               className="min-w-0 flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-2)] px-3 py-2 text-[13px] text-[var(--text-primary)]" />
-            <button type="button" disabled={busy || !REPO.test(repoInput.trim())} onClick={confirm}
+            <button type="button" disabled={busy || !repoInput.trim()} onClick={confirm}
               className="rounded-lg bg-[var(--accent)] px-3 py-2 text-[13px] font-medium text-white disabled:opacity-50">Confirm</button>
           </div>
         </SettingsRow>

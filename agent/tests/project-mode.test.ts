@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { confirmProjectLink, isRepoSlug, projectModeOf, readProjectLink, readPublicSince, writeProjectMode } from '../src/config.js'
+import { isRepoSlug, projectModeOf, readProjectLink, readPublicSince, writeProjectMode } from '../src/config.js'
 
 const dir = mkdtempSync(join(tmpdir(), 'osb-pmode-'))
 try {
@@ -37,17 +37,16 @@ try {
   assert.equal(readPublicSince('/p/e', file), '2026-12-01T00:00:00.000Z')
   assert.equal(readProjectLink('/p/e', file), 'o/r')
   assert.equal(readProjectLink('/p/f', file), undefined)
-  // Confirming a link (#685) saves the repo AND turns filing on; the original since is kept; a bad slug changes nothing.
+  // Confirming a link (#685) saves the repo AND turns filing on; the original since is kept.
   assert.equal(isRepoSlug('o/r'), true)
   for (const bad of ['', 'o', 'o/r/x', '../x', 'o/..', 'a b/c', 'o/r;rm']) assert.equal(isRepoSlug(bad), false, bad)
-  assert.equal(confirmProjectLink('/p/g', 'bad slug', file, t0), false)
   assert.equal(projectModeOf('/p/g', file), 'incognito', 'unconfirmed stays incognito')
   assert.equal(readProjectLink('/p/g', file), undefined)
-  assert.equal(confirmProjectLink('/p/g', 'acme/app', file, t0), true)
+  assert.equal(writeProjectMode('/p/g', 'public', file, t0, 'acme/app'), true)
   assert.equal(projectModeOf('/p/g', file), 'public')
   assert.equal(readProjectLink('/p/g', file), 'acme/app')
   assert.equal(readPublicSince('/p/g', file), t0.toISOString())
-  assert.equal(confirmProjectLink('/p/g', 'acme/other', file, new Date('2027-01-01T00:00:00Z')), true)
+  assert.equal(writeProjectMode('/p/g', 'public', file, new Date('2027-01-01T00:00:00Z'), 'acme/other'), true)
   assert.equal(readPublicSince('/p/g', file), t0.toISOString(), 'since kept when already public')
   assert.equal(readProjectLink('/p/g', file), 'acme/other')
   assert.equal(writeProjectMode('/p/g', 'incognito', file), true, 'the owner can turn filing off')
