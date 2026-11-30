@@ -527,6 +527,11 @@ export function getPipelineFastBrainPrompt(): string {
   return readFileSync(join(PROMPTS_FILE_DIR, 'pipeline-fast-brain.md'), 'utf-8').trimEnd()
 }
 
+/** The issue filer's system prompt (issue-filer.ts, #457). */
+export function getIssueFilerPrompt(): string {
+  return readFileSync(join(PROMPTS_FILE_DIR, 'issue-filer.md'), 'utf-8').trim()
+}
+
 export function getDirectModeResearchPrompt(workspacePath: string | null): string {
   // Read the prompt body from a co-located markdown file at every call.
   // This makes hot-reloading the prompt as simple as: edit the .md file, reconnect the

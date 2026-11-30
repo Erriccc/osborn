@@ -26,6 +26,7 @@ export interface FollowThroughResult {
 }
 
 const KEY_RE = /^[0-9a-f]{12}$/
+const GITHUB_URL_RE = /^https:\/\/github\.com\//
 const ACTIONS = new Set(['created', 'skipped', 'held', 'error'])
 const FOLLOW_THROUGH_TIMEOUT_MS = 15_000
 
@@ -35,6 +36,14 @@ export function outboundText(text: string): string {
   return t.length > MAX_ITEM_CHARS ? t.slice(0, MAX_ITEM_CHARS - 1) + '…' : t
 }
 
+/** A JSON POST to a follow-through route, signed with the machine's sync token. */
+const postToFrontend = (fetchFn: typeof fetch, url: string, syncToken: string, body: unknown, timeoutMs: number) => fetchFn(url, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${syncToken}` },
+  body: JSON.stringify(body),
+  signal: AbortSignal.timeout(timeoutMs),
+})
+
 /** The frontend's answer to POST /api/follow-through, read strictly: anything unexpected is an error. */
 export function readFollowThroughReply(status: number, body: unknown): FollowThroughResult[] | 'error' {
   if (status !== 200) return 'error'
@@ -43,7 +52,7 @@ export function readFollowThroughReply(status: number, body: unknown): FollowThr
   const out: FollowThroughResult[] = []
   for (const r of results as any[]) {
     if (!r || typeof r.key !== 'string' || !KEY_RE.test(r.key) || !ACTIONS.has(r.action)) return 'error'
-    if ((r.action === 'created' || r.action === 'skipped') && !(typeof r.url === 'string' && /^https:\/\/github\.com\//.test(r.url))) return 'error'
+    if ((r.action === 'created' || r.action === 'skipped') && !(typeof r.url === 'string' && GITHUB_URL_RE.test(r.url))) return 'error'
     out.push({ key: r.key, action: r.action, ...(typeof r.url === 'string' ? { url: r.url } : {}) })
   }
   return out
@@ -63,12 +72,7 @@ export async function postFollowThrough(
   const sent = items.map((i) => ({ ...i, text: outboundText(i.text) })).filter((i) => i.text)
   if (!syncToken || !frontendUrl || !repo || !sent.length) return 'error'
   try {
-    const r = await fetchFn(`${frontendUrl}/api/follow-through`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${syncToken}` },
-      body: JSON.stringify({ repo, items: sent }),
-      signal: AbortSignal.timeout(timeoutMs),
-    })
+    const r = await postToFrontend(fetchFn, `${frontendUrl}/api/follow-through`, syncToken, { repo, items: sent }, timeoutMs)
     const body = await r.json().catch(() => null)
     const reply = readFollowThroughReply(r.status, body)
     if (reply === 'error') {
@@ -95,17 +99,12 @@ export async function fetchKnownIssues(
 ): Promise<KnownIssue[] | null> {
   if (!syncToken || !frontendUrl || !repo) return null
   try {
-    const r = await fetchFn(`${frontendUrl}/api/follow-through/known`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${syncToken}` },
-      body: JSON.stringify({ repo }),
-      signal: AbortSignal.timeout(timeoutMs),
-    })
+    const r = await postToFrontend(fetchFn, `${frontendUrl}/api/follow-through/known`, syncToken, { repo }, timeoutMs)
     const body: any = await r.json().catch(() => null)
     if (r.status !== 200 || !Array.isArray(body?.issues)) return null
     const out: KnownIssue[] = []
     for (const i of body.issues) {
-      if (!Number.isInteger(i?.number) || typeof i?.title !== 'string' || (i.state !== 'open' && i.state !== 'closed') || typeof i?.url !== 'string' || !/^https:\/\/github\.com\//.test(i.url)) return null
+      if (!Number.isInteger(i?.number) || typeof i?.title !== 'string' || (i.state !== 'open' && i.state !== 'closed') || typeof i?.url !== 'string' || !GITHUB_URL_RE.test(i.url)) return null
       out.push({ number: i.number, title: i.title, state: i.state, ...(i.notPlanned === true ? { notPlanned: true } : {}), url: i.url })
     }
     return out

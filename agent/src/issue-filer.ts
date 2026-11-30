@@ -10,12 +10,10 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import type { AgentDef } from './agent-store.js'
-import { MAX_ITEM_CHARS } from './loops-ledger.js'
 import { outboundText, type KnownIssue } from './follow-through-client.js'
+import { getIssueFilerPrompt } from './prompts.js'
 
-const PROMPT_FILE = join(dirname(fileURLToPath(import.meta.url)), 'prompts', 'issue-filer.md')
 const MODEL = 'claude-haiku-5-5'
 const FILER_TIMEOUT_MS = 20_000
 const MAX_TOKENS = 1500
@@ -23,7 +21,7 @@ const MAX_TOKENS = 1500
 /** The built-in agent definition: no tools, one model call, read fresh like the other prompt files. */
 export const getIssueFiler = (): AgentDef => ({
   description: 'Decides at a flush point which open follow-through items become GitHub issues, merging duplicates against open and closed issues.',
-  prompt: readFileSync(PROMPT_FILE, 'utf-8').trim(),
+  prompt: getIssueFilerPrompt(),
   tools: [],
   model: 'haiku',
 })
@@ -81,7 +79,7 @@ export function parseFilerReply(text: string, items: FilerItem[], known: KnownIs
   for (const d of o.decisions) {
     if (!d || typeof d.key !== 'string' || !keys.has(d.key) || out.has(d.key)) return null
     if (d.action === 'file') {
-      const t = typeof d.text === 'string' ? d.text.replace(/\s+/g, ' ').trim().slice(0, MAX_ITEM_CHARS) : ''
+      const t = typeof d.text === 'string' ? outboundText(d.text) : ''
       out.set(d.key, { key: d.key, action: 'file', ...(t ? { text: t } : {}) })
     } else if (d.action === 'duplicate') {
       if (!Number.isInteger(d.issue) || !numbers.has(d.issue)) return null

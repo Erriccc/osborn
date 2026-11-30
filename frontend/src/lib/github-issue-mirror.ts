@@ -348,13 +348,14 @@ async function findFollowUpByLabel(tok: string, repo: string, tokenStr: string):
   }
 }
 
-/** The repo's most recently updated issues, open and closed (never pull requests), for the issue filer's duplicate check. */
+/** The wire shape of POST /api/follow-through/known; the agent reads it as `KnownIssue` in follow-through-client.ts. */
 export interface KnownIssue { number: number; title: string; state: 'open' | 'closed'; notPlanned?: boolean; url: string }
-export async function listKnownIssues(repo: string, limit = 100): Promise<KnownIssue[] | null> {
+/** The repo's 100 most recently updated issues, open and closed (never pull requests), for the issue filer's duplicate check. */
+export async function listKnownIssues(repo: string): Promise<KnownIssue[] | null> {
   const tok = token()
   if (!tok) return null
   try {
-    const url = `${GITHUB_API}/repos/${repo}/issues?state=all&sort=updated&direction=desc&per_page=${limit}`
+    const url = `${GITHUB_API}/repos/${repo}/issues?state=all&sort=updated&direction=desc&per_page=100`
     const res = await fetch(url, { headers: ghHeaders(tok), ...withTimeout(FOLLOW_UP_FETCH_MS) })
     if (!res.ok) return null
     const rows = (await res.json()) as Array<IssueRow & { title?: string }>

@@ -9,7 +9,7 @@ For each item return exactly one decision:
 - "skip": finished, trivial, chit-chat, a question that was answered, or too vague to act on.
 
 Rules:
-- Bloat costs more than a miss: when unsure between "file" and "skip", skip. A finished dispatch (one with a later stop record) is never filed.
+- Bloat costs more than a miss: when unsure between "file" and "skip", skip.
 - Never file two items for the same work.
 - Every key in <items> gets exactly one decision.
 
