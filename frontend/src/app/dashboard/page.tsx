@@ -402,11 +402,13 @@ export default function Dashboard() {
     if (m) setConnectionMode(m)
   }, [])
 
+  // Asking a cloud machine that is not running wakes it (Fly auto-start, #730), so passive reads wait for the poll.
+  const cloudAsleep = connectionMode === 'cloud' && sandboxStatus !== 'running'
+
   // Connected API keys from the agent's HTTP API when settings open (skills and
   // agents live in Settings → Agents & Skills).
   useEffect(() => {
-    if (!showSettings || !agentUrl) return
-    if (connectionMode === 'cloud' && sandboxStatus !== 'running') return  // asking a stopped machine wakes it (#730)
+    if (!showSettings || !agentUrl || cloudAsleep) return
     const base = agentUrl.replace(/\/$/, '')
     // Connected API keys — status only (agent never returns raw values).
     // Requires the per-user sync token; older agents (<0.9.224) 404 and the
@@ -417,7 +419,7 @@ export default function Dashboard() {
         .then((d) => { if (Array.isArray(d?.secrets)) setDashSecrets(d.secrets) })
         .catch(() => {})
     }
-  }, [showSettings, agentUrl, syncToken, connectionMode, sandboxStatus])
+  }, [showSettings, agentUrl, syncToken, cloudAsleep])
 
   // Machine location (agent /health region, 0.9.100+) — fetched whenever the
   // agent URL resolves, shown in the Cloud badge + machine card.
@@ -426,7 +428,7 @@ export default function Dashboard() {
     // agentUrl is transiently 'localhost' before the sandbox URL lands — don't
     // wipe the last-known city then (that flashed "Cloud" on mobile).
     if (connectionMode === 'local') { setMachineRegion(null); return }
-    if (isLocalAgentUrl(agentUrl) || sandboxStatus !== 'running') return  // asking a stopped machine wakes it (#730)
+    if (isLocalAgentUrl(agentUrl) || cloudAsleep) return
     fetch(`${agentUrl.replace(/\/$/, '')}/health`, { signal: AbortSignal.timeout(8000) })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
@@ -437,7 +439,7 @@ export default function Dashboard() {
         }
       })
       .catch(() => {})
-  }, [agentUrl, connectionMode, sandboxStatus])
+  }, [agentUrl, connectionMode, cloudAsleep])
 
   // Persist prefs
   useEffect(() => {
@@ -460,8 +462,8 @@ export default function Dashboard() {
     return true
   }, [agentUrl, connectionMode])
 
-  const sandboxStatusRef = useRef<string | null>(null)
-  sandboxStatusRef.current = sandboxStatus
+  const cloudAsleepRef = useRef(cloudAsleep)
+  cloudAsleepRef.current = cloudAsleep
 
   const SESSIONS_CACHE_KEY = `osborn-sessions-cache-${agentUrl}`
   const SESSIONS_CACHE_TTL = 45_000  // 45s — fresh enough, avoids crawl on every tab open
@@ -476,10 +478,9 @@ export default function Dashboard() {
       setAgentOnline(false); setSessions([]); setBaseCwd(null); setSessionsLoading(false); return
     }
 
-    // Asking a cloud machine that is not running wakes it (Fly auto-start, #730); the poll's switch to running fetches.
-    // Then the last list is shown however old, so Recent is not stuck loading while the machine boots.
+    // Not running: the poll's switch to running fetches; until then the last list is shown however old.
     // A forced refresh follows an action that already reached the machine, so it fetches.
-    const notRunning = !force && connectionMode === 'cloud' && sandboxStatusRef.current !== 'running'
+    const notRunning = !force && cloudAsleepRef.current
     // Serve from cache if fresh and not forced
     if (!force) {
       try {
@@ -490,9 +491,7 @@ export default function Dashboard() {
           if (fresh || notRunning) {
             setSessions(data.sessions || [])
             setBaseCwd(typeof data.baseCwd === 'string' && data.baseCwd ? data.baseCwd : null)
-            if (fresh) setAgentOnline(true)
-            setSessionsLoading(false)
-            if (fresh) return
+            if (fresh) { setAgentOnline(true); setSessionsLoading(false); return }
           }
         }
       } catch {}
@@ -526,7 +525,7 @@ export default function Dashboard() {
   // stopped itself (Fly auto-start): when the session list arrives and when the tab comes back
   // into view, and in the cloud only while the /api/sandbox poll says the machine is running.
   const [liveSessionId, setLiveSessionId] = useState<string | null>(null)
-  const mayAskMachine = connectionMode === 'local' ? agentOnline === true : sandboxStatus === 'running'
+  const mayAskMachine = connectionMode === 'local' ? agentOnline === true : !cloudAsleep
   const readLiveSession = useCallback(() => {
     if (!mayAskMachine || !canFetchAgent()) { setLiveSessionId(null); return }
     fetch(`${agentReadUrl(agentUrl, 'view-token')}?status=1`, { cache: 'no-store' })
