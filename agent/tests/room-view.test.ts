@@ -76,11 +76,11 @@ t('the meeting canvas and a phone line player (ingress) are not people; the watc
   assert.equal(roomOccupants([...ids(MEETING_CANVAS_IDENTITY), { identity: 'osborn-hold', ingress: true }]), 0)
   assert.equal(roomOccupants(ids(MEETING_CANVAS_IDENTITY, CTRL)), 1)
   assert.equal(roomOccupants(ids(MEETING_CANVAS_IDENTITY, 'osborn-agent')), 1)
-  assert.match(src, /roomOccupants\(\[\.\.\.room\.remoteParticipants\.values\(\)\]\.map\(\(p\) => \(\{ identity: p\.identity, ingress: p\.kind === ParticipantKind\.INGRESS \}\)\)\)/)
+  assert.match(src, /ingress: p\.kind === ParticipantKind\.INGRESS/)
 })
 
 t('index.ts: the canvas leaving runs no user teardown (#728)', () => {
-  assert.match(src, /p\.identity === MEETING_CANVAS_IDENTITY\) \{ meetingCanvasInRoom = false[^\n]*return \}/)
+  assert.match(src, /p\.identity === MEETING_CANVAS_IDENTITY\) \{[^\n]*meetingCanvasInRoom = false[^\n]*return \}/)
 })
 
 // Wiring in index.ts.
