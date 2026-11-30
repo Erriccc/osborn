@@ -4152,9 +4152,9 @@ async function main() {
     const sessionId = currentLLM?.sessionId
     if (sessionId) {
       try {
-        const { getSessionPaths, readJsonlTail } = await import('./session-access.js')
+        const { readSessionHistory } = await import('./session-access.js')
         const readStart = Date.now()
-        const history = readJsonlTail(getSessionPaths(sessionId, workingDir).conversation, {
+        const history = readSessionHistory(sessionId, workingDir, {
           lastN: 10,
           types: ['assistant', 'tool_use'],  // tool_use entries also carry Claude's spoken text
         })
@@ -5645,6 +5645,7 @@ async function main() {
     }
     const aecWarmupOverrideMs = parseAecWarmupMs(process.env.OSBORN_AEC_WARMUP_MS)
     const endpointMinDelayMs = envWholeNumber(process.env.OSBORN_ENDPOINT_MIN_DELAY_MS)
+    const interruptionMode = parseInterruptionMode(process.env.OSBORN_INTERRUPTION_MODE)
     const session = new voice.AgentSession({
       turnDetection,
       ...(aecWarmupOverrideMs !== undefined ? { aecWarmupDuration: aecWarmupOverrideMs } : {}),
@@ -5685,9 +5686,7 @@ async function main() {
         // a full 3s window to keep talking before deciding it was false and
         // resuming. Other two knobs left at SDK defaults.
         interruption: {
-          ...(parseInterruptionMode(process.env.OSBORN_INTERRUPTION_MODE) !== undefined
-            ? { mode: parseInterruptionMode(process.env.OSBORN_INTERRUPTION_MODE) as any }
-            : {}),  // #720: explicit 'vad' so the adaptive classifier cannot hold STT and rule overlaps backchannel
+          mode: interruptionMode,  // #720: explicit 'vad' so the adaptive classifier cannot hold STT and rule overlaps backchannel
           minDuration: 1100,                  // default 500  — 1.1s sustained speech; 800 was triggering on mid-sentence continuations
           minWords: 2,                        // default 0    — require ≥2 words; single "um"/"uh" resumptions no longer gate as interruption
           falseInterruptionTimeout: 3500,     // default 2000 — 3.5s false-interrupt window

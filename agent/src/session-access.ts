@@ -586,19 +586,14 @@ function readJsonl(filePath: string): SessionMessage[] {
 /**
  * Read only the end of a JSONL file: the last `lastN` messages whose type is in `types`.
  * Starts with a 256 KB window and doubles it until enough messages match or the whole
- * file has been read, so a 139 MB session costs one small read, not a full parse.
+ * file has been read, so a 139 MB session costs one small read, not a full parse (#720).
  */
-export function readJsonlTail(
-  filePath: string,
-  opts: { lastN: number; types?: SessionMessage['type'][]; startBytes?: number },
-): SessionMessage[] {
-  if (!existsSync(filePath)) return []
+function readJsonlTail(filePath: string, lastN: number, types?: SessionMessage['type'][]): SessionMessage[] {
   let fd: number | undefined
   try {
     fd = openSync(filePath, 'r')
     const size = fstatSync(fd).size
-    let window = Math.max(1024, opts.startBytes ?? 256 * 1024)
-    for (;;) {
+    for (let window = 256 * 1024; ; window *= 2) {
       const start = Math.max(0, size - window)
       const buf = Buffer.alloc(size - start)
       readSync(fd, buf, 0, buf.length, start)
@@ -609,11 +604,10 @@ export function readJsonlTail(
         if (!line.trim()) continue
         try {
           const m = parseLine(JSON.parse(line))
-          if (!opts.types || opts.types.includes(m.type)) out.push(m)
+          if (!types || types.includes(m.type)) out.push(m)
         } catch { /* skip malformed or partial lines */ }
       }
-      if (out.length >= opts.lastN || start === 0) return out.slice(-opts.lastN)
-      window *= 2
+      if (out.length >= lastN || start === 0) return out.slice(-lastN)
     }
   } catch {
     return []
@@ -672,14 +666,11 @@ export function readSessionHistory(
   }
 ): SessionMessage[] {
   const paths = getSessionPaths(sessionId, projectDir, { claudeDir: opts?.claudeDir })
+  if (opts?.lastN) return readJsonlTail(paths.conversation, opts.lastN, opts.types)
   let messages = readJsonl(paths.conversation)
 
   if (opts?.types) {
     messages = messages.filter(m => opts.types!.includes(m.type))
-  }
-
-  if (opts?.lastN) {
-    messages = messages.slice(-opts.lastN)
   }
 
   return messages
