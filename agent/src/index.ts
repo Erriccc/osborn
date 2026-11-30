@@ -7054,6 +7054,14 @@ async function main() {
     if (participant.identity === controllingUserIdentity) controllingUserIdentity = null
     cancelPendingSwitch('participant_disconnected', false)
 
+    // Abrupt drop (no hang-up, #735): run the session-end follow-through flush now, before the brain is parked or
+    // killed. Only the foreground session's items file (background slots keep theirs local, `fileableLoops`).
+    // Clean End is CLIENT_INITIATED; DUPLICATE_IDENTITY is a device handoff.
+    const fgSessionId = warmParkKey(currentLLM as any)
+    if (fgSessionId && participant.disconnectReason !== DisconnectReason.CLIENT_INITIATED && participant.disconnectReason !== DisconnectReason.DUPLICATE_IDENTITY) {
+      void launchLoopsFlush({ sessionId: fgSessionId, cwd: (currentLLM as any)?.workingDirectory || workingDir }, 'abrupt_disconnect')
+    }
+
     // Full cleanup — stop all background work to avoid accumulating API usage
     voiceQueue.length = 0
     isProcessingQueue = false
