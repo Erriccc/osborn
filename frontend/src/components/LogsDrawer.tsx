@@ -129,6 +129,8 @@ interface LogsDrawerProps {
   ideError?: string | null
   /** Bump to open the drawer on its Machine tab (the phone menu's Machine row). */
   requestOpen?: number
+  /** The tab `requestOpen` opens on (default Machine). */
+  requestTab?: 'machine' | 'browser'
   /** A permission prompt is waiting: below lg the sheet closes so its backdrop never hides the prompt. */
   promptPending?: boolean
 }
@@ -568,14 +570,14 @@ export function MachineChipBadge({ ramPct, procCount }: { ramPct: number; procCo
   )
 }
 
-export function LogsDrawer({ messages, onCircleBack, onLike, onDislike, backgroundFlows, onStopDispatch, machineData, agentMemory, onMachineTabActive, ideState = 'stopped', ideUrl, onEditorOpen, onEditorStop, onEditorRestart, machineChipRamPct, machineChipProcCount, ideError, approvals, requestOpen, promptPending }: LogsDrawerProps) {
+export function LogsDrawer({ messages, onCircleBack, onLike, onDislike, backgroundFlows, onStopDispatch, machineData, agentMemory, onMachineTabActive, ideState = 'stopped', ideUrl, onEditorOpen, onEditorStop, onEditorRestart, machineChipRamPct, machineChipProcCount, ideError, approvals, requestOpen, requestTab = 'machine', promptPending }: LogsDrawerProps) {
   const [isOpen, setIsOpen] = useState(false)
-  const [activeTab, setActiveTab] = useState<'log' | 'running' | 'machine'>('log')
+  const [activeTab, setActiveTab] = useState<'log' | 'running' | 'machine' | 'browser'>('log')
   useEffect(() => {
     if (!requestOpen) return
-    setActiveTab('machine')
+    setActiveTab(requestTab)
     setIsOpen(true)
-  }, [requestOpen])
+  }, [requestOpen, requestTab])
   // Below lg the drawer is a modal sheet over the chat (backdrop, Esc, focus moves
   // into it); from lg up it stays an inline panel.
   const [asSheet, setAsSheet] = useState(false)
@@ -726,7 +728,7 @@ export function LogsDrawer({ messages, onCircleBack, onLike, onDislike, backgrou
       )}
       </div>
 
-      {/* Collapsible panel with three tabs: Log, Running, Machine. Inline under the
+      {/* Collapsible panel with four tabs: Log, Running, Machine, Browser. Inline under the
           chat from lg up; below lg a bottom sheet over the transcript, so opening it
           never squeezes the chat into a strip. The backdrop and the close button
           shut it, which gives the composer back. */}
@@ -751,25 +753,20 @@ export function LogsDrawer({ messages, onCircleBack, onLike, onDislike, backgrou
           {/* Tab switcher */}
           {(() => {
             const runningCount = (backgroundFlows ?? []).filter((f) => f.status === 'running').length
+            const tabClass = (tab: typeof activeTab) => `px-3 py-1.5 text-xs font-medium rounded-t transition-colors border-b-2 ${
+              activeTab === tab ? 'text-gray-200 border-violet-400 bg-transparent' : 'text-gray-500 hover:text-gray-300 border-transparent'
+            }`
             return (
               <div className="flex items-center gap-0 px-3 pt-1 pb-0 border-b border-gray-700/50">
                 <button
                   onClick={() => setActiveTab('log')}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-t transition-colors ${
-                    activeTab === 'log'
-                      ? 'text-gray-200 border-b-2 border-violet-400 bg-transparent'
-                      : 'text-gray-500 hover:text-gray-300 border-b-2 border-transparent'
-                  }`}
+                  className={tabClass('log')}
                 >
                   Log
                 </button>
                 <button
                   onClick={() => setActiveTab('running')}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-t transition-colors ${
-                    activeTab === 'running'
-                      ? 'text-gray-200 border-b-2 border-violet-400 bg-transparent'
-                      : 'text-gray-500 hover:text-gray-300 border-b-2 border-transparent'
-                  }`}
+                  className={`flex items-center gap-1.5 ${tabClass('running')}`}
                 >
                   Running
                   {runningCount > 0 ? (
@@ -782,13 +779,15 @@ export function LogsDrawer({ messages, onCircleBack, onLike, onDislike, backgrou
                 </button>
                 <button
                   onClick={() => setActiveTab('machine')}
-                  className={`flex items-center px-3 py-1.5 text-xs font-medium rounded-t transition-colors ${
-                    activeTab === 'machine'
-                      ? 'text-gray-200 border-b-2 border-violet-400 bg-transparent'
-                      : 'text-gray-500 hover:text-gray-300 border-b-2 border-transparent'
-                  }`}
+                  className={`flex items-center ${tabClass('machine')}`}
                 >
                   Machine
+                </button>
+                <button
+                  onClick={() => setActiveTab('browser')}
+                  className={`flex items-center ${tabClass('browser')}`}
+                >
+                  Browser
                 </button>
                 {/* Jump to latest sits in this row, never over a card's own buttons. */}
                 {activeTab === 'log' && showJumpPill && (
@@ -937,6 +936,19 @@ export function LogsDrawer({ messages, onCircleBack, onLike, onDislike, backgrou
                 })
               })()}
             </div>
+          )}
+
+          {/* Browser tab: the shared browser page, one browser the user and the agent both drive.
+              Mounted only while the tab is shown, so closing it hands a taken-over tab back. */}
+          {activeTab === 'browser' && (
+            <iframe
+              src="/browser/embed"
+              title="Browser"
+              data-testid="drawer-browser"
+              allow="clipboard-write"
+              className="w-full border-0 bg-neutral-950"
+              style={{ height: drawerHeight }}
+            />
           )}
 
           {/* Machine tab content — memory bar + process list (view-only) */}
