@@ -27,6 +27,9 @@ export function resendLabel(secondsLeft: number, sending: boolean): string {
   return secondsLeft > 0 ? `Resend code in ${secondsLeft}s` : 'Resend code'
 }
 
+/** Same shape the browser's own email check wants: one @, no spaces, a dot in the domain. */
+export const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/
+
 const isNetwork = (e: NonNullable<AuthErr>) => e.name === 'AuthRetryableFetchError' || /failed to fetch/i.test(e.message ?? '')
 
 /** Plain-words message for a failed send, never the raw provider string. `waitSeconds` is the server's wait, if it gave one. */

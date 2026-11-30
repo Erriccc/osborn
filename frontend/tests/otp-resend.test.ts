@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { INVALID_EMAIL_MESSAGE, OTP_NEWEST_NOTE, cooldownSecondsLeft, otpSendError, otpVerifyError, resendLabel, sentAtForWait } from '../src/lib/otp-resend'
+import { EMAIL_RE, INVALID_EMAIL_MESSAGE, OTP_NEWEST_NOTE, cooldownSecondsLeft, otpSendError, otpVerifyError, resendLabel, sentAtForWait } from '../src/lib/otp-resend'
 
 const CODE_LIMIT_MESSAGE = 'Too many codes requested. Try again later.'
 const CODE_REJECTED_MESSAGE = 'That code did not work. Codes expire, and a new request replaces the old one.'
@@ -61,3 +61,9 @@ assert.ok(/<p role="status"[^>]*>\{notice\}<\/p>/.test(src) && /<p role="alert"/
 assert.ok(!/empty:hidden/.test(src), 'empty live regions stay in the accessibility tree (display:none would drop their announcements)')
 assert.ok(!/<input[^>]*disabled/.test(src.slice(src.indexOf('aria-label="6-digit code"'), src.indexOf('aria-label="6-digit code"') + 700)), 'code input stays editable')
 console.log('otp-resend: ok')
+
+// #721: the email step has noValidate, so this check is the only one before Supabase
+for (const bad of ['not-an-email', 'user@', '@example.com', 'a b@c.com', 'user@@x.com', 'a@b']) assert.ok(!EMAIL_RE.test(bad), bad)
+assert.ok(EMAIL_RE.test('you@email.com'))
+assert.ok(/<form onSubmit=\{send\} noValidate/.test(src), 'email form keeps noValidate')
+console.log('ok: #721 email check')
