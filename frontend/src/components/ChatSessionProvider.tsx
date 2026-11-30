@@ -100,6 +100,8 @@ interface ChatSessionContextValue {
   isController: boolean
 }
 
+const HEARTBEAT_MS = 5 * 60 * 1000
+
 const ChatSessionContext = createContext<ChatSessionContextValue | null>(null)
 
 export function useChatSession(): ChatSessionContextValue {
@@ -440,6 +442,20 @@ export function ChatSessionProvider({ children }: { children: React.ReactNode })
       if (pingInterval) clearInterval(pingInterval)
     }
   }, [connected, agentUrl, activeSandboxId])
+
+  // Admin "Last active": a connected chat records activity every 5 min (#491).
+  useEffect(() => {
+    if (!connected || !activeSandboxId) return
+    const beat = () => {
+      fetch('/api/sandbox', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'heartbeat' }),
+      }).catch(() => {})
+    }
+    const t = setInterval(beat, HEARTBEAT_MS)
+    return () => clearInterval(t)
+  }, [connected, activeSandboxId])
 
   // ── Idle-stop timer ────────────────────────────────────────────────────────
   //

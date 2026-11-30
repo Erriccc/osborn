@@ -186,7 +186,7 @@ Each user can be provisioned an isolated Linux sandbox running their own osborn 
 - **`sudo` strips PATH** — every install/start command must explicitly preserve PATH via `sudo env PATH=/usr/local/nvm/versions/node/v22.14.0/bin:$PATH ...`. nvm's bin dir isn't in root's default PATH.
 - **Background process detachment** — `nohup ... &` alone doesn't survive the toolbox `executeCommand` returning. Need `setsid` (detach from controlling terminal) AND `disown` (detach from parent shell).
 - **Per-user Claude OAuth** — first user message in a fresh sandbox triggers `claude setup-token` via pty inside the sandbox. The OAuth URL surfaces via the `claude_auth_url` data channel message. User opens it, pastes the code back via the auth modal, token persists at `/home/daytona/.claude/.credentials.json`. Survives `autoStopInterval` (15min idle → stop, fs preserved).
-- **No keepalive ping** — nothing resets Daytona's idle timer from the chat page. The chat page stops the machine and shows an idle overlay after 15min with no voice activity.
+- **No keepalive ping** — nothing resets Daytona's idle timer from the chat page (the 5-min `heartbeat` only records admin "Last active"). The chat page stops the machine and shows an idle overlay after 15min with no voice activity.
 
 **`@daytonaio/sdk` workarounds (raw HTTP only):**
 | Bug | Workaround |

@@ -527,6 +527,12 @@ export async function POST(request: Request) {
       }
     }
 
+    case 'heartbeat': {
+      // Sent every 5 min by a connected chat so a long session keeps "Last active" current.
+      touchLastSeen(supabase, user.id)
+      return NextResponse.json({ success: true })
+    }
+
     case 'persist-auth': {
       // Persist an OAuth token to the sprite's host-persistent filesystem.
       // Credentials written inside the service container's ephemeral overlay

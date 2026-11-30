@@ -8,6 +8,10 @@ const rd = (f: string) => readFileSync(new URL(f, import.meta.url), 'utf8')
 const src = readFileSync(new URL('../src/app/api/sandbox/route.ts', import.meta.url), 'utf8')
 const action = (name: string) => { const i = src.indexOf(`case '${name}': {`); return src.slice(i, src.indexOf('\n    case ', i + 10)) }
 assert.ok(action('connect-room').includes('touchLastSeen(supabase, user.id)'), 'connecting records activity')
+assert.ok(action('heartbeat').includes('touchLastSeen(supabase, user.id)'), 'the heartbeat records activity')
+const prov = rd('../src/components/ChatSessionProvider.tsx')
+assert.ok(prov.includes("action: 'heartbeat'") && prov.includes('HEARTBEAT_MS = 5 * 60 * 1000') && /setInterval\(beat, HEARTBEAT_MS\)/.test(prov), 'a connected chat sends the heartbeat every 5 min')
+assert.ok(/if \(!connected \|\| !activeSandboxId\) return\n    const beat/.test(prov), 'only while connected')
 assert.ok(/\.then\(\(\{ error \}\) => \{ if \(error\) console\.warn\([^]*?\(\) => \{\}\)/.test(rd('../src/lib/last-seen.ts')), 'the write runs (a Supabase builder only sends when thenned), logs a failure, and never fails the request')
 assert.ok(!src.includes("case 'keepalive'"), 'the unsent keepalive action is gone')
 
