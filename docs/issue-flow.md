@@ -15,7 +15,7 @@ The issue is the ledger. State is a label; a claim is the label plus a comment, 
 
 ## Transcript sweep (#452)
 
-`npx tsx scripts/transcript-sweep.ts [--json] [--days 14]` reads the open items in this machine's session loop ledgers (not delegated-work rows) and, per project folder, checks `git log` since the item and `gh` PR and issue titles for evidence: `done` (3+ shared terms with a later row, or all of a two-term item), `partly` (2, or the one term of a one-term item), else `not done`. One summary per project folder; secrets and file paths are masked. Report-only: it files, labels, comments and closes nothing, and does not read raw JSONL transcripts or the recall store yet. Pain-point grouping (#379) and a schedule are follow-ups.
+`npx tsx scripts/transcript-sweep.ts [--json] [--days 14]` reads the open items in this machine's session loop ledgers (not delegated-work rows) and, per project folder, checks `git log` since the item and `gh` merged PR and completed-issue titles (by merge or close time) for evidence: `done` (3+ shared terms with a later row, or all of a two-term item), `partly` (2, or the one term of a one-term item), else `not done`. One summary per project folder; item text goes through the follow-through scrubber (secrets, emails and file paths masked). Report-only: it files, labels, comments and closes nothing, and does not read raw JSONL transcripts or the recall store yet. Pain-point grouping (#379) and a schedule are follow-ups.
 
 ## Not enforced yet
 

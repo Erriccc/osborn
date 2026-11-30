@@ -3,21 +3,19 @@
 // Writes nothing, files nothing, posts nothing: it prints one summary per theme (project).
 // Run daily or weekly: `npx tsx scripts/transcript-sweep.ts [--json] [--days 14]`.
 import { execFileSync } from 'node:child_process'
-import { basename } from 'node:path'
+import { basename, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { terms } from '../agent/src/stopwords.js'
-import { redactSecrets } from '../agent/src/content/secret-rules.js'
 import { isWorkKind, listLedgers, openLoops, readLoopRecordsAt, type LoopItem } from '../agent/src/loops-ledger.js'
-import { scrubPaths } from '../frontend/src/lib/follow-through.js'
+import { scrubText } from '../frontend/src/lib/follow-through.js'
 import { DAY, shared } from './issue-sweep.js'
+
+const DEFAULT_DAYS = 14
 
 export interface EvidenceRow { kind: 'commit' | 'pr' | 'issue'; ref: string; text: string; at: number; url?: string }
 export interface Ledger { sessionId: string; cwd?: string; items: LoopItem[]; evidence: EvidenceRow[] }
 export type Verdict = 'done' | 'partly' | 'not done'
 export interface Finding { sessionId: string; text: string; kind: string; verdict: Verdict; evidence?: string }
-
-/** Secrets masked, file paths → `<path>` (the follow-through scrubber). */
-export const clean = (text: string): string => redactSecrets(scrubPaths(text))
 
 /** done: an evidence row from after the item shares 3+ terms (or most of a short item's); partly: 2 shared; else not done. */
 export function judge(item: LoopItem, evidence: EvidenceRow[]): { verdict: Verdict; row?: EvidenceRow } {
@@ -36,17 +34,17 @@ export function judge(item: LoopItem, evidence: EvidenceRow[]): { verdict: Verdi
 }
 
 /** One theme per project folder. Delegated-work rows are tracked by the work ledger, not swept. */
-export function sweepTranscripts({ ledgers, now = Date.now(), days = 14 }: { ledgers: Ledger[]; now?: number; days?: number }) {
+export function sweepTranscripts({ ledgers, now = Date.now(), days = DEFAULT_DAYS }: { ledgers: Ledger[]; now?: number; days?: number }) {
   const themes: Record<string, Finding[]> = {}
   for (const l of ledgers) {
-    const theme = l.cwd ? basename(l.cwd) : 'unknown project'
+    const theme = l.cwd ? `${basename(dirname(l.cwd))}/${basename(l.cwd)}` : 'unknown project'
     for (const item of l.items) {
-      if (isWorkKind(item.kind) || !item.text) continue
+      if (isWorkKind(item.kind)) continue
       const age = now - Date.parse(item.at)
       if (!(age >= 0 && age <= days * DAY)) continue
       const { verdict, row } = judge(item, l.evidence)
       ;(themes[theme] ??= []).push({
-        sessionId: l.sessionId.slice(0, 8), kind: item.kind, text: clean(item.text).slice(0, 200), verdict,
+        sessionId: l.sessionId.slice(0, 8), kind: item.kind, text: scrubText(item.text), verdict,
         ...(row ? { evidence: `${row.kind} ${row.ref}${row.url ? ` ${row.url}` : ''}` } : {}),
       })
     }
@@ -81,11 +79,16 @@ export function gatherEvidence(cwd: string, sinceMs: number): EvidenceRow[] {
     const [sha, ct, ...s] = line.split('\t')
     if (sha && ct) rows.push({ kind: 'commit', ref: sha.slice(0, 8), text: s.join('\t'), at: +ct * 1000 })
   }
-  for (const [kind, sub] of [['pr', 'pr'], ['issue', 'issue']] as const) {
-    const json = sh('gh', [sub, 'list', '--state', 'all', '--limit', '100', '--json', 'number,title,updatedAt,url'], cwd)
+  // Only completion counts: merged PRs and issues closed as completed, at their merge or close time.
+  const lists = [
+    ['pr', ['pr', 'list', '--state', 'merged', '--limit', '100', '--json', 'number,title,mergedAt,url'], 'mergedAt'],
+    ['issue', ['issue', 'list', '--state', 'closed', '--limit', '100', '--json', 'number,title,closedAt,stateReason,url'], 'closedAt'],
+  ] as const
+  for (const [kind, args, when] of lists) {
     try {
-      for (const p of JSON.parse(json || '[]'))
-        rows.push({ kind, ref: `#${p.number}`, text: p.title, at: Date.parse(p.updatedAt), url: p.url })
+      for (const p of JSON.parse(sh('gh', [...args], cwd) || '[]'))
+        if (p[when] && (kind === 'pr' || p.stateReason === 'COMPLETED'))
+          rows.push({ kind, ref: `#${p.number}`, text: p.title, at: Date.parse(p[when]), url: p.url })
     } catch {}
   }
   return rows
@@ -93,7 +96,7 @@ export function gatherEvidence(cwd: string, sinceMs: number): EvidenceRow[] {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const di = process.argv.indexOf('--days')
-  const days = di > 0 ? Math.max(1, +process.argv[di + 1] || 14) : 14
+  const days = di > 0 ? Math.max(1, +process.argv[di + 1] || DEFAULT_DAYS) : DEFAULT_DAYS
   const now = Date.now()
   const cache = new Map<string, EvidenceRow[]>()
   const ledgers: Ledger[] = []

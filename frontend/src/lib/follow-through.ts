@@ -21,14 +21,25 @@ export const DAILY_ITEM_CAP = 30
 export const accountLimiter = createRateLimiter({ limit: DAILY_ITEM_CAP, windowMs: 24 * 60 * 60_000, maxKeys: 10_000 })
 
 /** Absolute, home-relative, Windows and relative (`src/x/y.ts`) file paths → `<path>` (URLs are left alone). */
-export function scrubPaths(text: string): string {
+function scrubPaths(text: string): string {
   return (text ?? '')
     .replace(/(^|[^\w:/.~-])(?:~\/|\/)(?:[^\s/'"`<>()]+\/)+[^\s'"`<>()]*/g, '$1<path>')
     .replace(/\b[A-Za-z]:\\(?:[^\s\\'"`<>]+\\)*[^\s'"`<>]*/g, '<path>')
     .replace(/(^|[\s([{'"`])(?:\.{1,2}\/)?(?:[\w.-]+\/)+[\w.-]+\.[A-Za-z0-9]{1,8}\b/g, '$1<path>')
 }
 
-/** Validate and clean one posted item, or null. Text is path-scrubbed, secret- and email-redacted, and capped. */
+/** Item text as it may leave the machine: path-scrubbed, secret- and email-redacted, one line, capped. */
+export function scrubText(text: string): string {
+  return redactSecrets(scrubPaths(text))
+    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '<email>')
+    // Another item's dedup marker in this text would make that item look already filed.
+    .replace(/osborn-fp-/gi, 'osborn-fp ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, MAX_TEXT)
+}
+
+/** Validate and clean one posted item, or null. Text goes through `scrubText`. */
 export function cleanItem(raw: unknown): FollowUpItem | null {
   const o = raw as Record<string, unknown> | null
   if (!o || typeof o !== 'object') return null
@@ -37,13 +48,7 @@ export function cleanItem(raw: unknown): FollowUpItem | null {
   if (typeof o.text !== 'string') return null
   if (typeof o.source !== 'string' || !SOURCES.has(o.source)) return null
   if (typeof o.origin !== 'string' || !ORIGINS.has(o.origin)) return null
-  const text = redactSecrets(scrubPaths(o.text))
-    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '<email>')
-    // Another item's dedup marker in this text would make that item look already filed.
-    .replace(/osborn-fp-/gi, 'osborn-fp ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, MAX_TEXT)
+  const text = scrubText(o.text)
   if (!text) return null
   return {
     key: o.key,
