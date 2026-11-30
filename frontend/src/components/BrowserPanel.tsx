@@ -485,10 +485,25 @@ export function BrowserPanel({ autoWatch = false }: { autoWatch?: boolean } = {}
         const all = status?.tabs ?? []
         const mine = all.filter((t) => !!me && status?.tabsByOwner?.find((o) => o.i === t.i)?.owner === me)
         // Count only tabs someone else owns; an unowned tab (the room, a released tab) is not "in use".
-        const others = all.filter((t) => { const o = status?.tabsByOwner?.find((x) => x.i === t.i)?.owner; return !!o && o !== me }).length
+        const ownerOfTab = (i: number) => status?.tabsByOwner?.find((x) => x.i === i)?.owner
+        const isAgent = (o: string | null | undefined) => !!o && o !== me && !o.startsWith('person:') && o !== 'person'
+        // An agent's tab is a chip too: the engine allows taking it over (not switching to it), its URL stays hidden until then.
+        const agentTabs = all.filter((t) => isAgent(ownerOfTab(t.i)))
+        const others = all.filter((t) => { const o = ownerOfTab(t.i); return !!o && o !== me && !isAgent(o) }).length
         if (!all.length) return null
         return (
           <div className="flex items-center gap-2">
+            {agentTabs.length > 0 && (
+              <div className="flex min-w-0 gap-1 overflow-x-auto">
+                {agentTabs.map((t) => (
+                  <button key={t.i} onClick={() => afterInput(() => post('tab', { op: 'takeover', i: t.i }, 'take control'))} disabled={!!busy}
+                    title="A tab the agent is driving. Take control pauses the agent so you can sign in yourself; hand back when done."
+                    className="flex shrink-0 items-center gap-1 rounded-t-lg border border-border-subtle bg-surface px-2 py-1 text-xs text-text-secondary hover:bg-surface-2 disabled:opacity-50">
+                    Agent’s tab · Take control
+                  </button>
+                ))}
+              </div>
+            )}
             {mine.length > 0 && (
               <div className="flex min-w-0 gap-1 overflow-x-auto">
                 {mine.map((t) => {
