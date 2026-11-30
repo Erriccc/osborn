@@ -2465,8 +2465,8 @@ async function main() {
   // is live only while the agent is in that room AND a SIP participant is in it
   // (cleared when the caller leaves or the room session ends).
   let phoneRoomName: string | null = null
-  // People in the room for the leave/idle timers and connect reuse: read-only viewers (#383) do not count.
-  const peopleIn = (room: Room | null): number => room ? roomOccupants([...room.remoteParticipants.values()].map((p) => p.identity)) : 0
+  // People in the room for the leave/idle timers and connect reuse (roomOccupants says who counts).
+  const peopleIn = (room: Room | null): number => room ? roomOccupants([...room.remoteParticipants.values()].map((p) => ({ identity: p.identity, ingress: p.kind === ParticipantKind.INGRESS }))) : 0
   // When the agent joined the current room (the room view shows how long the session has run).
   let roomJoinedAt: number | null = null
   const inPhoneRoom = () => isPhoneCallLive(

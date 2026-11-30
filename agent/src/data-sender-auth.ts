@@ -140,11 +140,11 @@ export function isViewerIdentity(identity: string | undefined | null): boolean {
 /** Identity the meeting canvas page joins with (GET /canvas-token). */
 export const MEETING_CANVAS_IDENTITY = 'meeting-canvas'
 
-/** People in the room for the leave and idle timers: everyone but viewers, the canvas and `osborn-*`
- *  (AGENT_SELF_IDENTITY and the phone line player's ingress, frontend phone-calls.ts). */
-export function roomOccupants(identities: Iterable<string>): number {
+/** People in the room for the leave and idle timers: everyone but viewers, the canvas and ingress
+ *  media (the phone line players). The watch gateway (AGENT_SELF_IDENTITY) is a person. */
+export function roomOccupants(participants: Iterable<{ identity: string; ingress?: boolean }>): number {
   let n = 0
-  for (const id of identities) if (!isViewerIdentity(id) && id !== MEETING_CANVAS_IDENTITY && !id.startsWith('osborn-')) n++
+  for (const p of participants) if (!p.ingress && !isViewerIdentity(p.identity) && p.identity !== MEETING_CANVAS_IDENTITY) n++
   return n
 }
 
