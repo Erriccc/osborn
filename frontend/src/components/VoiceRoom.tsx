@@ -1036,7 +1036,7 @@ function VoiceRoomInner({
   // Screen share (#472, #623): shown wherever the browser has getDisplayMedia (feature detection, never the user agent).
   // setScreenShareEnabled opens the browser's picker; a cancelled picker rejects and is ignored.
   // Stopping it, or the browser's "Stop sharing" bar, unpublishes the track (LiveKit LocalParticipant).
-  const [canShareScreen, setCanShareScreen] = useState(false)
+  const [canShareScreen, setCanShareScreen] = useState<boolean | null>(null)
   useEffect(() => {
     setCanShareScreen(!!navigator.mediaDevices?.getDisplayMedia)
   }, [])
@@ -4660,7 +4660,7 @@ function VoiceRoomInner({
           pendingPermission={pendingPermission}
           onPermissionRespond={handlePermissionResponse}
           reviewMode={approvalMode === 'auto-review'}
-          corner={<CallPill muted={shownMuted} onToggleMute={toggleMute} onEnd={onDisconnect ? handleEnd : undefined} sharing={screenSharing} onToggleShare={canShareScreen ? toggleScreenShare : undefined} />}
+          corner={<CallPill muted={shownMuted} onToggleMute={toggleMute} onEnd={onDisconnect ? handleEnd : undefined} sharing={screenSharing} onToggleShare={canShareScreen ? toggleScreenShare : undefined} shareUnsupported={canShareScreen === false} />}
         />
 
         {/* Logs drawer */}
