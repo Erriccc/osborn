@@ -8,7 +8,8 @@
  * (POST /api/phone/code, which counts tries and expiry) says it matched; then
  * the caller is adopted as before. Pure parts here; the wiring is in index.ts.
  */
-import { RoomServiceClient } from 'livekit-server-sdk'
+import type { RoomServiceClient } from 'livekit-server-sdk'
+import { defaultRoomService } from './room-ghost.js'
 import { PHONE_EMAIL_CODE_ENABLED, isPhoneCallLive } from './data-sender-auth.js'
 
 export const PHONE_CODE_LENGTH = 6
@@ -100,11 +101,6 @@ export async function removePhoneCaller(
     console.warn(`📞 could not hang up ${identity} in ${roomName}: ${(e as Error).message}`)
     return false
   }
-}
-
-function defaultRoomService(): RoomServiceClient | null {
-  const { LIVEKIT_URL: url, LIVEKIT_API_KEY: key, LIVEKIT_API_SECRET: secret } = process.env
-  return url && key && secret ? new RoomServiceClient(url, key, secret) : null
 }
 
 /** The frontend's answer to POST /api/phone/code, read strictly: anything unexpected is an error. */
