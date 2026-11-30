@@ -64,15 +64,19 @@ t('the controller still sends while a viewer watches', () => {
   assert.equal(checkControlSender('get_busy', 'user-other', CTRL).ok, true)
 })
 
+const ids = (...xs: string[]) => xs.map((identity) => ({ identity }))
+
 t('viewers do not count as people in the room (leave and idle timers)', () => {
-  assert.equal(roomOccupants([VIEWER, `${VIEWER_IDENTITY_PREFIX}2`]), 0)
-  assert.equal(roomOccupants([VIEWER, CTRL]), 1)
+  assert.equal(roomOccupants(ids(VIEWER, `${VIEWER_IDENTITY_PREFIX}2`)), 0)
+  assert.equal(roomOccupants(ids(VIEWER, CTRL)), 1)
   assert.equal(roomOccupants([]), 0)
 })
 
-t('the meeting canvas, the agent identity and the phone line player are not people (#728)', () => {
-  assert.equal(roomOccupants([MEETING_CANVAS_IDENTITY, 'osborn-agent', 'osborn-greeting']), 0)
-  assert.equal(roomOccupants([MEETING_CANVAS_IDENTITY, CTRL]), 1)
+t('the meeting canvas and a phone line player (ingress) are not people; the watch gateway is (#728)', () => {
+  assert.equal(roomOccupants([...ids(MEETING_CANVAS_IDENTITY), { identity: 'osborn-hold', ingress: true }]), 0)
+  assert.equal(roomOccupants(ids(MEETING_CANVAS_IDENTITY, CTRL)), 1)
+  assert.equal(roomOccupants(ids(MEETING_CANVAS_IDENTITY, 'osborn-agent')), 1)
+  assert.match(src, /roomOccupants\(\[\.\.\.room\.remoteParticipants\.values\(\)\]\.map\(\(p\) => \(\{ identity: p\.identity, ingress: p\.kind === ParticipantKind\.INGRESS \}\)\)\)/)
 })
 
 t('index.ts: the canvas leaving runs no user teardown (#728)', () => {
