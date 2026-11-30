@@ -217,7 +217,7 @@ const WORK_STATE: Partial<Record<LoopKind, WorkState>> = {
   work_opened: 'opened', work_result: 'result_ready', work_delivered: 'delivered', work_dropped: 'dropped',
 }
 /** Old builds ignore these kinds (no OPENS entry), so a mixed fleet shares one ledger safely. */
-export const isWorkKind =(k: string): boolean => k.startsWith('work_')
+const isWorkKind =(k: string): boolean => k.startsWith('work_')
 const WORK_END: WorkState[] = ['delivered', 'dropped']
 
 function applyWork(item: LoopItem, r: LoopRecord): void {

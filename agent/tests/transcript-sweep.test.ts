@@ -18,15 +18,14 @@ const r = sweepTranscripts({
       item('webhook docs need a pass', 3),
       item('rename the settings page', 3),
       item('old thing nobody did', 40),
-      item('delegated', 2, { kind: 'work_opened' }),
     ] },
     { sessionId: 'bbbbbbbb-2', cwd: '/home/u/other', evidence: [], items: [item('add retry backoff to the webhook sender', 3)] },
   ],
 })
-const fs = r.themes['u/proj']
+const fs = r.themes['proj']
 assert.deepEqual(fs.map((f) => f.verdict), ['done', 'partly', 'not done'])
 assert.match(fs[0].evidence!, /pr #9 https:\/\/x\/9/)
-assert.equal(r.themes['u/other'][0].verdict, 'not done') // evidence is per project
+assert.equal(r.themes['other'][0].verdict, 'not done') // evidence is per project
 assert.deepEqual(r.counts, { done: 1, partly: 1, 'not done': 2 })
 assert.equal(judge(item('x', 1), []).verdict, 'not done')
 // A row older than the item is no evidence.
@@ -38,5 +37,5 @@ assert.ok(!out.includes('/home/u'))
 assert.equal(scrubText('see /home/runner/work/x/y.ts and ~/a/b.md'), 'see <path> and <path>')
 assert.ok(!scrubText('k sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789 a@b.co').match(/abcdefghij|a@b\.co/))
 // Item text in the report goes through the same scrubber as follow-through.
-assert.equal(sweepTranscripts({ now, ledgers: [{ sessionId: 's', cwd: '/p/q', evidence: [], items: [item('mail a@b.co about /home/u/x.ts', 1)] }] }).themes['p/q'][0].text, 'mail <email> about <path>')
+assert.equal(sweepTranscripts({ now, ledgers: [{ sessionId: 's', cwd: '/p/q', evidence: [], items: [item('mail a@b.co about /home/u/x.ts', 1)] }] }).themes['q'][0].text, 'mail <email> about <path>')
 console.log('transcript-sweep ok')

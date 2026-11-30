@@ -3,10 +3,10 @@
 // Writes nothing, files nothing, posts nothing: it prints one summary per theme (project).
 // Run daily or weekly: `npx tsx scripts/transcript-sweep.ts [--json] [--days 14]`.
 import { execFileSync } from 'node:child_process'
-import { basename, dirname } from 'node:path'
+import { basename } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { terms } from '../agent/src/stopwords.js'
-import { isWorkKind, listLedgers, openLoops, readLoopRecordsAt, type LoopItem } from '../agent/src/loops-ledger.js'
+import { fileableLoops, listLedgers, readLoopRecordsAt, repoFromCwd, type LoopItem } from '../agent/src/loops-ledger.js'
 import { scrubText } from '../frontend/src/lib/follow-through.js'
 import { DAY, shared } from './issue-sweep.js'
 
@@ -33,13 +33,12 @@ export function judge(item: LoopItem, evidence: EvidenceRow[]): { verdict: Verdi
   return { verdict: 'not done' }
 }
 
-/** One theme per project folder. Delegated-work rows are tracked by the work ledger, not swept. */
+/** One theme per repo (else folder name). Items are the ledger's fileable ones: no delegated-work rows, no inferred points. */
 export function sweepTranscripts({ ledgers, now = Date.now(), days = DEFAULT_DAYS }: { ledgers: Ledger[]; now?: number; days?: number }) {
   const themes: Record<string, Finding[]> = {}
   for (const l of ledgers) {
-    const theme = l.cwd ? `${basename(dirname(l.cwd))}/${basename(l.cwd)}` : 'unknown project'
+    const theme = l.cwd ? repoFromCwd(l.cwd) ?? basename(l.cwd) : 'unknown project'
     for (const item of l.items) {
-      if (isWorkKind(item.kind)) continue
       const age = now - Date.parse(item.at)
       if (!(age >= 0 && age <= days * DAY)) continue
       const { verdict, row } = judge(item, l.evidence)
@@ -71,18 +70,20 @@ function sh(cmd: string, args: string[], cwd?: string): string {
   try { return execFileSync(cmd, args, { encoding: 'utf8', cwd, maxBuffer: 1 << 26, stdio: ['ignore', 'pipe', 'ignore'] }) } catch { return '' }
 }
 
-/** Commit subjects since `sinceMs` in `cwd`, and (when `gh` works there) PR and issue titles. */
+/** Commit subjects (default branch) since `sinceMs` in `cwd`, and (when `gh` works there) PR and issue titles. */
 export function gatherEvidence(cwd: string, sinceMs: number): EvidenceRow[] {
   const rows: EvidenceRow[] = []
   const since = new Date(sinceMs).toISOString()
-  for (const line of sh('git', ['log', `--since=${since}`, '--format=%H%x09%ct%x09%s'], cwd).split('\n')) {
+  const day = since.slice(0, 10)
+  const base = sh('git', ['rev-parse', '--verify', '-q', 'origin/HEAD'], cwd).trim() || 'HEAD'
+  for (const line of sh('git', ['log', base, `--since=${since}`, '--format=%H%x09%ct%x09%s'], cwd).split('\n')) {
     const [sha, ct, ...s] = line.split('\t')
     if (sha && ct) rows.push({ kind: 'commit', ref: sha.slice(0, 8), text: s.join('\t'), at: +ct * 1000 })
   }
   // Only completion counts: merged PRs and issues closed as completed, at their merge or close time.
   const lists = [
-    ['pr', ['pr', 'list', '--state', 'merged', '--limit', '100', '--json', 'number,title,mergedAt,url'], 'mergedAt'],
-    ['issue', ['issue', 'list', '--state', 'closed', '--limit', '100', '--json', 'number,title,closedAt,stateReason,url'], 'closedAt'],
+    ['pr', ['pr', 'list', '--state', 'merged', '--search', `merged:>=${day}`, '--limit', '200', '--json', 'number,title,mergedAt,url'], 'mergedAt'],
+    ['issue', ['issue', 'list', '--state', 'closed', '--search', `closed:>=${day} reason:completed`, '--limit', '200', '--json', 'number,title,closedAt,stateReason,url'], 'closedAt'],
   ] as const
   for (const [kind, args, when] of lists) {
     try {
@@ -102,7 +103,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const ledgers: Ledger[] = []
   for (const l of listLedgers()) {
     if (l.cwd && !cache.has(l.cwd)) cache.set(l.cwd, gatherEvidence(l.cwd, now - days * DAY))
-    ledgers.push({ sessionId: l.sessionId, cwd: l.cwd, items: openLoops(readLoopRecordsAt(l.path)), evidence: cache.get(l.cwd ?? '') ?? [] })
+    ledgers.push({ sessionId: l.sessionId, cwd: l.cwd, items: fileableLoops(readLoopRecordsAt(l.path)), evidence: cache.get(l.cwd ?? '') ?? [] })
   }
   const r = sweepTranscripts({ ledgers, now, days })
   console.log(process.argv.includes('--json') ? JSON.stringify(r, null, 2) : render(r))
