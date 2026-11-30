@@ -63,6 +63,14 @@ export function sniffAudioFormat(buf: Buffer): SniffedAudioFormat {
   return 'unknown'
 }
 
+const LIMIT_RE = /\b429\b|rate.?limit|too many (requests|streams|concurrent)|concurrent[^.]{0,30}(stream|request)|stream limit/i
+
+/** A Soniox rate or concurrent-stream limit (#670): HTTP 429 or limit wording, from a soniox-labelled source
+ *  (meeting TTS requests here, the live pipeline's soniox.TTS / soniox.STT errors in index.ts). */
+export function isSonioxLimit(label: string, status?: number, text = ''): boolean {
+  return /soniox/i.test(label) && (status === 429 || LIMIT_RE.test(text))
+}
+
 /** Ordered list of providers to try, given the env. Empty → no voice. */
 export function selectMeetingTtsProviders(env: NodeJS.ProcessEnv = process.env): MeetingTtsProvider[] {
   const available: MeetingTtsProvider[] = []
@@ -135,7 +143,7 @@ async function tryProvider(req: ProviderRequest, timeoutMs: number, f: typeof fe
     })
     if (!r.ok) {
       const e = await r.text().catch(() => '')
-      console.warn(`⚠️ meeting tts ${req.label} ${r.status}${r.status === 429 && req.label.startsWith('soniox') ? ' RATE/STREAM LIMIT' : ''}: ${e.slice(0, 160)}`)
+      console.warn(`⚠️ meeting tts ${req.label} ${r.status}${isSonioxLimit(req.label, r.status) ? ' RATE/STREAM LIMIT' : ''}: ${e.slice(0, 160)}`)
       return null
     }
     const buf = Buffer.from(await r.arrayBuffer())
