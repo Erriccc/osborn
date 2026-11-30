@@ -13,6 +13,10 @@ The issue is the ledger. State is a label; a claim is the label plus a comment, 
 
 `npx tsx scripts/issue-sweep.ts [--json]` (needs the `gh` CLI, logged in or with `GH_TOKEN`; `GITHUB_REPO` overrides `Erriccc/osborn`, as for the report mirror) prints a report: age buckets, unlabelled, unclaimed, stale 7d+, open issues a merged PR mentions anywhere in its title or body (close candidates: any `#N` counts, not only closing keywords, so check each before closing), likely duplicates (similar titles), expired claims. It is report-only: it never labels, comments or closes. A daily schedule and the labels themselves are follow-ups.
 
+## Transcript sweep (#452)
+
+`npx tsx scripts/transcript-sweep.ts [--json] [--days 14]` reads the open items in this machine's session loop ledgers (not delegated-work rows) and, per project folder, checks `git log` since the item and `gh` PR and issue titles for evidence: `done` (3+ shared terms with a later row), `partly` (2), else `not done`. One summary per project folder; secrets and absolute paths are masked. Report-only: it files, labels, comments and closes nothing, and does not read raw JSONL transcripts or the recall store yet. Pain-point grouping (#379) and a schedule are follow-ups.
+
 ## Not enforced yet
 
 - Of the `q:*` and `src:*` labels only `q:claimed` exists in the repo; the sweep reads `q:claimed` only.
