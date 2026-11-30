@@ -86,7 +86,7 @@ import { noiseGate, isShhCue } from './noise-gate.js'
 import { installDuck, DUCK_LEVEL } from './duck.js'
 import { meetingAddressing, isRoutableTarget } from './meeting-addressing.js'
 import { listSecretStatus, setSecrets, deleteSecret } from './secrets-store.js'
-import { AGENT_SELF_IDENTITY, CONNECT_ROOM_MAX_BODY, PHONE_ACTION_TYPES, PHONE_KEYPAD_APPROVALS_ENABLED, PHONE_TOOLS_ENABLED, checkControlSender, handlePhoneKeypad, isPhoneCallLive, isViewerIdentity, roomOccupants, VIEWER_IDENTITY_PREFIX, isPhoneRoomName, phoneAnswerAllowed, phoneRequestRoute, planConnectRoom, readBodyCapped, resolveJoin, userIdFromMetadata } from './data-sender-auth.js'
+import { AGENT_SELF_IDENTITY, CONNECT_ROOM_MAX_BODY, PHONE_ACTION_TYPES, PHONE_KEYPAD_APPROVALS_ENABLED, PHONE_TOOLS_ENABLED, checkControlSender, handlePhoneKeypad, isPhoneCallLive, isViewerIdentity, MEETING_CANVAS_IDENTITY, roomOccupants, VIEWER_IDENTITY_PREFIX, isPhoneRoomName, phoneAnswerAllowed, phoneRequestRoute, planConnectRoom, readBodyCapped, resolveJoin, userIdFromMetadata } from './data-sender-auth.js'
 import { SlotRegistry, buildSlotEnv, cleanUpSlotOnFailure, type SessionSlot as SlotRecord } from './slot-manager.js'
 import { PHONE_CODE_HANGUP_GRACE_MS, PHONE_CODE_TIMEOUT_MS, addCodeDigit, checkPhoneCode, heldCode, isPhoneLinePlayer as isLinePlayer, offerPhoneCode, phoneCallerAdmission, phoneCodeAction, removePhoneCaller } from './phone-code.js'
 import { alwaysScope, answerPending, answerPendingWithoutId, approvalModeAnnouncement, approvalModeLabel, autoApproval, describePermission, isAlwaysAllowed, isApprovalMode, newSessionAllows, phoneApprovalPrompt, speakablePermission, type ApprovalMode, type PermissionAnswer } from './approval-policy.js'
@@ -5954,7 +5954,12 @@ async function main() {
     room.on(RoomEvent.Disconnected, handleRoomDisconnected)
     room.on(RoomEvent.ParticipantConnected, (p: RemoteParticipant) => { participantConnectedHandler?.(p) })
     // A read-only viewer (#383) leaving ends nothing.
-    room.on(RoomEvent.ParticipantDisconnected, (p: RemoteParticipant) => { if (!isViewerIdentity(p.identity)) handleParticipantDisconnected(p) })
+    room.on(RoomEvent.ParticipantDisconnected, (p: RemoteParticipant) => {
+      if (isViewerIdentity(p.identity)) return
+      // The canvas leaving is not the user leaving: no user teardown.
+      if (p.identity === MEETING_CANVAS_IDENTITY) { meetingCanvasInRoom = false; console.log('📽️ meeting-canvas left the LiveKit room'); return }
+      handleParticipantDisconnected(p)
+    })
     room.on(RoomEvent.DataReceived, handleDataReceived)
     // Phone calls: keypad 2 denies the pending approval; 1 allows only once
     // PHONE_KEYPAD_APPROVALS_ENABLED is on. Only from the caller in an authorised phone room.
@@ -5981,7 +5986,7 @@ async function main() {
     // The meeting canvas joining as a listener = browser-parity audio path is
     // LIVE: the agent's normal session.say plays through the canvas into the
     // meeting, so tts_say suppression/redirect must stand down.
-    if (participant.identity === 'meeting-canvas') {
+    if (participant.identity === MEETING_CANVAS_IDENTITY) {
       meetingCanvasInRoom = true
       console.log('📽️🔊 meeting-canvas joined the LiveKit room — native session.say relays to the meeting')
       return // not a user; skip session setup for it
@@ -8539,7 +8544,7 @@ async function main() {
   // frontends still function.
   canvasTokenHook = async () => {
     if (!activeRoomName) return null
-    const token = await mintRoomToken(activeRoomName, { identity: 'meeting-canvas', name: 'Meeting Canvas', metadata: { type: 'canvas' } }, { canPublish: false, canSubscribe: true, canPublishData: false })
+    const token = await mintRoomToken(activeRoomName, { identity: MEETING_CANVAS_IDENTITY, name: 'Meeting Canvas', metadata: { type: 'canvas' } }, { canPublish: false, canSubscribe: true, canPublishData: false })
     return { token, url: process.env.LIVEKIT_URL || '', room: activeRoomName }
   }
 

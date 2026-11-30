@@ -13,6 +13,7 @@ import {
   isViewerIdentity,
   resolveJoin,
   roomOccupants,
+  MEETING_CANVAS_IDENTITY,
 } from '../src/data-sender-auth.js'
 
 let pass = 0
@@ -69,6 +70,15 @@ t('viewers do not count as people in the room (leave and idle timers)', () => {
   assert.equal(roomOccupants([]), 0)
 })
 
+t('the meeting canvas, the agent identity and the phone line player are not people (#728)', () => {
+  assert.equal(roomOccupants([MEETING_CANVAS_IDENTITY, 'osborn-agent', 'osborn-greeting']), 0)
+  assert.equal(roomOccupants([MEETING_CANVAS_IDENTITY, CTRL]), 1)
+})
+
+t('index.ts: the canvas leaving runs no user teardown (#728)', () => {
+  assert.match(src, /p\.identity === MEETING_CANVAS_IDENTITY\) \{ meetingCanvasInRoom = false[^\n]*return \}/)
+})
+
 // Wiring in index.ts.
 const between = (from: string, to: string) => {
   const a = src.indexOf(from)
@@ -84,7 +94,7 @@ t('index.ts: join handler returns for a viewer before anything else runs', () =>
 })
 
 t('index.ts: a viewer leaving tears nothing down', () => {
-  assert.match(src, /room\.on\(RoomEvent\.ParticipantDisconnected, \(p: RemoteParticipant\) => \{ if \(!isViewerIdentity\(p\.identity\)\) handleParticipantDisconnected\(p\) \}\)/)
+  assert.match(src, /room\.on\(RoomEvent\.ParticipantDisconnected, \(p: RemoteParticipant\) => \{\s*if \(isViewerIdentity\(p\.identity\)\) return/)
   assert.equal(src.match(/RoomEvent\.ParticipantDisconnected/g)?.length, 1, 'the only registration is the guarded one')
 })
 
