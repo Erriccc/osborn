@@ -1,10 +1,9 @@
 // Latest screen-share frame, attached to a user turn only when the user speaks (#472).
-// One frame in memory, no backlog, nothing sampled between turns. The frame is
-// dropped when the share stops.
+// The stream is read while the share is live but only the newest frame is kept, and
+// it is encoded only for a turn. The frame is dropped when the share stops.
 
 import { llm } from '@livekit/agents'
 import { TrackKind, TrackSource, VideoStream, type RemoteTrack } from '@livekit/rtc-node'
-import { steersTurn } from './content/transcript-sanitizer.js'
 
 const SCREEN_MAX_EDGE = 1280
 /** Images per ClaudeLLM instance; past this a turn goes without a frame. */
@@ -70,10 +69,4 @@ export async function latestScreenImage(): Promise<ScreenImage | null> {
     console.warn(`⚠️ screen frame encode failed: ${(e as Error)?.message || e}`)
     return null
   }
-}
-
-/** A voice or typed user turn (typed ones lead with "[time: …]", enriched ones with [INTERRUPTED]/[CONTEXT]).
- *  Meeting chunks, [SYSTEM notes, [NOTIFICATION]s (steersTurn) and [EMERGENCY STOP] never carry a frame. */
-export function turnTakesFrame(userText: string): boolean {
-  return steersTurn(userText) && !userText.startsWith('[EMERGENCY STOP]')
 }

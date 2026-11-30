@@ -14,7 +14,7 @@ import { saveSessionMetadata, getSessionWorkspace } from './config.js'
 import { statusManager } from './status-manager.js'
 import { getResearchSystemPrompt, getDirectModeResearchPrompt, getTurnShapeReminder, SPEAK_CADENCE_N, getSpeakCadenceNudge, getStewardPrompt, getChainReminder, getGroundingBlock, getRecalledContextBlock, getFollowThroughRecap, getPointsChecklist, getLongLocalWriteNote, PHONE_TOOLS_DENIED } from './prompts.js'
 import { dispatchCallRefusal, DISPATCH_TOOL } from './dispatch.js'
-import { steersTurn } from './content/transcript-sanitizer.js'
+import { steersTurn, cleanTurnText } from './content/transcript-sanitizer.js'
 import { phoneToolPolicy } from './data-sender-auth.js'
 import { openStore, recall, storeExists, updateSessionStore, getStorePath, type RecallHit } from './session-store.js'
 import { appendCompactionRecord, countTranscriptRows } from './compaction-log.js'
@@ -38,7 +38,7 @@ import { isOwnApiCurl } from './canvas-key.js'
 import { currentIdOnPush } from './stale-turn.js'
 import { markPush, markHookDone } from './turn-timing.js'
 import { envWholeNumber } from './env-keys.js'
-import { latestScreenImage, turnTakesFrame, MAX_FRAMES_PER_SESSION, type ScreenImage } from './screen-frame.js'
+import { latestScreenImage, MAX_FRAMES_PER_SESSION, type ScreenImage } from './screen-frame.js'
 
 // Directory of this module — used to locate co-located prompt files (e.g., compact-learnings instruction).
 const __claudeLlmDir = dirname(fileURLToPath(import.meta.url))
@@ -2322,9 +2322,10 @@ export class ClaudeLLM extends llm.LLM {
 
   #framesSent = 0
 
-  /** The share's newest frame for a hub user turn, or null (no share, tagged turn, background slot, cap reached). One per turn. */
+  /** The share's newest frame for a hub turn with the user's own words, or null (no share, background slot, cap
+   *  reached; a [SYSTEM/[MEETING/[NOTIFICATION turn (steersTurn), or a client notice or [EMERGENCY STOP] (cleanTurnText)). One per turn. */
   async screenFrameFor(userText: string): Promise<ScreenImage | null> {
-    if (!this.#opts.hubTools || !turnTakesFrame(userText)) return null
+    if (!this.#opts.hubTools || !steersTurn(userText) || cleanTurnText(userText) === null) return null
     if (this.#framesSent >= MAX_FRAMES_PER_SESSION) return null
     const image = await latestScreenImage()
     if (image) {

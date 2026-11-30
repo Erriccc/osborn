@@ -26,6 +26,7 @@ import type {
 import { askPipelineFastBrain } from '../../src/pipeline-fastbrain.js'
 import type { ClaudeLLM } from '../../src/claude-llm.js'
 import type { PipelineDirectLLM } from '../../src/pipeline-direct-llm.js'
+import type { ScreenImage } from '../../src/screen-frame.js'
 
 type Eq<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false
 type Expect<T extends true> = T
@@ -65,7 +66,7 @@ type _pushCallbacks = Expect<Eq<Parameters<ClaudeLLM['pushMessage']>[2], {
   eventEmitter: EventEmitter
 }>>
 type _pushOpts = Expect<Eq<Parameters<ClaudeLLM['pushMessage']>[3],
-  { priority?: 'now' | 'next' | 'later' } | undefined>>
+  { priority?: 'now' | 'next' | 'later'; image?: ScreenImage | null } | undefined>>
 type _interruptQuery = Expect<Eq<ReturnType<ClaudeLLM['interruptQuery']>, Promise<boolean>>>
 
 // ── D: PipelineDirectLLM — SYNCHRONOUS chat() + passthroughs ────────────────
