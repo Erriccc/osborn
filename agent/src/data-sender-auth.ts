@@ -140,18 +140,11 @@ export function isViewerIdentity(identity: string | undefined | null): boolean {
 /** Identity the meeting canvas page joins with (GET /canvas-token). */
 export const MEETING_CANVAS_IDENTITY = 'meeting-canvas'
 
-/** Prefix of the phone line player's URL ingress (`osborn-<name>`, frontend phone-calls.ts); also covers AGENT_SELF_IDENTITY. */
-export const AGENT_IDENTITY_PREFIX = 'osborn-'
-
-/** Not a person: a read-only viewer, the meeting canvas, the agent's own identities and the phone line player. */
-export function isNonPersonIdentity(identity: string | undefined | null): boolean {
-  return isViewerIdentity(identity) || identity === MEETING_CANVAS_IDENTITY || (!!identity && identity.startsWith(AGENT_IDENTITY_PREFIX))
-}
-
-/** People in the room for the leave and idle timers: everyone but viewers, the canvas and the agent's own participants. */
+/** People in the room for the leave and idle timers: everyone but viewers, the canvas and `osborn-*`
+ *  (AGENT_SELF_IDENTITY and the phone line player's ingress, frontend phone-calls.ts). */
 export function roomOccupants(identities: Iterable<string>): number {
   let n = 0
-  for (const id of identities) if (!isNonPersonIdentity(id)) n++
+  for (const id of identities) if (!isViewerIdentity(id) && id !== MEETING_CANVAS_IDENTITY && !id.startsWith('osborn-')) n++
   return n
 }
 
