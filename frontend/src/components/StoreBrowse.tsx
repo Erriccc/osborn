@@ -27,6 +27,7 @@ interface CatalogEntry {
   rev: string
   license: string
   scripts: string[]
+  licenseFile?: string
   trust: 'anthropic' | 'community'
   plugin?: string
   category?: string
@@ -183,6 +184,7 @@ export function StoreBrowse({ request, yours, onInstallAgent, onSkillsChanged, t
         <div className="mt-1 flex flex-wrap gap-x-2 gap-y-0.5 text-[10px] text-[var(--text-muted)]">
           <span>{s?.label || e.source}{e.plugin ? ` / ${e.plugin}` : ''}</span>
           <span>{e.license}</span>
+          {e.licenseFile && <span title={`Copied into the skill as LICENSE from ${e.licenseFile}`}>+ LICENSE file</span>}
           <span title={e.sha}>pinned @{e.sha.slice(0, 7)}</span>
           {e.model && <span>model {e.model}</span>}
           {e.tools.length > 0 && <span title={e.tools.join(', ')}>tools: {e.tools.slice(0, 5).join(', ')}{e.tools.length > 5 ? '…' : ''}</span>}
