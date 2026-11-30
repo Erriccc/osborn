@@ -271,7 +271,7 @@ export function BrowserPanel({ autoWatch = false }: { autoWatch?: boolean } = {}
   }
   // Control changes wait for queued input, so a hand-back can't overtake keystrokes sent just before it.
   const afterInput = <T,>(fn: () => Promise<T>) => { flushPending(); const run = inputChain.current.then(fn, fn); inputChain.current = run.catch(() => {}); return run }
-  const takeControl = () => activeI != null && afterInput(() => post('tab', { op: 'takeover', i: activeI }, 'take control'))
+  const takeControl = (i: number | undefined) => i != null && afterInput(() => post('tab', { op: 'takeover', i }, 'take control'))
   // A takeover is handed back to the agent; a tab you opened (your sign-ins) is closed by the engine.
   const handBack = () => activeI != null && afterInput(() => post('tab', { op: shownTakeover ? 'handback' : 'release', i: activeI }, 'hand back'))
   // One request at a time, in order: a click then fast typing must not race.
@@ -479,24 +479,25 @@ export function BrowserPanel({ autoWatch = false }: { autoWatch?: boolean } = {}
         </div>
       )}
 
-      {/* Tabs, like a browser's tab bar: only your own tabs are chips; other
-          people's and agents' tabs are one count, with no ids or owners. */}
+      {/* Tabs, like a browser's tab bar: your own tabs are chips, an agent's tab is a
+          Take control chip (no URL); other people's tabs are one count, with no ids or owners. */}
       {watching && (() => {
         const all = status?.tabs ?? []
-        const mine = all.filter((t) => !!me && status?.tabsByOwner?.find((o) => o.i === t.i)?.owner === me)
-        // Count only tabs someone else owns; an unowned tab (the room, a released tab) is not "in use".
         const ownerOfTab = (i: number) => status?.tabsByOwner?.find((x) => x.i === i)?.owner
-        const isAgent = (o: string | null | undefined) => !!o && o !== me && !o.startsWith('person:') && o !== 'person'
-        // An agent's tab is a chip too: the engine allows taking it over (not switching to it), its URL stays hidden until then.
-        const agentTabs = all.filter((t) => isAgent(ownerOfTab(t.i)))
-        const others = all.filter((t) => { const o = ownerOfTab(t.i); return !!o && o !== me && !isAgent(o) }).length
+        const mine = all.filter((t) => !!me && ownerOfTab(t.i) === me)
+        // Unowned tabs (the room, a released tab) are not "in use". Other people show as "person" or "person:…".
+        const othersOwn = (o: string | null | undefined): o is string => !!o && o !== me
+        const isPerson = (o: string) => o === 'person' || o.startsWith('person:')
+        // The engine lets a person take over an agent's tab, never tab 0 (the voice room; personMayTake).
+        const agentTabs = all.filter((t) => { const o = ownerOfTab(t.i); return t.i > 0 && othersOwn(o) && !isPerson(o) })
+        const others = all.filter((t) => { const o = ownerOfTab(t.i); return othersOwn(o) && isPerson(o) }).length
         if (!all.length) return null
         return (
           <div className="flex items-center gap-2">
             {agentTabs.length > 0 && (
               <div className="flex min-w-0 gap-1 overflow-x-auto">
                 {agentTabs.map((t) => (
-                  <button key={t.i} onClick={() => afterInput(() => post('tab', { op: 'takeover', i: t.i }, 'take control'))} disabled={!!busy}
+                  <button key={t.i} onClick={() => takeControl(t.i)} disabled={!!busy}
                     title="A tab the agent is driving. Take control pauses the agent so you can sign in yourself; hand back when done."
                     className="flex shrink-0 items-center gap-1 rounded-t-lg border border-border-subtle bg-surface px-2 py-1 text-xs text-text-secondary hover:bg-surface-2 disabled:opacity-50">
                     Agent’s tab · Take control
@@ -556,7 +557,7 @@ export function BrowserPanel({ autoWatch = false }: { autoWatch?: boolean } = {}
         ) : (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-neutral-800 bg-neutral-900 px-3 py-2 text-xs text-neutral-400">
             <span>{shownOwner ? `${label(shownOwner)} ${shownOwner === me ? 'are' : 'is'} driving this tab. Taking control pauses it until you hand back.` : 'Nobody is driving this tab.'}</span>
-            <button onClick={takeControl} disabled={!!busy} className="rounded-lg border border-neutral-600 px-3 py-1 text-neutral-200 hover:bg-neutral-800 disabled:opacity-50">Take control</button>
+            <button onClick={() => takeControl(activeI)} disabled={!!busy} className="rounded-lg border border-neutral-600 px-3 py-1 text-neutral-200 hover:bg-neutral-800 disabled:opacity-50">Take control</button>
           </div>
         )
       )}
