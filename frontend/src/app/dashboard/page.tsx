@@ -425,7 +425,7 @@ export default function Dashboard() {
     // agentUrl is transiently 'localhost' before the sandbox URL lands — don't
     // wipe the last-known city then (that flashed "Cloud" on mobile).
     if (connectionMode === 'local') { setMachineRegion(null); return }
-    if (isLocalAgentUrl(agentUrl)) return
+    if (isLocalAgentUrl(agentUrl) || sandboxStatus !== 'running') return  // asking a stopped machine wakes it (#730)
     fetch(`${agentUrl.replace(/\/$/, '')}/health`, { signal: AbortSignal.timeout(8000) })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
@@ -436,7 +436,7 @@ export default function Dashboard() {
         }
       })
       .catch(() => {})
-  }, [agentUrl, connectionMode])
+  }, [agentUrl, connectionMode, sandboxStatus])
 
   // Persist prefs
   useEffect(() => {
@@ -492,8 +492,7 @@ export default function Dashboard() {
       } catch {}
     }
 
-    // A cloud machine that is not running is never asked: the request would wake it (Fly
-    // auto-start). The fetch runs when the status poll reports it running (#730).
+    // Asking a cloud machine that is not running wakes it (Fly auto-start, #730); the poll's switch to running fetches.
     if (connectionMode === 'cloud' && sandboxStatusRef.current !== 'running') return
 
     setSessionsLoading(true)
