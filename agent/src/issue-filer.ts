@@ -10,7 +10,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
-import type { AgentDef } from './agent-store.js'
+import { today } from './content/content-llm.js'
+import { envWholeNumber } from './env-keys.js'
 import { outboundText, type KnownIssue } from './follow-through-client.js'
 import { getIssueFilerPrompt } from './prompts.js'
 
@@ -18,28 +19,18 @@ const MODEL = 'claude-haiku-5-5'
 const FILER_TIMEOUT_MS = 20_000
 const MAX_TOKENS = 1500
 
-/** The built-in agent definition: no tools, one model call, read fresh like the other prompt files. */
-export const getIssueFiler = (): AgentDef => ({
-  description: 'Decides at a flush point which open follow-through items become GitHub issues, merging duplicates against open and closed issues.',
-  prompt: getIssueFilerPrompt(),
-  tools: [],
-  model: 'haiku',
-})
-
 /** The daily cap on issues the filer may create: a whole number of 1 or more, else the filer is off. */
 export function filerDailyCap(env: NodeJS.ProcessEnv = process.env): number | null {
-  const raw = env.OSBORN_ISSUE_FILER_DAILY_CAP?.trim()
-  return raw && /^\d{1,4}$/.test(raw) && Number(raw) >= 1 ? Number(raw) : null
+  return envWholeNumber(env.OSBORN_ISSUE_FILER_DAILY_CAP) || null
 }
 
 const capFile = () => join(homedir(), '.osborn', 'issue-filer-cap.json')
-const dayOf = (now: number) => new Date(now).toISOString().slice(0, 10)
 
 /** Issues the filer created today (UTC), kept on this machine. */
 export function filedToday(now = Date.now(), path = capFile()): number {
   try {
     const o = JSON.parse(readFileSync(path, 'utf-8'))
-    return o?.day === dayOf(now) && Number.isInteger(o.count) && o.count > 0 ? o.count : 0
+    return o?.day === today(now) && Number.isInteger(o.count) && o.count > 0 ? o.count : 0
   } catch { return 0 }
 }
 
@@ -47,13 +38,13 @@ export function addFiledToday(n: number, now = Date.now(), path = capFile()): vo
   if (n <= 0) return
   try {
     if (!existsSync(dirname(path))) mkdirSync(dirname(path), { recursive: true })
-    writeFileSync(path, JSON.stringify({ day: dayOf(now), count: filedToday(now, path) + n }))
+    writeFileSync(path, JSON.stringify({ day: today(now), count: filedToday(now, path) + n }))
   } catch { /* best effort: the server's own daily cap still applies */ }
 }
 
 export interface FilerItem { key: string; kind: string; text: string; source: string }
 export type FilerDecision =
-  | { key: string; action: 'file'; text?: string }
+  | { key: string; action: 'file' }
   | { key: string; action: 'duplicate'; issue: number }
   | { key: string; action: 'merge'; into: string }
   | { key: string; action: 'skip' }
@@ -78,10 +69,8 @@ export function parseFilerReply(text: string, items: FilerItem[], known: KnownIs
   const out = new Map<string, FilerDecision>()
   for (const d of o.decisions) {
     if (!d || typeof d.key !== 'string' || !keys.has(d.key) || out.has(d.key)) return null
-    if (d.action === 'file') {
-      const t = typeof d.text === 'string' ? outboundText(d.text) : ''
-      out.set(d.key, { key: d.key, action: 'file', ...(t ? { text: t } : {}) })
-    } else if (d.action === 'duplicate') {
+    if (d.action === 'file') out.set(d.key, { key: d.key, action: 'file' })
+    else if (d.action === 'duplicate') {
       if (!Number.isInteger(d.issue) || !numbers.has(d.issue)) return null
       out.set(d.key, { key: d.key, action: 'duplicate', issue: d.issue })
     } else if (d.action === 'merge') {
@@ -106,7 +95,7 @@ export async function runIssueFiler(
     const r = await (opts.fetchFn ?? fetch)('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
-      body: JSON.stringify({ model: MODEL, max_tokens: MAX_TOKENS, system: getIssueFiler().prompt, messages: [{ role: 'user', content: buildFilerInput(items, known) }] }),
+      body: JSON.stringify({ model: MODEL, max_tokens: MAX_TOKENS, system: getIssueFilerPrompt(), messages: [{ role: 'user', content: buildFilerInput(items, known) }] }),
       signal: AbortSignal.timeout(FILER_TIMEOUT_MS),
     })
     if (r.status !== 200) return null

@@ -362,7 +362,7 @@ export async function listKnownIssues(repo: string): Promise<KnownIssue[] | null
     if (!Array.isArray(rows)) return null
     return rows
       .filter((it) => !it.pull_request && typeof it.title === 'string')
-      .map((it) => ({ number: it.number, title: it.title!.slice(0, 200), state: it.state === 'closed' ? 'closed' as const : 'open' as const, ...(it.state_reason === 'not_planned' ? { notPlanned: true } : {}), url: hitOf(repo, it).url }))
+      .map((it) => ({ number: it.number, title: it.title!, state: it.state === 'closed' ? 'closed' as const : 'open' as const, ...(it.state_reason === 'not_planned' ? { notPlanned: true } : {}), url: hitOf(repo, it).url }))
   } catch {
     return null
   }

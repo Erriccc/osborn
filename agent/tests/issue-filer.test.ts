@@ -60,10 +60,9 @@ await t('input is data: redacted and one JSON row per item', () => {
   assert.match(s, /<issues>\n\{"number":7,"state":"closed-completed"/)
 })
 
-await t('the agent definition loads with no tools', () => {
-  const a = F.getIssueFiler()
-  assert.deepEqual(a.tools, [])
-  assert.match(a.prompt, /exactly one decision/)
+await t('the filer prompt loads from its prompt file', async () => {
+  const { getIssueFilerPrompt } = await import('../src/prompts.js')
+  assert.match(getIssueFilerPrompt(), /exactly one decision/)
 })
 
 // ── flush ──
@@ -83,22 +82,23 @@ const route = (async (url: string, init: any) => {
 const deps = (extra: any = {}) => ({ publicSince: () => '2000-01-01T00:00:00.000Z', syncToken: 'tok-0123456789abcdef', frontendUrl: 'https://f', repoFor: () => 'o/r', fetchFn: route, filerCap: 5, now: Date.UTC(2026, 5, 1), ...extra })
 const decide = (d: unknown) => (async () => d) as any
 
-await t('flush: file one (rewritten), merge one into it, duplicate one, skip one; nothing is judged twice', async () => {
+await t('flush: file one (own words), merge one into it, duplicate one, skip one; nothing is judged twice', async () => {
   posted = []
   const r = await flushSession(sid, cwd, deps({ filer: decide([
-    { key: key('ship the thing'), action: 'file', text: 'Ship the thing' },
+    { key: key('ship the thing'), action: 'file', text: 'Ship the thing' }, // a rewrite is ignored: the user's own words are filed
     { key: key('ship the thing please'), action: 'merge', into: key('ship the thing') },
     { key: key('already tracked'), action: 'duplicate', issue: 7 },
     { key: key('thanks bye'), action: 'skip' },
   ]) }))
   assert.equal(r.status, 'done')
   assert.equal(posted.length, 1)
-  assert.deepEqual(posted[0].items.map((i: any) => i.text), ['Ship the thing'])
+  assert.deepEqual(posted[0].items.map((i: any) => i.text), ['ship the thing'])
   const recs = L.readLoopRecords(sid, cwd)
   const url = (id: string) => recs.filter((x) => x.kind === 'filed' && x.id === id).map((x) => x.url)
   assert.deepEqual(url(L.loopIds.ask('ship the thing')), ['https://github.com/o/r/issues/20'])
   assert.deepEqual(url(L.loopIds.ask('ship the thing please')), ['https://github.com/o/r/issues/20'], 'merged into the filed one')
-  assert.deepEqual(url(L.loopIds.ask('already tracked')), ['https://github.com/o/r/issues/7'], 'duplicate points at the existing issue')
+  assert.deepEqual(url(L.loopIds.ask('already tracked')), [], 'a duplicate is judged, never claimed as filed')
+  assert.ok(recs.some((x) => x.kind === 'judged' && x.id === L.loopIds.ask('already tracked')))
   assert.ok(recs.some((x) => x.kind === 'judged' && x.id === L.loopIds.ask('thanks bye')))
   assert.equal(L.fileableLoops(recs).length, 0)
   assert.equal((await flushSession(sid, cwd, deps())).status, 'nothing')

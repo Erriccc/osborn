@@ -112,9 +112,10 @@ export async function flushSession(sessionId: string, cwd: string, deps: FlushDe
         const id = byKey.get(d.key)!
         const it = payload.find((p) => p.key === d.key)!
         if (d.action === 'skip') appendLoopRecord(sessionId, cwd, { kind: 'judged', id })
-        else if (d.action === 'duplicate') appendLoopRecord(sessionId, cwd, { kind: 'filed', id, url: known.find((k) => k.number === d.issue)!.url })
+        // Not 'filed': the recap would tell the user it was filed, and the issue may be closed.
+        else if (d.action === 'duplicate') appendLoopRecord(sessionId, cwd, { kind: 'judged', id })
         else if (d.action === 'merge') merged.set(id, d.into)
-        else if (keep.length < room) keep.push(d.text ? { ...it, text: d.text } : it)
+        else if (keep.length < room) keep.push(it)
       }
       payload.splice(0, payload.length, ...keep)
       if (!payload.length) return { status: 'done', filed: 0, repo, via }
