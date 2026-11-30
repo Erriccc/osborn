@@ -74,11 +74,13 @@ export default function EmailOtpLogin({ supabase }: { supabase: SupabaseClient }
 
   if (step === 'email') {
     return (
-      <form onSubmit={send} className="flex flex-col gap-2">
+      <form onSubmit={send} noValidate className="flex flex-col gap-2">
         <input
           type="email"
           aria-label="Email address"
           inputMode="email"
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? 'email-error' : undefined}
           autoComplete="email"
           placeholder="you@email.com"
           value={email}
@@ -93,7 +95,7 @@ export default function EmailOtpLogin({ supabase }: { supabase: SupabaseClient }
         >
           {busy === 'send' ? 'Sending…' : 'Email me a code'}
         </button>
-        {error ? <p className="text-red-400 text-[13px] text-center">{error}</p> : null}
+        <p id="email-error" role="alert" className="text-red-400 text-[13px] text-center empty:sr-only">{error}</p>
       </form>
     )
   }
