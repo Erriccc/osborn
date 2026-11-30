@@ -239,3 +239,18 @@ export function saySwitchOutcome(replies: { type?: string; success?: boolean; re
 export function sayModeChanged(mode: ApprovalMode): string {
   return `${approvalModeLabel(mode)} is on. That's saved, so it stays on in the app and on later calls until you change it.`
 }
+
+// "Is filing on for this project?" (#685): answered in any room, never by the model, and read-only.
+const FILING_QUESTION = /^(?:is |are )?(?:(?:issue |github )?filing|follow through|follow-through) (?:on|enabled|turned on|switched on|active)(?: for (?:this|the) (?:project|repo|repository))?$|^(?:am i|are we) (?:filing|incognito|public)(?: on github)?(?: for (?:this|the) project)?$|^(?:is (?:this|the) project (?:incognito|public)|what is (?:the )?filing (?:state|status))$/
+
+/** Whether an utterance is the whole question "is filing on for this project?". */
+export function isFilingQuestion(text: string): boolean {
+  const s = normalizeUtterance(text).replace(/^(?:tell me |can you tell me )/, '')
+  return s.split(' ').length <= MAX_WORDS && FILING_QUESTION.test(s)
+}
+
+/** The spoken answer: on or off for this project, and which repo it files to. */
+export function sayFiling(f: { on: boolean; repo?: string }): string {
+  if (f.on) return f.repo ? `Yes. Filing is on for this project: follow-through items go to ${f.repo}. On a public repo only what you asked for out loud is filed, and anything that sounds security-related is held.` : `Filing is on for this project, but it has no repo to file to yet, so nothing is filed. Link a repo in Settings.`
+  return f.repo ? `No. Filing is off for this project; it is linked to ${f.repo}. Turn it on in Settings.` : `No. Filing is off for this project and no repo is linked. Nothing is filed on GitHub.`
+}
