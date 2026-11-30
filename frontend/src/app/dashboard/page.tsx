@@ -475,37 +475,27 @@ export default function Dashboard() {
       setAgentOnline(false); setSessions([]); setBaseCwd(null); setSessionsLoading(false); return
     }
 
+    // Asking a cloud machine that is not running wakes it (Fly auto-start, #730); the poll's switch to running fetches.
+    // Then the last list is shown however old, so Recent is not stuck loading while the machine boots.
+    const notRunning = connectionMode === 'cloud' && sandboxStatusRef.current !== 'running'
     // Serve from cache if fresh and not forced
-    if (!force) {
+    if (!force || notRunning) {
       try {
         const raw = localStorage.getItem(SESSIONS_CACHE_KEY)
         if (raw) {
           const { data, ts } = JSON.parse(raw)
-          if (Date.now() - ts < SESSIONS_CACHE_TTL) {
+          const fresh = !force && Date.now() - ts < SESSIONS_CACHE_TTL
+          if (fresh || notRunning) {
             setSessions(data.sessions || [])
             setBaseCwd(typeof data.baseCwd === 'string' && data.baseCwd ? data.baseCwd : null)
-            setAgentOnline(true)
+            if (fresh) setAgentOnline(true)
             setSessionsLoading(false)
-            return
+            if (fresh) return
           }
         }
       } catch {}
     }
-
-    // Asking a cloud machine that is not running wakes it (Fly auto-start, #730); the poll's switch to running fetches.
-    if (connectionMode === 'cloud' && sandboxStatusRef.current !== 'running') {
-      // Show the last list, however old, so Recent is not stuck loading while the machine boots.
-      try {
-        const raw = localStorage.getItem(SESSIONS_CACHE_KEY)
-        if (raw) {
-          const { data } = JSON.parse(raw)
-          setSessions(data.sessions || [])
-          setBaseCwd(typeof data.baseCwd === 'string' && data.baseCwd ? data.baseCwd : null)
-          setSessionsLoading(false)
-        }
-      } catch {}
-      return
-    }
+    if (notRunning) return
 
     setSessionsLoading(true)
     try {
