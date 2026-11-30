@@ -4,6 +4,7 @@
  * it; if no one else is in the room (viewers do not count), delete the room.
  */
 import { RoomServiceClient } from 'livekit-server-sdk'
+import { ParticipantKind } from '@livekit/rtc-node'
 import { roomOccupants } from './data-sender-auth.js'
 
 type GhostClient = Pick<RoomServiceClient, 'removeParticipant' | 'listParticipants' | 'deleteRoom'>
@@ -19,7 +20,8 @@ export async function cleanupGhostRoom(
     console.warn(`👻 removeParticipant ${agentIdentity} in ${roomName}: ${(e as Error).message}`)
   }
   try {
-    const left = roomOccupants((await client.listParticipants(roomName)).filter((p) => p.identity !== agentIdentity))
+    const left = roomOccupants((await client.listParticipants(roomName)).filter((p) => p.identity !== agentIdentity)
+      .map((p) => ({ identity: p.identity, ingress: Number(p.kind) === ParticipantKind.INGRESS })))
     if (left === 0) {
       await client.deleteRoom(roomName)
       return 'deleted'
