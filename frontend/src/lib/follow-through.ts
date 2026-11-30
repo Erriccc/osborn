@@ -21,7 +21,7 @@ export const DAILY_ITEM_CAP = 30
 export const accountLimiter = createRateLimiter({ limit: DAILY_ITEM_CAP, windowMs: 24 * 60 * 60_000, maxKeys: 10_000 })
 
 /** Absolute, home-relative, Windows and relative (`src/x/y.ts`) file paths → `<path>` (URLs are left alone). */
-function scrubPaths(text: string): string {
+export function scrubPaths(text: string): string {
   return (text ?? '')
     .replace(/(^|[^\w:/.~-])(?:~\/|\/)(?:[^\s/'"`<>()]+\/)+[^\s'"`<>()]*/g, '$1<path>')
     .replace(/\b[A-Za-z]:\\(?:[^\s\\'"`<>]+\\)*[^\s'"`<>]*/g, '<path>')

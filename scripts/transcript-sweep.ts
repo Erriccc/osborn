@@ -7,19 +7,17 @@ import { basename } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { terms } from '../agent/src/stopwords.js'
 import { redactSecrets } from '../agent/src/content/secret-rules.js'
-import { listLedgers, openLoops, readLoopRecordsAt, type LoopItem } from '../agent/src/loops-ledger.js'
-
-const DAY = 864e5
+import { isWorkKind, listLedgers, openLoops, readLoopRecordsAt, type LoopItem } from '../agent/src/loops-ledger.js'
+import { scrubPaths } from '../frontend/src/lib/follow-through.js'
+import { DAY, shared } from './issue-sweep.js'
 
 export interface EvidenceRow { kind: 'commit' | 'pr' | 'issue'; ref: string; text: string; at: number; url?: string }
 export interface Ledger { sessionId: string; cwd?: string; items: LoopItem[]; evidence: EvidenceRow[] }
 export type Verdict = 'done' | 'partly' | 'not done'
 export interface Finding { sessionId: string; text: string; kind: string; verdict: Verdict; evidence?: string }
 
-/** Secrets masked, absolute and ~ paths reduced to their last segment. */
-export function clean(text: string): string {
-  return redactSecrets(text).replace(/(?<![\w.])~?\/(?:[\w.@-]+\/)+([\w.@-]+)/g, '…/$1')
-}
+/** Secrets masked, file paths → `<path>` (the follow-through scrubber). */
+export const clean = (text: string): string => redactSecrets(scrubPaths(text))
 
 /** done: an evidence row from after the item shares 3+ terms (or most of a short item's); partly: 2 shared; else not done. */
 export function judge(item: LoopItem, evidence: EvidenceRow[]): { verdict: Verdict; row?: EvidenceRow } {
@@ -28,8 +26,7 @@ export function judge(item: LoopItem, evidence: EvidenceRow[]): { verdict: Verdi
   let best: { n: number; row?: EvidenceRow } = { n: 0 }
   for (const row of evidence) {
     if (row.at < since) continue
-    let n = 0
-    for (const t of terms(row.text)) if (want.has(t)) n++
+    const n = shared(terms(row.text), want)
     if (n > best.n) best = { n, row }
   }
   const need = Math.min(3, Math.max(2, want.size))
@@ -44,13 +41,13 @@ export function sweepTranscripts({ ledgers, now = Date.now(), days = 14 }: { led
   for (const l of ledgers) {
     const theme = l.cwd ? basename(l.cwd) : 'unknown project'
     for (const item of l.items) {
-      if (item.kind.startsWith('work_') || !item.text) continue
+      if (isWorkKind(item.kind) || !item.text) continue
       const age = now - Date.parse(item.at)
       if (!(age >= 0 && age <= days * DAY)) continue
       const { verdict, row } = judge(item, l.evidence)
       ;(themes[theme] ??= []).push({
         sessionId: l.sessionId.slice(0, 8), kind: item.kind, text: clean(item.text).slice(0, 200), verdict,
-        ...(row ? { evidence: `${row.kind} ${clean(row.ref)}${row.url ? ` ${row.url}` : ''}` } : {}),
+        ...(row ? { evidence: `${row.kind} ${row.ref}${row.url ? ` ${row.url}` : ''}` } : {}),
       })
     }
   }

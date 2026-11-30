@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { terms } from '../agent/src/stopwords.js'
 import { FOLLOW_THROUGH_LABEL, REPO } from '../frontend/src/lib/github-issue-mirror.js'
 
-const DAY = 864e5
+export const DAY = 864e5
 const CLAIM = /^claim:\s+(\S+)\s+(\S+)\s+(\S+?)[.,;]*[ \t]*$/m
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/
 
@@ -19,7 +19,7 @@ export function parseClaim(body: string) {
   return { agent: m[1], expiry: m[3], ms: ISO.test(m[3]) ? Date.parse(m[3]) : NaN }
 }
 
-const shared = (a, b) => {
+export const shared = (a: Set<string>, b: Set<string>): number => {
   let n = 0
   for (const t of a) if (b.has(t)) n++
   return n
