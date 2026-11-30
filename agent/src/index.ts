@@ -5957,7 +5957,7 @@ async function main() {
     room.on(RoomEvent.ParticipantDisconnected, (p: RemoteParticipant) => {
       if (isViewerIdentity(p.identity)) return
       // The canvas leaving is not the user leaving: no user teardown.
-      if (p.identity === MEETING_CANVAS_IDENTITY) { meetingCanvasInRoom = false; console.log('📽️ meeting-canvas left the LiveKit room'); return }
+      if (p.identity === MEETING_CANVAS_IDENTITY) { if (room.remoteParticipants.has(MEETING_CANVAS_IDENTITY)) return; meetingCanvasInRoom = false; console.log('📽️ meeting-canvas left the LiveKit room'); return }
       handleParticipantDisconnected(p)
     })
     room.on(RoomEvent.DataReceived, handleDataReceived)
@@ -8509,6 +8509,7 @@ async function main() {
     activeRoom = null
     activeRoomName = null
     phoneRoomName = null
+    meetingCanvasInRoom = false
     clearPhoneCode()
     if (aloneTimer) { clearTimeout(aloneTimer); aloneTimer = null }
     cancelFastLeaveTimer()
