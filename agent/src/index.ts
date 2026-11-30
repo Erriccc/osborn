@@ -7054,6 +7054,18 @@ async function main() {
     if (participant.identity === controllingUserIdentity) controllingUserIdentity = null
     cancelPendingSwitch('participant_disconnected', false)
 
+    // Abrupt drop (phone died, tab killed, network gone: no hang-up): file the open follow-through items now,
+    // before the slots are released and the brain is parked or killed. The same flush the session-end paths run
+    // (idempotent: per-session lock, `filed` records), so the later flush at grace expiry finds nothing new.
+    // Clean End is CLIENT_INITIATED; DUPLICATE_IDENTITY is a device handoff (the same user rejoined elsewhere).
+    if (participant.disconnectReason !== DisconnectReason.CLIENT_INITIATED && participant.disconnectReason !== DisconnectReason.DUPLICATE_IDENTITY) {
+      const targets = [
+        { id: warmParkKey(currentLLM as any), cwd: (currentLLM as any)?.workingDirectory || workingDir },
+        ...[...slots.values()].map(s => ({ id: warmParkKey(s.llm as any), cwd: s.workingDir || workingDir })),
+      ]
+      for (const t of targets) if (t.id && t.cwd) void launchLoopsFlush({ sessionId: t.id, cwd: t.cwd }, 'abrupt_disconnect')
+    }
+
     // Full cleanup — stop all background work to avoid accumulating API usage
     voiceQueue.length = 0
     isProcessingQueue = false
