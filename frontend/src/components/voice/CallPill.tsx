@@ -9,15 +9,17 @@
 const PILL_BTN = 'w-11 min-h-11 py-1.5 flex flex-col items-center justify-center gap-0.5 rounded-full transition-colors'
 const PILL_IDLE = 'text-gray-200 hover:bg-gray-700/70'
 
-export function CallPill({ muted, onToggleMute, onEnd, sharing, onToggleShare }: {
+export function CallPill({ muted, onToggleMute, onEnd, sharing, onToggleShare, shareUnavailable }: {
   muted: boolean
   onToggleMute: () => void
   onEnd?: () => void
   sharing?: boolean
   onToggleShare?: () => void
+  /** Why there is no share button (the browser lacks getDisplayMedia); read by assistive tech and shown on hover. */
+  shareUnavailable?: string
 }) {
   return (
-    <div role="group" aria-label="Call controls"
+    <div role="group" aria-label="Call controls" title={onToggleShare ? undefined : shareUnavailable}
       className="flex flex-row lg:flex-col items-center gap-1 p-1 rounded-full bg-gray-800/90 border border-gray-700/60 shadow-lg backdrop-blur-sm">
       {onEnd && (
         <button onClick={onEnd} aria-label="End call" title="Hang up (the session stays resumable)"
@@ -37,6 +39,7 @@ export function CallPill({ muted, onToggleMute, onEnd, sharing, onToggleShare }:
         </svg>
         <span className="text-[10px] font-medium leading-none">{muted ? 'Muted' : 'Mic'}</span>
       </button>
+      {!onToggleShare && shareUnavailable && <span className="sr-only">{shareUnavailable}</span>}
       {onToggleShare && (
         <button onClick={onToggleShare} aria-label={sharing ? 'Stop screen share' : 'Share screen'} aria-pressed={!!sharing} title={sharing ? 'Stop sharing' : 'Share your screen, window or tab'}
           className={`${PILL_BTN} ${sharing ? 'bg-emerald-500/20 text-emerald-400' : PILL_IDLE}`}>
