@@ -564,23 +564,23 @@ function readJsonl(filePath: string): SessionMessage[] {
   if (!existsSync(filePath)) return []
 
   try {
-    const content = readFileSync(filePath, 'utf-8')
-    const lines = content.trim().split('\n').filter(Boolean)
-    const messages: SessionMessage[] = []
-
-    for (const line of lines) {
-      try {
-        const raw = JSON.parse(line)
-        messages.push(parseLine(raw))
-      } catch {
-        // Skip malformed lines
-      }
-    }
-
-    return messages
+    return parseJsonlLines(readFileSync(filePath, 'utf-8').split('\n'))
   } catch {
     return []
   }
+}
+
+/** Parse JSONL lines into messages, keeping only `types` when given; blank and malformed lines are skipped. */
+function parseJsonlLines(lines: string[], types?: SessionMessage['type'][]): SessionMessage[] {
+  const messages: SessionMessage[] = []
+  for (const line of lines) {
+    if (!line.trim()) continue
+    try {
+      const m = parseLine(JSON.parse(line))
+      if (!types || types.includes(m.type)) messages.push(m)
+    } catch { /* skip malformed or partial lines */ }
+  }
+  return messages
 }
 
 /**
@@ -599,14 +599,7 @@ function readJsonlTail(filePath: string, lastN: number, types?: SessionMessage['
       readSync(fd, buf, 0, buf.length, start)
       let lines = buf.toString('utf-8').split('\n')
       if (start > 0) lines = lines.slice(1) // first line is cut mid-record
-      const out: SessionMessage[] = []
-      for (const line of lines) {
-        if (!line.trim()) continue
-        try {
-          const m = parseLine(JSON.parse(line))
-          if (!types || types.includes(m.type)) out.push(m)
-        } catch { /* skip malformed or partial lines */ }
-      }
+      const out = parseJsonlLines(lines, types)
       if (out.length >= lastN || start === 0) return out.slice(-lastN)
     }
   } catch {
