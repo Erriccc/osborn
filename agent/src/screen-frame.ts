@@ -4,11 +4,20 @@
 
 import { llm } from '@livekit/agents'
 import { TrackKind, TrackSource, VideoStream, type RemoteTrack } from '@livekit/rtc-node'
+import { steersTurn, cleanTurnText } from './content/transcript-sanitizer.js'
 
 const SCREEN_MAX_EDGE = 1280
 const MAX_IMAGE_BASE64 = 5 * 1024 * 1024
 /** Images per ClaudeLLM instance; past this a turn goes without a frame. */
 export const MAX_FRAMES_PER_SESSION = 20
+/** Base64 bytes of frames per ClaudeLLM instance; the API refuses a request over 32 MB and every frame stays in the session. */
+export const MAX_FRAME_BYTES_PER_SESSION = 12 * 1024 * 1024
+
+/** A share is live, so a turn that carries no frame should say so. */
+export function screenShareLive(): boolean { return !!current }
+
+/** Only a turn with the user's own words takes a frame (not meeting chunks, notes, notifications, client notices, emergency stops). */
+export function turnTakesFrame(text: string): boolean { return steersTurn(text) && cleanTurnText(text) !== null }
 
 export interface ScreenImage { mediaType: string; data: string }
 
