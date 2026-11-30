@@ -10,15 +10,13 @@ type GhostClient = Pick<RoomServiceClient, 'removeParticipant' | 'listParticipan
 
 export async function cleanupGhostRoom(
   roomName: string | null | undefined,
-  agentIdentity: string | null | undefined,
+  agentIdentity: string,
   client: GhostClient | null = defaultRoomService(),
 ): Promise<'deleted' | 'removed' | 'failed' | 'skipped'> {
   if (!client || !roomName) return 'skipped'
   let removed = false
-  if (agentIdentity) {
-    try { await client.removeParticipant(roomName, agentIdentity); removed = true } catch (e) {
-      console.warn(`👻 removeParticipant ${agentIdentity} in ${roomName}: ${(e as Error).message}`)
-    }
+  try { await client.removeParticipant(roomName, agentIdentity); removed = true } catch (e) {
+    console.warn(`👻 removeParticipant ${agentIdentity} in ${roomName}: ${(e as Error).message}`)
   }
   try {
     const left = roomOccupants((await client.listParticipants(roomName)).map((p) => p.identity).filter((id) => id !== agentIdentity))

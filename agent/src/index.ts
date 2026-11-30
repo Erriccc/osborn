@@ -8495,8 +8495,7 @@ async function main() {
     }
     destroyingRoomSession = true
     const room = activeRoom
-    const ghostRoomName = activeRoomName || (room as any).name || null
-    const ghostIdentity = (room as any).localParticipant?.identity || null
+    const ghostRoomName = activeRoomName
     // Drop the reference immediately so nothing (handlers, sweeps) touches it.
     activeRoom = null
     activeRoomName = null
@@ -8512,8 +8511,8 @@ async function main() {
       if (result === 'timeout') {
         console.error('⚠️ room.disconnect() still pending after 10s (zombie WS) — abandoning the instance')
         try { (room as any).ffiHandle?.dispose?.() } catch {}
-        // Not awaited: the next room has a fresh name, and slow API calls must not hold up a reconnect.
-        void cleanupGhostRoom(ghostRoomName, ghostIdentity).then((outcome) => console.log(`👻 hung disconnect cleanup for ${ghostRoomName}: ${outcome}`))
+        // Not awaited: a browser room gets a fresh name next time (a phone room keeps the caller's, and its caller still counts as an occupant), and slow API calls must not hold up a reconnect.
+        void cleanupGhostRoom(ghostRoomName, AGENT_SELF_IDENTITY).then((outcome) => console.log(`👻 hung disconnect cleanup for ${ghostRoomName}: ${outcome}`))
       }
     } catch (e) {
       console.error('destroyRoomSession room.disconnect failed:', e)
