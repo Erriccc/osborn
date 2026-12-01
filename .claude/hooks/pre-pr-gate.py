@@ -5,7 +5,7 @@ is opened until the steward
 (.claude/agents/steward.md) and the adversarial pre-PR review
 (.claude/agents/pre-pr-reviewer.md) have both run on the exact commit being
 proposed. Record a finished review with:
-    git rev-parse HEAD > "$(git rev-parse --git-dir)/pre-pr-reviewed"
+    .claude/hooks/record-review.sh pre-pr-reviewed
 Fails open on anything unexpected, so a broken gate never blocks real work."""
 import json, os, re, subprocess, sys
 
@@ -73,12 +73,12 @@ steward = os.path.join(git("rev-parse", "--absolute-git-dir"), "steward-reviewed
 if (open(steward).read().strip() if os.path.exists(steward) else "") != sha:
     if tool == "push":
         deny(f"Steward sign-off required before pushing {sha[:8]} (CLAUDE.md). Run the steward agent on origin/main...{sha[:8]}; "
-             f"it records \"$(git rev-parse --git-dir)/steward-reviewed\". Commit first, then push in a separate command.")
+             f"on CLEAN it runs `.claude/hooks/record-review.sh steward-reviewed`. Commit first, then push in a separate command.")
     deny(f"Steward sign-off required (CLAUDE.md). Run the steward agent (.claude/agents/steward.md) on "
-         f"origin/main...{sha[:8]} first; it records its CLEAN verdict in \"$(git rev-parse --git-dir)/steward-reviewed\". "
+         f"origin/main...{sha[:8]} first; on CLEAN it runs `.claude/hooks/record-review.sh steward-reviewed`. "
          f"Put its NET-NEW and REMOVED lists in the PR description.")
 if reviewed != sha and tool != "push":
     deny(f"Pre-PR review required (CLAUDE.md). Run the pre-pr-reviewer agent (.claude/agents/pre-pr-reviewer.md) "
          f"on origin/main...{sha[:8]}, fix or answer its findings, then record it: "
-         f"git rev-parse {ref} > \"$(git rev-parse --git-dir)/pre-pr-reviewed\" and retry.")
+         f".claude/hooks/record-review.sh pre-pr-reviewed (with {ref} checked out) and retry.")
 sys.exit(0)
