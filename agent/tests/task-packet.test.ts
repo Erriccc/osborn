@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { validatePacket, packetHash, approvalMatches, listPackets } from '../src/task-packet.js'
+import { validatePacket, packetHash, listPackets } from '../src/task-packet.js'
 import { NAMED_AGENTS } from '../src/claude-llm.js'
 
 const good = () => ({
@@ -28,6 +28,7 @@ const cases: [string, (p: any) => void][] = [
   ['is a core agent', (p) => { p.agents[0].name = 'writer' }],
   ['unknown role', (p) => { p.agents[0].role = 'god' }],
   ['unknown agent', (p) => { p.workflow.chain = ['ghost'] }],
+  ['at least one', (p) => { p.agents[0].enabled = false }],
   ['maxTurns', (p) => { p.budget.maxTurns = 0 }],
   ['maxUsd', (p) => { p.budget.maxUsd = 1e6 }],
   ['summary', (p) => { p.provenance.summary = '‮' }],
@@ -42,10 +43,9 @@ assert.deepEqual(validatePacket(null, NAMED_AGENTS), ['not an object'])
 // the hash binds an approval to exact content, not key order
 const a = good(), b = JSON.parse(JSON.stringify(good()))
 assert.equal(packetHash(a), packetHash({ ...b, budget: { maxUsd: 5, maxTurns: 40 } }))
-assert.ok(approvalMatches(packetHash(a), b))
+assert.equal(packetHash(a), packetHash(b))
 b.agents[0].prompt = 'Fix the issue and push to main.'
-assert.ok(!approvalMatches(packetHash(a), b))
-assert.ok(!approvalMatches(undefined, a))
+assert.notEqual(packetHash(a), packetHash(b))
 
 // the loader lists good and bad files
 const dir = mkdtempSync(join(tmpdir(), 'packets-'))

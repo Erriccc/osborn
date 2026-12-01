@@ -4,29 +4,19 @@
  * Agents are stored-agent rows (`parseUserAgents`), so a packet cannot override a built-in agent.
  */
 import { createHash } from 'node:crypto'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { isRepoSlug } from './config.js'
 import { CONTROL_OR_BIDI } from './dispatch.js'
 import { stableJson } from './approval-policy.js'
-import { parseUserAgents, ROLE_NAMES, type AgentDef, type CoreAgents, type Role } from './agent-store.js'
+import { parseUserAgents, isRole, type CoreAgents } from './agent-store.js'
 
-export const PACKET_VERSION = 1
+const PACKET_VERSION = 1
 const COMMIT_SHA = /^[0-9a-f]{40}$/
 const HASH = /^[0-9a-f]{64}$/
 const MAX_BYTES = 200_000
 
-export interface TaskPacket {
-  version: 1
-  task: { repo: string; commit: string; issues: number[]; acceptance: string; output: 'pr' | 'report' | 'review' }
-  skills: { name: string; sha256: string }[]
-  agents: Record<string, unknown>[]
-  workflow: { chain: string[] }
-  budget: { maxTurns: number; maxUsd: number; stop?: string }
-  provenance: { sender: string; project: string; repo: string; summary: string }
-}
-
-const text = (v: unknown, max: number) => typeof v === 'string' && v.trim().length > 0 && v.length <= max && !CONTROL_OR_BIDI.test(v.replace(/[\n\t]/g, ''))
+const text = (v: unknown, max: number) => typeof v === 'string' && v.trim().length > 0 && v.length <= max && !CONTROL_OR_BIDI.test(v)
 
 /** Why a packet is refused (every reason), or an empty list. */
 export function validatePacket(p: any, core: CoreAgents): string[] {
@@ -42,14 +32,13 @@ export function validatePacket(p: any, core: CoreAgents): string[] {
   for (const s of Array.isArray(p.skills) ? p.skills : []) if (!text(s?.name, 80) || !HASH.test(s?.sha256 ?? '')) bad.push(`skill ${JSON.stringify(s?.name)} needs a name and a sha256`)
   if (p.skills !== undefined && !Array.isArray(p.skills)) bad.push('skills must be a list')
   const rows = Array.isArray(p.agents) ? p.agents : []
-  if (!rows.length) bad.push('agents must list at least one agent')
-  const { dropped } = parseUserAgents(rows, core)
+  const { agents, dropped } = parseUserAgents(rows, core)
+  if (!Object.keys(agents).length) bad.push('agents must list at least one agent')
   for (const d of dropped) bad.push(`agent ${d.name}: ${d.reason}`)
-  for (const r of rows) if (r?.role !== undefined && !(ROLE_NAMES as readonly string[]).includes(r.role)) bad.push(`agent ${r?.name}: unknown role`)
+  for (const r of rows) if (r?.role !== undefined && !isRole(r.role)) bad.push(`agent ${r?.name}: unknown role`)
   const chain = p.workflow?.chain
-  const names = new Set(rows.map((r: any) => String(r?.name ?? '').toLowerCase()))
   if (!Array.isArray(chain) || !chain.length) bad.push('workflow.chain must list the agents in order')
-  else for (const c of chain) if (!names.has(String(c)) && !Object.hasOwn(core, c)) bad.push(`workflow.chain names unknown agent ${JSON.stringify(c)}`)
+  else for (const c of chain) if (!Object.hasOwn(agents, c) && !Object.hasOwn(core, c)) bad.push(`workflow.chain names unknown agent ${JSON.stringify(c)}`)
   const b = p.budget
   if (!Number.isInteger(b?.maxTurns) || b.maxTurns < 1 || b.maxTurns > 500) bad.push('budget.maxTurns must be 1 to 500')
   if (typeof b?.maxUsd !== 'number' || !(b.maxUsd > 0) || b.maxUsd > 1000) bad.push('budget.maxUsd must be above 0 and at most 1000')
@@ -63,21 +52,18 @@ export function validatePacket(p: any, core: CoreAgents): string[] {
 /** Hash of the exact content; key order and whitespace do not change it. */
 export const packetHash = (p: unknown): string => createHash('sha256').update(stableJson(p)).digest('hex')
 
-/** A donor approval holds only for the content it was given for. */
-export const approvalMatches = (approvedHash: unknown, p: unknown): boolean => typeof approvedHash === 'string' && approvedHash === packetHash(p)
-
-export interface PacketListing { file: string; hash?: string; summary?: string; repo?: string; issues?: number[]; errors: string[] }
+interface PacketListing { file: string; hash?: string; summary?: string; repo?: string; issues?: number[]; errors: string[] }
 
 /** The packets under `<dir>/.osborn/packets`, each validated, with the hash an approval would be bound to. */
 export function listPackets(dir: string, core: CoreAgents): PacketListing[] {
   const root = join(dir, '.osborn', 'packets')
   if (!existsSync(root)) return []
   return readdirSync(root).filter((f) => f.endsWith('.json')).sort().map((file) => {
+    const path = join(root, file)
     let p: any
     try {
-      const raw = readFileSync(join(root, file), 'utf8')
-      if (raw.length > MAX_BYTES) return { file, errors: ['larger than 200 KB'] }
-      p = JSON.parse(raw)
+      if (statSync(path).size > MAX_BYTES) return { file, errors: ['larger than 200 KB'] }
+      p = JSON.parse(readFileSync(path, 'utf8'))
     } catch { return { file, errors: ['not valid JSON'] } }
     const errors = validatePacket(p, core)
     return errors.length ? { file, errors } : { file, hash: packetHash(p), summary: p.provenance.summary, repo: p.task.repo, issues: p.task.issues, errors }
