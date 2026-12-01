@@ -14,7 +14,7 @@ import { saveSessionMetadata, getSessionWorkspace } from './config.js'
 import { statusManager } from './status-manager.js'
 import { getResearchSystemPrompt, getDirectModeResearchPrompt, getTurnShapeReminder, SPEAK_CADENCE_N, getSpeakCadenceNudge, getStewardPrompt, getChainReminder, getGroundingBlock, getRecalledContextBlock, getFollowThroughRecap, getPointsChecklist, getLongLocalWriteNote, PHONE_TOOLS_DENIED, SCREEN_NO_FRAME_NOTE, getScreenFrameCapNote } from './prompts.js'
 import { dispatchCallRefusal, DISPATCH_TOOL } from './dispatch.js'
-import { steersTurn } from './content/transcript-sanitizer.js'
+import { steersTurn, cleanTurnText } from './content/transcript-sanitizer.js'
 import { phoneToolPolicy } from './data-sender-auth.js'
 import { openStore, recall, storeExists, updateSessionStore, getStorePath, type RecallHit } from './session-store.js'
 import { appendCompactionRecord, countTranscriptRows } from './compaction-log.js'
@@ -136,14 +136,16 @@ async function buildRecallInjection(sessionId: string | null, workingDir: string
   }
 }
 
-/** Pre-pass (#492): fast-model lookup plan, then a wider recall, under its own deadline; null when it did not run. Runs beside buildRecallInjection. */
+/** Pre-pass (#492): fast-model lookup plan, then a wider recall, under its own deadline; null when it did not run. Runs beside buildRecallInjection.
+ *  Only the user's own words (cleanTurnText: no injected blocks or session tail, secrets redacted) reach the planner; control turns get none. */
 async function buildPrepassInjection(sessionId: string | null, workingDir: string | undefined, prompt: string): Promise<PrepassResult | null> {
   try {
-    if (!prepassEnabled() || !RECALL_ENABLED() || !sessionId || !workingDir || !storeExists(sessionId, workingDir)) return null
+    const said = cleanTurnText(prompt, 'user')
+    if (!said || !prepassEnabled() || !RECALL_ENABLED() || !sessionId || !workingDir || !storeExists(sessionId, workingDir)) return null
     const embed = await queryEmbedder()
     const db = openStore(getStorePath(sessionId, workingDir), { readonly: true })
     try {
-      return await runPrepass(prompt, {
+      return await runPrepass(said, {
         plan: fastBrainPlan,
         search: (q) => recall(db, q, { mode: embed ? 'hybrid' : 'keyword', topK: 4, embed, scopeCwd: workingDir }),
       })

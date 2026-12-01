@@ -4,10 +4,11 @@
 // LATENCY BUDGET (written before building, see issue #492): the pre-pass runs IN PARALLEL with
 // the existing per-turn recall, so the added wait before the first spoken word is
 // max(0, prepass - recall), never the sum. Hard cap: the pre-pass gets PREPASS_BUDGET_MS from
-// its start, at the hook's start (default 900 ms); past it the turn goes on without it. Target
+// its start, at the hook's start (default 900 ms); past it the turn goes on without it (a
+// synchronous store read already running finishes first; reads after the cap fail fast). Target
 // p95 added wait: 300 ms or less (logged as `[prepass] ... addedMs`).
 import { redactSecrets } from './content/secret-rules.js'
-import { envFlagUnlessOff } from './env-keys.js'
+import { envFlagOn } from './env-keys.js'
 import { getPrepassPlanPrompt, getPrepassContextBlock } from './prompts.js'
 import type { RecallHit } from './session-store.js'
 
@@ -16,7 +17,7 @@ const PREPASS_MAX_QUERIES = 3
 const PER_HIT_CHARS = 500
 const MAX_HITS = 6
 
-export const prepassEnabled = (): boolean => envFlagUnlessOff(process.env.OSBORN_PREPASS)
+export const prepassEnabled = (): boolean => envFlagOn(process.env.OSBORN_PREPASS)
 
 /** A recall hit's text with runs of blank lines folded, cut to `max` characters. Shared with the per-turn recall block. */
 export function clipHitText(text: string, max: number): string {
