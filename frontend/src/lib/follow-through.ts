@@ -15,6 +15,7 @@ const ORIGINS = new Set<string>(FOLLOW_UP_ORIGINS)
 export const validRepo = (repo: string): boolean => REPO_RE.test(repo)
 
 /** Items a single account may send to GitHub per rolling 24h. */
+// The agent's filer default (agent/src/issue-filer.ts DEFAULT_FILER_DAILY_CAP) copies this value.
 export const DAILY_ITEM_CAP = 30
 // In memory, per server process (slice 1: no rate-limit table exists in Supabase). A restart
 // or a second instance resets it; the admin-only rule is what bounds who can file at all.
