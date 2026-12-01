@@ -1756,6 +1756,7 @@ export class ClaudeLLM extends llm.LLM {
     this.#resumeSessionId = sessionId
     // CRITICAL: Sync to opts so ClaudeLLMStream.run() picks up the resume ID
     this.#opts.resumeSessionId = sessionId || undefined
+    if (this.#sessionId && sessionId !== this.#sessionId) this.#parkFrames()  // armed with no live query, so no resetForSessionSwitch
     const frames = sessionId && this.#sessionFrames.get(sessionId)
     if (frames) { this.#framesSent = frames.frames; this.#frameBytes = frames.bytes }
 
@@ -1786,8 +1787,7 @@ export class ClaudeLLM extends llm.LLM {
     this.#workResultTurn.clear()
     this.#workSurfaced.clear()
     this.#spoken = []
-    if (this.#sessionId) this.#sessionFrames.set(this.#sessionId, { frames: this.#framesSent, bytes: this.#frameBytes })
-    this.#framesSent = 0; this.#frameBytes = 0; this.#shareFrames = 0; this.#shareBytes = 0  // setResumeSessionId restores a target that has frames
+    this.#parkFrames(); this.#shareFrames = 0; this.#shareBytes = 0  // setResumeSessionId restores a target that has frames
 
     // Clear any pending permission request from previous session
     if (this.#pendingPermission) {
@@ -2330,6 +2330,12 @@ export class ClaudeLLM extends llm.LLM {
   #shareFrames = 0      // this share: a new share resets it
   #shareBytes = 0
   #shareSeen = 0
+
+  /** Keep the leaving session's frame totals under its id and start the next session's at zero. */
+  #parkFrames(): void {
+    if (this.#sessionId) this.#sessionFrames.set(this.#sessionId, { frames: this.#framesSent, bytes: this.#frameBytes })
+    this.#framesSent = 0; this.#frameBytes = 0
+  }
 
   /** The share's newest frame for a hub turn with the user's own words, or null (no share, background slot, cap
    *  reached; a [SYSTEM/[MEETING/[NOTIFICATION turn (steersTurn), or a client notice or [EMERGENCY STOP] (cleanTurnText)). One per turn.
