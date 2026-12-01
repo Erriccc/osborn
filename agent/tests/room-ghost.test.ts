@@ -32,6 +32,17 @@ m = mk(['user'], { remove: true })
 assert.equal(await cleanupGhostRoom('r', 'agent', m.c), 'failed')
 m = mk([], { list: true })
 assert.equal(await cleanupGhostRoom('r', 'agent', m.c), 'removed')
+// A URL ingress participant (the phone line or meeting player) is not a person either.
+{
+  const calls: string[] = []
+  const c = {
+    removeParticipant: async () => ({}) as any,
+    listParticipants: async () => [{ identity: 'line-player', kind: 1 }] as any,
+    deleteRoom: async (r: string) => { calls.push(`delete ${r}`) },
+  }
+  assert.equal(await cleanupGhostRoom('r', 'agent', c), 'deleted')
+  assert.deepEqual(calls, ['delete r'])
+}
 assert.equal(await cleanupGhostRoom(null, 'a', m.c), 'skipped')
 assert.equal(await cleanupGhostRoom('r', 'a', null), 'skipped')
 console.log('room-ghost ok')

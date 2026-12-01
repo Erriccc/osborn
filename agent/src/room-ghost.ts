@@ -20,8 +20,7 @@ export async function cleanupGhostRoom(
     console.warn(`👻 removeParticipant ${agentIdentity} in ${roomName}: ${(e as Error).message}`)
   }
   try {
-    const left = roomOccupants((await client.listParticipants(roomName)).filter((p) => p.identity !== agentIdentity)
-      .map((p) => ({ identity: p.identity, ingress: Number(p.kind) === ParticipantKind.INGRESS })))
+    const left = roomOccupants((await client.listParticipants(roomName)).filter((p) => p.identity !== agentIdentity).map((p) => ({ identity: p.identity, ingress: (p.kind as number) === ParticipantKind.INGRESS })))
     if (left === 0) {
       await client.deleteRoom(roomName)
       return 'deleted'
