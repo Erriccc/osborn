@@ -122,15 +122,18 @@ jobs:
             ${{ github.event_name == 'issue_comment' && format('Comment: {0}', github.event.comment.html_url) || '' }}
             Follow .github/issue-agent-prompt.md for this issue.
       # The action does not post its final answer in agent mode. Post the
-      # final result as one issue comment so every run leaves a visible
-      # outcome on the issue. The result text only ever goes through a file,
-      # never through an expression.
-      - name: Post result on the issue
+      # final result as one comment so every run leaves a visible outcome:
+      # on the PR when /agent was commented on one (with a Refs line to its
+      # issue), else on the issue. The prompt sends the agent's progress
+      # comment to the same place. The result text only ever goes through a
+      # file, never through an expression.
+      - name: Post result on the issue or PR
         if: always()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-          ISSUE_NUMBER: ${{ needs.target.outputs.issue || needs.target.outputs.pr }}
+          COMMENT_NUMBER: ${{ needs.target.outputs.pr || needs.target.outputs.issue }}
+          REFS_ISSUE: ${{ needs.target.outputs.pr && needs.target.outputs.issue || '' }}
           EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
           CONCLUSION: ${{ steps.claude.outputs.conclusion }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -158,10 +161,13 @@ jobs:
           else:
               conclusion = os.environ.get("CONCLUSION") or "no conclusion"
               body = f"Issue agent run ended without a result ({conclusion}). See run {run_url}.\n"
+          refs = os.environ.get("REFS_ISSUE", "")
+          if refs:
+              body += f"\nRefs #{refs}\n"
           with open(os.path.join(os.environ["RUNNER_TEMP"], "issue-agent-result.md"), "w") as f:
               f.write(body)
           PY
-          gh issue comment "$ISSUE_NUMBER" --body-file "$RUNNER_TEMP/issue-agent-result.md"
+          gh issue comment "$COMMENT_NUMBER" --body-file "$RUNNER_TEMP/issue-agent-result.md"
 
   # The pull_request runs of a PR opened with GITHUB_TOKEN wait for an
   # "Approve workflows to run" click; workflow_dispatch runs start without one:
