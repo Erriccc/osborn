@@ -12,7 +12,7 @@ import { query, type Options, type McpServerConfig, type SDKMessage, type SDKUse
 import { EventEmitter } from 'events'
 import { saveSessionMetadata, getSessionWorkspace } from './config.js'
 import { statusManager } from './status-manager.js'
-import { getResearchSystemPrompt, getDirectModeResearchPrompt, getTurnShapeReminder, SPEAK_CADENCE_N, getSpeakCadenceNudge, getStewardPrompt, getChainReminder, getGroundingBlock, getRecalledContextBlock, getFollowThroughRecap, getPointsChecklist, getLongLocalWriteNote, PHONE_TOOLS_DENIED, SCREEN_NO_FRAME_NOTE } from './prompts.js'
+import { getResearchSystemPrompt, getDirectModeResearchPrompt, getTurnShapeReminder, SPEAK_CADENCE_N, getSpeakCadenceNudge, getStewardPrompt, getChainReminder, getGroundingBlock, getRecalledContextBlock, getFollowThroughRecap, getPointsChecklist, getLongLocalWriteNote, PHONE_TOOLS_DENIED, SCREEN_NO_FRAME_NOTE, getScreenFrameCapNote } from './prompts.js'
 import { dispatchCallRefusal, DISPATCH_TOOL } from './dispatch.js'
 import { steersTurn } from './content/transcript-sanitizer.js'
 import { phoneToolPolicy } from './data-sender-auth.js'
@@ -38,7 +38,7 @@ import { isOwnApiCurl } from './canvas-key.js'
 import { currentIdOnPush } from './stale-turn.js'
 import { markPush, markHookDone } from './turn-timing.js'
 import { envWholeNumber } from './env-keys.js'
-import { latestScreenImage, turnTakesFrame, screenShareLive, MAX_FRAMES_PER_SESSION, MAX_FRAME_BYTES_PER_SESSION, type ScreenImage } from './screen-frame.js'
+import { latestScreenImage, turnTakesFrame, screenShareLive, MAX_FRAMES_PER_SHARE, MAX_TOTAL_FRAMES, MAX_TOTAL_FRAME_BYTES, shareEpoch, sessionFrameTotals, type ScreenImage } from './screen-frame.js'
 
 // Directory of this module — used to locate co-located prompt files (e.g., compact-learnings instruction).
 const __claudeLlmDir = dirname(fileURLToPath(import.meta.url))
@@ -1403,6 +1403,7 @@ export class ClaudeLLM extends llm.LLM {
     }
     if (this.#resumeSessionId) {
       console.log(`   🔄 Resuming session: ${this.#resumeSessionId}`)
+      this.#swapFrames(this.#resumeSessionId)  // a rebuilt instance keeps the session's frame totals
     } else if (this.#continueSession) {
       console.log(`   🔄 Continuing most recent session`)
     }
@@ -1753,6 +1754,7 @@ export class ClaudeLLM extends llm.LLM {
    * Call this before sending the first message to resume from a previous session
    */
   setResumeSessionId(sessionId: string | null): void {
+    this.#swapFrames(sessionId || this.#sessionId)  // before the target is armed: some callers arm with no resetForSessionSwitch
     this.#resumeSessionId = sessionId
     // CRITICAL: Sync to opts so ClaudeLLMStream.run() picks up the resume ID
     this.#opts.resumeSessionId = sessionId || undefined
@@ -1784,6 +1786,7 @@ export class ClaudeLLM extends llm.LLM {
     this.#workResultTurn.clear()
     this.#workSurfaced.clear()
     this.#spoken = []
+    this.#swapFrames(null); this.#shareFrames = 0  // setResumeSessionId loads the target's
 
     // Clear any pending permission request from previous session
     if (this.#pendingPermission) {
@@ -2320,21 +2323,51 @@ export class ClaudeLLM extends llm.LLM {
     this.chat({ chatCtx: new llm.ChatContext(), primeOnly: true })
   }
 
-  #framesSent = 0
+  #framesSent = 0       // this session's history: a session switch swaps it for the target's
   #frameBytes = 0
+  #shareFrames = 0      // this share: a new share resets it
+  #shareSeen = shareEpoch()  // a rebuilt instance mid-share does not start the share over
+
+  /** The session the frame totals belong to: the armed resume target, else the live session. */
+  #frameKey(): string | null { return this.#opts.resumeSessionId || this.#sessionId }
+
+  /** Park the totals under the session they belong to and load `next`'s (zero when it has none). */
+  #swapFrames(next: string | null): void {
+    const key = this.#frameKey()
+    if (key && key !== next) sessionFrameTotals.set(key, { frames: this.#framesSent, bytes: this.#frameBytes })
+    const t = next && sessionFrameTotals.get(next)
+    this.#framesSent = t ? t.frames : 0; this.#frameBytes = t ? t.bytes : 0
+  }
+
+  /** Compaction dropped the old frames from the request: the session's frame budget starts again. */
+  frameHistoryCompacted(): void {
+    const key = this.#frameKey()
+    if (key) sessionFrameTotals.delete(key)
+    this.#framesSent = 0; this.#frameBytes = 0
+  }
 
   /** The share's newest frame for a hub turn with the user's own words, or null (no share, background slot, cap
-   *  reached; a [SYSTEM/[MEETING/[NOTIFICATION turn (steersTurn), or a client notice or [EMERGENCY STOP] (cleanTurnText)). One per turn. */
-  async screenFrameFor(userText: string): Promise<ScreenImage | null> {
-    if (!this.#opts.hubTools || !turnTakesFrame(userText)) return null
-    if (this.#framesSent >= MAX_FRAMES_PER_SESSION || this.#frameBytes >= MAX_FRAME_BYTES_PER_SESSION) return null
+   *  reached; a [SYSTEM/[MEETING/[NOTIFICATION turn (steersTurn), or a client notice or [EMERGENCY STOP] (cleanTurnText)). One per turn.
+   *  A new share gets a fresh budget up to a ceiling per session; `capped` names the cap that stopped it. */
+  async screenFrameFor(userText: string): Promise<{ image: ScreenImage | null; capped?: 'share' | 'session' }> {
+    if (!this.#opts.hubTools || !turnTakesFrame(userText)) return { image: null }
+    const epoch = shareEpoch()
+    if (epoch !== this.#shareSeen) { this.#shareSeen = epoch; this.#shareFrames = 0 }
+    const capped = this.#framesSent >= MAX_TOTAL_FRAMES || this.#frameBytes >= MAX_TOTAL_FRAME_BYTES ? 'session'
+      : this.#shareFrames >= MAX_FRAMES_PER_SHARE ? 'share' : undefined
+    if (capped) {
+      if (screenShareLive()) console.log(`🖥️ [SCREEN-FRAME] ${capped} cap reached (share ${this.#shareFrames}/${MAX_FRAMES_PER_SHARE}, session ${this.#framesSent}/${MAX_TOTAL_FRAMES}): turn goes without a frame`)
+      return { image: null, capped }
+    }
     const image = await latestScreenImage()
     if (image) {
-      this.#framesSent++
+      this.#framesSent++; this.#shareFrames++
       this.#frameBytes += image.data.length
-      console.log(`🖥️ [SCREEN-FRAME] attached to user turn (${Math.round(image.data.length / 1024)} KB base64, ${this.#framesSent}/${MAX_FRAMES_PER_SESSION})`)
+      const key = this.#frameKey()
+      if (key) sessionFrameTotals.set(key, { frames: this.#framesSent, bytes: this.#frameBytes })  // the constructor loads it back
+      console.log(`🖥️ [SCREEN-FRAME] attached to user turn (${Math.round(image.data.length / 1024)} KB base64, share ${this.#shareFrames}/${MAX_FRAMES_PER_SHARE}, session ${this.#framesSent}/${MAX_TOTAL_FRAMES})`)
     }
-    return image
+    return { image }
   }
 
   pushMessage(
@@ -2348,7 +2381,7 @@ export class ClaudeLLM extends llm.LLM {
     // Progressive-interrupt ladder: the SDK's own queue delivers mid-turn
     // messages at the next tool boundary (native fold) — default. 'now' =
     // native interrupt-and-redirect; 'later' = wait for the turn to finish.
-    pushOpts?: { priority?: 'now' | 'next' | 'later'; image?: ScreenImage | null; shareNoFrame?: boolean },
+    pushOpts?: { priority?: 'now' | 'next' | 'later'; image?: ScreenImage | null; shareNoFrame?: boolean; frameCapped?: 'share' | 'session' },
   ): void {
     // (Compaction/1M env is set once at module load — see ENABLE_1M_CONTEXT /
     // CLAUDE_AUTOCOMPACT_PCT_OVERRIDE near ensureCompactionSettings(). Setting it
@@ -2360,7 +2393,7 @@ export class ClaudeLLM extends llm.LLM {
         role: 'user',
         content: [
           { type: 'text', text: userText },
-          ...(!pushOpts?.image && pushOpts?.shareNoFrame ? [{ type: 'text', text: SCREEN_NO_FRAME_NOTE }] : []),
+          ...(!pushOpts?.image && pushOpts?.shareNoFrame ? [{ type: 'text', text: pushOpts.frameCapped ? getScreenFrameCapNote(pushOpts.frameCapped) : SCREEN_NO_FRAME_NOTE }] : []),
           ...(pushOpts?.image ? [{ type: 'image', source: { type: 'base64', media_type: pushOpts.image.mediaType, data: pushOpts.image.data } }] : []),
         ],
       } as any,
@@ -2535,6 +2568,7 @@ export class ClaudeLLM extends llm.LLM {
         if (msg.type === 'system' && msg.subtype === 'compact_boundary') {
           const meta = msg.compact_metadata || {}
           console.log(`[COMPACT-SDK-ITER] compact_boundary observed: trigger=${meta.trigger ?? '?'} pre_tokens=${meta.pre_tokens ?? '?'} preserved=${meta.preserved_segment ? 'yes' : 'no'}`)
+          this.frameHistoryCompacted()
           // Fire onCompactionEvent as a FALLBACK if hooks didn't fire — we
           // detect this by checking whether we've seen 'compaction_started'
           // recently. For now, log only; can wire as fallback if hooks fail.
@@ -3748,7 +3782,7 @@ class ClaudeLLMStream extends llm.LLMStream {
           })
           return
         }
-        const image = await this.#llmRef.screenFrameFor(userText)  // before the guards below, so they read state at push time
+        const { image, capped } = await this.#llmRef.screenFrameFor(userText)  // before the guards below, so they read state at push time
         const steerNow = process.env.OSBORN_MSG_PRIORITY !== 'off'
           && steersTurn(userText)               // meeting chunks, [SYSTEM notes and spoke reports never abort a turn
           && !this.#llmRef.permissionPending    // don't abort the turn awaiting the user's answer
@@ -3757,7 +3791,7 @@ class ClaudeLLMStream extends llm.LLMStream {
           onSessionId: this.#onSessionId,
           onCheckpoint: this.#onCheckpoint,
           eventEmitter: this.#eventEmitter,
-        }, { ...(steerNow ? { priority: 'now' as const } : {}), image, shareNoFrame: !image && screenShareLive() && turnTakesFrame(userText) })
+        }, { ...(steerNow ? { priority: 'now' as const } : {}), image, shareNoFrame: !image && screenShareLive() && turnTakesFrame(userText), frameCapped: capped })
 
         // Return immediately — queue closes, pipeline completes, say() handles play
         console.log('🚀 Direct mode: Claude query running in background, pipeline released')

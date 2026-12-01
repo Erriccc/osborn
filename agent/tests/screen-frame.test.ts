@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { TrackKind, TrackSource } from '@livekit/rtc-node'
 import { fitWithin, isScreenShareVideo, turnTakesFrame, screenShareLive, latestScreenImage, stopScreenCapture } from '../src/screen-frame.js'
-import { getInterruptedNote, getSuppressedNote, getNoiseCancelNote, SCREEN_NO_FRAME_NOTE } from '../src/prompts.js'
+import { getInterruptedNote, getSuppressedNote, getNoiseCancelNote, SCREEN_NO_FRAME_NOTE, getScreenFrameCapNote } from '../src/prompts.js'
 import { cleanTurnText } from '../src/content/transcript-sanitizer.js'
 
 assert.deepEqual(fitWithin(1920, 1080), { width: 1280, height: 720 })
@@ -22,6 +22,7 @@ for (const t of ['[MEETING — x]: hi', '[SYSTEM] x', getNoiseCancelNote(true), 
 
 // the no-frame note is stripped from history like other reminders, never read back as the user's words
 assert.equal(cleanTurnText(`${ask}\n${SCREEN_NO_FRAME_NOTE}`), ask)
+for (const cap of ['share', 'session'] as const) assert.equal(cleanTurnText(`${ask}\n${getScreenFrameCapNote(cap)}`), ask)
 
 // no share: no image
 assert.equal(await latestScreenImage(), null)

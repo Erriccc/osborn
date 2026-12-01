@@ -66,7 +66,7 @@ type _pushCallbacks = Expect<Eq<Parameters<ClaudeLLM['pushMessage']>[2], {
   eventEmitter: EventEmitter
 }>>
 type _pushOpts = Expect<Eq<Parameters<ClaudeLLM['pushMessage']>[3],
-  { priority?: 'now' | 'next' | 'later'; image?: ScreenImage | null; shareNoFrame?: boolean } | undefined>>
+  { priority?: 'now' | 'next' | 'later'; image?: ScreenImage | null; shareNoFrame?: boolean; frameCapped?: 'share' | 'session' } | undefined>>
 type _interruptQuery = Expect<Eq<ReturnType<ClaudeLLM['interruptQuery']>, Promise<boolean>>>
 
 // ── D: PipelineDirectLLM — SYNCHRONOUS chat() + passthroughs ────────────────
