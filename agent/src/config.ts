@@ -105,6 +105,11 @@ export function readCrossProjectRecall(file = CONFIG_FILE): boolean {
   }
 }
 
+/** Saves the cross-project recall switch (Settings, #657); false when config.yaml could not be written. */
+export function writeCrossProjectRecall(on: boolean, configFile = CONFIG_FILE): boolean {
+  return editConfigDoc((doc) => doc.set('crossProjectRecall', on), 'cross-project recall', configFile)
+}
+
 /** The saved approval mode (config.yaml `approvalMode`); 'ask' when unset or unreadable. */
 export function readApprovalMode(file = CONFIG_FILE): ApprovalMode {
   try {
