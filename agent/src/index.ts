@@ -6682,7 +6682,8 @@ async function main() {
         // Say why the voice stopped (#773), once a minute per cause, so it is not only a log line.
         const faultKind = ev.error?.type ?? errType  // the plugin's tts_error / stt_error tag rides on ev.error
         const fault = faultKind === 'tts_error' || faultKind === 'stt_error' ? voiceProviderFault(String(ev.error?.label ?? ''), inner?.statusCode, String(inner?.message ?? msg)) : null
-        if (fault && Date.now() - (lastVoiceFaultAt[fault] ?? 0) > 60_000) {
+        const retrying = recoverable !== false && /rate or stream limit/.test(fault ?? '')  // the SDK retries these
+        if (fault && !retrying && Date.now() - (lastVoiceFaultAt[fault] ?? 0) > 60_000) {
           lastVoiceFaultAt[fault] = Date.now()
           sendToFrontend({ type: 'system', text: fault }).catch(() => {})
         }

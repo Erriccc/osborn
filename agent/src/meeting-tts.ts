@@ -196,11 +196,13 @@ export async function synthMeetingAudio(text: string, opts: SynthOptions = {}): 
 const CREDIT_RE = /\binsufficient(_quota)?\b|exceeded your current quota|\bcredits?\b|\bbalance\b|payment required|\btop.?up\b/i
 const AUTH_RE = /unauthori[sz]ed|invalid.{0,12}(api)?.?key|forbidden|authentication/i
 
+const PROVIDER_NAMES: Record<string, string> = { openai: 'OpenAI', elevenlabs: 'ElevenLabs', deepgram: 'Deepgram', soniox: 'Soniox', google: 'Google' }
+
 /** A plain-words line for a voice provider (STT/TTS) failure the user can act on: out of credit, a bad key, or a
  *  rate/stream limit (#773). Null for anything else. `label` is the plugin's, for example `soniox.STT`. */
 export function voiceProviderFault(label: string, status?: number, text = ''): string | null {
   const [name, kind] = String(label).split('.')
-  const who = name ? name.replace(/^./, (c) => c.toUpperCase()) : 'voice provider'
+  const who = name ? (PROVIDER_NAMES[name.toLowerCase()] ?? name.replace(/^./, (c) => c.toUpperCase())) : 'voice provider'
   const what = name ? (kind ? `${who} ${kind}` : who) : 'The voice provider'
   if (status === 402 || (status !== 401 && status !== 403 && CREDIT_RE.test(text))) return `${what} stopped: the account looks out of credit. Top it up at the ${who} console.`
   if (status === 401 || status === 403 || AUTH_RE.test(text)) return `${what} was refused: check the ${who} API key.`
