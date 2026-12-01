@@ -3,7 +3,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { useEffect, useRef, useState } from 'react'
 import { SIGN_IN_BUTTON_STYLE } from '@/components/SignInCard'
-import { sameSitePath } from '@/lib/signin-href'
+import { nextAfterSignIn } from '@/lib/signin-href'
 import { EMAIL_RE, INVALID_EMAIL_MESSAGE, OTP_NEWEST_NOTE, cooldownSecondsLeft, isCodeLimitError, otpSendError, otpVerifyError, resendLabel, sentAtForWait } from '@/lib/otp-resend'
 
 /**
@@ -68,9 +68,7 @@ export default function EmailOtpLogin({ supabase }: { supabase: SupabaseClient }
 
   async function googleSignIn() {
     setError(null)
-    // Same destination as the email-code path (login page nextPath): ?next, else the dashboard.
-    const next = sameSitePath(new URLSearchParams(window.location.search).get('next'), window.location.origin)
-    const to = `${window.location.origin}/auth/callback?next=${encodeURIComponent(next)}`
+    const to = `${window.location.origin}/auth/callback?next=${encodeURIComponent(nextAfterSignIn())}`
     const { error } = await supabase.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: to } })
     if (error) setError('Could not start Google sign-in. Try again.')
   }
