@@ -31,11 +31,13 @@ export function resendLabel(secondsLeft: number, sending: boolean): string {
 export const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/
 
 const isNetwork = (e: NonNullable<AuthErr>) => e.name === 'AuthRetryableFetchError' || /failed to fetch/i.test(e.message ?? '')
+/** Supabase's per-address wait ("...only request this after 42 seconds"), not the daily cap. */
+const WAIT_RE = /after (\d+) seconds/i
 
 /** The project's email-code allowance is used up (Supabase's free plan sends only a few a day), so a resend later will not help. */
 export function isCodeLimitError(err: AuthErr): boolean {
   if (!err) return false
-  if (/after \d+ seconds/i.test(err.message ?? '')) return false // the per-address 60 s wait, not the daily cap
+  if (WAIT_RE.test(err.message ?? '')) return false
   return err.status === 429 || err.code === 'over_email_send_rate_limit' || err.code === 'over_request_rate_limit' || /rate limit|rate_limit|too many/i.test(err.message ?? '')
 }
 
@@ -43,8 +45,7 @@ export function isCodeLimitError(err: AuthErr): boolean {
 export function otpSendError(err: AuthErr, kind: 'first' | 'resend'): { message: string; waitSeconds: number | null } {
   const what = kind === 'first' ? 'a code' : 'a new code'
   if (!err) return { message: `Could not send ${what}. Try again.`, waitSeconds: null }
-  const text = (err.message ?? '').toLowerCase()
-  const secs = /after (\d+) seconds/i.exec(err.message ?? '')
+  const secs = WAIT_RE.exec(err.message ?? '')
   if (secs) {
     const n = Number(secs[1])
     return { message: `Please wait ${n} seconds before asking for another code.`, waitSeconds: n }
