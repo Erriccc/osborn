@@ -15,6 +15,21 @@ Scope only. It does not commit to a build. The platform facts below come from cu
 | **Native shell with a ReplayKit broadcast extension** | The whole device screen, over other apps | Needs an iOS app with a Broadcast Upload Extension (a separate process with a ~50 MB memory cap), App Groups to hand frames to the app, and signing (check whether a free personal team suffices for a sideloaded test; the App Store needs the paid account and review). LiveKit's iOS SDK documents this route; the extension must publish into the same room |
 | **In-app capture (`RPScreenRecorder`)** | Our own app only | Cannot see other apps. Useful only for "share what Osborn shows" |
 
+### Browser-only options not yet explored (iPhone and iPad)
+None of these is built or tested. They share what a person chooses to send, not a live full-screen feed, so they cost the user more steps than the native route; each is a stopgap until the ReplayKit build.
+
+| Option | How it would work | Limits |
+|---|---|---|
+| **Screenshot or recording upload** | The user takes a screenshot or a screen recording with the OS, then attaches it in the chat (a file input, `accept="image/*,video/*"`). The attach flow already exists (see File Attachment Flow in CLAUDE.md) | Not live; one extra step per frame; video needs a frame-sampling step on the agent |
+| **Shortcut that posts a screenshot** | An iOS Shortcut ("Take Screenshot", then "Get Contents of URL" POST) sends the frame to an agent endpoint on a Back Tap, Action Button or Siri trigger. It would need a per-user token and an upload route | New authenticated route; the user installs the shortcut; still one frame per trigger |
+| **Share sheet to the chat** | A Shortcut or the native shell's Share Extension receives an image or URL from any app and opens the chat with it attached. Web Share Target (`share_target` in the manifest) is not supported by iOS Safari, so the web app alone cannot register | Needs the native shell or a Shortcut |
+| **Camera pointed at another screen** | `getUserMedia` video of a second device's screen (a laptop beside the phone) | Low quality, not the phone's own screen; only helps a two-device setup |
+| **Mirror to a Mac, share from there** | AirPlay or a USB QuickTime mirror shows the iPhone on a Mac; the desktop Share control (#472) then shares that window | Needs a Mac in the loop; manual; desktop only |
+| **Third-party broadcast app into LiveKit Ingress** | An existing ReplayKit broadcast app (RTMP or WHIP out) publishes to a LiveKit Ingress endpoint that joins the room as a participant | A second app to install; the agent would need to subscribe to that participant's video, which it does not do yet; setup is not one-tap |
+| **Safari `getDisplayMedia` on newer iPadOS** | Re-check on each release whether iPadOS or iPhone Safari exposes it; the Share control already appears wherever the API exists | The #472 iPad check settles this; nothing to build |
+
+Rank by cost: the upload option is the only one that works today with no new route, so it is the first to offer on iPhone and iPad (the Share tooltip can point to it). The agent also has no video-track subscription yet, so any live route needs that work first (see Not done on #472).
+
 Recommendation: do nothing for Safari and the PWA until Apple ships the API. The native apps (Capacitor shell in `frontend/native/`, Expo app in `mobile/`) can add the broadcast extension later. It needs its own PR, a device to test on and, for the App Store, a paid account.
 
 ## App automation: the routes
