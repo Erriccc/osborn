@@ -86,7 +86,8 @@ export function ChatPanel({
     }
     // pendingPermission in deps: scroll the inline approval card into view when
     // it appears so a request never surfaces off-screen below the fold.
-  }, [messages, activeResearch, pendingPermission])
+    // liveUserText: the live bubble grows below the last message (#711).
+  }, [messages, activeResearch, pendingPermission, liveUserText])
 
   // Show "scroll to speaking" pill when the highlighted span is off-screen
   useEffect(() => {

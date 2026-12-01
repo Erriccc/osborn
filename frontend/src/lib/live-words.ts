@@ -2,7 +2,8 @@
 // chat estimates how much of the playing chunk has been spoken from the time
 // since `tts_chunk_playing` and the spoken rate the agent serves on it
 // (`charsPerSec`, the rate of its own heard-text estimate on a barge-in). A word
-// is lit once its last character is reached; the first word is lit at once. It
+// is lit once its last character is reached (the cut of `heardSlice` in
+// agent/src/stale-turn.ts; a test keeps them equal); the first word is lit at once. It
 // is an estimate and never runs ahead of the whole chunk.
 
 export function splitWords(text: string): string[] {

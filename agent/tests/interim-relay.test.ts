@@ -1,6 +1,7 @@
 // Run: npx tsx agent/tests/interim-relay.test.ts
 import assert from 'node:assert/strict'
 import { createInterimRelay } from '../src/interim-relay.js'
+import { heardSlice } from '../src/stale-turn.js'
 import { revealedWordCount, splitWords } from '../../frontend/src/lib/live-words.js'
 
 function mk(speaking = false) {
@@ -67,4 +68,11 @@ assert.equal(revealedWordCount(w, 1000, 14), 3, '14 chars heard: words ending by
 assert.equal(revealedWordCount(w, 60000, 14), 5)
 assert.equal(revealedWordCount(w, 1000, 0), 0, 'no served rate: no reveal')
 assert.deepEqual(splitWords('a bc  d').join(''), 'a bc  d')
+{ // the chat lights the words the agent counts as heard on a barge-in (heardSlice)
+  const text = 'one two three four five'
+  for (let chars = 3; chars < text.length; chars++) {  // at the very end the chat lights all; heardSlice keeps the last word out
+    const lit = splitWords(text).slice(0, revealedWordCount(splitWords(text), 1000, chars)).join('').trimEnd()
+    assert.equal(lit, heardSlice(text, chars), `same cut at ${chars} chars`)
+  }
+}
 console.log('ok interim-relay + live-words')
