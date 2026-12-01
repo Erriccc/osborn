@@ -2326,7 +2326,7 @@ export class ClaudeLLM extends llm.LLM {
   #framesSent = 0       // this session's history: a session switch swaps it for the target's
   #frameBytes = 0
   #shareFrames = 0      // this share: a new share resets it
-  #shareSeen = 0
+  #shareSeen = shareEpoch()  // a rebuilt instance mid-share does not start the share over
 
   /** The session the frame totals belong to: the armed resume target, else the live session. */
   #frameKey(): string | null { return this.#opts.resumeSessionId || this.#sessionId }
@@ -2337,6 +2337,13 @@ export class ClaudeLLM extends llm.LLM {
     if (key && key !== next) sessionFrameTotals.set(key, { frames: this.#framesSent, bytes: this.#frameBytes })
     const t = next && sessionFrameTotals.get(next)
     this.#framesSent = t ? t.frames : 0; this.#frameBytes = t ? t.bytes : 0
+  }
+
+  /** Compaction dropped the old frames from the request: the session's frame budget starts again. */
+  frameHistoryCompacted(): void {
+    const key = this.#frameKey()
+    if (key) sessionFrameTotals.delete(key)
+    this.#framesSent = 0; this.#frameBytes = 0
   }
 
   /** The share's newest frame for a hub turn with the user's own words, or null (no share, background slot, cap
@@ -2561,6 +2568,7 @@ export class ClaudeLLM extends llm.LLM {
         if (msg.type === 'system' && msg.subtype === 'compact_boundary') {
           const meta = msg.compact_metadata || {}
           console.log(`[COMPACT-SDK-ITER] compact_boundary observed: trigger=${meta.trigger ?? '?'} pre_tokens=${meta.pre_tokens ?? '?'} preserved=${meta.preserved_segment ? 'yes' : 'no'}`)
+          this.frameHistoryCompacted()
           // Fire onCompactionEvent as a FALLBACK if hooks didn't fire — we
           // detect this by checking whether we've seen 'compaction_started'
           // recently. For now, log only; can wire as fallback if hooks fail.
