@@ -10,7 +10,7 @@
 import { redactSecrets } from './content/secret-rules.js'
 import { envFlagOn } from './env-keys.js'
 import { getPrepassPlanPrompt, getPrepassContextBlock } from './prompts.js'
-import type { RecallHit } from './session-store.js'
+import { clipHitText, type RecallHit } from './session-store.js'
 
 const PREPASS_BUDGET_MS = 900
 const PREPASS_MAX_QUERIES = 3
@@ -18,12 +18,6 @@ const PER_HIT_CHARS = 500
 const MAX_HITS = 6
 
 export const prepassEnabled = (): boolean => envFlagOn(process.env.OSBORN_PREPASS)
-
-/** A recall hit's text with runs of blank lines folded, cut to `max` characters. Shared with the per-turn recall block. */
-export function clipHitText(text: string, max: number): string {
-  const body = text.replace(/\n{3,}/g, '\n\n').trim()
-  return body.length > max ? body.slice(0, max) + ' …' : body
-}
 
 /** Parse the planner's text into clean queries. Pure; tolerant of fenced or chatty output. */
 function parsePlan(raw: string): string[] {
@@ -69,7 +63,7 @@ export interface PrepassResult { block: string; queries: string[]; ms: number }
 /** Plan, search, merge. Never throws: any failure or the deadline gives an empty block. */
 export async function runPrepass(
   message: string,
-  deps: { plan: (message: string) => Promise<string>; search: (query: string) => Promise<RecallHit[]>; budgetMs?: number },
+  deps: { plan: (message: string) => Promise<string>; search: (query: string) => Promise<RecallHit[]>; budgetMs?: number; skipIds?: Promise<Set<number>> },
 ): Promise<PrepassResult> {
   const t0 = Date.now()
   const empty = (queries: string[] = []): PrepassResult => ({ block: '', queries, ms: Date.now() - t0 })
@@ -81,8 +75,10 @@ export async function runPrepass(
     const queries = parsePlan(await deps.plan(text))
     if (!queries.length) return empty()
     const results = await Promise.all(queries.map((q) => deps.search(q).catch(() => [] as RecallHit[])))
+    const skip = (await deps.skipIds) ?? new Set<number>() // rows the per-turn recall already injected
     const byId = new Map<number, RecallHit>()
     for (const h of results.flat()) {
+      if (skip.has(h.id)) continue
       const prev = byId.get(h.id)
       if (!prev || h.score > prev.score) byId.set(h.id, h)
     }

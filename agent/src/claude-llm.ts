@@ -16,10 +16,10 @@ import { getResearchSystemPrompt, getDirectModeResearchPrompt, getTurnShapeRemin
 import { dispatchCallRefusal, DISPATCH_TOOL } from './dispatch.js'
 import { steersTurn, cleanTurnText } from './content/transcript-sanitizer.js'
 import { phoneToolPolicy } from './data-sender-auth.js'
-import { openStore, recall, storeExists, updateSessionStore, getStorePath, type RecallHit } from './session-store.js'
+import { openStore, recall, clipHitText, storeExists, updateSessionStore, getStorePath, type RecallHit } from './session-store.js'
 import { appendCompactionRecord, countTranscriptRows } from './compaction-log.js'
 import { getEmbedder } from './embedder.js'
-import { prepassEnabled, runPrepass, fastBrainPlan, clipHitText, type PrepassResult } from './prepass.js'
+import { prepassEnabled, runPrepass, fastBrainPlan, type PrepassResult } from './prepass.js'
 import { launchCompactionLensWithRetry, isContentLensEnabled } from './content/lens-launch.js'
 import { isSafeArtifactPath } from './lib/safe-artifact-path.js'
 import { existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync, statSync } from 'node:fs'
@@ -77,7 +77,7 @@ type RecallTiming = { embedMs?: number; sqlMs?: number }
 let hookLoopDelay: ReturnType<typeof monitorEventLoopDelay> | null = null
 
 /** Build the recalled-context block to inject alongside the turn-shape reminder. '' on any miss. */
-async function buildRecallInjection(sessionId: string | null, workingDir: string | undefined, prompt: string, timing?: RecallTiming): Promise<string> {
+async function buildRecallInjection(sessionId: string | null, workingDir: string | undefined, prompt: string, timing?: RecallTiming, usedIds?: Set<number>): Promise<string> {
   try {
     if (!RECALL_ENABLED() || !sessionId || !workingDir) return ''
     // CAP the recall query length (defense-in-depth). A pasted or echoed giant prompt — e.g. a
@@ -114,6 +114,7 @@ async function buildRecallInjection(sessionId: string | null, workingDir: string
       if (timing) timing.sqlMs = Date.now() - sqlT0 - (timing.embedMs ?? 0)
     }
     if (!hits.length) return ''
+    hits.forEach((h) => usedIds?.add(h.id))
 
     // PREFIX-STABILITY: this block rides AFTER the whole stable conversation prefix
     // (tools → system → history), so it never invalidates the cached head. Keep the
@@ -138,7 +139,7 @@ async function buildRecallInjection(sessionId: string | null, workingDir: string
 
 /** Pre-pass (#492): fast-model lookup plan, then a wider recall, under its own deadline; null when it did not run. Runs beside buildRecallInjection.
  *  Only the user's own words (cleanTurnText: no injected blocks or session tail, secrets redacted) reach the planner; control turns get none. */
-async function buildPrepassInjection(sessionId: string | null, workingDir: string | undefined, prompt: string): Promise<PrepassResult | null> {
+async function buildPrepassInjection(sessionId: string | null, workingDir: string | undefined, prompt: string, skipIds?: Promise<Set<number>>): Promise<PrepassResult | null> {
   try {
     const said = cleanTurnText(prompt, 'user')
     if (!said || !prepassEnabled() || !RECALL_ENABLED() || !sessionId || !workingDir || !storeExists(sessionId, workingDir)) return null
@@ -147,6 +148,7 @@ async function buildPrepassInjection(sessionId: string | null, workingDir: strin
     try {
       return await runPrepass(said, {
         plan: fastBrainPlan,
+        skipIds,
         search: (q) => recall(db, q, { mode: embed ? 'hybrid' : 'keyword', topK: 4, embed, scopeCwd: workingDir }),
       })
     } finally { db.close() }
@@ -3264,14 +3266,16 @@ class ClaudeLLMStream extends llm.LLMStream {
                 if (loopDelay) { loopDelay.enable(); loopDelay.reset() }
                 const recallTiming: RecallTiming = {}
                 let backstopFired = false
-                // Pre-pass (#492) starts now and is awaited after recall, so its cost overlaps recall's.
-                const prepassP = fromSubagent ? null : buildPrepassInjection(sid, this.#opts.workingDirectory, String(input?.prompt || ''))
-                const recalled = fromSubagent
-                  ? ''
-                  : await Promise.race([
-                      buildRecallInjection(sid, this.#opts.workingDirectory, String(input?.prompt || ''), this.#opts.turnTiming ? recallTiming : undefined),
+                const recalledIds = new Set<number>()
+                const recallP = fromSubagent
+                  ? Promise.resolve('')
+                  : Promise.race([
+                      buildRecallInjection(sid, this.#opts.workingDirectory, String(input?.prompt || ''), this.#opts.turnTiming ? recallTiming : undefined, recalledIds),
                       new Promise<string>((res) => setTimeout(() => { backstopFired = true; res('') }, RECALL_BACKSTOP_MS)),
                     ])
+                // Pre-pass (#492) starts now beside recall, so its cost overlaps recall's; it waits for recall's ids only to drop repeats.
+                const prepassP = fromSubagent ? null : buildPrepassInjection(sid, this.#opts.workingDirectory, String(input?.prompt || ''), recallP.then(() => recalledIds))
+                const recalled = await recallP
                 const recallMs = Date.now() - hookT0
                 const prepass = prepassP ? await prepassP : null
                 const prepassBlock = prepass?.block ?? ''

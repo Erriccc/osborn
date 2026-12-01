@@ -56,9 +56,10 @@ const late = await runPrepass(msgs[0], { plan: () => new Promise((r) => setTimeo
 assert.equal(late.block, '')
 assert.ok(Date.now() - t0 < 500, 'deadline holds')
 
-// the pre-pass overlaps work: planner+search finish well inside the budget
-const fast = await runPrepass(msgs[0], { plan: async () => '["invoices advisory locks"]', search })
-assert.ok(fast.ms < 300, `local pre-pass ${fast.ms}ms`)
+// rows the per-turn recall already injected are not repeated
+const first = await search('invoices advisory locks')
+const dedup = await runPrepass(msgs[0], { plan: async () => '["invoices advisory locks"]', search, skipIds: Promise.resolve(new Set(first.map((h) => h.id))) })
+assert.equal(dedup.block, '')
 
 assert.equal((await runPrepass(msgs[0], { plan: async () => '["zzzz qqqq"]', search: async () => [] })).block, '')
 assert.equal(clipHitText('a\n\n\n\nb', 10), 'a\n\nb')

@@ -226,7 +226,7 @@ async function executeSearch(phrases: string[], sessionId: string, workingDir: s
   // Vector/hybrid is PREFERRED; recall() degrades to keyword INSIDE when the vec table is
   // empty or no embedder is available. This replaces the old ripgrep-over-search-index.txt
   // two-step (grep summary → read JSONL by offset) with one call that already returns full text.
-  const { storeExists, openStore, recall } = await import('./session-store.js')
+  const { storeExists, openStore, recall, clipHitText } = await import('./session-store.js')
   const dbPath = storeExists(sessionId, workingDir)
   if (dbPath) {
     let embed: any = undefined
@@ -250,8 +250,7 @@ async function executeSearch(phrases: string[], sessionId: string, workingDir: s
         const sections: string[] = []
         for (const h of hits) {
           const src = `${h.source} L${h.lineNum} · ${h.msgType}${h.toolName ? `:${h.toolName}` : ''} · ${h.matchedBy}`
-          let body = h.text.replace(/\n{3,}/g, '\n\n').trim()
-          if (body.length > 2000) body = body.slice(0, 2000) + ' …'
+          const body = clipHitText(h.text, 2000)
           sections.push(`[${src}]${h.ts ? ' ' + h.ts : ''}\n${body}`)
         }
         dbResult = sections.join('\n\n')
@@ -284,7 +283,7 @@ async function executeSearch(phrases: string[], sessionId: string, workingDir: s
 
 export async function getRecentEntries(sessionId: string, workingDir: string, _: string | undefined, count: number): Promise<string> {
   // Newest content rows straight from the recall DB (append-only, so highest id = latest).
-  const { storeExists, openStore, recentRows, recallScope } = await import('./session-store.js')
+  const { storeExists, openStore, recentRows, recallScope, clipHitText } = await import('./session-store.js')
   const dbPath = storeExists(sessionId, workingDir)
   if (!dbPath) return 'Index not built yet.'
   const db = openStore(dbPath, { readonly: true })
@@ -294,8 +293,7 @@ export async function getRecentEntries(sessionId: string, workingDir: string, _:
     const out: string[] = [`[RECENT — last ${rows.length} entries, newest first]`]
     for (const h of rows) {
       const src = `${h.source} L${h.lineNum} · ${h.msgType}${h.toolName ? `:${h.toolName}` : ''}`
-      let body = h.text.replace(/\n{3,}/g, '\n\n').trim()
-      if (body.length > 1500) body = body.slice(0, 1500) + ' …'
+      const body = clipHitText(h.text, 1500)
       out.push(`[${src}]${h.ts ? ' ' + h.ts : ''}\n${body}`)
     }
     return out.join('\n\n')
