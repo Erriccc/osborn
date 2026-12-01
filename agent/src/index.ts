@@ -4350,24 +4350,25 @@ async function main() {
             let spokenText: string
             let method: string
             const CHARS_PER_SEC = 14  // spoken-rate estimate for the two position-based branches
+            const unplayed = playbackStartedAt === null  // never reached its first frame: not heard at all; the SDK's last playback belongs to the chunk before it (#694, #675)
 
             if (sdkTranscript) {
-              // Best case: LiveKit gave us word-accurate transcript (requires alignedTranscript TTS)
+              // Best case: LiveKit gave us word-accurate transcript (requires alignedTranscript TTS); for an unplayed chunk, the heard end of the speech before it
               spokenText = sdkTranscript
               method = 'sdk-transcript'
+            } else if (unplayed) {
+              // No first frame and no synced anchor: the user heard none of this chunk, and a position would be the earlier speech's (#675)
+              spokenText = ''
+              method = 'before-first-frame'
             } else if (sdkPlaybackSec > 0) {
               // Second: LiveKit gave us playback duration — estimate chars from it
               spokenText = heardSlice(data.text, sdkPlaybackSec * CHARS_PER_SEC)
               method = 'sdk-position'
-            } else if (playbackStartedAt !== null) {
+            } else {
               // Third: use our wall-clock timer from first audio frame
               const elapsedSec = (Date.now() - playbackStartedAt) / 1000
               spokenText = heardSlice(data.text, elapsedSec * CHARS_PER_SEC)
               method = 'wall-clock'
-            } else {
-              // Interrupt fired before the first frame: the user heard none of it (#675)
-              spokenText = ''
-              method = 'before-first-frame'
             }
 
             console.log('🔇 Interruption estimate:', JSON.stringify({
@@ -4379,8 +4380,7 @@ async function main() {
               fullChars: data.text.length,
               heard: spokenText.slice(0, 80) + (spokenText.length > 80 ? '...' : '')
             }))
-            // A chunk that never reached its first frame was not heard at all: the SDK's last playback belongs to the one before it.
-            if (playbackStartedAt === null) recordSpeech('cut', { messageId: data.messageId, unheard: data.text })
+            if (unplayed) recordSpeech('cut', { messageId: data.messageId, unheard: data.text })
             else recordSpeech('cut', { messageId: data.messageId, heard: spokenText, unheard: data.text.startsWith(spokenText) ? data.text.slice(spokenText.length) : data.text, estimate: !sdkTranscript })
             handleSpeechDone(sh, spokenText, data.text, data.messageId, !sdkTranscript, method === 'before-first-frame')
           } else {

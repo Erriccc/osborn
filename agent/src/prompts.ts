@@ -1826,7 +1826,7 @@ export function getInterruptedNote(c: { spokenText: string; heardNothing?: boole
     `[INTERRUPTED] The user interrupted your response mid-speech.`,
     ``,
     ...(c.heardNothing
-      ? [`What the user heard before cutoff: nothing. The cut came before any of your reply played, so every word of it is unheard.`]
+      ? [`What the user heard before cutoff: nothing of the part being spoken. The cut came before its first word played, so this part and everything after it are unheard:`, `"${c.fullBlockText ?? ''}"`]
       : [`What the user heard before cutoff:`, `"${c.spokenText}"`]),
     ...(c.heardIsEstimate && !c.heardNothing ? [`(This is an estimate from playback timing. The user may have heard less than this, so do not assume they heard even the end of it.)`] : []),
     ``,
