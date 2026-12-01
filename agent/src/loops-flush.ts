@@ -118,9 +118,8 @@ export async function flushSession(sessionId: string, cwd: string, deps: FlushDe
       for (const d of decisions) {
         const id = byKey.get(d.key)!
         const it = payload.find((p) => p.key === d.key)!
-        // The user's own explicit ask is never judged away as noise.
-        if (d.action === 'skip' && it.source === 'explicit') keep.length < room && keep.push(it)
-        else if (d.action === 'skip') appendLoopRecord(sessionId, cwd, { kind: 'judged', id })
+        // The user's own explicit ask is never judged away as noise: a skip of one files it like 'file'.
+        if (d.action === 'skip' && it.source !== 'explicit') appendLoopRecord(sessionId, cwd, { kind: 'judged', id })
         // Not 'filed': the recap would tell the user it was filed, and the issue may be closed.
         else if (d.action === 'duplicate') appendLoopRecord(sessionId, cwd, { kind: 'judged', id })
         else if (d.action === 'merge') merged.set(id, d.into)
