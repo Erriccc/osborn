@@ -1,4 +1,5 @@
-// Report-only issue sweep (docs/issue-flow.md). Reads GitHub, writes nothing there.
+// Report-only issue sweep (docs/issue-flow.md). Reads GitHub; the one write is `--ledger --write`,
+// which creates or edits the single "Backlog ledger" issue body (never closes, labels or triggers).
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -91,23 +92,129 @@ export function render(r) {
   ].join('\n\n')
 }
 
-const gh = (path) => {
+// ---- Backlog ledger (#710 digest + leftovers): derived each run, never stored. ----
+export const LEDGER_TITLE = 'Backlog ledger'
+export const LEDGER_MARKER = '<!-- backlog-ledger -->'
+export const BOT = 'github-actions[bot]'
+const OWNER = (process.env.OWNER || 'Erriccc').trim()
+const QUESTION = 'Question for owner:'
+
+/** Quoted issue text is data: no @mentions (zero-width space after @), no HTML, one line. */
+export const quote = (s: string, max = 300) =>
+  String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, max).replace(/@/g, '@​').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+
+/** `Refs #N` targets in a PR body (not Fixes/Closes/Resolves). */
+export const refsOnly = (body: string): number[] => [...String(body ?? '').matchAll(/\bRefs:?\s+#(\d+)\b/gi)].map((m) => +m[1])
+
+/** Unticked `- [ ]` lines after the first "Not done" in a comment. */
+export const notDone = (body: string): string[] => {
+  const s = String(body ?? '')
+  const at = s.indexOf('Not done')
+  if (at < 0) return []
+  return s.slice(at).split('\n').map((l) => /^\s*[-*] \[ \]\s+(.+)$/.exec(l)?.[1]).filter(Boolean) as string[]
+}
+
+/**
+ * items: open issues AND PRs (the issues API shape: number, title, created_at, labels, pull_request?);
+ * openPrs: open PRs {number,title,draft,created_at}; mergedPrs: {number,title,body,merged_at};
+ * comments: {[number]: [{user:{login},body,created_at}]}. #710's rule: the newest "Question for owner:"
+ * comment with no later owner comment, plus `needs:founder`.
+ */
+export function ledger({ items, openPrs = [] as any[], mergedPrs = [] as any[], comments = {} as Record<number, any[]>, owner = OWNER, skip = [] as number[] }) {
+  const own = new Set(skip)
+  const live = items.filter((i) => !own.has(i.number))
+  const waiting = []
+  for (const i of live) {
+    const cs = [...(comments[i.number] ?? [])].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
+    // Only the agent's own questions: anyone can comment on a public repo.
+    const qi = cs.map((c) => c.user?.login === BOT && String(c.body ?? '').includes(QUESTION)).lastIndexOf(true)
+    const q = qi >= 0 && !cs.slice(qi + 1).some((c) => c.user?.login === owner) ? cs[qi] : null
+    const founder = labelNames(i).includes('needs:founder')
+    if (!q && !founder) continue
+    const line = q ? String(q.body).split('\n').find((l) => l.includes(QUESTION))!.replace(/^.*?Question for owner:/, '') : ''
+    waiting.push({ number: i.number, title: i.title, pr: !!i.pull_request, since: q?.created_at ?? i.created_at, question: line.trim() ? quote(line) : null, needsFounder: founder })
+  }
+  waiting.sort((a, b) => Date.parse(a.since) - Date.parse(b.since))
+  const awaiting = openPrs.map((p) => ({ number: p.number, title: p.title, draft: !!p.draft, created_at: p.created_at }))
+    .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
+  const openIssues = new Map<number, any>(live.filter((i) => !i.pull_request).map((i) => [i.number, i]))
+  const byIssue = new Map<number, number[]>()
+  for (const p of [...mergedPrs].sort((a, b) => Date.parse(a.merged_at) - Date.parse(b.merged_at)))
+    for (const n of new Set(refsOnly(p.body))) if (openIssues.has(n)) byIssue.set(n, [...(byIssue.get(n) ?? []), p.number])
+  const leftovers = []
+  for (const [n, prNums] of byIssue) {
+    const c = [...(comments[n] ?? [])].filter((x) => x.user?.login === BOT && String(x.body ?? '').includes('Not done'))
+      .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at)).pop()
+    const lines = c ? notDone(c.body).map((t) => quote(t, 500)) : []
+    if (lines.length) leftovers.push({ number: n, title: openIssues.get(n).title, prs: prNums, items: lines })
+  }
+  leftovers.sort((a, b) => a.number - b.number)
+  return { waiting, awaiting, leftovers }
+}
+
+export function renderLedger(l, duplicates: number[][], url = `https://github.com/${REPO}`, now = new Date()) {
+  const link = (n: number, pr = false) => `[#${n}](${url}/${pr ? 'pull' : 'issues'}/${n})`
+  const t = (s: string) => quote(s, 200)
+  const waiting = l.waiting.map((w) => `- ${link(w.number, w.pr)} ${t(w.title)} (since ${w.since.slice(0, 10)}${w.needsFounder ? ', needs:founder' : ''})${w.question ? `\n  > ${w.question}` : ''}`)
+  const prs = l.awaiting.map((p) => `- ${link(p.number, true)} ${t(p.title)}${p.draft ? ' (draft)' : ''}`)
+  const left = l.leftovers.map((x) => `### ${link(x.number)} ${t(x.title)}\nMerged with Refs: ${x.prs.map((n) => link(n, true)).join(', ')}\n${x.items.map((s) => `- [ ] ${s}`).join('\n')}`)
+  const dupes = duplicates.map((g) => `- ${g.map((n) => link(n)).join(' ')}`)
+  const sec = (h: string, a: string[]) => `## ${h} (${a.length})\n${a.length ? a.join('\n') : 'none'}`
+  return [
+    LEDGER_MARKER,
+    sec('Waiting on you', waiting),
+    sec('PRs awaiting merge', prs),
+    sec('Leftovers after merge', left),
+    sec('Likely duplicates', dupes),
+    `Refreshed ${now.toISOString().slice(0, 16)}Z by the backlog-ledger workflow (\`scripts/issue-sweep.ts --ledger --write\`); do not edit by hand. Report-only: it never closes, labels or starts anything.`,
+  ].join('\n\n')
+}
+
+/** The one ledger issue: the bot's or owner's, by exact title or marker; lowest number wins. */
+export const findLedger = (issues: any[], owner = OWNER) =>
+  issues.filter((i) => [BOT, owner].includes(i.user?.login) && (i.title === LEDGER_TITLE || String(i.body ?? '').includes(LEDGER_MARKER)))
+    .sort((a, b) => a.number - b.number)[0]
+
+/** Edits the found ledger, else creates it: never a second one. */
+export function writeLedger(self: { number: number } | undefined, body: string, send = ghSend) {
+  if (self) { send('PATCH', `repos/${REPO}/issues/${self.number}`, { body }); return `Updated #${self.number}` }
+  return `Created #${send('POST', `repos/${REPO}/issues`, { title: LEDGER_TITLE, body }).number}`
+}
+
+export const gh = (path) => {
   const out = execFileSync('gh', ['api', '--paginate', '--slurp', path], { encoding: 'utf8', maxBuffer: 1 << 28 })
   return JSON.parse(out).flat()
 }
+/** One POST/PATCH; the JSON body goes on stdin, never on the command line. */
+export const ghSend = (method: string, path: string, body: object) =>
+  JSON.parse(execFileSync('gh', ['api', '-X', method, path, '--input', '-'], { input: JSON.stringify(body), encoding: 'utf8', maxBuffer: 1 << 26 }))
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const config = JSON.parse(readFileSync(new URL('../docs/issue-sweep-config.json', import.meta.url), 'utf8'))
-  const issues = gh(`repos/${REPO}/issues?state=open&per_page=100`).filter((i) => !i.pull_request)
+  const items = gh(`repos/${REPO}/issues?state=open&per_page=100`)
+  const issues = items.filter((i) => !i.pull_request)
   const closedPrs = gh(`repos/${REPO}/pulls?state=closed&per_page=100`)
   const prs = closedPrs.filter((p) => p.merged_at)
   const openPrs = gh(`repos/${REPO}/pulls?state=open&per_page=100`)
   // A branch whose PR is closed or merged is no longer a claim (the repo does not delete branches on merge).
   const done = new Set(closedPrs.map((p) => p.head?.ref))
   const branches = gh(`repos/${REPO}/branches?per_page=100`).map((b) => b.name).filter((n) => !done.has(n))
+  const ledgerMode = process.argv.includes('--ledger')
   const comments = {}
-  for (const i of issues.filter((x) => x.comments && claimed(x)))
+  // The ledger reads every open issue's and PR's comments (questions, Not done lists); the sweep only claimed issues'.
+  for (const i of (ledgerMode ? items : issues).filter((x) => x.comments && (ledgerMode || claimed(x))))
     comments[i.number] = gh(`repos/${REPO}/issues/${i.number}/comments?per_page=100`)
-  const r = sweep({ issues, prs, openPrs, branches, comments, config })
-  console.log(process.argv.includes('--json') ? JSON.stringify(r, null, 2) : render(r))
+  if (!ledgerMode) {
+    const r = sweep({ issues, prs, openPrs, branches, comments, config })
+    console.log(process.argv.includes('--json') ? JSON.stringify(r, null, 2) : render(r))
+  } else {
+    const self = findLedger(issues)
+    const skip = self ? [self.number] : []
+    const r = sweep({ issues: issues.filter((i) => !skip.includes(i.number)), prs, openPrs, branches, comments, config })
+    const l = ledger({ items, openPrs, mergedPrs: prs, comments, skip })
+    let body = renderLedger(l, r.duplicates)
+    if (body.length > 65000) body = `${body.slice(0, 64000)}\n\n(truncated at GitHub's body limit: run \`npx tsx scripts/issue-sweep.ts --ledger\` for the full list)`
+    if (!process.argv.includes('--write')) console.log(process.argv.includes('--json') ? JSON.stringify(l, null, 2) : body)
+    else console.log(writeLedger(self, body))
+  }
 }

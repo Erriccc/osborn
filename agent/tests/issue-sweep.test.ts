@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { sweep, render, refs, parseClaim } from '../../scripts/issue-sweep.js'
+import { sweep, render, refs, parseClaim, ledger, renderLedger, refsOnly, notDone, findLedger, writeLedger, LEDGER_MARKER, LEDGER_TITLE } from '../../scripts/issue-sweep.js'
 
 const now = Date.parse('2026-11-24T00:00:00Z')
 const d = (n: number) => new Date(now - n * 864e5).toISOString()
@@ -45,4 +45,48 @@ const old = sweep({ issues: [issue(40, 'e', 3, { labels: [{ name: 'q:claimed' }]
 assert.deepEqual(old.expiredClaims, [], 'an expired comment claim is not listed while a network branch or open PR holds the issue')
 const dup = sweep({ issues: [issue(11, 'alpha beta gamma', 1), issue(12, 'beta gamma delta', 1), issue(13, 'gamma delta epsilon', 1), issue(14, 'Voice', 1), issue(15, 'Voice', 1)], prs: [], now, dupThreshold: 0.3 })
 assert.deepEqual(dup.duplicates, [[11, 12], [12, 13]])
+
+// Backlog ledger
+const c = (login: string, body: string, at: number) => ({ user: { login }, body, created_at: d(at) })
+const items = [
+  issue(20, 'Asked, unanswered', 5),
+  issue(21, 'Asked, owner replied', 6),
+  issue(22, 'Labelled only', 9, { labels: [{ name: 'needs:founder' }] }),
+  issue(23, 'Has leftovers', 4),
+  { ...issue(24, 'Agent PR', 2), pull_request: {} },
+  issue(25, 'Backlog ledger', 1),
+  { ...issue(26, 'Older', 8), pull_request: {} },
+]
+const lcomments = {
+  20: [c('github-actions[bot]', 'Question for owner: ping @someone <b>now</b>?\nmore', 3)],
+  21: [c('github-actions[bot]', 'Question for owner: x?', 4), c('Erriccc', 'answer', 3)],
+  23: [c('github-actions[bot]', 'Not done:\n- [ ] old item', 3), c('github-actions[bot]', 'PR #30\nNot done:\n- [x] shipped\n- [ ] add tests\n- [ ] Live check', 2)],
+  24: [c('github-actions[bot]', 'Question for owner: merge?', 1)],
+  26: [c('stranger', 'Question for owner: spam?', 1)],
+}
+const l = ledger({ items, openPrs: [{ number: 24, title: 'Agent PR', draft: true, created_at: d(2) }, { number: 26, title: 'Older', draft: false, created_at: d(8) }], mergedPrs: [{ number: 30, body: 'Refs #23', merged_at: d(2) }, { number: 31, body: 'Fixes #20', merged_at: d(2) }], comments: lcomments, skip: [25] })
+assert.deepEqual(l.waiting.map((w) => w.number), [22, 20, 24], 'oldest first; an owner reply clears a question; needs:founder counts; a non-bot question does not; the ledger skips itself')
+assert.equal(l.waiting[1].question, 'ping @​someone &lt;b&gt;now&lt;/b&gt;?')
+assert.deepEqual(l.awaiting.map((p) => [p.number, p.draft]), [[26, false], [24, true]])
+assert.deepEqual(l.leftovers, [{ number: 23, title: 'Has leftovers', prs: [30], items: ['add tests', 'Live check'] }], 'newest Not done comment, unticked lines, Refs only')
+assert.deepEqual(refsOnly('Refs #5, fixes #6, refs: #7'), [5, 7])
+assert.deepEqual(notDone('- [ ] before\nNot done\n- [ ] a\n* [ ] b\n- [x] c'), ['a', 'b'])
+const md = renderLedger(l, [[1, 2]], 'https://github.com/o/r', new Date(now))
+assert.ok(md.startsWith(LEDGER_MARKER))
+assert.match(md, /## Waiting on you \(3\)/)
+assert.match(md, /\[#24\]\(https:\/\/github\.com\/o\/r\/pull\/24\) Agent PR \(draft\)/)
+assert.match(md, /Merged with Refs: \[#30\]/)
+assert.match(md, /## Likely duplicates \(1\)\n- \[#1\]/)
+assert.ok(!/@(?!​)/.test(md), 'no live @mention')
+
+// One ledger issue: a stranger's look-alike is ignored, the lowest of ours wins, a found one is edited, never a second created.
+const by = (number: number, login: string, title: string, body = '') => ({ number, title, body, user: { login } })
+assert.equal(findLedger([by(3, 'stranger', LEDGER_TITLE), by(9, 'github-actions[bot]', 'x', LEDGER_MARKER), by(7, 'Erriccc', LEDGER_TITLE)])?.number, 7)
+assert.equal(findLedger([by(3, 'stranger', LEDGER_TITLE, LEDGER_MARKER)]), undefined)
+const calls: any[] = []
+const send = (m: string, path: string, b: any) => { calls.push([m, path, b.title ?? null]); return { number: 99 } }
+assert.equal(writeLedger({ number: 7 }, 'b', send), 'Updated #7')
+assert.equal(writeLedger(undefined, 'b', send), 'Created #99')
+assert.deepEqual(calls.map((x) => [x[0], x[2]]), [['PATCH', null], ['POST', LEDGER_TITLE]])
+assert.match(calls[0][1], /\/issues\/7$/)
 console.log('issue-sweep ok')
