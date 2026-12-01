@@ -13,7 +13,7 @@ export const MAX_FRAMES_PER_SHARE = 20
 /** Base64 bytes of frames per share. */
 export const MAX_FRAME_BYTES_PER_SHARE = 12 * 1024 * 1024
 
-/** Ceiling across shares in one session's history (a session switch resets it); the API refuses a request over 32 MB and every frame stays in the session. */
+/** Ceiling across shares in one session's history (counted per session id); the API refuses a request over 32 MB and every frame stays in the session. */
 export const MAX_TOTAL_FRAMES = MAX_FRAMES_PER_SHARE * 2
 export const MAX_TOTAL_FRAME_BYTES = MAX_FRAME_BYTES_PER_SHARE * 2
 

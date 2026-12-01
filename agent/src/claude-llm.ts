@@ -1756,6 +1756,8 @@ export class ClaudeLLM extends llm.LLM {
     this.#resumeSessionId = sessionId
     // CRITICAL: Sync to opts so ClaudeLLMStream.run() picks up the resume ID
     this.#opts.resumeSessionId = sessionId || undefined
+    const frames = sessionId && this.#sessionFrames.get(sessionId)
+    if (frames) { this.#framesSent = frames.frames; this.#frameBytes = frames.bytes }
 
     if (sessionId) {
       console.log(`🔄 Will resume session: ${sessionId}`)
@@ -1784,7 +1786,8 @@ export class ClaudeLLM extends llm.LLM {
     this.#workResultTurn.clear()
     this.#workSurfaced.clear()
     this.#spoken = []
-    this.#framesSent = 0; this.#frameBytes = 0; this.#shareFrames = 0; this.#shareBytes = 0  // the new session's history holds none of the old frames
+    if (this.#sessionId) this.#sessionFrames.set(this.#sessionId, { frames: this.#framesSent, bytes: this.#frameBytes })
+    this.#framesSent = 0; this.#frameBytes = 0; this.#shareFrames = 0; this.#shareBytes = 0  // setResumeSessionId restores a target that has frames
 
     // Clear any pending permission request from previous session
     if (this.#pendingPermission) {
@@ -2321,8 +2324,9 @@ export class ClaudeLLM extends llm.LLM {
     this.chat({ chatCtx: new llm.ChatContext(), primeOnly: true })
   }
 
-  #framesSent = 0       // this session's history: a session switch resets it
+  #framesSent = 0       // this session's history: a session switch swaps it for the target's
   #frameBytes = 0
+  #sessionFrames = new Map<string, { frames: number; bytes: number }>()  // a switched-away session keeps its frames
   #shareFrames = 0      // this share: a new share resets it
   #shareBytes = 0
   #shareSeen = 0
