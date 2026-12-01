@@ -3,7 +3,7 @@
 import type { ReactNode } from 'react'
 
 // ── Shared presentational primitives for the Settings page ──
-// These are layout-only; all state/handlers live in the page. Styling matches
+// These are layout-only. Styling matches
 // the theme tokens (--background/--surface/--surface-2/
 // --border-subtle/--accent/--text-*, font-display serif headings).
 

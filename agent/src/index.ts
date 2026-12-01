@@ -68,11 +68,11 @@ import { makeOfferer } from './loops-offer.js'
 import { decideNextSession, planSwitch, resolveSessionCwd, keepNonConversationItems, recoverySessionId as pickRecoverySessionId, warmParkKey, sessionMessagesDir, createSwitchGuard, scanSlugCwd, connectWorkingDir } from './session-switch.js'
 import { createSmitheryProxy, destroySmitheryProxy, parseSmitheryUrl, isSmitheryUrl, SmitheryAuthorizationError } from './smithery-proxy.js'
 import { DIRECT_MODE_PROMPT, PHONE_PERMISSION_DENIED, getSpokeReport, getUndeliveredNote, getInterruptedWorkNote, getNoiseCancelNote, getDroppedUnspokenNote } from './prompts.js'
-import { MCP_CATALOG, readApprovalMode, isProjectMode, projectModeOf, writeApprovalMode, writeProjectMode, isRepoSlug } from './config.js'
+import { MCP_CATALOG, readApprovalMode, isProjectMode, projectModeOf, writeApprovalMode, writeProjectMode, writeCrossProjectRecall, isRepoSlug } from './config.js'
 import { launchLibraryOnSessionEnd, launchLibrarySweep, librarySweepHealth, setLibraryLiveSessions, isContentLensEnabled, launchLoopsFlush, flushLastSessionThenExit } from './content/lens-launch.js'
 import { hasContentModelKey } from './content/content-llm.js'
 import { resolveIngestConfig } from './content/lens-ingest.js'
-import { storeExists, openStore, recentRows } from './session-store.js'
+import { storeExists, openStore, recentRows, crossProjectRecallState, setCrossProjectRecall } from './session-store.js'
 import { readCompactionMarkers } from './compaction-log.js'
 import { readStewardRecords, stewardPushRecords, stewardServedRecords } from './steward-verdict.js'
 import { sessionListEntry, cleanHistoryRows, userEchoText, TypedEchoTracker, ClientNoteQueue, parseFavoriteChanged, parseLegacyFavoriteNotice } from './transcript-wiring.js'
@@ -172,7 +172,7 @@ const STORE_REPLY_TYPES: Record<string, string> = {
 // core prompts, the user's skills and the catalog. Neither answers every site's CORS. The
 // room view's token route (#383) is guarded the same way: its token hears every broadcast.
 const STORE_WRITE_PATHS = new Set(['/skills/fork', '/skills/remove', '/store/install'])
-const STORE_PATHS = new Set([...STORE_WRITE_PATHS, '/skills', '/skills/content', '/store/catalog', '/store/entry', '/agents', '/view-token', '/project-filing'])
+const STORE_PATHS = new Set([...STORE_WRITE_PATHS, '/skills', '/skills/content', '/store/catalog', '/store/entry', '/agents', '/view-token', '/project-filing', '/recall-scope'])
 
 // Skills shipped with the package (core: maintained by Voice Native).
 const PKG_SKILLS_DIR = join(__dirname, '..', '.claude', 'skills')
@@ -890,6 +890,26 @@ function startApiServer(workingDir: string, port: number): void {
       } else return reply(400, { error: 'send {mode} or {repo}' })
       console.log(`🕶️ Project filing: ${JSON.stringify(filingState(dir))}`)
       return reply(200, { ...filingState(dir), dir })
+    }
+
+    if (url.pathname === '/recall-scope') {
+      // Settings' cross-project recall switch (#657): {on, locked} (GET), or {on} to save (POST). Off by default;
+      // OSBORN_CROSS_PROJECT_RECALL, when set, pins it and the save is refused.
+      if (unauthorized()) return
+      if (req.method === 'GET') {
+        if (storeRefused(true)) return
+        return reply(200, crossProjectRecallState())
+      }
+      if (req.method !== 'POST') return reply(405, { error: 'method not allowed' })
+      if (storeRefused()) return
+      let body: any
+      try { body = JSON.parse((await readBodyCapped(req.iterator({ destroyOnReturn: false }), 1024)) ?? '') } catch { return reply(400, { error: 'bad request' }) }
+      if (typeof body?.on !== 'boolean') return reply(400, { error: 'send {on: true|false}' })
+      if (crossProjectRecallState().locked) return reply(409, { error: 'OSBORN_CROSS_PROJECT_RECALL is set on this machine and overrides this switch' })
+      if (!writeCrossProjectRecall(body.on)) return reply(500, { error: 'config.yaml could not be written' })
+      setCrossProjectRecall(body.on)
+      console.log(`🧠 Cross-project recall: ${body.on ? 'on' : 'off'}`)
+      return reply(200, crossProjectRecallState())
     }
 
     if (req.method === 'GET' && url.pathname === '/skills') {

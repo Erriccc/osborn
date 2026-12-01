@@ -1,6 +1,7 @@
 // Run: npx tsx agent/tests/pre-push-hook.test.ts
 // The git-level push gate (.githooks/pre-push) refuses a branch push without the steward marker
-// for the pushed commit, and an auto/* push without the pre-PR review marker too (#629).
+// for the pushed commit, and an auto/* push without the pre-PR review marker too (#629); pre-pr-findings-open
+// (fix rounds ran out, draft PR) stands in for the pre-PR marker so the work is pushed, not lost.
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdtempSync, writeFileSync, copyFileSync, chmodSync, mkdirSync, rmSync } from 'node:fs'
@@ -32,8 +33,15 @@ writeFileSync(join(gd, 'steward-reviewed'), head() + '\n')
 assert.equal(push('feature/x').status, 0, 'matching steward marker: allowed on a non-auto branch')
 r = push('auto/1-x')
 assert.notEqual(r.status, 0, 'auto/* needs the pre-PR marker too'); assert.match(r.stderr, /no pre-PR review/)
+writeFileSync(join(gd, 'pre-pr-findings-open'), head() + '\n')
+rmSync(join(gd, 'steward-reviewed'))
+assert.notEqual(push('auto/1-x').status, 0, 'pre-pr-findings-open never replaces the steward marker')
+writeFileSync(join(gd, 'steward-reviewed'), head() + '\n')
+assert.equal(push('auto/1-x').status, 0, 'steward + pre-pr-findings-open: allowed (draft PR)')
+rmSync(join(gd, 'pre-pr-findings-open'))
+assert.notEqual(push('auto/3-x').status, 0, 'steward alone still refused on auto/*')
 writeFileSync(join(gd, 'pre-pr-reviewed'), head() + '\n')
-assert.equal(push('auto/1-x').status, 0, 'both markers: allowed')
+assert.equal(push('auto/3-x').status, 0, 'both markers: allowed')
 writeFileSync(join(work, 'a'), '2'); git(work, 'commit', '-qam', 'two')
 assert.notEqual(push('auto/1-x').status, 0, 'new commit invalidates both markers')
 assert.equal(spawnSync('git', ['push', '-q', 'origin', ':refs/heads/auto/1-x'], { cwd: work }).status, 0, 'deleting a branch is not gated')

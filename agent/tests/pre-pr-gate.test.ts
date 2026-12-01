@@ -1,8 +1,9 @@
-// The PR-template check in .claude/hooks/pre-pr-gate.py (#233, #253), driven through the real hook.
+// The PR-template check in .claude/hooks/pre-pr-gate.py (#233, #253) and its draft-only path for open
+// pre-PR findings, driven through the real hook.
 // Run: npx tsx agent/tests/pre-pr-gate.test.ts
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
@@ -29,6 +30,15 @@ function check(body: string): 'template' | 'pass' {
   if (reason.startsWith('Fill every PR template section')) return 'template'
   assert.match(reason, /Steward sign-off required/)
   return 'pass'
+}
+/** The deny reason for a Bash command, or '' when the hook allows it. */
+function bash(command: string): string {
+  const r = spawnSync('python3', [HOOK], {
+    cwd: repo, env: { ...process.env, CLAUDE_PROJECT_DIR: repo },
+    input: JSON.stringify({ tool_name: 'Bash', tool_input: { command } }),
+  })
+  const out = String(r.stdout).trim()
+  return out ? String(JSON.parse(out).hookSpecificOutput.permissionDecisionReason) : ''
 }
 const SECTIONS = ['What changed', 'Why', 'History', 'Net-new', 'Removed', 'User time', 'Tested', 'Steward']
 const body = (over: Record<string, string> = {}, extra = '') =>
@@ -68,6 +78,56 @@ try {
   t('#253 B3: duplicate headings pass when any occurrence is filled', () => {
     assert.equal(check(body({}, '\n## Tested\n\n')), 'pass')
     assert.equal(check(body({ Tested: '' }, '\n## Tested\nfilled later\n')), 'pass')
+  })
+  t('open pre-PR findings: a draft PR only, and never marked ready', () => {
+    const gd = String(execFileSync('git', ['rev-parse', '--absolute-git-dir'], { cwd: repo })).trim()
+    const head = String(execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo })).trim()
+    writeFileSync(join(gd, 'steward-reviewed'), head + '\n')
+    writeFileSync(join(gd, 'pre-pr-findings-open'), head + '\n')
+    const draft = 'gh pr create --draft --title "Fix the -d flag" --body-file scratch/pr.md'
+    assert.equal(bash(draft), '')
+    assert.equal(bash(draft + ' --base main'), '')
+    assert.equal(bash("gh pr create --draft --title 'one' --body-file scratch/pr.md"), '')
+    for (const bad of ['gh pr create --body-file scratch/pr.md', 'gh pr create -d --title x --body-file scratch/pr.md',
+      'gh pr create --draft --draft=false --title x --body-file scratch/pr.md',
+      'gh pr create --title "fix -d thing" --body-file scratch/pr.md', draft + ' --draft=false', draft + ' --head other',
+      'gh pr create --draft --title "$(id)" --body-file scratch/pr.md'])
+      assert.match(bash(bad), /Pre-PR review required.*gh pr create --draft --title/, bad)
+    assert.match(bash('gh pr ready 12'), /No clean pre-PR review/)
+    assert.equal(bash('gh pr ready --undo 12'), '')
+    for (const bad of ['gh pr ready --undo=false 12', 'gh pr ready --undo 12 --undo=false', 'gh pr ready 12 --undo'])
+      assert.match(bash(bad), /No clean pre-PR review/, bad)
+    writeFileSync(join(gd, 'pre-pr-findings-open'), 'deadbeef\n')
+    assert.match(bash(draft), /Pre-PR review required/, 'a stale marker does not count')
+    writeFileSync(join(gd, 'pre-pr-reviewed'), head + '\n')
+    assert.equal(bash('gh pr create --body-file scratch/pr.md'), '')
+    assert.equal(bash('gh pr ready 12'), '')
+    assert.equal(bash('gh pr ready --undo=false 12'), '', 'a clean review may mark it ready in any form')
+    for (const m of ['steward-reviewed', 'pre-pr-findings-open', 'pre-pr-reviewed']) unlinkSync(join(gd, m))
+  })
+  t('a comment is edited only by the id this run recorded, in the exact allowlisted shape', () => {
+    const gd = String(execFileSync('git', ['rev-parse', '--absolute-git-dir'], { cwd: repo })).trim()
+    const rec = (...a: string[]) => spawnSync(join(ROOT, '.claude', 'hooks', 'record-review.sh'), a, { cwd: repo })
+    const ok = 'gh api --method PATCH repos/o/r/issues/comments/123 -F body=@scratch/issue-agent-comment.md'
+    assert.match(bash(ok), /no comment id recorded/, 'missing file: refused')
+    for (const a of [['comment-id'], ['comment-id', '12a'], ['comment-id', '-1'], ['comment-id', '1', '2'], ['comment-id', '']])
+      assert.notEqual(rec(...a).status, 0, a.join(' '))
+    assert.equal(rec('comment-id', '123').status, 0)
+    assert.equal(readFileSync(join(gd, 'osborn-comment-id'), 'utf8').trim(), '123')
+    assert.equal(bash(ok), '')
+    assert.match(bash(ok.replace('123', '456')), /only this run's own comment/, 'a different id: refused')
+    assert.notEqual(rec('comment-id', '456').status, 0, 'the recorded id is not re-pointed')
+    assert.equal(rec('comment-id', '123').status, 0, 'recording the same id again is fine')
+    for (const bad of [ok + ' --method DELETE', ok + ' -X DELETE', ok.replace('scratch/issue-agent-comment.md', '.env'),
+      ok.replace('123', '123/../../1'), ok + '; echo x'])
+      assert.match(bash(bad), /Edit a comment only as/, bad)
+    assert.equal(bash('gh api repos/o/r/issues/comments/123'), '', 'a read is not gated')
+    unlinkSync(join(gd, 'osborn-comment-id'))
+  })
+  t('the workflow allowlists the comment-id recorder and the exact comment edit', () => {
+    const wf = readFileSync(join(ROOT, '.github', 'workflows', 'issue-agent.yml'), 'utf8')
+    assert.match(wf, /"Bash\(\.claude\/hooks\/record-review\.sh comment-id:\*\)"/)
+    assert.match(wf, /"Bash\(gh api --method PATCH repos\/\$\{\{ github\.repository \}\}\/issues\/comments\/\* -F body=@scratch\/\*\)"/)
   })
 } finally { rmSync(repo, { recursive: true, force: true }) }
 

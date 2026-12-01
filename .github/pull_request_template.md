@@ -18,6 +18,8 @@
 <!-- Saves / costs the user time because … (waiting, clicks, questions, repeats). -->
 
 ## Tested
+<!-- Optional, for a website fix: one line per check, re-run on www.voice-native.com after deploy (not /settings, /admin or pages that show keys):
+Live check: <path> | <instruction> | <expected text> -->
 
 ## Steward
 <!-- The steward's verdict for the head commit: CLEAN | REFACTORED | BLOCK-resolved — one line (root cause or reuse note). -->
