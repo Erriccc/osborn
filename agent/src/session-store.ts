@@ -607,6 +607,10 @@ const crossProjectRecallEnabled = (): boolean => {
   return fileSetting
 }
 let fileSetting: boolean | undefined
+/** Settings state: the effective switch, and whether OSBORN_CROSS_PROJECT_RECALL pins it (then the toggle cannot change it). */
+export const crossProjectRecallState = (): { on: boolean; locked: boolean } => ({ on: crossProjectRecallEnabled(), locked: !!process.env.OSBORN_CROSS_PROJECT_RECALL })
+/** Settings saved a new value: take it now. The file is otherwise read once, so a mid-session edit by the model changes nothing. */
+export const setCrossProjectRecall = (on: boolean): void => { fileSetting = on }
 /** Test hook: forget the cached config read. */
 export const resetCrossProjectRecallCache = (): void => { fileSetting = undefined }
 

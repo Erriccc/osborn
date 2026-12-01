@@ -126,3 +126,25 @@ writeFileSync(cfg, 'crossProjectRecall: false\n'); resetCrossProjectRecallCache(
   assert.match(r3, /real form 1/); assert.doesNotMatch(r3, /bravo/)
 }
 console.log('recall-setting: ok')
+
+// Settings switch (#657): the writer saves the key, keeps the rest of the file; setCrossProjectRecall applies it with no restart
+{
+  const { writeCrossProjectRecall } = await import('../src/config.js')
+  const { crossProjectRecallState, setCrossProjectRecall } = await import('../src/session-store.js')
+  const f = join(cfgDir, 'write.yaml')
+  writeFileSync(f, '# keep me\napprovalMode: ask\n')
+  assert.equal(writeCrossProjectRecall(true, f), true)
+  assert.equal(readCrossProjectRecall(f), true)
+  assert.match(readFileSync(f, 'utf-8'), /approvalMode: ask/)
+  assert.equal(writeCrossProjectRecall(false, f), true)
+  assert.equal(readCrossProjectRecall(f), false)
+  writeFileSync(cfg, 'crossProjectRecall: false\n'); resetCrossProjectRecallCache()
+  assert.deepEqual(crossProjectRecallState(), { on: false, locked: false })
+  setCrossProjectRecall(true)
+  assert.equal(recallScope(X), undefined)
+  assert.deepEqual(crossProjectRecallState(), { on: true, locked: false })
+  process.env.OSBORN_CROSS_PROJECT_RECALL = 'off'
+  assert.deepEqual(crossProjectRecallState(), { on: false, locked: true })
+  delete process.env.OSBORN_CROSS_PROJECT_RECALL
+  resetCrossProjectRecallCache()
+}
