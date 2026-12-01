@@ -6684,7 +6684,7 @@ async function main() {
         const fault = faultKind === 'tts_error' || faultKind === 'stt_error' ? voiceProviderFault(String(ev.error?.label ?? ''), inner?.statusCode, String(inner?.message ?? msg)) : null
         if (fault && Date.now() - (lastVoiceFaultAt[fault] ?? 0) > 60_000) {
           lastVoiceFaultAt[fault] = Date.now()
-          sendToFrontend({ type: 'provider_error', message: fault }).catch(() => {})
+          sendToFrontend({ type: 'system', text: fault }).catch(() => {})
         }
 
         // OpenAI race: voice queue collided with server-side VAD auto-response

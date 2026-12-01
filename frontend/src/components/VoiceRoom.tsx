@@ -2119,10 +2119,10 @@ function VoiceRoomInner({
           console.warn('⚠️ assistant_response had empty or invalid text:', data)
         }
       } else if (data.type === 'system') {
-        // System messages from agent (task info, etc.)
+        // A line the user should read, for example why the voice provider stopped (#773).
         if (data.text && data.text.trim()) {
           console.log('⚙️ Adding system message:', data.text.substring(0, 50))
-          addMessageRef.current?.('system', data.text, undefined, 'log')
+          addMessageRef.current?.('system', data.text, undefined, 'chat')
         }
       } else if (data.type === 'research_task_started') {
         // Research started — show inline spinner in chat
@@ -2936,9 +2936,6 @@ function VoiceRoomInner({
         // The steward sign-off gate advised on or refused a commit / push / PR. Persisted by the agent (#254).
         const gate: StewardGateRecord = { gate: data.decision === 'deny' ? 'deny' : 'advise', message: String(data.message ?? ''), at: new Date().toISOString() }
         setMessages(prev => [...prev, stewardGateRow(`steward-gate-${Date.now()}-${Math.random()}`, gate)])
-      } else if (data.type === 'provider_error') {
-        // A voice provider (STT/TTS) stopped for a reason the user can fix: credit, key or limit (#773).
-        addMessageRef.current?.('system', String(data.message ?? 'The voice provider reported an error.'), undefined, 'chat')
       } else if (data.type === 'tool_blocked') {
         // A refused tool call in this session (a background slot's carry slotId). The
         // one-time history reminder is a nudge, not a refusal, so it gets no line.
