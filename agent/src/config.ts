@@ -91,7 +91,7 @@ export function ignoredModeReason(cwd: string, file = CONFIG_FILE): string | und
     const { mode, since } = m as { mode?: unknown; since?: unknown }
     if (mode === undefined || mode === 'incognito') return undefined
     if (mode !== 'public') return `unknown mode ${JSON.stringify(String(mode)).slice(0, 40)}`
-    return typeof since === 'string' ? 'since is not a valid time' : 'public mode needs a since time'
+    return since === undefined ? 'public mode needs a since time' : 'since is not a valid time'
   } catch {
     return undefined
   }
