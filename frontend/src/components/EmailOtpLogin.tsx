@@ -7,10 +7,9 @@ import { nextAfterSignIn } from '@/lib/signin-href'
 import { EMAIL_RE, INVALID_EMAIL_MESSAGE, OTP_NEWEST_NOTE, cooldownSecondsLeft, isCodeLimitError, otpSendError, otpVerifyError, resendLabel, sentAtForWait } from '@/lib/otp-resend'
 
 /**
- * Email OTP (6-digit code) login — app-wide auth that needs no OAuth provider,
- * no redirect, and no third-party OAuth app. Same flow the native app uses, so
- * web + mobile share one auth path. On success, the parent's
- * onAuthStateChange redirects to /dashboard.
+ * Email OTP (6-digit code) login. Google OAuth is offered only after the
+ * email-code limit is hit (#519). On success, the parent's onAuthStateChange
+ * sends the user to ?next, else /dashboard.
  *
  * Requires the Supabase "Magic Link" email template to include {{ .Token }}.
  */
