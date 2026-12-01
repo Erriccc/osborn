@@ -1,0 +1,73 @@
+# Project-independent live session (#580)
+
+Status: design note. Nothing here is built beyond what "Already in the code" lists.
+
+## Problem
+
+A live call is tied to one project's chat page (`/chat?session=...`). To see the dashboard during a call the user keeps a second tab. A session that touched two projects is still filed under one project, with a title that no longer describes it.
+
+## What comparable apps do
+
+- **Phone, FaceTime, Slack huddles, Discord voice:** the connection lives outside the thing you are looking at. A banner or bar stays while you browse other threads or channels. The call is global; the thread you view is local.
+- **Zoom / Meet mini-player:** the same call, shrunk to a floating tile while you navigate.
+- **Muse (owner's reference):** one persistent main chat, not owned by a space. Spaces and side chats sit beside it.
+- **Editors and trackers (VS Code workspaces, Linear, Notion):** global shell and account state; per-project files, history and settings.
+
+## Decision: active-room switchboard
+
+(From the 2026-11-24 research on the issue.)
+
+- One voice connection (one LiveKit room), shown as a call bar with a "connected to <project>" chip.
+- Each project keeps its own Agent SDK session (`cwd` = the project folder). A hop resumes that project's session by id, so it has its real history.
+- What the user says goes **verbatim** to the active project session. No relayer that summarizes between projects.
+- "Like I said in the other project" is served, if wanted, by passing the last few utterances through verbatim, never a summary.
+
+## Global versus per-project
+
+| Global (lives in the shell) | Per-project (swaps on a hop) |
+|---|---|
+| LiveKit connection, mic, mute, End | Claude session id and JSONL history |
+| Call bar, level meter (#579), "connected to" chip | `cwd`, files panel, `spec.md`, search index |
+| Approval mode, noise gate, voice settings | Project privacy mode (#663), recall scope (#657) |
+| Phone / meeting attachments | Steward sign-off, follow-through ledger |
+| Notifications, the hub's work ledger | Per-session artifacts and permissions ("Always" is per session) |
+
+## Hopping mid-call
+
+1. User says or clicks "go to Kachi". The hub resolves the project's newest session (`resolveDispatchTarget`, `pickSession`).
+2. Finish-then-switch: if the current session is busy it is deferred (`session_switch_pending`), with "Switch now" and Cancel.
+3. The switch runs through `requestSessionSwitch` / `performSessionSwitch`. Same room, new `query()` with `resume`.
+4. The chip, files, history and recap swap to the new project. Nothing from the old project's context is injected.
+5. Leaving a busy session should park it as a background slot (`demoteSupported:false` today). Its result comes back as a `[NOTIFICATION]` through the work ledger.
+
+## Already in the code
+
+- Finish-then-switch in place (#74), `session-switch.ts`.
+- Hub-and-spoke dispatch to another project's session and report back (#376), `dispatch.ts`; the Instances panel for background slots.
+- Keep-working after hang-up and re-attach to the same session.
+- Work ledger for delegated results (`OSBORN_WORK_LEDGER`).
+
+## Not built (the gap this issue is about)
+
+1. **Shell outside the chat page.** A provider above `/chat` and `/dashboard` that owns the room, so navigating does not end the call. (Today `ChatSessionProvider` is per chat page.)
+2. **Call bar** on every page: chip, mic, End, level meter.
+3. **Demote on leave**, so the session left behind keeps running (`demoteSupported`).
+4. **Session ownership by user, not project:** a session list that can show one live session as spanning projects, with a title that follows the work.
+5. **Office model (#584):** guest project agents as tiles with floor control. Separate, larger step; it builds on 1 to 3.
+
+## Suggested order
+
+1. Shell provider plus call bar (frontend only, no agent change).
+2. Demote-on-leave in the agent.
+3. Hop command by voice and chip.
+4. Retitle and cross-project listing.
+5. #584.
+
+## Open questions (owner)
+
+- Do you expect "like I said in the other project" to work after a hop? If yes, add the verbatim last-utterances pass-through (item above).
+- Warm sessions: no documented limit and memory per warm session is unmeasured (heap-OOM history on 8 GB machines). Keep one warm session at a time ("pool of 1") until measured?
+
+## First experiment
+
+Two real projects and a hop. Ask B for a fact only B has, hop to A and confirm it did not leak, and time the first and second resume.
