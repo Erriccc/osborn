@@ -198,14 +198,17 @@ const AUTH_RE = /unauthori[sz]ed|invalid.{0,12}(api)?.?key|forbidden|authenticat
 
 const PROVIDER_NAMES: Record<string, string> = { openai: 'OpenAI', elevenlabs: 'ElevenLabs', deepgram: 'Deepgram', soniox: 'Soniox', google: 'Google' }
 
-/** A plain-words line for a voice provider (STT/TTS) failure the user can act on: out of credit, a bad key, or a
- *  rate/stream limit (#773). Null for anything else. `label` is the plugin's, for example `soniox.STT`. */
-export function voiceProviderFault(label: string, status?: number, text = ''): string | null {
-  const [name, kind] = String(label).split('.')
+/** A plain-words line for the session `error` event's `error`, a TTSError/STTError `{type, label, error, recoverable}`
+ *  (#773): out of credit, a bad key, or a rate/stream limit the SDK has stopped retrying. Null for anything else.
+ *  `label` is the plugin's, for example `soniox.STT`. */
+export function voiceProviderFault(err: any): string | null {
+  if (err?.type !== 'tts_error' && err?.type !== 'stt_error') return null
+  const label = String(err.label ?? ''), status: number | undefined = err.error?.statusCode, text = String(err.error?.message ?? '')
+  const [name, kind] = label.split('.')
   const who = name ? (PROVIDER_NAMES[name.toLowerCase()] ?? name.replace(/^./, (c) => c.toUpperCase())) : 'voice provider'
   const what = name ? (kind ? `${who} ${kind}` : who) : 'The voice provider'
   if (status === 402 || (status !== 401 && status !== 403 && CREDIT_RE.test(text))) return `${what} stopped: the account looks out of credit. Top it up at the ${who} console.`
   if (status === 401 || status === 403 || AUTH_RE.test(text)) return `${what} was refused: check the ${who} API key.`
-  if (isSonioxLimit(label, status, text) || status === 429) return `${what} hit a rate or stream limit. Wait a moment or close other sessions.`
+  if (err.recoverable === false && (isSonioxLimit(label, status, text) || status === 429)) return `${what} hit a rate or stream limit. Wait a moment or close other sessions.`
   return null
 }

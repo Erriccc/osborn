@@ -6680,10 +6680,8 @@ async function main() {
         const inner = ev.error?.error  // the session wraps the plugin's TTSError/STTError {label, error}
         if (isSonioxLimit(String(ev.error?.label ?? ''), inner?.statusCode, inner?.message)) console.warn(`⚠️ ${ev.error.label} RATE/STREAM LIMIT: ${String(inner?.message ?? '').slice(0, 160)}`)
         // Say why the voice stopped (#773), once a minute per cause, so it is not only a log line.
-        const faultKind = ev.error?.type ?? errType  // the plugin's tts_error / stt_error tag rides on ev.error
-        const fault = faultKind === 'tts_error' || faultKind === 'stt_error' ? voiceProviderFault(String(ev.error?.label ?? ''), inner?.statusCode, String(inner?.message ?? msg)) : null
-        const retrying = recoverable !== false && /rate or stream limit/.test(fault ?? '')  // the SDK retries these
-        if (fault && !retrying && Date.now() - (lastVoiceFaultAt[fault] ?? 0) > 60_000) {
+        const fault = voiceProviderFault(ev.error)
+        if (fault && Date.now() - (lastVoiceFaultAt[fault] ?? 0) > 60_000) {
           lastVoiceFaultAt[fault] = Date.now()
           sendToFrontend({ type: 'system', text: fault }).catch(() => {})
         }
