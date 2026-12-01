@@ -28,7 +28,7 @@ It researches your code, plans, and builds — out loud. Powered by LiveKit + th
 
 - **You talk, it works.** Real-time voice (interrupt it, think out loud) instead of typing prompts.
 - **It actually reasons over your repo.** A persistent Claude Agent SDK session with researcher / reasoner / writer sub-agents — not a one-shot chat.
-- **Your commits stay yours.** Osborn sessions add no `Co-Authored-By` line, "Generated with" footer or session link to your commits and PRs, and no setting turns them back on. Run locally, it commits with your own git identity.
+- **Your commits stay yours.** Osborn sessions add no `Co-Authored-By` line, "Generated with" footer or session link to your commits and PRs, and no project or user setting turns them back on. Run locally, it commits with your own git identity.
 - **Open source, self-hostable.** Run the whole stack yourself, or just talk to the hosted one.
 
 ## By the numbers
