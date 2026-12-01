@@ -3,7 +3,7 @@ import { machineForPhone, serviceClient } from '@/lib/sandbox-claims'
 import { wakeUserAgent } from '@/lib/connect-agent'
 import { touchLastSeen } from '@/lib/last-seen'
 import { toUsE164 } from '@/lib/phone'
-import { textMessages, verifyChallenge, verifyMetaSignature } from '@/lib/whatsapp-inbound'
+import { createSeenIds, textMessages, verifyChallenge, verifyMetaSignature } from '@/lib/whatsapp-inbound'
 
 /**
  * /api/whatsapp/webhook — Meta WhatsApp Cloud API webhook (#679, messages in).
@@ -24,6 +24,7 @@ export async function GET(request: Request) {
 
 // One wake per number at a time: a burst of texts or a Meta retry joins the one in flight.
 const waking = new Set<string>()
+const seenBefore = createSeenIds()
 
 async function wakeFor(e164: string): Promise<void> {
   if (waking.has(e164)) return
@@ -52,7 +53,12 @@ export async function POST(request: Request) {
   // Meta retries anything but a fast 200, so wake in the background.
   // Verified numbers are US-only (toUsE164, as phone calls and Settings).
   // Meta's `from` carries the country code: only 1 + 10 digits is a US number (a bare 10-digit foreign number must not read as one).
-  const senders = Array.from(new Set(textMessages(parsed).filter((m) => /^1\d{10}$/.test(m.from)).map((m) => toUsE164(m.from)).filter((n): n is string => !!n)))
+  // A delivery for another number of the same Meta app, or a message id already handled (a retry), is skipped.
+  const ownNumber = process.env.META_WA_PHONE_ID
+  const senders = Array.from(new Set(textMessages(parsed)
+    .filter((m) => !ownNumber || m.phoneNumberId === ownNumber)
+    .filter((m) => !seenBefore(m.id))
+    .filter((m) => /^1\d{10}$/.test(m.from)).map((m) => toUsE164(m.from)).filter((n): n is string => !!n)))
   for (const from of senders) {
     void wakeFor(from).catch((e) => console.error(`[whatsapp] wake failed: ${(e as Error).message}`))
   }

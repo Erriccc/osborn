@@ -22,25 +22,40 @@ export function verifyChallenge(params: URLSearchParams, verifyToken: string | u
 /**
  * The plain-text messages in a webhook delivery (`entry[].changes[].value.messages[]`).
  * Other types (media, reactions, status updates) are skipped. `from` is as Meta
- * sends it (digits, no '+').
+ * sends it (digits, no '+'); `id` is Meta's message id (it repeats on a retry) and
+ * `phoneNumberId` the business number that received it (`metadata.phone_number_id`).
  */
-export function textMessages(body: unknown): { from: string; text: string }[] {
-  const out: { from: string; text: string }[] = []
+export function textMessages(body: unknown): { id: string; from: string; text: string; phoneNumberId: string }[] {
+  const out: { id: string; from: string; text: string; phoneNumberId: string }[] = []
   const entries = (body as { entry?: unknown[] } | null)?.entry
   if (!Array.isArray(entries)) return out
   for (const entry of entries) {
     const changes = (entry as { changes?: unknown[] } | null)?.changes
     if (!Array.isArray(changes)) continue
     for (const change of changes) {
-      const messages = (change as { value?: { messages?: unknown[] } } | null)?.value?.messages
+      const value = (change as { value?: { messages?: unknown[]; metadata?: { phone_number_id?: unknown } } } | null)?.value
+      const messages = value?.messages
+      const phoneNumberId = typeof value?.metadata?.phone_number_id === 'string' ? value.metadata.phone_number_id : ''
       if (!Array.isArray(messages)) continue
       for (const m of messages as Record<string, any>[]) {
         const text = m?.type === 'text' ? m.text?.body : undefined
         const from = m?.from
-        if (typeof text !== 'string' || !text.trim() || typeof from !== 'string' || !from) continue
-        out.push({ from, text })
+        const id = m?.id
+        if (typeof text !== 'string' || !text.trim() || typeof from !== 'string' || !from || typeof id !== 'string' || !id) continue
+        out.push({ id, from, text, phoneNumberId })
       }
     }
   }
   return out
+}
+
+/** Message ids already handled, oldest dropped past `max`: Meta redelivers a message until it gets a fast 200. */
+export function createSeenIds(max = 1000): (id: string) => boolean {
+  const seen = new Set<string>()
+  return (id) => {
+    if (seen.has(id)) return true
+    seen.add(id)
+    if (seen.size > max) seen.delete(seen.values().next().value as string)
+    return false
+  }
 }
