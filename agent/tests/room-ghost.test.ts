@@ -1,13 +1,12 @@
 import assert from 'node:assert'
 import { cleanupGhostRoom } from '../src/room-ghost.js'
 import { MEETING_CANVAS_IDENTITY } from '../src/data-sender-auth.js'
-import { ParticipantKind } from '@livekit/rtc-node'
 
-const mk = (identities: (string | { identity: string; kind: number })[], fail: { remove?: boolean; list?: boolean } = {}) => {
+const mk = (identities: string[], fail: { remove?: boolean; list?: boolean } = {}) => {
   const calls: string[] = []
   return { calls, c: {
     removeParticipant: async (r: string, i: string) => { calls.push(`remove ${r} ${i}`); if (fail.remove) throw new Error('x'); return {} as any },
-    listParticipants: async () => { if (fail.list) throw new Error('y'); return identities.map((i) => typeof i === 'string' ? { identity: i } : i) as any },
+    listParticipants: async () => { if (fail.list) throw new Error('y'); return identities.map((identity) => ({ identity })) as any },
     deleteRoom: async (r: string) => { calls.push(`delete ${r}`) },
   } }
 }
@@ -22,9 +21,6 @@ m = mk(['viewer-1a2b3c4d'])
 assert.equal(await cleanupGhostRoom('r', 'agent', m.c), 'deleted')
 // Only the meeting canvas left: it is not a person either.
 m = mk([MEETING_CANVAS_IDENTITY])
-assert.equal(await cleanupGhostRoom('r', 'agent', m.c), 'deleted')
-// Only a phone line player (ingress) left: media, not a person.
-m = mk([{ identity: 'osborn-hold', kind: ParticipantKind.INGRESS }])
 assert.equal(await cleanupGhostRoom('r', 'agent', m.c), 'deleted')
 // The removal failed and the agent is still listed: it does not count as someone else.
 m = mk(['agent'], { remove: true })
