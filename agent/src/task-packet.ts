@@ -1,6 +1,6 @@
 /**
  * Task packet (#571): one reviewable JSON manifest (`.osborn/packets/*.json`) holding what a donor's agent needs for
- * one piece of work. It is data, never run by itself. `packetHash` binds a donor's approval to the exact content.
+ * one piece of work. It is data, never run by itself. `packetHash` is the hash a donor's approval will bind to (nothing enforces it yet: no approval path or runner exists).
  * Agents are stored-agent rows (`parseUserAgents`), so a packet cannot override a built-in agent.
  */
 import { createHash } from 'node:crypto'
@@ -60,14 +60,15 @@ export function listPackets(dir: string, core: CoreAgents): PacketListing[] {
   try { names = readdirSync(root) } catch { return [] }  // missing, unreadable or not a folder
   return names.filter((f) => f.endsWith('.json')).sort().map((file) => {
     const path = join(root, file)
-    let p: any
+    let p: any, raw: string
     try {
       const st = statSync(path)
       // A FIFO or device (a symlink to /dev/zero) would block or never end the synchronous read.
       if (!st.isFile()) return { file, errors: ['not a regular file'] }
       if (st.size > MAX_BYTES) return { file, errors: ['larger than 200 KB'] }
-      p = JSON.parse(readFileSync(path, 'utf8'))
-    } catch { return { file, errors: ['not valid JSON'] } }
+      raw = readFileSync(path, 'utf8')
+    } catch { return { file, errors: ['unreadable'] } }
+    try { p = JSON.parse(raw) } catch { return { file, errors: ['not valid JSON'] } }
     const errors = validatePacket(p, core)
     return errors.length ? { file, errors } : { file, hash: packetHash(p), summary: p.provenance.summary, repo: p.task.repo, issues: p.task.issues, errors }
   })
