@@ -1,0 +1,159 @@
+name: agent-ci-retry
+
+# When a PR check fails on an open same-repo PR that the issue agent works on
+# (an auto/* branch, or any PR where the owner has commented "/agent"), start
+# the issue agent on that PR again with the failure, at most 2 times. The
+# count is the issue-agent runs this workflow dispatched for the PR (by their
+# "CI retry pr-<n>" title) since the owner's newest "/agent" comment, or the
+# hidden "agent-ci-retry" markers in its PR comments if more (the agent posts
+# as the same bot and could edit a marker); one retry per head commit. After
+# 2 tries it asks the owner and stops. No labels.
+# It watches typecheck, agent-tests and frontend-lint, a subset of what
+# ci-dispatch in issue-agent.yml starts; the iOS builds (ios-build,
+# rn-ios-build) are left out because runner flakiness would burn both tries.
+on:
+  workflow_run:
+    workflows: [agent-tests, frontend-lint, typecheck]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  decide:
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    # One decision at a time per branch, so failures of several checks on the
+    # same commit start one retry. On the job, not the workflow, so a passing
+    # check's skipped run never cancels a waiting failure (as in issue-agent).
+    concurrency:
+      group: agent-ci-retry-${{ github.event.workflow_run.head_branch }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+      issues: read
+      actions: read
+    outputs:
+      pr: ${{ steps.decide.outputs.pr }}
+      attempt: ${{ steps.decide.outputs.attempt }}
+    steps:
+      - id: decide
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          WORKFLOW: ${{ github.event.workflow_run.name }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          OWNER: Erriccc
+        run: |
+          # The open same-repo PR whose head is the failed commit; none means
+          # closed, a fork, or a commit that is no longer the head.
+          pr=$(gh pr list --state open --head "$BRANCH" --limit 20 --json number,headRefOid,isCrossRepository \
+            --jq "map(select((.isCrossRepository | not) and .headRefOid == \"$HEAD_SHA\")) | first | .number // empty")
+          if [ -z "$pr" ]; then
+            echo "No open same-repo PR with head $HEAD_SHA on $BRANCH."
+            exit 0
+          fi
+          comments="$RUNNER_TEMP/comments.ndjson"
+          gh api "repos/$GH_REPO/issues/$pr/comments?per_page=100" --paginate \
+            --jq '.[] | {user: .user.login, body, created_at, on: "pr"}' > "$comments"
+          # An owner /agent on the auto/<n>-* branch's issue resets the count too.
+          issue=$(sed -nE 's#^auto/([0-9]+)-.*#\1#p' <<< "$BRANCH")
+          if [ -n "$issue" ]; then
+            gh api "repos/$GH_REPO/issues/$issue/comments?per_page=100" --paginate \
+              --jq '.[] | {user: .user.login, body, created_at, on: "issue"}' >> "$comments"
+          fi
+          gh api "repos/$GH_REPO/actions/workflows/issue-agent.yml/runs?event=workflow_dispatch&per_page=100" --paginate \
+            --jq ".workflow_runs[] | select(.display_title | startswith(\"CI retry pr-$pr \")) | .created_at" > "$RUNNER_TEMP/runs.txt"
+          python3 -I - "$comments" "$RUNNER_TEMP/runs.txt" <<'PY'
+          import json, os, re, sys
+          env = os.environ
+          rows = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
+          rows.sort(key=lambda r: r["created_at"])
+          owner, head = env["OWNER"], env["HEAD_SHA"]
+          marker = re.compile(r"<!-- agent-ci-retry:(retry|stop) sha=([0-9a-f]{40})(?: n=([0-9]+))? -->")
+          is_agent = lambda r: r["user"] == owner and (r["body"] or "").startswith("/agent")
+          eligible = env["BRANCH"].startswith("auto/") or any(is_agent(r) for r in rows if r["on"] == "pr")
+          last_agent = max((i for i, r in enumerate(rows) if is_agent(r)), default=-1)
+          marks = []
+          for i, r in enumerate(rows):
+              m = marker.search(r["body"] or "") if r["user"] == "github-actions[bot]" and r["on"] == "pr" else None
+              if m:
+                  marks.append((i, m.group(1), m.group(2)))
+          recent = [k for i, k, _ in marks if i > last_agent]
+          since = rows[last_agent]["created_at"] if last_agent >= 0 else ""
+          runs = sum(1 for l in open(sys.argv[2]) if l.strip() and l.strip() > since)
+          tries = max(recent.count("retry"), runs)
+          if not eligible:
+              action, why = "skip", "not an auto/* branch and no owner /agent comment on the PR"
+          elif any(s == head for _, _, s in marks):
+              action, why = "skip", f"{head[:7]} already handled"
+          elif "stop" in recent:
+              action, why = "skip", "stopped after 2 tries; waiting for an owner /agent comment"
+          elif tries < 2:
+              action, why = "retry", ""
+          else:
+              action, why = "stop", ""
+          attempt = tries + 1 if action == "retry" else ""
+          short, wf, url = head[:7], env["WORKFLOW"], env["RUN_URL"]
+          if action == "retry":
+              body = (f"CI failed on {short}: {wf} ({url}). Starting automatic fix try {attempt} of 2.\n\n"
+                      f"<!-- agent-ci-retry:retry sha={head} n={attempt} -->\n")
+          elif action == "stop":
+              body = (f"Question for owner: CI is still red after 2 automatic tries. Failing check: {wf} "
+                      f"({url}) on {short}. How should I proceed? Reply with `/agent <instructions>` to "
+                      f"continue; that also allows 2 new automatic tries.\n\n"
+                      f"<!-- agent-ci-retry:stop sha={head} -->\n")
+          else:
+              print(f"Skip: {why}.")
+              body = ""
+          with open(os.path.join(env["RUNNER_TEMP"], "retry-comment.md"), "w") as f:
+              f.write(body)
+          with open(env["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"action={action}\nattempt={attempt}\n")
+          PY
+          if [ -s "$RUNNER_TEMP/retry-comment.md" ]; then
+            gh pr comment "$pr" --body-file "$RUNNER_TEMP/retry-comment.md"
+            echo "pr=$pr" >> "$GITHUB_OUTPUT"
+          fi
+
+  # Its own job so only this token has actions: write. issue-agent.yml runs
+  # only if the PR's head is still the failed commit.
+  dispatch:
+    needs: decide
+    if: needs.decide.outputs.attempt != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ needs.decide.outputs.pr }}
+          ATTEMPT: ${{ needs.decide.outputs.attempt }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          WORKFLOW: ${{ github.event.workflow_run.name }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          gh run view "$RUN_ID" --log-failed > "$RUNNER_TEMP/failed.log" 2>&1 || true
+          # Log text is untrusted: trimmed, control characters removed and every
+          # < > replaced, so no tag in it can close its block in the agent's prompt.
+          python3 -I - "$RUNNER_TEMP/failed.log" > "$RUNNER_TEMP/reason.txt" <<'PY'
+          import os, re, sys
+          text = open(sys.argv[1], errors="replace").read()
+          text = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", text)
+          text = re.sub(r"[^\S\n]*\d{4}-\d\d-\d\dT[\d:.]+Z ", " ", text)
+          text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", text).replace("<", "‹").replace(">", "›")
+          lines = [l[:300] for l in text.splitlines() if l.strip()][-80:]
+          excerpt = "\n".join(lines)[-6000:] or "(no failed-step log available)"
+          print(f"Failed workflow: {os.environ['WORKFLOW']}\nRun: {os.environ['RUN_URL']}\n"
+                f"<ci-failure>\n{excerpt}\n</ci-failure>")
+          PY
+          gh workflow run issue-agent.yml --ref "$DEFAULT_BRANCH" \
+            -f pr="$PR" -f sha="$HEAD_SHA" -f attempt="$ATTEMPT" -f reason="$(cat "$RUNNER_TEMP/reason.txt")"
