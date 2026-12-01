@@ -77,7 +77,7 @@ import { readCompactionMarkers } from './compaction-log.js'
 import { readStewardRecords, stewardPushRecords, stewardServedRecords } from './steward-verdict.js'
 import { sessionListEntry, cleanHistoryRows, userEchoText, TypedEchoTracker, ClientNoteQueue, parseFavoriteChanged, parseLegacyFavoriteNotice } from './transcript-wiring.js'
 import { getRecallClient } from './recall-client.js'
-import { synthMeetingAudio, selectMeetingTtsProviders, isSonioxLimit } from './meeting-tts.js'
+import { synthMeetingAudio, selectMeetingTtsProviders, isSonioxLimit, voiceProviderFault } from './meeting-tts.js'
 import { MeetingTranscriptPoller } from './meeting-transcript-poller.js'
 import { envWholeNumber, missingRequiredEnv, parseAecWarmupMs, parseInterruptionMode } from './env-keys.js'
 import { armPermissionPush, handleWatchAck, setWatchResultHandler, osbornFrontendUrl, notifyPhone, isWatchBridgeEnabled, phonePushPending, settlePermissionPush } from './pushover.js'
@@ -6661,6 +6661,7 @@ async function main() {
       // Counter resets on each successful "speaking" transition (agent_session.js:740).
       let __ttsErrorCounter = 0
       let __llmErrorCounter = 0
+      const __lastFaultAt: Record<string, number> = {}
       const __maxUnrecov = 3 // SDK default DEFAULT_SESSION_CONNECT_OPTIONS.maxUnrecoverableErrors
 
       // Error handler
@@ -6678,6 +6679,12 @@ async function main() {
         console.log(`📊 [ERROR-COUNTER] type=${errType} recoverable=${recoverable} ttsErrorCount=${__ttsErrorCounter}/${__maxUnrecov} llmErrorCount=${__llmErrorCounter}/${__maxUnrecov} willCloseNext=${willCloseNext} t=${new Date().toISOString()}`)
         const inner = ev.error?.error  // the session wraps the plugin's TTSError/STTError {label, error}
         if (isSonioxLimit(String(ev.error?.label ?? ''), inner?.statusCode, inner?.message)) console.warn(`⚠️ ${ev.error.label} RATE/STREAM LIMIT: ${String(inner?.message ?? '').slice(0, 160)}`)
+        // Say why the voice stopped (#773), once a minute per cause, so it is not only a log line.
+        const fault = errType === 'tts_error' || errType === 'stt_error' ? voiceProviderFault(String(ev.error?.label ?? errType), inner?.statusCode, String(inner?.message ?? msg)) : null
+        if (fault && Date.now() - (__lastFaultAt[fault] ?? 0) > 60_000) {
+          __lastFaultAt[fault] = Date.now()
+          sendToFrontend({ type: 'provider_error', message: fault }).catch(() => {})
+        }
 
         // OpenAI race: voice queue collided with server-side VAD auto-response
         if (msg.includes('conversation_already_has_active_response') || msg.includes('active_response')) {
