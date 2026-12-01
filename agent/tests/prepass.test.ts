@@ -11,7 +11,7 @@ delete process.env.OSBORN_CROSS_PROJECT_RECALL
 
 const { getSessionDir } = await import('../src/config.js')
 const { openStore, recall, updateSessionStore, getStorePath } = await import('../src/session-store.js')
-const { parsePlan, runPrepass, formatPrepass } = await import('../src/prepass.js')
+const { runPrepass, clipHitText } = await import('../src/prepass.js')
 
 const A = join(process.env.HOME, 'projA'), B = join(process.env.HOME, 'projB')
 mkdirSync(A, { recursive: true }); mkdirSync(B, { recursive: true })
@@ -32,9 +32,12 @@ await updateSessionStore(sid, A)
 const db = openStore(getStorePath(sid, A), { readonly: true })
 const search = (q: string) => recall(db, q, { mode: 'keyword', topK: 4, scopeCwd: A })
 
-// parsePlan tolerates fences and junk
-assert.deepEqual(parsePlan('```json\n["invoice locking decision", "invoice locking decision", 5]\n```'), ['invoice locking decision'])
-assert.deepEqual(parsePlan('nothing'), [])
+// the plan parser tolerates fences and junk, and drops repeats and non-strings
+const asked: string[] = []
+const spy = (q: string) => { asked.push(q); return search(q) }
+await runPrepass('Which lock should the invoice worker use?', { plan: async () => '```json\n["invoices advisory locks", "invoices advisory locks", 5]\n```', search: spy })
+assert.deepEqual(asked, ['invoices advisory locks'])
+assert.equal((await runPrepass('Which lock should the invoice worker use?', { plan: async () => 'nothing', search })).block, '')
 
 // golden set: each message depends on the earlier decision
 const msgs = ['Which lock should the invoice worker use?', 'Add locking to invoices like we agreed', 'Why not redis for invoice locks?']
@@ -57,6 +60,8 @@ assert.ok(Date.now() - t0 < 500, 'deadline holds')
 const fast = await runPrepass(msgs[0], { plan: async () => '["invoices advisory locks"]', search })
 assert.ok(fast.ms < 300, `local pre-pass ${fast.ms}ms`)
 
-assert.equal(formatPrepass([]), '')
+assert.equal((await runPrepass(msgs[0], { plan: async () => '["zzzz qqqq"]', search: async () => [] })).block, '')
+assert.equal(clipHitText('a\n\n\n\nb', 10), 'a\n\nb')
+assert.equal(clipHitText('x'.repeat(12), 10), 'x'.repeat(10) + ' …')
 db.close()
 console.log('prepass: ok')

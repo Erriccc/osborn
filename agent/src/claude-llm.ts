@@ -19,7 +19,7 @@ import { phoneToolPolicy } from './data-sender-auth.js'
 import { openStore, recall, storeExists, updateSessionStore, getStorePath, type RecallHit } from './session-store.js'
 import { appendCompactionRecord, countTranscriptRows } from './compaction-log.js'
 import { getEmbedder } from './embedder.js'
-import { prepassEnabled, runPrepass, fastBrainPlan, PREPASS_BUDGET_MS, type PrepassResult } from './prepass.js'
+import { prepassEnabled, runPrepass, fastBrainPlan, clipHitText, type PrepassResult } from './prepass.js'
 import { launchCompactionLensWithRetry, isContentLensEnabled } from './content/lens-launch.js'
 import { isSafeArtifactPath } from './lib/safe-artifact-path.js'
 import { existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync, statSync } from 'node:fs'
@@ -67,6 +67,8 @@ const RECALL_ENABLED = () => process.env.OSBORN_RECALL_INJECT !== '0'
 const QUERY_EMBED_TIMEOUT_MS = envWholeNumber(process.env.OSBORN_QUERY_EMBED_TIMEOUT_MS) ?? 1200
 /** Catastrophic-hang backstop for the whole recall step; above the embed budget so a slow embed degrades to keyword first. */
 const RECALL_BACKSTOP_MS = QUERY_EMBED_TIMEOUT_MS + 800
+/** The query-side embedder under QUERY_EMBED_TIMEOUT_MS; undefined (keyword only) when there is none. */
+const queryEmbedder = async () => (await getEmbedder(QUERY_EMBED_TIMEOUT_MS)) ?? undefined
 
 /** embedMs: the query embed fetch inside recall() (unset when none ran); sqlMs: store open + recall() without that fetch. */
 type RecallTiming = { embedMs?: number; sqlMs?: number }
@@ -90,13 +92,12 @@ async function buildRecallInjection(sessionId: string | null, workingDir: string
     // embedder is unavailable or the query embed exceeds its short budget. Acquire the
     // embedder every turn with a tight query timeout — no warm-up needed (it's a cloud
     // fetch, not a local model load). If embed is null, recall() runs keyword-only.
-    const embedder = process.env.OSBORN_EMBED !== '0' ? (await getEmbedder(QUERY_EMBED_TIMEOUT_MS)) ?? undefined : undefined
+    const embedder = await queryEmbedder()
     // getEmbedder makes no request; the fetch runs inside recall(), so time it there.
     const embed: typeof embedder = embedder && timing
       ? async (texts) => { const t0 = Date.now(); try { return await embedder(texts) } finally { timing.embedMs = Date.now() - t0 } }
       : embedder
 
-    const { getStorePath } = await import('./session-store.js')
     // READ-ONLY open (regression fix): the writable branch runs synchronous
     // migration/DDL + meta writes every turn AND lock-contends with the concurrent
     // ingest writer (triggerStoreUpdate) — under WAL those serialize, stacking the
@@ -124,8 +125,7 @@ async function buildRecallInjection(sessionId: string | null, workingDir: string
     // placed LAST in additionalContext by the UserPromptSubmit hook below.
 
     const lines = hits.map((h, i) => {
-      let body = h.text.replace(/\n{3,}/g, '\n\n').trim()
-      if (body.length > RECALL_PER_HIT_CHARS) body = body.slice(0, RECALL_PER_HIT_CHARS) + ' …'
+      const body = clipHitText(h.text, RECALL_PER_HIT_CHARS)
       const src = `${h.source} L${h.lineNum} · ${h.msgType}${h.toolName ? `:${h.toolName}` : ''}`
       return `[${i + 1}] (${src})\n${body}`
     })
@@ -136,21 +136,19 @@ async function buildRecallInjection(sessionId: string | null, workingDir: string
   }
 }
 
-/** Pre-pass (#492): fast-model lookup plan, then a wider recall; '' on any miss. Runs beside buildRecallInjection. */
-async function buildPrepassInjection(sessionId: string | null, workingDir: string | undefined, prompt: string): Promise<PrepassResult> {
-  const none: PrepassResult = { block: '', queries: [], ms: 0 }
+/** Pre-pass (#492): fast-model lookup plan, then a wider recall, under its own deadline; null when it did not run. Runs beside buildRecallInjection. */
+async function buildPrepassInjection(sessionId: string | null, workingDir: string | undefined, prompt: string): Promise<PrepassResult | null> {
   try {
-    if (!prepassEnabled() || !RECALL_ENABLED() || !sessionId || !workingDir || !storeExists(sessionId, workingDir)) return none
-    const embedder = process.env.OSBORN_EMBED !== '0' ? (await getEmbedder(QUERY_EMBED_TIMEOUT_MS)) ?? undefined : undefined
-    const { getStorePath } = await import('./session-store.js')
+    if (!prepassEnabled() || !RECALL_ENABLED() || !sessionId || !workingDir || !storeExists(sessionId, workingDir)) return null
+    const embed = await queryEmbedder()
     const db = openStore(getStorePath(sessionId, workingDir), { readonly: true })
     try {
       return await runPrepass(prompt, {
         plan: fastBrainPlan,
-        search: (q) => recall(db, q, { mode: embedder ? 'hybrid' : 'keyword', topK: 4, embed: embedder, scopeCwd: workingDir }),
+        search: (q) => recall(db, q, { mode: embed ? 'hybrid' : 'keyword', topK: 4, embed, scopeCwd: workingDir }),
       })
     } finally { db.close() }
-  } catch { return none }
+  } catch { return null }
 }
 
 /** Per-turn cache observability: log Anthropic prompt-cache reads/writes from an SDK result's usage. */
@@ -3273,9 +3271,9 @@ class ClaudeLLMStream extends llm.LLMStream {
                       new Promise<string>((res) => setTimeout(() => { backstopFired = true; res('') }, RECALL_BACKSTOP_MS)),
                     ])
                 const recallMs = Date.now() - hookT0
-                const prepass = prepassP ? await Promise.race([prepassP, new Promise<PrepassResult>((res) => setTimeout(() => res({ block: '', queries: [], ms: 0 }), Math.max(0, PREPASS_BUDGET_MS - recallMs)))]) : null
+                const prepass = prepassP ? await prepassP : null
                 const prepassBlock = prepass?.block ?? ''
-                if (prepass && prepass.queries.length) console.log(`[prepass] queries=${prepass.queries.length} hit=${prepassBlock ? 'yes' : 'no'} ms=${prepass.ms} addedMs=${Math.max(0, Date.now() - hookT0 - recallMs)}`)
+                if (prepass) console.log(`[prepass] queries=${prepass.queries.length} hit=${prepassBlock ? 'yes' : 'no'} ms=${prepass.ms} addedMs=${Math.max(0, Date.now() - hookT0 - recallMs)}`)
                 sweepStore()
                 const recallTimedOut = backstopFired // read now: the timer still fires after recall wins, during the nudge's wait
                 // Lightweight machine-load nudge (main agent only). Cheap synchronous

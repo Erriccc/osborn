@@ -2012,6 +2012,10 @@ export function getGroundingBlock(recallCommand: string): string {
 //      ${hits} placeholder. Built by buildRecallInjection() in claude-llm.ts.
 // ═══════════════════════════════════════════════════════════════
 
+/** Pre-pass (#492, prepass.ts): the planner's system prompt and the block its hits ride in. Throw when the file is missing; the pre-pass then injects nothing. */
+export const getPrepassPlanPrompt = (maxQueries: number): string => readFileSync(join(PROMPTS_FILE_DIR, 'prepass-plan.md'), 'utf-8').trim().replaceAll('{{max}}', String(maxQueries))
+export const getPrepassContextBlock = (hits: string): string => readFileSync(join(PROMPTS_FILE_DIR, 'prepass-context.md'), 'utf-8').trim().replace('{{hits}}', () => hits)
+
 export function getRecalledContextBlock(hits: string): string {
   try {
     const template = readFileSync(join(PROMPTS_FILE_DIR, 'recalled-context.md'), 'utf-8')
