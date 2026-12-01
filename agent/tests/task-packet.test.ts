@@ -25,6 +25,7 @@ const cases: [string, (p: any) => void][] = [
   ['acceptance', (p) => { p.task.acceptance = ' ' }],
   ['task.output', (p) => { p.task.output = 'merge' }],
   ['sha256', (p) => { p.skills[0].sha256 = 'x' }],
+  ['skill folder name', (p) => { p.skills[0].name = 'Meetings!' }],
   ['is a core agent', (p) => { p.agents[0].name = 'writer' }],
   ['unknown role', (p) => { p.agents[0].role = 'god' }],
   ['unknown agent', (p) => { p.workflow.chain = ['ghost'] }],

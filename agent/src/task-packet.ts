@@ -7,16 +7,15 @@ import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { isRepoSlug } from './config.js'
-import { CONTROL_OR_BIDI } from './dispatch.js'
+import { safeText as text } from './dispatch.js'
 import { stableJson } from './approval-policy.js'
 import { parseUserAgents, isRole, type CoreAgents } from './agent-store.js'
 import { COMMIT_SHA } from './store-catalog.js'
+import { storeName } from './store-name.js'
 
 const PACKET_VERSION = 1
 const HASH = /^[0-9a-f]{64}$/
 const MAX_BYTES = 200_000
-
-const text = (v: unknown, max: number) => typeof v === 'string' && v.trim().length > 0 && v.length <= max && !CONTROL_OR_BIDI.test(v)
 
 /** Why a packet is refused (every reason), or an empty list. */
 export function validatePacket(p: any, core: CoreAgents): string[] {
@@ -29,7 +28,7 @@ export function validatePacket(p: any, core: CoreAgents): string[] {
   if (!Array.isArray(t?.issues) || !t.issues.length || !t.issues.every((n: unknown) => Number.isInteger(n) && (n as number) > 0)) bad.push('task.issues must list issue numbers')
   if (!text(t?.acceptance, 2000)) bad.push('task.acceptance (a failing test or repro) is required')
   if (!['pr', 'report', 'review'].includes(t?.output)) bad.push('task.output must be pr, report or review')
-  for (const s of Array.isArray(p.skills) ? p.skills : []) if (!text(s?.name, 80) || !HASH.test(s?.sha256 ?? '')) bad.push(`skill ${JSON.stringify(s?.name)} needs a name and a sha256`)
+  for (const s of Array.isArray(p.skills) ? p.skills : []) if (!s?.name || storeName(s.name) !== s.name || !HASH.test(s?.sha256 ?? '')) bad.push(`skill ${JSON.stringify(s?.name)} needs a skill folder name (a-z, 0-9, -) and a sha256`)
   if (p.skills !== undefined && !Array.isArray(p.skills)) bad.push('skills must be a list')
   const rows = Array.isArray(p.agents) ? p.agents : []
   const { agents, dropped } = parseUserAgents(rows, core)

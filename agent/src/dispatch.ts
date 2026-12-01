@@ -23,12 +23,12 @@ const MAX_INSTRUCTION = 2000
 /** Control characters other than tab and newline: NUL, C0/C1 (incl. U+0085, U+009B), bidi marks and overrides (U+200E/F, U+202A-E, U+2066-9). */
 export const CONTROL_OR_BIDI = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/
 
-/** Text with no control characters (newline and tab allowed). */
+/** Non-blank text of at most `max` characters with no control characters (newline and tab allowed). */
+export const safeText = (v: unknown, max: number): v is string =>
+  typeof v === 'string' && v.trim().length > 0 && v.length <= max && !CONTROL_OR_BIDI.test(v)
+
 export const dispatchFieldsOk = (project: unknown, instruction: unknown): boolean =>
-  typeof project === 'string' && typeof instruction === 'string'
-  && project.trim().length > 0 && instruction.trim().length > 0
-  && project.length <= MAX_PROJECT && instruction.length <= MAX_INSTRUCTION
-  && !CONTROL_OR_BIDI.test(project + instruction)
+  safeText(project, MAX_PROJECT) && safeText(instruction, MAX_INSTRUCTION)
 
 const RUNS_UNASKED = 'The new session runs without asking you again'
 
