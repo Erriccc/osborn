@@ -1,5 +1,5 @@
 import assert from 'node:assert'
-import { voiceProviderFault } from '../src/meeting-tts.js'
+import { voiceProviderFault } from '../src/voice-io.js'
 
 // The session error event's `error`: a TTSError/STTError {type, label, error, recoverable} (@livekit/agents 1.8.1).
 const f = (label: string, statusCode?: number, message = '', recoverable = false) =>

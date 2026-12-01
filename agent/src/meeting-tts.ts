@@ -190,25 +190,3 @@ export async function synthMeetingAudio(text: string, opts: SynthOptions = {}): 
   }
   return null
 }
-
-// Whole words only ("load balancer" is not a balance); OpenAI reports no credit as a 429 insufficient_quota, and its
-// plain rate-limit text links "billing" and "a payment method", so those two words alone are not a credit fault.
-const CREDIT_RE = /\binsufficient(_quota)?\b|exceeded your current quota|\bcredits?\b|\bbalance\b|payment required|\btop.?up\b/i
-const AUTH_RE = /unauthori[sz]ed|invalid.{0,12}(api)?.?key|forbidden|authentication/i
-
-const PROVIDER_NAMES: Record<string, string> = { openai: 'OpenAI' } // the rest read right capitalised (soniox, deepgram, rime)
-
-/** A plain-words line for the session `error` event's `error`, a TTSError/STTError `{type, label, error, recoverable}`
- *  (#773): out of credit, a bad key, or a rate/stream limit the SDK has stopped retrying. Null for anything else.
- *  `label` is the plugin's, for example `soniox.STT`. */
-export function voiceProviderFault(err: any): string | null {
-  if (err?.type !== 'tts_error' && err?.type !== 'stt_error') return null
-  const label = String(err.label ?? ''), status: number | undefined = err.error?.statusCode, text = String(err.error?.message ?? '')
-  const [name, kind] = label.split('.')
-  const who = name ? (PROVIDER_NAMES[name.toLowerCase()] ?? name.replace(/^./, (c) => c.toUpperCase())) : 'voice provider'
-  const what = name ? (kind ? `${who} ${kind}` : who) : 'The voice provider'
-  if (status === 402 || (status !== 401 && status !== 403 && CREDIT_RE.test(text))) return `${what} stopped: the account looks out of credit. Top it up at the ${who} console.`
-  if (status === 401 || status === 403 || AUTH_RE.test(text)) return `${what} was refused: check the ${who} API key.`
-  if (err.recoverable === false && (isSonioxLimit(label, status, text) || status === 429)) return `${what} hit a rate or stream limit. Wait a moment or close other sessions.`
-  return null
-}
