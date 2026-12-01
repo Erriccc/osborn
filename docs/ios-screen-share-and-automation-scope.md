@@ -12,7 +12,7 @@ Scope only. It does not commit to a build. The platform facts below come from cu
 |---|---|---|
 | **Web page in Safari** (`getDisplayMedia`) | A tab or screen, when the browser supports it | iPhone Safari has not offered `getDisplayMedia`; iPadOS support is the open check in #472. The UI already hides the Share button and says why where the API is missing. Nothing to build; it follows Apple |
 | **PWA (Add to Home Screen)** | Same engine as Safari | Same API gap. No background capture |
-| **Native shell with a ReplayKit broadcast extension** | The whole device screen, over other apps | Needs an iOS app with a Broadcast Upload Extension (a separate process with a ~50 MB memory cap), App Groups to hand frames to the app, and signing (the paid account and App Store review are accepted, see Decisions). LiveKit's iOS SDK documents this route; the extension must publish into the same room |
+| **Native shell with a ReplayKit broadcast extension** | The whole device screen, over other apps | Needs an iOS app with a Broadcast Upload Extension (a separate process with a ~50 MB memory cap), App Groups to hand frames to the app, and signing (the paid account and App Store review are accepted, see Decisions). LiveKit's React Native SDK has a broadcast-extension setup; the extension must publish into the same room |
 | **In-app capture (`RPScreenRecorder`)** | Our own app only | Cannot see other apps. Useful only for "share what Osborn shows" |
 
 ### Browser-only options not yet explored (iPhone and iPad)
@@ -20,16 +20,16 @@ None of these is built or tested. They share what a person chooses to send, not 
 
 | Option | How it would work | Limits |
 |---|---|---|
-| **Screenshot or recording upload** | The user takes a screenshot or a screen recording with the OS, then attaches it in the chat. Screenshots work today: the chat's file input (`TextInput.tsx`) accepts `image/*` (see File Attachment Flow in CLAUDE.md) | Not live; one extra step per frame; a recording needs `video/*` added to that input and a frame-sampling step on the agent |
+| **Screenshot or recording upload** | The user takes a screenshot or a screen recording with the OS, then attaches it in the chat. Screenshots work today: the chat's file input (`frontend/src/components/voice/TextInput.tsx`) accepts `image/*` (see File Attachment Flow in CLAUDE.md) | Not live; one extra step per frame; a recording needs `video/*` added to that input and a frame-sampling step on the agent |
 | **Shortcut that posts a screenshot** | An iOS Shortcut ("Take Screenshot", then "Get Contents of URL" POST) sends the frame to an agent endpoint on a Back Tap, Action Button or Siri trigger. It would need a per-user token and an upload route | New authenticated route; the user installs the shortcut; still one frame per trigger |
 | **Share sheet to the chat** | A Shortcut or the native shell's Share Extension receives an image or URL from any app and opens the chat with it attached. Web Share Target (`share_target` in the manifest) is not supported by iOS Safari, so the web app alone cannot register | Needs the native shell or a Shortcut |
 | **Camera pointed at another screen** | `getUserMedia` video of a second device's screen (a laptop beside the phone) | Low quality, not the phone's own screen; only helps a two-device setup |
 | **Mirror to a Mac, share from there** | AirPlay or a USB QuickTime mirror shows the iPhone on a Mac; the desktop Share control (#472) then shares that window | Needs a Mac in the loop; manual; desktop only |
 | **Third-party broadcast app into LiveKit Ingress** | An existing ReplayKit broadcast app (RTMP or WHIP out) publishes to a LiveKit Ingress endpoint that joins the room as a participant | A second app to install; the agent reads only screen-share tracks (`isScreenShareVideo` in `agent/src/screen-frame.ts`), so the Ingress must publish with the screen-share source (check the Ingress option); setup is not one-tap |
 
-Rank by cost: screenshot upload is the only option that works today with no new route, so it is the fallback to mention to iPhone and iPad users (pointing the Share tooltip at it is a small UI change, not planned here). A live route reuses the agent's screen-share reader (`agent/src/screen-frame.ts`, #472), which attaches the newest frame of any participant's screen-share track to the user's turn.
+Rank by cost: screenshot upload is the only option that works today with no new route, so it is the fallback to mention to iPhone and iPad users. A live route reuses the agent's screen-share reader (`agent/src/screen-frame.ts`, #472), which attaches the newest frame of any participant's screen-share track, only on the focused session's spoken or typed turns and up to 20 frames per share.
 
-Recommendation: do nothing for Safari and the PWA until Apple ships the API. The native apps (Capacitor shell in `frontend/native/`, Expo app in `mobile/`) can add the broadcast extension later. It needs its own PR, a device to test on and, for the App Store, a paid account.
+Recommendation: do nothing for Safari and the PWA until Apple ships the API. The Expo app in `mobile/` adds the broadcast extension (Order step 2).
 
 ## App automation: the routes
 
@@ -50,7 +50,7 @@ Recommendation: ship named Shortcuts and App Intents as "actions the agent can a
 
 ## Verify before building
 - Whether iPadOS and iPhone Safari expose `getDisplayMedia` on the current iOS release (#472 iPad check).
-- The broadcast extension's memory cap and the LiveKit iOS SDK's current broadcast guide.
+- The broadcast extension's memory cap and the `@livekit/react-native` broadcast guide.
 - Whether App Intents can be started from our app by voice without opening the Shortcuts app.
 
 ## Decisions (founder, 2026-12-01)
