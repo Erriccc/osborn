@@ -8,14 +8,14 @@ import { steersTurn, cleanTurnText } from './content/transcript-sanitizer.js'
 
 const SCREEN_MAX_EDGE = 1280
 const MAX_IMAGE_BASE64 = 5 * 1024 * 1024
-/** Images per ClaudeLLM instance; past this a turn goes without a frame. */
-export const MAX_FRAMES_PER_SESSION = 20
-/** Base64 bytes of frames per ClaudeLLM instance; the API refuses a request over 32 MB and every frame stays in the session. */
-export const MAX_FRAME_BYTES_PER_SESSION = 12 * 1024 * 1024
+/** Images per share; past this a turn goes without a frame until the user shares again. */
+export const MAX_FRAMES_PER_SHARE = 20
+/** Base64 bytes of frames per share. */
+export const MAX_FRAME_BYTES_PER_SHARE = 12 * 1024 * 1024
 
-/** Frames and bytes a share may add to one session's history; a new share (new track) starts a fresh budget. */
-export const MAX_TOTAL_FRAMES = MAX_FRAMES_PER_SESSION * 2
-export const MAX_TOTAL_FRAME_BYTES = MAX_FRAME_BYTES_PER_SESSION * 2
+/** Ceiling across shares in one session's history (a session switch resets it); the API refuses a request over 32 MB and every frame stays in the session. */
+export const MAX_TOTAL_FRAMES = MAX_FRAMES_PER_SHARE * 2
+export const MAX_TOTAL_FRAME_BYTES = MAX_FRAME_BYTES_PER_SHARE * 2
 
 let shareCount = 0
 /** Counts shares started in this process; a change means the user shared again. */
