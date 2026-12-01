@@ -196,7 +196,7 @@ export async function synthMeetingAudio(text: string, opts: SynthOptions = {}): 
 const CREDIT_RE = /\binsufficient(_quota)?\b|exceeded your current quota|\bcredits?\b|\bbalance\b|payment required|\btop.?up\b/i
 const AUTH_RE = /unauthori[sz]ed|invalid.{0,12}(api)?.?key|forbidden|authentication/i
 
-const PROVIDER_NAMES: Record<string, string> = { openai: 'OpenAI', elevenlabs: 'ElevenLabs', deepgram: 'Deepgram', soniox: 'Soniox', google: 'Google' }
+const PROVIDER_NAMES: Record<string, string> = { openai: 'OpenAI' } // the rest read right capitalised (soniox, deepgram, rime)
 
 /** A plain-words line for the session `error` event's `error`, a TTSError/STTError `{type, label, error, recoverable}`
  *  (#773): out of credit, a bad key, or a rate/stream limit the SDK has stopped retrying. Null for anything else.
