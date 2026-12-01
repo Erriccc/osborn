@@ -55,6 +55,7 @@ import { loadConfig, getMcpServers, getEnabledMcpServerNames, getVoiceMode, getD
 import { isSafeArtifactPath } from './lib/safe-artifact-path.js'
 import { cleanupHousekeeping } from './housekeeping.js'
 import { createSTT, createTTS } from './voice-io.js'
+import { listPackets } from './task-packet.js'
 import { createClaudeLLM, NAMED_AGENTS, applyTurbo, requestAuthRestart } from './claude-llm.js'
 import { SOURCES, loadCatalog, findEntry, installSkill, agentDraft, recommend, skillProvenance, installedIds, findUpdates } from './store-catalog.js'
 import { parseUserAgents, mergeAgents, describeAgents, describeRoles, coreRole, AGENT_LIMITS, storeWriteRefusal, storeWriteOriginAllowed, coreSkillNames, installMissingCoreSkills, skillForkedFrom, forkSkill, removeUserSkill, addUserSkill, readUserSkill, parseFrontMatter, skillHeading, storeName, type AgentDef, type Role } from './agent-store.js'
@@ -172,7 +173,7 @@ const STORE_REPLY_TYPES: Record<string, string> = {
 // core prompts, the user's skills and the catalog. Neither answers every site's CORS. The
 // room view's token route (#383) is guarded the same way: its token hears every broadcast.
 const STORE_WRITE_PATHS = new Set(['/skills/fork', '/skills/remove', '/store/install'])
-const STORE_PATHS = new Set([...STORE_WRITE_PATHS, '/skills', '/skills/content', '/store/catalog', '/store/entry', '/agents', '/view-token', '/project-filing', '/recall-scope'])
+const STORE_PATHS = new Set([...STORE_WRITE_PATHS, '/packets', '/skills', '/skills/content', '/store/catalog', '/store/entry', '/agents', '/view-token', '/project-filing', '/recall-scope'])
 
 // Skills shipped with the package (core: maintained by Voice Native).
 const PKG_SKILLS_DIR = join(__dirname, '..', '.claude', 'skills')
@@ -1000,6 +1001,12 @@ function startApiServer(workingDir: string, port: number): void {
       } catch (e) {
         return reply(502, { error: e instanceof Error ? e.message : 'store request failed' })
       }
+    }
+
+    if (req.method === 'GET' && url.pathname === '/packets') {
+      // Task packets (#571) in the focused project's .osborn/packets: valid ones with the hash an approval binds to.
+      if (unauthorized() || storeRefused(true)) return
+      return reply(200, { packets: listPackets(projectDirHook?.() ?? workingDir, NAMED_AGENTS) })
     }
 
     if (req.method === 'GET' && url.pathname === '/agents') {
