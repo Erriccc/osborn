@@ -8,10 +8,21 @@ import { steersTurn, cleanTurnText } from './content/transcript-sanitizer.js'
 
 const SCREEN_MAX_EDGE = 1280
 const MAX_IMAGE_BASE64 = 5 * 1024 * 1024
-/** Images per ClaudeLLM instance; past this a turn goes without a frame. */
-export const MAX_FRAMES_PER_SESSION = 20
-/** Base64 bytes of frames per ClaudeLLM instance; the API refuses a request over 32 MB and every frame stays in the session. */
-export const MAX_FRAME_BYTES_PER_SESSION = 12 * 1024 * 1024
+/** Images per share; past this a turn goes without a frame until the user shares again. */
+export const MAX_FRAMES_PER_SHARE = 20
+
+/** Ceiling across shares in one session's history (counted per session id). */
+export const MAX_TOTAL_FRAMES = MAX_FRAMES_PER_SHARE * 2
+/** Base64 bytes of frames in one session's history, shares together: the API refuses a request over 32 MB and every frame stays in the session. */
+export const MAX_TOTAL_FRAME_BYTES = 12 * 1024 * 1024
+
+/** Frames already in a session's history, kept for the process so a rebuilt ClaudeLLM or a switch back still counts them. */
+export const sessionFrameTotals = new Map<string, { frames: number; bytes: number }>()
+
+let shareCount = 0
+let lastShareSid = ''
+/** Counts shares started in this process; a change means the user shared again. */
+export function shareEpoch(): number { return shareCount }
 
 /** A share is live, so a turn that carries no frame should say so. */
 export function screenShareLive(): boolean { return !!current }
@@ -40,6 +51,7 @@ export function fitWithin(width: number, height: number, max = SCREEN_MAX_EDGE):
 /** Open a stream on a subscribed screen-share track and keep only its newest frame. */
 export function startScreenCapture(track: RemoteTrack, sid: string): void {
   stopScreenCapture()
+  if (sid !== lastShareSid) { shareCount++; lastShareSid = sid }  // a reconnect that re-subscribes the same track is not a new share
   const reader = new VideoStream(track).getReader()
   const entry = { sid, reader, latest: null as Frame | null }
   current = entry
