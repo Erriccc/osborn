@@ -32,7 +32,7 @@ export interface FlushDeps {
   publicSince?: (cwd: string) => string | undefined
   /** Test seam: the cwd's linked repo (default: the saved link). */
   linkedRepo?: (cwd: string) => string | undefined
-  /** Test seam: the issue filer's daily cap (default: OSBORN_ISSUE_FILER_DAILY_CAP; null = the filer is off, the flush files as before). */
+  /** Test seam: the issue filer's daily cap (default: OSBORN_ISSUE_FILER_DAILY_CAP, else 30; null = the filer is off, the flush files as before). */
   filerCap?: number | null
   /** Test seam: the issue filer's model call. */
   filer?: typeof runIssueFiler

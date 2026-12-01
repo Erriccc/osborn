@@ -28,11 +28,14 @@ const items = [
 const known = [{ number: 7, title: 'Old', state: 'closed' as const, url: 'https://github.com/o/r/issues/7' }]
 const reply = (d: unknown[]) => JSON.stringify({ decisions: d })
 
-await t('cap: unset, zero, junk = off; whole number on', () => {
+await t('cap: unset or junk = 30; 0, off or no API key = off; whole number overrides', () => {
+  const K = { ANTHROPIC_API_KEY: 'sk-ant-test-0123456789' }
+  assert.equal(F.filerDailyCap({ ...K }), 30)
   assert.equal(F.filerDailyCap({}), null)
-  assert.equal(F.filerDailyCap({ OSBORN_ISSUE_FILER_DAILY_CAP: '0' }), null)
-  assert.equal(F.filerDailyCap({ OSBORN_ISSUE_FILER_DAILY_CAP: '2.5' }), null)
-  assert.equal(F.filerDailyCap({ OSBORN_ISSUE_FILER_DAILY_CAP: '5' }), 5)
+  assert.equal(F.filerDailyCap({ ...K, OSBORN_ISSUE_FILER_DAILY_CAP: '0' }), null)
+  assert.equal(F.filerDailyCap({ ...K, OSBORN_ISSUE_FILER_DAILY_CAP: 'off' }), null)
+  assert.equal(F.filerDailyCap({ ...K, OSBORN_ISSUE_FILER_DAILY_CAP: '2.5' }), 30)
+  assert.equal(F.filerDailyCap({ ...K, OSBORN_ISSUE_FILER_DAILY_CAP: '5' }), 5)
 })
 
 await t('daily count resets on a new UTC day', () => {

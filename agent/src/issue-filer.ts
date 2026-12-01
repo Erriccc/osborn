@@ -4,8 +4,8 @@
  * Runs only at a follow-through flush point (flushSession), never per delegation: it reads one batch of open
  * ledger items plus the repo's recent issues (open and closed) and decides per item: file, duplicate of an
  * existing issue, merge into another item of the batch, or skip. Capture stays code-only. The daily cap is a
- * product choice with no default: OSBORN_ISSUE_FILER_DAILY_CAP unset means the filer is off and the flush
- * files exactly as before.
+ * product choice: 30 a day (the follow-through cap), overridable with OSBORN_ISSUE_FILER_DAILY_CAP; `0`, `off` or no
+ * ANTHROPIC_API_KEY turns the filer off and the flush files exactly as before.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -19,9 +19,15 @@ const MODEL = 'claude-haiku-5-5'
 const FILER_TIMEOUT_MS = 20_000
 const MAX_TOKENS = 1500
 
-/** The daily cap on issues the filer may create: a whole number of 1 or more, else the filer is off. */
+export const DEFAULT_FILER_DAILY_CAP = 30
+
+/** The daily cap on issues the filer may create: unset or junk = 30, a whole number of 1 or more, `0`/`off` = the filer is off.
+ *  With no ANTHROPIC_API_KEY the filer cannot run, so it is off and the flush files as before. */
 export function filerDailyCap(env: NodeJS.ProcessEnv = process.env): number | null {
-  return envWholeNumber(env.OSBORN_ISSUE_FILER_DAILY_CAP) || null
+  const raw = (env.OSBORN_ISSUE_FILER_DAILY_CAP ?? '').trim().toLowerCase()
+  if (raw === '0' || raw === 'off') return null
+  if (!cleanEnvKey(env.ANTHROPIC_API_KEY)) return null
+  return envWholeNumber(raw) || DEFAULT_FILER_DAILY_CAP
 }
 
 const capFile = () => join(ledgerDir(), 'issue-filer-cap.json')
