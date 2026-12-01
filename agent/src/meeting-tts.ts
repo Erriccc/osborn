@@ -191,8 +191,9 @@ export async function synthMeetingAudio(text: string, opts: SynthOptions = {}): 
   return null
 }
 
-// Whole words only ("load balancer" is not a balance); OpenAI reports no credit as a 429 insufficient_quota.
-const CREDIT_RE = /\binsufficient(_quota)?\b|exceeded your current quota|\bcredits?\b|\bbalance\b|\bbilling\b|\bpayment\b|\btop.?up\b/i
+// Whole words only ("load balancer" is not a balance); OpenAI reports no credit as a 429 insufficient_quota, and its
+// plain rate-limit text links "billing" and "a payment method", so those two words alone are not a credit fault.
+const CREDIT_RE = /\binsufficient(_quota)?\b|exceeded your current quota|\bcredits?\b|\bbalance\b|payment required|\btop.?up\b/i
 const AUTH_RE = /unauthori[sz]ed|invalid.{0,12}(api)?.?key|forbidden|authentication/i
 
 /** A plain-words line for a voice provider (STT/TTS) failure the user can act on: out of credit, a bad key, or a
