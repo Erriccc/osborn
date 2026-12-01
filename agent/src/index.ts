@@ -4154,7 +4154,7 @@ async function main() {
    * If interrupted: gather spoken text + JSONL context. Does NOT send to Claude yet —
    * that happens when the user's transcribed message arrives via chat().
    */
-  async function handleSpeechDone(handle: any, fullText: string, fullBlockText?: string, messageId?: string, heardIsEstimate = false, heardNothing = false) {
+  async function handleSpeechDone(handle: any, fullText: string, fullBlockText?: string, messageId?: string, heardIsEstimate = false) {
     if (!handle.interrupted) {
       lastInterruption = null
       return
@@ -4204,7 +4204,7 @@ async function main() {
       fullBlockText: fullBlockText && fullBlockText !== fullText ? fullBlockText : undefined,
       messageId,
       heardIsEstimate,
-      heardNothing,
+      heardNothing: !fullText,  // an interrupted say heard nothing only when cut before its first frame (#675)
       timestamp: Date.now(),
     }
     console.log(`📋 Interruption context stored (text: ${fullText.length} chars, JSONL: ${recentMessages.length} chars, block: ${fullBlockText?.length ?? 0} chars, suppressed carried: ${totalChars(carriedSuppressed)} chars)`)
@@ -4382,7 +4382,7 @@ async function main() {
             }))
             if (unplayed) recordSpeech('cut', { messageId: data.messageId, unheard: data.text })
             else recordSpeech('cut', { messageId: data.messageId, heard: spokenText, unheard: data.text.startsWith(spokenText) ? data.text.slice(spokenText.length) : data.text, estimate: !sdkTranscript })
-            handleSpeechDone(sh, spokenText, data.text, data.messageId, !sdkTranscript && !unplayed, unplayed && !sdkTranscript)
+            handleSpeechDone(sh, spokenText, data.text, data.messageId, !sdkTranscript && !unplayed)
           } else {
             bargeInPausedAt = null
             console.log(`✅ [${sayId}] session.say DONE`)
