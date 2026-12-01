@@ -1,4 +1,3 @@
-
 /**
  * Stale-turn rule (#456). A barge-in only makes the cut-off turn stale once the
  * pipeline consumes the interruption context (it then interrupts the turn, so
