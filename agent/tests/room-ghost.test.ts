@@ -1,6 +1,7 @@
 import assert from 'node:assert'
 import { cleanupGhostRoom } from '../src/room-ghost.js'
 import { MEETING_CANVAS_IDENTITY } from '../src/data-sender-auth.js'
+import { ParticipantKind } from '@livekit/rtc-node'
 
 const mk = (identities: (string | { identity: string; kind: number })[], fail: { remove?: boolean; list?: boolean } = {}) => {
   const calls: string[] = []
@@ -23,7 +24,7 @@ assert.equal(await cleanupGhostRoom('r', 'agent', m.c), 'deleted')
 m = mk([MEETING_CANVAS_IDENTITY])
 assert.equal(await cleanupGhostRoom('r', 'agent', m.c), 'deleted')
 // Only a phone line player (ingress) left: media, not a person.
-m = mk([{ identity: 'osborn-hold', kind: 1 }])
+m = mk([{ identity: 'osborn-hold', kind: ParticipantKind.INGRESS }])
 assert.equal(await cleanupGhostRoom('r', 'agent', m.c), 'deleted')
 // The removal failed and the agent is still listed: it does not count as someone else.
 m = mk(['agent'], { remove: true })
