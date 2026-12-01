@@ -1,6 +1,6 @@
 # Project-independent live session (#580)
 
-Status: design note. Nothing here is built beyond what "Already in the code" lists.
+Status: design note. Nothing here is built beyond what "Already in the code" lists. Several concurrent sessions in one call (host-agent, mic-lock, demote) are designed in `multi-session-agents.md`; this note covers one active session that hops between projects.
 
 ## Problem
 
@@ -49,7 +49,7 @@ A live call is tied to one project's chat page (`/chat?session=...`). To see the
 
 ## Not built (the gap this issue is about)
 
-1. **Shell outside the chat page.** A provider above `/chat` and `/dashboard` that owns the room, so navigating does not end the call. (Today `ChatSessionProvider` is per chat page.)
+1. **Shell outside the chat page.** A provider above `/chat` and `/dashboard` that owns the room, so navigating does not end the call. (Today `ChatSessionProvider` is mounted in `frontend/src/app/chat/layout.tsx`: it spans the `/chat` pages, not `/dashboard`.)
 2. **Call bar** on every page: chip, mic, End, level meter.
 3. **Demote on leave**, so the session left behind keeps running (`demoteSupported`).
 4. **Session ownership by user, not project:** a session list that can show one live session as spanning projects, with a title that follows the work.
