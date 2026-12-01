@@ -39,6 +39,9 @@ Recommendation: ship named Shortcuts and App Intents as "actions the agent can a
 - The broadcast extension's memory cap and the LiveKit iOS SDK's current broadcast guide.
 - Whether App Intents can be started from our app by voice without opening the Shortcuts app.
 
+## Decisions (founder, 2026-12-01)
+- A paid Apple developer account and App Store review are acceptable for phone screen share: take the native route (step 2 above). Needs a device to test on, so it is its own PR.
+- For browser automation (#441), neither the Chrome extension nor the mobile in-app driver goes first: scope the in-session browser tab first (depends on #602).
+
 ## Open questions for the founder
-- Is a paid developer account and App Store review acceptable for phone screen share?
 - Which actions should a Shortcut or App Intent cover first?
