@@ -1,27 +1,14 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
-import { SettingsRow, Switch } from './ui'
-import { agentError, UNREACHABLE, type AgentRequest } from '@/lib/agent-read'
+import { SettingsRow, Switch, useAgentSetting } from './ui'
+import type { AgentRequest } from '@/lib/agent-read'
 
 // Cross-project recall (#657): off by default, so a session recalls only what was said in its own project.
 // `locked` means the machine's OSBORN_CROSS_PROJECT_RECALL pins the value and this switch cannot change it.
-export interface RecallScopeState { on: boolean; locked: boolean }
+interface RecallScopeState { on: boolean; locked: boolean }
 
 export default function CrossProjectRecall({ request, ready = true }: { request: AgentRequest; ready?: boolean }) {
-  const [state, setState] = useState<RecallScopeState | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-
-  const apply = useCallback(async (body?: Record<string, unknown>) => {
-    setBusy(true)
-    try {
-      const { ok, status, d } = await request('recall-scope', body ? { method: 'POST', body } : {})
-      if (ok) { setState(d as RecallScopeState); setError(null) } else setError(agentError(status, d, UNREACHABLE))
-    } catch { setError(UNREACHABLE) } finally { setBusy(false) }
-  }, [request])
-
-  useEffect(() => { if (ready) void apply() }, [ready, apply])
+  const { state, error, busy, apply } = useAgentSetting<RecallScopeState>(request, 'recall-scope', ready)
 
   if (!state) return error ? <SettingsRow label="Recall across projects" sublabel={error} /> : null
   return (
