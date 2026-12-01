@@ -75,6 +75,7 @@ import { resolveIngestConfig } from './content/lens-ingest.js'
 import { storeExists, openStore, recentRows } from './session-store.js'
 import { readCompactionMarkers } from './compaction-log.js'
 import { readStewardRecords, stewardPushRecords, stewardServedRecords } from './steward-verdict.js'
+import { createInterimRelay } from './interim-relay.js'
 import { sessionListEntry, cleanHistoryRows, userEchoText, TypedEchoTracker, ClientNoteQueue, parseFavoriteChanged, parseLegacyFavoriteNotice } from './transcript-wiring.js'
 import { getRecallClient } from './recall-client.js'
 import { synthMeetingAudio, selectMeetingTtsProviders, isSonioxLimit } from './meeting-tts.js'
@@ -6322,8 +6323,14 @@ async function main() {
       // Transcript dedup state (reset per wiring)
       let lastSentUserTranscript = ''
       let lastSentAgentTranscript = ''
+      const interimRelay = createInterimRelay({
+        send: (m) => sendToFrontend(m),
+        clean: (raw) => userEchoText(raw),
+        agentSpeaking: () => agentState === 'speaking',
+      })
 
       function sendUserTranscript(transcript: string, source: string) {
+        interimRelay.commit()
         if (!transcript) return
         // A typed message (user_text) echoes back here with its frontend
         // clientMsgId so the UI can dedupe its optimistic bubble (L2b).
@@ -6515,6 +6522,7 @@ async function main() {
         const tag = isFinal ? '📝 FINAL' : '✏️  interim'
         markTranscript(isFinal)
         speechTimeline.onTranscript(words)
+        interimRelay.onTranscript(t, isFinal)
         console.log(`${tag} transcript (${words}w, ${t.length}c) [${new Date().toISOString()}]: "${t.slice(0, 120)}${t.length > 120 ? '…' : ''}"`)
       })
 

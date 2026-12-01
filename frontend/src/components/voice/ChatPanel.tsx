@@ -18,6 +18,7 @@ export function ChatPanel({
   onSuggestionClick,
   activeResearch,
   speakingChunk,
+  liveUserText,
   onCopy,
   onLike,
   onIgnore,
@@ -32,6 +33,8 @@ export function ChatPanel({
   onSuggestionClick?: (text: string) => void
   activeResearch?: { taskId: string; task: string; toolCount: number } | null
   speakingChunk?: SpeakingChunk | null
+  // What the user has said so far in the turn being spoken (#711); '' hides it.
+  liveUserText?: string
   onCopy?: (msg: ChatMessage) => void
   onLike?: (msg: ChatMessage) => void
   onIgnore?: (msg: ChatMessage) => void
@@ -219,6 +222,13 @@ export function ChatPanel({
         })
       })()}
       </div>
+      {liveUserText?.trim() && (
+        <div className="flex justify-end px-2" aria-live="off">
+          <p className="max-w-[85%] rounded-2xl rounded-br-sm bg-amber-500/10 px-3 py-2 text-sm leading-relaxed text-gray-400 italic whitespace-pre-wrap">
+            {liveUserText}
+          </p>
+        </div>
+      )}
       {/* Inline research tracking spinner */}
       {activeResearch && (
         <div className="flex items-start gap-3 px-2">

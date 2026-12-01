@@ -294,6 +294,8 @@ export interface ChatMessage {
 export interface SpeakingChunk {
   messageId: string
   chunkIndex: number
+  /** Client time the chunk began playing; the word reveal counts from it. */
+  startedAt?: number
 }
 
 // Session info from backend

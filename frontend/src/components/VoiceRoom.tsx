@@ -441,6 +441,8 @@ function VoiceRoomInner({
   const [attachedFiles, setAttachedFiles] = useState<AttachedFile[]>([])
   const [agentState, setAgentState] = useState<string>('idle')
   const [speakingChunk, setSpeakingChunk] = useState<SpeakingChunk | null>(null)
+  // The user's turn so far while they speak (#711): replaced by each user_interim, cleared by the committed user_transcript.
+  const [liveUserText, setLiveUserText] = useState('')
   const [isMuted, setIsMuted] = useState(false)
   // Honesty guard: true only after the mic has been confirmed OFF (not merely
   // muted) for a grace period while the agent says it's listening — so the orb
@@ -2073,7 +2075,10 @@ function VoiceRoomInner({
         }
         // Any voice state change (thinking/speaking/listening) = active session
         onVoiceActivity?.()
+      } else if (data.type === 'user_interim') {
+        setLiveUserText(typeof data.text === 'string' ? data.text : '')
       } else if (data.type === 'user_transcript') {
+        setLiveUserText('')
         if (data.text && data.text.trim()) {
           // Bug d9bb78b2: the echo of a message typed here is already on
           // screen. Drop it by clientMsgId, else by cleaned-text match.
@@ -2101,7 +2106,7 @@ function VoiceRoomInner({
         // P1.9: mark the AEC no-fly window (see ttsActiveUntilRef above).
         ttsActiveUntilRef.current = Date.now() + 1200
         if (data.messageId != null && data.chunkIndex != null) {
-          setSpeakingChunk({ messageId: data.messageId, chunkIndex: data.chunkIndex })
+          setSpeakingChunk({ messageId: data.messageId, chunkIndex: data.chunkIndex, startedAt: Date.now() })
         }
       } else if (data.type === 'assistant_response') {
         console.log('🤖 RAW assistant_response:', {
@@ -4652,6 +4657,7 @@ function VoiceRoomInner({
           onSuggestionClick={(text) => handleSendText(text)}
           activeResearch={activeResearch}
           speakingChunk={speakingChunk}
+          liveUserText={liveUserText}
           onCopy={handleCopyMessage}
           onLike={handleLikeMessage}
           onIgnore={handleIgnoreMessage}
