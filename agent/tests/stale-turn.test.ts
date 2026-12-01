@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { staleIdOnConsume, isStaleBlock, currentIdOnPush, ReplayScheduler, takePending, putBack, settleAfterSay, isExpired, expireDecision, appendBlock, partitionForReplay, liveBlocks, joinBlocks, expiredChars, heardSlice } from '../src/stale-turn.js'
+import { staleIdOnConsume, isStaleBlock, currentIdOnPush, ReplayScheduler, takePending, putBack, settleAfterSay, isExpired, expireDecision, appendBlock, partitionForReplay, liveBlocks, joinBlocks, expiredChars, heardSlice, transcriptRecent, interimStamp, INTERIM_QUIET_MS } from '../src/stale-turn.js'
 import { noiseGate } from '../src/noise-gate.js'
 
 let stale: string | null = null
@@ -205,5 +205,16 @@ assert.equal(heardSlice('one\ntwo three', 9), 'one\ntwo', 'cut at the last white
   assert.equal(expiredChars(bs, 60_100), 4)
   assert.equal(expiredChars(bs, 1000), 0)
   assert.equal(partitionForReplay(bs, 60_100, () => false).expired, 1)
+}
+{
+  // #720: an interim stamps the quiet window unless it is empty or the agent's own echo; a final clears it
+  assert.equal(interimStamp(500, true, 5, false, 9000), 0, 'a final clears the stamp')
+  assert.equal(interimStamp(500, false, 0, false, 9000), 500, 'an empty interim keeps the stamp')
+  assert.equal(interimStamp(500, false, 1, false, 9000), 9000, 'one word stamps while the agent is quiet')
+  assert.equal(interimStamp(500, false, 2, true, 9000), 500, 'while the agent speaks an interim is echo: no stamp')
+  assert.equal(interimStamp(500, false, 6, true, 9000), 500, 'a long echo does not stamp either')
+  assert.equal(transcriptRecent(0, 5000), false, 'no transcript yet')
+  assert.equal(transcriptRecent(1000, 1000 + INTERIM_QUIET_MS - 1), true, 'inside the window')
+  assert.equal(transcriptRecent(1000, 1000 + INTERIM_QUIET_MS), false, 'window over')
 }
 console.log('stale-turn: ok')
