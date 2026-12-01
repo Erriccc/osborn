@@ -9,7 +9,7 @@ import { voice, initializeLogger, type Agent } from '@livekit/agents'
 import { CloudTurnDetector } from './turn-detector-shim.js'
 import { SayPacer } from './say-pacer.js'
 import { speechRecord, appendSpeechRecord, type SpeechOutcome, type SpeechParts } from './speech-record.js'
-import { transcriptRecent, staleIdOnConsume, isStaleBlock, heardSlice, expiredChars, isExpired, ReplayScheduler, takePending, putBack, settleAfterSay, expireDecision, appendBlock, partitionForReplay, liveBlocks, joinBlocks, totalChars, type SuppressedBlock } from './stale-turn.js'
+import { transcriptRecent, interimStamp, staleIdOnConsume, isStaleBlock, heardSlice, expiredChars, isExpired, ReplayScheduler, takePending, putBack, settleAfterSay, expireDecision, appendBlock, partitionForReplay, liveBlocks, joinBlocks, totalChars, type SuppressedBlock } from './stale-turn.js'
 import {
   Room, RoomEvent, RemoteParticipant, LocalParticipant, DisconnectReason, ParticipantKind,
 } from '@livekit/rtc-node'
@@ -4112,6 +4112,7 @@ async function main() {
   // all pre-queued chunks before going to listen. Safe on 1.8.1 + Soniox WebSocket
   // (the 1.4.x crash path was OpenAI HTTP fetch abort → recoverable:false — gone now).
   const activeSpeechHandles = new Set<any>()
+  const agentSpeaking = () => activeSpeechHandles.size > 0 || agentState === 'speaking'
   // Turns the user cut off: their later tts_say blocks are dropped (#456)
   let staleTurnId: string | null = null
   let bargeInPausedAt: number | null = null  // diagnostic (#483): an overlap paused the agent's audio; set until it resumes or the turn hard-interrupts
@@ -4213,6 +4214,7 @@ async function main() {
   const sayPacer = new SayPacer<SayItem>()
   let sayPumpTimer: NodeJS.Timeout | null = null
   let lastUserTranscriptAt = 0  // last non-empty interim from STT (a final clears it), for #720's 1.2 s no-queued-speech rule
+  const userTalking = () => userState === 'speaking' || transcriptRecent(lastUserTranscriptAt, Date.now())
   function pumpSay() {
     if (sayPumpTimer) { clearTimeout(sayPumpTimer); sayPumpTimer = null }
     if (!currentSession) {
@@ -4223,12 +4225,12 @@ async function main() {
     }
     while (sayPacer.ready(activeSpeechHandles.size)) {
       // A live overlap may be a cough the SDK resumes from, or words are still arriving (#720): wait, never park already-accepted chunks for it.
-      if (userState === 'speaking' || transcriptRecent(lastUserTranscriptAt, Date.now())) break
+      if (userTalking()) break
       if (holdSay()) break
       const next = sayPacer.take()!
       if (!staleSay(next)) issueSay(next)
     }
-    if (sayPacer.size && (userState === 'speaking' || transcriptRecent(lastUserTranscriptAt, Date.now()))) sayPumpTimer = setTimeout(pumpSay, 250)
+    if (sayPacer.size && userTalking()) sayPumpTimer = setTimeout(pumpSay, 250)
   }
   /** One line per outcome in the session's speech.jsonl (#694). */
   function recordSpeech(outcome: SpeechOutcome, p: SpeechParts) { appendSpeechRecord(currentLLM?.sessionId, currentLLM?.workingDirectory || workingDir, speechRecord(outcome, p)) }
@@ -4450,7 +4452,7 @@ async function main() {
       hasSession: !!currentSession,
       sameInterruption: lastInterruption === captured,
       hasText: !!lastInterruption?.suppressedBlocks.length,
-      agentSpeaking: activeSpeechHandles.size > 0 || agentState === 'speaking',
+      agentSpeaking: agentSpeaking(),
       gateTriaging: noiseGate.triaging || speechTimeline.shouldHold() || transcriptRecent(lastUserTranscriptAt, Date.now()),  // or the user's next chunk will take the text (#581)
     }),
     speak: () => speakBuffered('user quiet, no new turn'),
@@ -6516,7 +6518,7 @@ async function main() {
         const words = t.trim().split(/\s+/).filter(Boolean).length
         const tag = isFinal ? '📝 FINAL' : '✏️  interim'
         markTranscript(isFinal)
-        if (isFinal) lastUserTranscriptAt = 0; else if (words >= 3 || (words > 0 && activeSpeechHandles.size === 0 && agentState !== 'speaking')) lastUserTranscriptAt = Date.now()  // echo while the agent speaks is 1-2 words: never stamps  // a final means the user is done: nothing to wait for
+        lastUserTranscriptAt = interimStamp(lastUserTranscriptAt, isFinal, words, agentSpeaking(), Date.now())
         speechTimeline.onTranscript(words)
         console.log(`${tag} transcript (${words}w, ${t.length}c) [${new Date().toISOString()}]: "${t.slice(0, 120)}${t.length > 120 ? '…' : ''}"`)
       })
