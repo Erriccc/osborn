@@ -5,7 +5,7 @@ import React, { useState, useRef } from 'react'
 export interface AttachedFile {
   file: File
   preview?: string
-  type: 'image' | 'file'
+  type: 'image' | 'video' | 'file'
   uploadStatus?: 'pending' | 'uploading' | 'uploaded' | 'error'
   uploadedUrl?: string
   uploadError?: string
@@ -52,13 +52,20 @@ export function TextInput({
   // composer -- routes through the same onAttachFile path the file picker uses,
   // so upload + preview behave identically. Only intercepts when the clipboard
   // carries image files; plain-text paste is untouched.
+  const handleDrop = (e: React.DragEvent) => {
+    if (e.dataTransfer?.files?.length) {
+      e.preventDefault()
+      onAttachFile(e.dataTransfer.files)
+    }
+  }
+
   const handlePaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
     const items = e.clipboardData?.items
     if (!items) return
     const imageFiles: File[] = []
     for (let i = 0; i < items.length; i++) {
       const item = items[i]
-      if (item.kind === 'file' && item.type.startsWith('image/')) {
+      if (item.kind === 'file' && (item.type.startsWith('image/') || item.type.startsWith('video/'))) {
         const f = item.getAsFile()
         if (f) imageFiles.push(f)
       }
@@ -82,6 +89,17 @@ export function TextInput({
                 <img
                   src={af.preview}
                   alt={af.file.name}
+                  className={`h-14 w-14 object-cover rounded-lg border shadow-md ${
+                    af.uploadStatus === 'uploaded' ? 'border-green-500' :
+                    af.uploadStatus === 'uploading' ? 'border-yellow-500 animate-pulse' :
+                    af.uploadStatus === 'error' ? 'border-red-500' : 'border-gray-700'
+                  }`}
+                />
+              ) : af.type === 'video' && af.preview ? (
+                <video
+                  src={af.preview}
+                  muted
+                  preload="metadata"
                   className={`h-14 w-14 object-cover rounded-lg border shadow-md ${
                     af.uploadStatus === 'uploaded' ? 'border-green-500' :
                     af.uploadStatus === 'uploading' ? 'border-yellow-500 animate-pulse' :
@@ -136,12 +154,12 @@ export function TextInput({
 
       {/* Composer — pill input, integrated attach, accent send; safe-area
           padding so the iOS home indicator never crowds it. */}
-      <form onSubmit={handleSubmit} className="p-2 sm:p-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:pb-3">
+      <form onSubmit={handleSubmit} onDragOver={(e) => e.preventDefault()} onDrop={handleDrop} className="p-2 sm:p-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:pb-3">
         <input
           ref={fileInputRef}
           type="file"
           multiple
-          accept="image/*,.pdf,.txt,.md,.json,.ts,.tsx,.js,.jsx,.py,.go,.rs,.java,.c,.cpp,.h"
+          accept="image/*,video/*,.mp4,.mov,.webm,.pdf,.txt,.md,.json,.ts,.tsx,.js,.jsx,.py,.go,.rs,.java,.c,.cpp,.h"
           onChange={handleFileSelect}
           className="hidden"
         />

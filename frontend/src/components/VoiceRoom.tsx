@@ -19,7 +19,7 @@ import { LogsDrawer, MachineChipBadge, IDE_DOT_CLASS, IDE_STATE_LABEL, CODE_ICON
 import { ApprovalPicker } from './voice/ApprovalPicker'
 import { PrivacyPicker, type ProjectMode } from './voice/PrivacyPicker'
 import { FilesExplorerModal } from './FilesExplorerModal'
-import { uploadFile, isSupabaseConfigured, type UploadResult } from '../lib/supabase'
+import { uploadFile, isSupabaseConfigured, MAX_UPLOAD_BYTES, type UploadResult } from '../lib/supabase'
 import { createSupabaseBrowser } from '../lib/supabase-browser'
 import { submitBugReport } from '../lib/bug-report'
 import { chatDocumentTitle, groupSessionsByDate, deriveSessionTitle, sessionActivityTime, sortSessionsByActivity } from '@/lib/sessions'
@@ -1098,10 +1098,11 @@ function VoiceRoomInner({
   const handleAttachFile = useCallback(async (files: FileList) => {
     const newFiles: AttachedFile[] = Array.from(files).map((file) => {
       const isImage = file.type.startsWith('image/')
+      const isVideo = file.type.startsWith('video/')
       return {
         file,
-        type: isImage ? 'image' : 'file',
-        preview: isImage ? URL.createObjectURL(file) : undefined,
+        type: isImage ? 'image' : isVideo ? 'video' : 'file',
+        preview: isImage || isVideo ? URL.createObjectURL(file) : undefined,
         uploadStatus: 'pending' as const,
       }
     })
@@ -1123,11 +1124,11 @@ function VoiceRoomInner({
         ))
 
         try {
-          const result = await uploadFile(fileToUpload.file, fileToUpload.type === 'image' ? 'images' : 'files')
+          const result = await uploadFile(fileToUpload.file, fileToUpload.type === 'image' ? 'images' : fileToUpload.type === 'video' ? 'videos' : 'files')
 
           if (!result.success) {
             console.error('Upload failed:', result.error)
-            addMessageRef.current?.('system', `Upload failed: ${result.error || 'Unknown error'}. Check Supabase Dashboard → Storage → osborn-storage bucket policies.`)
+            addMessageRef.current?.('system', `Upload failed: ${result.error || 'Unknown error'}.${fileToUpload.file.size > MAX_UPLOAD_BYTES ? '' : ' Check Supabase Dashboard → Storage → osborn-storage bucket policies.'}`)
           }
 
           setAttachedFiles((prev) => prev.map((f, idx) =>
@@ -3202,7 +3203,11 @@ function VoiceRoomInner({
 
     if (files && files.length > 0) {
       for (const af of files) {
-        const isText = !af.file.type.startsWith('image/')
+        const isText = af.type === 'file'
+        if (af.type === 'video' && !af.uploadedUrl) {
+          addMessageRef.current?.('system', `${af.file.name} was not sent: the video did not upload${af.uploadError ? ` (${af.uploadError})` : ''}.`)
+          continue
+        }
 
         // Use uploaded URL if available (Supabase), otherwise fall back to base64/text
         if (af.uploadedUrl) {
