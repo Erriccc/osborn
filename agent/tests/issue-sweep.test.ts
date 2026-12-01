@@ -109,6 +109,11 @@ const BOTL = 'github-actions[bot]'
 const prevHand = cc(BOTL, 'PR #40\nNot done:\n- [ ] wire the API\n- [ ] tests\nLeft off at: API', 5, 4)
 const curHand = (body = 'PR #40\nNot done:\n- [ ] tests\nLeft off at: tests for the API') => cc(BOTL, body, 2, 1)
 const base = { comments: [cc('Erriccc', '/agent go', 6), prevHand, curHand()], trigger: 'owner', moved: true, runStartedAt: at(3), continueRuns: [] as string[] }
+// A question edited into a comment later: an owner comment from before the edit does not answer it.
+const editedQ = cc(BOTL, 'Question for owner: which API?', 5.8, 2.5)
+assert.equal(openQuestion([editedQ, cc('Erriccc', 'thanks', 4)]), editedQ, 'owner comment before the edit leaves it open')
+assert.equal(continueDecision({ ...base, comments: [...base.comments, editedQ, cc('Erriccc', 'thanks', 4)] }).reason, 'a question for the owner is open')
+assert.equal(openQuestion([editedQ, cc('Erriccc', 'use v2', 2)]), null, 'owner comment after the edit answers it')
 assert.deepEqual(continueDecision(base), { action: 'dispatch', attempt: 1 }, 'continue: hand-off with Not done and Left off at, progress, no question')
 assert.deepEqual(continueDecision({ ...base, trigger: 'continue', continueRuns: [at(2.5)] }), { action: 'dispatch', attempt: 2 }, 'a continuation continues and counts itself')
 assert.equal(continueDecision({ ...base, comments: [...base.comments, cc(BOTL, 'Issue agent result (run x):\nNot done:\n- [ ] other\nLeft off at: y', 0.5)] }).action, 'dispatch', 'the result comment is not the hand-off')
