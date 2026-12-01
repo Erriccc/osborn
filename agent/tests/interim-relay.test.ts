@@ -60,8 +60,11 @@ function mk(speaking = false) {
   advance(8000)
   assert.deepEqual(sent, ['hello world', ''])
 }
-assert.equal(revealedWordCount(5, 0), 0)
-assert.equal(revealedWordCount(5, 1000), 3)
-assert.equal(revealedWordCount(5, 60000), 5)
+const w = splitWords('one two three four five')  // ends at 3, 7, 13, 18, 23
+assert.equal(revealedWordCount(w, 0, 14), 0)
+assert.equal(revealedWordCount(w, 100, 14), 1, 'the first word lights at once')
+assert.equal(revealedWordCount(w, 1000, 14), 3, '14 chars heard: words ending by 14')
+assert.equal(revealedWordCount(w, 60000, 14), 5)
+assert.equal(revealedWordCount(w, 1000, 0), 0, 'no served rate: no reveal')
 assert.deepEqual(splitWords('a bc  d').join(''), 'a bc  d')
 console.log('ok interim-relay + live-words')

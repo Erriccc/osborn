@@ -14,23 +14,18 @@ export interface InterimRelayOptions {
   now?: () => number
   setTimer?: (fn: () => void, ms: number) => unknown
   clearTimer?: (t: unknown) => void
-  /** At most one message per this many ms (trailing edge kept). */
-  minGapMs?: number
-  /** A live bubble with no commit after this long is cleared. */
-  staleMs?: number
-  /** Fewest words shown while the agent speaks. */
-  echoMinWords?: number
 }
 
-const wordCount = (s: string) => s.trim().split(/\s+/).filter(Boolean).length
+const MIN_GAP_MS = 100       // at most one message per this many ms (trailing edge kept)
+const STALE_MS = 8000        // a live bubble with no commit after this long is cleared
+const ECHO_MIN_WORDS = 3     // fewest words shown while the agent speaks
+
+export const wordCount = (s: string) => s.trim().split(/\s+/).filter(Boolean).length
 
 export function createInterimRelay(opts: InterimRelayOptions) {
   const now = opts.now ?? Date.now
   const setTimer = opts.setTimer ?? ((fn, ms) => setTimeout(fn, ms))
   const clearTimer = opts.clearTimer ?? ((t) => clearTimeout(t as any))
-  const minGap = opts.minGapMs ?? 100
-  const staleMs = opts.staleMs ?? 8000
-  const echoMin = opts.echoMinWords ?? 3
 
   let finals = ''
   let pending = ''
@@ -64,13 +59,13 @@ export function createInterimRelay(opts: InterimRelayOptions) {
   function onTranscript(raw: string, isFinal: boolean) {
     const piece = opts.clean(raw ?? '')
     if (!piece) return
-    if (opts.agentSpeaking() && !finals && wordCount(piece) < echoMin) return
+    if (opts.agentSpeaking() && !finals && wordCount(piece) < ECHO_MIN_WORDS) return
     const joined = (finals ? finals + ' ' : '') + piece.trim()
     if (isFinal) finals = joined
     pending = joined
     stop(stale)
-    stale = setTimer(clear, staleMs)
-    const wait = lastSentAt + minGap - now()
+    stale = setTimer(clear, STALE_MS)
+    const wait = lastSentAt + MIN_GAP_MS - now()
     if (wait <= 0) { stop(trailing); trailing = null; emit(pending) }
     else if (trailing == null) trailing = setTimer(flush, wait)
   }

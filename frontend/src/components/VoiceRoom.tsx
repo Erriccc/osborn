@@ -2106,7 +2106,7 @@ function VoiceRoomInner({
         // P1.9: mark the AEC no-fly window (see ttsActiveUntilRef above).
         ttsActiveUntilRef.current = Date.now() + 1200
         if (data.messageId != null && data.chunkIndex != null) {
-          setSpeakingChunk({ messageId: data.messageId, chunkIndex: data.chunkIndex, startedAt: Date.now() })
+          setSpeakingChunk({ messageId: data.messageId, chunkIndex: data.chunkIndex, startedAt: Date.now(), charsPerSec: typeof data.charsPerSec === 'number' ? data.charsPerSec : undefined })
         }
       } else if (data.type === 'assistant_response') {
         console.log('🤖 RAW assistant_response:', {

@@ -385,14 +385,14 @@ function MessageContent({ content }: { content: string }) {
 
 // The playing chunk, spoken words bright and the rest dim (#711). The count is
 // an estimate from time since playback began (lib/live-words).
-function RevealedWords({ text, startedAt }: { text: string; startedAt: number }) {
+function RevealedWords({ text, startedAt, charsPerSec }: { text: string; startedAt: number; charsPerSec: number }) {
   const words = React.useMemo(() => splitWords(text), [text])
   const [, tick] = useState(0)
   useEffect(() => {
     const id = setInterval(() => tick(n => n + 1), 120)
     return () => clearInterval(id)
   }, [])
-  const n = revealedWordCount(words.length, Date.now() - startedAt)
+  const n = revealedWordCount(words, Date.now() - startedAt, charsPerSec)
   return (
     <>
       {words.slice(0, n).join('')}
@@ -615,8 +615,8 @@ export const MessageBubble = React.memo(function MessageBubble({
                       <span
                         className={isHighlighted ? 'bg-amber-500/20 rounded transition-colors' : undefined}
                       >
-                        {isHighlighted && speakingChunk?.startedAt
-                          ? <RevealedWords text={part.content} startedAt={speakingChunk.startedAt} />
+                        {isHighlighted && speakingChunk?.startedAt && speakingChunk.charsPerSec
+                          ? <RevealedWords text={part.content} startedAt={speakingChunk.startedAt} charsPerSec={speakingChunk.charsPerSec} />
                           : part.content}
                       </span>
                     </p>

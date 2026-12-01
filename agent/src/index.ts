@@ -75,7 +75,7 @@ import { resolveIngestConfig } from './content/lens-ingest.js'
 import { storeExists, openStore, recentRows } from './session-store.js'
 import { readCompactionMarkers } from './compaction-log.js'
 import { readStewardRecords, stewardPushRecords, stewardServedRecords } from './steward-verdict.js'
-import { createInterimRelay } from './interim-relay.js'
+import { createInterimRelay, wordCount } from './interim-relay.js'
 import { sessionListEntry, cleanHistoryRows, userEchoText, TypedEchoTracker, ClientNoteQueue, parseFavoriteChanged, parseLegacyFavoriteNotice } from './transcript-wiring.js'
 import { getRecallClient } from './recall-client.js'
 import { synthMeetingAudio, selectMeetingTtsProviders, isSonioxLimit } from './meeting-tts.js'
@@ -4294,6 +4294,7 @@ async function main() {
         // Wall-clock timer: capture when audio actually starts playing (first frame)
         // Used as fallback if LiveKit's playbackPosition is 0 (race condition)
         let playbackStartedAt: number | null = null
+        const CHARS_PER_SEC = 14  // spoken-rate estimate: the heard cut below and the chat's word reveal (tts_chunk_playing)
         const audioOutputRef = (currentSession as any)?.output?.audio
         if (audioOutputRef && typeof audioOutputRef.on === 'function') {
           const onPlaybackStarted = () => {
@@ -4310,6 +4311,7 @@ async function main() {
                 messageId: data.messageId,
                 chunkIndex: data.chunkIndex,
                 text: data.text,
+                charsPerSec: CHARS_PER_SEC,
               })
             }
           }
@@ -4328,7 +4330,6 @@ async function main() {
 
             let spokenText: string
             let method: string
-            const CHARS_PER_SEC = 14  // spoken-rate estimate for the two position-based branches
 
             if (sdkTranscript) {
               // Best case: LiveKit gave us word-accurate transcript (requires alignedTranscript TTS)
@@ -6518,7 +6519,7 @@ async function main() {
       sess.on('user_input_transcribed' as any, (ev: any) => {
         const t = ev.transcript ?? ''
         const isFinal = !!ev.isFinal
-        const words = t.trim().split(/\s+/).filter(Boolean).length
+        const words = wordCount(t)
         const tag = isFinal ? '📝 FINAL' : '✏️  interim'
         markTranscript(isFinal)
         speechTimeline.onTranscript(words)

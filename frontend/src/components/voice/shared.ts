@@ -296,6 +296,8 @@ export interface SpeakingChunk {
   chunkIndex: number
   /** Client time the chunk began playing; the word reveal counts from it. */
   startedAt?: number
+  /** Spoken rate the agent serves for the reveal; absent (older agent) = no reveal. */
+  charsPerSec?: number
 }
 
 // Session info from backend
