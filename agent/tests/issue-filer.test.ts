@@ -28,13 +28,13 @@ const items = [
 const known = [{ number: 7, title: 'Old', state: 'closed' as const, url: 'https://github.com/o/r/issues/7' }]
 const reply = (d: unknown[]) => JSON.stringify({ decisions: d })
 
-await t('cap: unset or junk = 30; 0, off or no API key = off; whole number overrides', () => {
+await t('cap: unset = 30; 0, off, junk or no API key = off; whole number overrides', () => {
   const K = { ANTHROPIC_API_KEY: 'sk-ant-test-0123456789' }
   assert.equal(F.filerDailyCap({ ...K }), 30)
   assert.equal(F.filerDailyCap({}), null)
   assert.equal(F.filerDailyCap({ ...K, OSBORN_ISSUE_FILER_DAILY_CAP: '0' }), null)
   assert.equal(F.filerDailyCap({ ...K, OSBORN_ISSUE_FILER_DAILY_CAP: 'off' }), null)
-  assert.equal(F.filerDailyCap({ ...K, OSBORN_ISSUE_FILER_DAILY_CAP: '2.5' }), 30)
+  assert.equal(F.filerDailyCap({ ...K, OSBORN_ISSUE_FILER_DAILY_CAP: '2.5' }), null)
   assert.equal(F.filerDailyCap({ ...K, OSBORN_ISSUE_FILER_DAILY_CAP: '5' }), 5)
 })
 
@@ -85,7 +85,7 @@ const route = (async (url: string, init: any) => {
 const deps = (extra: any = {}) => ({ publicSince: () => '2000-01-01T00:00:00.000Z', syncToken: 'tok-0123456789abcdef', frontendUrl: 'https://f', repoFor: () => 'o/r', fetchFn: route, filerCap: 5, now: Date.UTC(2026, 5, 1), ...extra })
 const decide = (d: unknown) => (async () => d) as any
 
-await t('flush: file one (own words), merge one into it, duplicate one, skip one; nothing is judged twice', async () => {
+await t('flush: file one (own words), merge one into it, duplicate one, skip one (an explicit ask is filed anyway); nothing is judged twice', async () => {
   posted = []
   const r = await flushSession(sid, cwd, deps({ filer: decide([
     { key: key('ship the thing'), action: 'file', text: 'Ship the thing' }, // a rewrite is ignored: the user's own words are filed
@@ -95,14 +95,14 @@ await t('flush: file one (own words), merge one into it, duplicate one, skip one
   ]) }))
   assert.equal(r.status, 'done')
   assert.equal(posted.length, 1)
-  assert.deepEqual(posted[0].items.map((i: any) => i.text), ['ship the thing'])
+  assert.deepEqual(posted[0].items.map((i: any) => i.text), ['ship the thing', 'thanks bye'], 'an explicit ask is never skipped')
   const recs = L.readLoopRecords(sid, cwd)
   const url = (id: string) => recs.filter((x) => x.kind === 'filed' && x.id === id).map((x) => x.url)
   assert.deepEqual(url(L.loopIds.ask('ship the thing')), ['https://github.com/o/r/issues/20'])
   assert.deepEqual(url(L.loopIds.ask('ship the thing please')), ['https://github.com/o/r/issues/20'], 'merged into the filed one')
   assert.deepEqual(url(L.loopIds.ask('already tracked')), [], 'a duplicate is judged, never claimed as filed')
   assert.ok(recs.some((x) => x.kind === 'judged' && x.id === L.loopIds.ask('already tracked')))
-  assert.ok(recs.some((x) => x.kind === 'judged' && x.id === L.loopIds.ask('thanks bye')))
+  assert.ok(!recs.some((x) => x.kind === 'judged' && x.id === L.loopIds.ask('thanks bye')))
   assert.equal(L.fileableLoops(recs).length, 0)
   assert.equal((await flushSession(sid, cwd, deps())).status, 'nothing')
 })

@@ -22,10 +22,11 @@ const MAX_TOKENS = 1500
 /** The frontend's follow-through DAILY_ITEM_CAP; kept here because the cap is checked before any server call. */
 const DEFAULT_FILER_DAILY_CAP = 30
 
-/** The daily cap on issues the filer may create: unset or junk = 30, a whole number of 1 or more, `0`/`off`/`false`/`no` = the filer is off.
+/** The daily cap on issues the filer may create: unset = 30, a whole number of 1 or more, `0`/`off`/`false`/`no`/any other value = the filer is off.
  *  With no ANTHROPIC_API_KEY the filer cannot run, so it is off and the flush files as before. */
 export function filerDailyCap(env: NodeJS.ProcessEnv = process.env): number | null {
   const raw = env.OSBORN_ISSUE_FILER_DAILY_CAP
+  if (raw?.trim() && envFlagUnlessOff(raw) && envWholeNumber(raw) === undefined) return null // set but not a number: off
   if (!envFlagUnlessOff(raw) || !cleanEnvKey(env.ANTHROPIC_API_KEY)) return null
   return envWholeNumber(raw) || DEFAULT_FILER_DAILY_CAP
 }
