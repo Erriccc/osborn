@@ -191,16 +191,18 @@ export async function synthMeetingAudio(text: string, opts: SynthOptions = {}): 
   return null
 }
 
-const CREDIT_RE = /insufficient|out of (credit|balance)|no (credit|balance)|credits?|balance|quota|billing|payment|top.?up/i
+// Whole words only ("load balancer" is not a balance); OpenAI reports no credit as a 429 insufficient_quota.
+const CREDIT_RE = /\binsufficient(_quota)?\b|exceeded your current quota|\bcredits?\b|\bbalance\b|\bbilling\b|\bpayment\b|\btop.?up\b/i
 const AUTH_RE = /unauthori[sz]ed|invalid.{0,12}(api)?.?key|forbidden|authentication/i
 
 /** A plain-words line for a voice provider (STT/TTS) failure the user can act on: out of credit, a bad key, or a
  *  rate/stream limit (#773). Null for anything else. `label` is the plugin's, for example `soniox.STT`. */
 export function voiceProviderFault(label: string, status?: number, text = ''): string | null {
-  const who = String(label).split('.')[0].replace(/^./, (c) => c.toUpperCase()) || 'The voice provider'
-  const kind = String(label).split('.')[1] || 'voice'
-  if (status === 402 || (status !== 401 && status !== 403 && status !== 429 && CREDIT_RE.test(text))) return `${who} ${kind} stopped: the account looks out of credit. Top it up at the ${who} console.`
-  if (status === 401 || status === 403 || AUTH_RE.test(text)) return `${who} ${kind} was refused: check the ${who} API key.`
-  if (isSonioxLimit(label, status, text) || status === 429) return `${who} ${kind} hit a rate or stream limit. Wait a moment or close other sessions.`
+  const [name, kind] = String(label).split('.')
+  const who = name ? name.replace(/^./, (c) => c.toUpperCase()) : 'voice provider'
+  const what = name ? (kind ? `${who} ${kind}` : who) : 'The voice provider'
+  if (status === 402 || (status !== 401 && status !== 403 && CREDIT_RE.test(text))) return `${what} stopped: the account looks out of credit. Top it up at the ${who} console.`
+  if (status === 401 || status === 403 || AUTH_RE.test(text)) return `${what} was refused: check the ${who} API key.`
+  if (isSonioxLimit(label, status, text) || status === 429) return `${what} hit a rate or stream limit. Wait a moment or close other sessions.`
   return null
 }

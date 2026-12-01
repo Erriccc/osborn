@@ -6337,6 +6337,7 @@ async function main() {
     // ============================================================
     let lastRecoveryTime = 0
     const MIN_RECOVERY_INTERVAL = 3000  // 3 seconds between recovery attempts
+    const lastVoiceFaultAt: Record<string, number> = {} // outlives recovery, so a fault is shown once a minute (#773)
 
     function wireSessionEvents(sess: voice.AgentSession, agt: voice.Agent) {
       // Transcript dedup state (reset per wiring)
@@ -6661,7 +6662,6 @@ async function main() {
       // Counter resets on each successful "speaking" transition (agent_session.js:740).
       let __ttsErrorCounter = 0
       let __llmErrorCounter = 0
-      const __lastFaultAt: Record<string, number> = {}
       const __maxUnrecov = 3 // SDK default DEFAULT_SESSION_CONNECT_OPTIONS.maxUnrecoverableErrors
 
       // Error handler
@@ -6680,9 +6680,9 @@ async function main() {
         const inner = ev.error?.error  // the session wraps the plugin's TTSError/STTError {label, error}
         if (isSonioxLimit(String(ev.error?.label ?? ''), inner?.statusCode, inner?.message)) console.warn(`⚠️ ${ev.error.label} RATE/STREAM LIMIT: ${String(inner?.message ?? '').slice(0, 160)}`)
         // Say why the voice stopped (#773), once a minute per cause, so it is not only a log line.
-        const fault = errType === 'tts_error' || errType === 'stt_error' ? voiceProviderFault(String(ev.error?.label ?? errType), inner?.statusCode, String(inner?.message ?? msg)) : null
-        if (fault && Date.now() - (__lastFaultAt[fault] ?? 0) > 60_000) {
-          __lastFaultAt[fault] = Date.now()
+        const fault = errType === 'tts_error' || errType === 'stt_error' ? voiceProviderFault(String(ev.error?.label ?? ''), inner?.statusCode, String(inner?.message ?? msg)) : null
+        if (fault && Date.now() - (lastVoiceFaultAt[fault] ?? 0) > 60_000) {
+          lastVoiceFaultAt[fault] = Date.now()
           sendToFrontend({ type: 'provider_error', message: fault }).catch(() => {})
         }
 
