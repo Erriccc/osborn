@@ -6516,7 +6516,7 @@ async function main() {
         const words = t.trim().split(/\s+/).filter(Boolean).length
         const tag = isFinal ? '📝 FINAL' : '✏️  interim'
         markTranscript(isFinal)
-        if (isFinal) lastUserTranscriptAt = 0; else if (words > 0) lastUserTranscriptAt = Date.now()  // a final means the user is done: nothing to wait for
+        if (isFinal) lastUserTranscriptAt = 0; else if (words >= 3 || (words > 0 && activeSpeechHandles.size === 0 && agentState !== 'speaking')) lastUserTranscriptAt = Date.now()  // echo while the agent speaks is 1-2 words: never stamps  // a final means the user is done: nothing to wait for
         speechTimeline.onTranscript(words)
         console.log(`${tag} transcript (${words}w, ${t.length}c) [${new Date().toISOString()}]: "${t.slice(0, 120)}${t.length > 120 ? '…' : ''}"`)
       })
