@@ -13,6 +13,14 @@ export const MAX_FRAMES_PER_SESSION = 20
 /** Base64 bytes of frames per ClaudeLLM instance; the API refuses a request over 32 MB and every frame stays in the session. */
 export const MAX_FRAME_BYTES_PER_SESSION = 12 * 1024 * 1024
 
+/** Frames and bytes a share may add to one session's history; a new share (new track) starts a fresh budget. */
+export const MAX_TOTAL_FRAMES = MAX_FRAMES_PER_SESSION * 2
+export const MAX_TOTAL_FRAME_BYTES = MAX_FRAME_BYTES_PER_SESSION * 2
+
+let shareCount = 0
+/** Counts shares started in this process; a change means the user shared again. */
+export function shareEpoch(): number { return shareCount }
+
 /** A share is live, so a turn that carries no frame should say so. */
 export function screenShareLive(): boolean { return !!current }
 
@@ -40,6 +48,7 @@ export function fitWithin(width: number, height: number, max = SCREEN_MAX_EDGE):
 /** Open a stream on a subscribed screen-share track and keep only its newest frame. */
 export function startScreenCapture(track: RemoteTrack, sid: string): void {
   stopScreenCapture()
+  shareCount++
   const reader = new VideoStream(track).getReader()
   const entry = { sid, reader, latest: null as Frame | null }
   current = entry

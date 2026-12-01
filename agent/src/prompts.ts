@@ -1796,6 +1796,9 @@ export function getTruncatedInputNote(lastWords: string): string {
 /** A text block after a hub user turn while a screen share is live but no frame is attached (#472); a <system-reminder> so history, titles and recall strip it (lens-strip). */
 export const SCREEN_NO_FRAME_NOTE = `<system-reminder>\nThe user's screen share is live but no current frame is attached to this turn. Do not describe the screen from an earlier frame.\n</system-reminder>`
 
+/** A live share has used its frame budget for this session (#472): say so once, so the user knows to stop and share again or switch. */
+export const SCREEN_FRAME_CAP_NOTE = `<system-reminder>\nThe user's screen share is live but the limit of screen frames for this conversation is reached, so no frame is attached to this turn. Tell the user once, in one short sentence, that you cannot see the screen any more and that stopping and sharing again gives a fresh view. Do not describe the screen from an earlier frame.\n</system-reminder>`
+
 /** The next turn after buffered unspoken reply text expired: the user never heard it. */
 export function getDroppedUnspokenNote(chars: number): string {
   return `<system-reminder>
