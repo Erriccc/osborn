@@ -130,7 +130,10 @@ export const openQuestion = (comments: any[], owner = OWNER) => {
   const cs = [...comments].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
   // Only the agent's own questions: anyone can comment on a public repo.
   const qi = cs.map((c) => c.user?.login === BOT && String(c.body ?? '').includes(QUESTION)).lastIndexOf(true)
-  return qi >= 0 && !cs.slice(qi + 1).some((c) => c.user?.login === owner) ? cs[qi] : null
+  if (qi < 0) return null
+  // The agent edits its progress comment to add the question, so time it from the edit.
+  const asked = Date.parse(cs[qi].updated_at ?? cs[qi].created_at)
+  return cs.slice(qi + 1).some((c) => c.user?.login === owner && Date.parse(c.created_at) >= asked) ? null : cs[qi]
 }
 
 /**

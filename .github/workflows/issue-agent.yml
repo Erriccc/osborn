@@ -301,7 +301,7 @@ jobs:
   # "Question for owner:" so the Backlog ledger lists it.
   continue:
     needs: [target, agent, ci-dispatch]
-    if: always() && needs.ci-dispatch.outputs.pr != ''
+    if: always() && needs.ci-dispatch.outputs.pr != '' && needs.agent.result != 'cancelled' && needs.agent.result != 'skipped'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
