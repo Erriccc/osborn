@@ -94,55 +94,192 @@ function proof(n: number) {
   console.log(`Posted the proof checklist on #${n}.`)
 }
 
+type Check = { path: string; instruction: string; expected: string }
+/** pass; mismatch: the site answered and the fix did not hold; infra: the engine failed, so nothing is known; refused: not run on purpose. */
+type Kind = 'pass' | 'mismatch' | 'infra' | 'refused'
+type Result = { kind: Kind; reason: string; evidence: string }
+
 /** Only links the engine itself served (signed /media links). */
-const engineLink = (u: unknown) => (typeof u === 'string' && u.startsWith(`${new URL(ENGINE).origin}/`) && !/\s|\)/.test(u) ? u : null)
-const evidenceMd = (e: any, label: string) => {
-  const shot = engineLink(e?.screenshot), clip = engineLink(e?.clip)
-  return [shot ? `![${label} screenshot](${shot})` : null, clip ? `[${label} video (mp4)](${clip})` : null].filter(Boolean).join('\n')
+const engineLink = (u: unknown, base: string) => (typeof u === 'string' && u.startsWith(`${new URL(base).origin}/`) && !/\s|\)/.test(u) ? u : null)
+const evidenceMd = (e: any, base: string, label: string, clip = true) => {
+  const shot = engineLink(e?.screenshot, base), video = clip ? engineLink(e?.clip, base) : null
+  return [shot ? `![${label} screenshot](${shot})` : null, video ? `[${label} video (mp4)](${video})` : null].filter(Boolean).join('\n')
 }
 
-async function engine(token: string, path: string, body?: object, ms = 180_000) {
-  const r = await fetch(`${ENGINE}${path}`, {
+/** A URL the tab may show in public evidence: on the site and not a refused page. */
+export const allowedUrl = (u: unknown) => typeof u === 'string' && u.startsWith(`${SITE}/`) && !liveCheckRefusal(u.slice(SITE.length))
+
+/**
+ * Whether the /act video and screenshot may be posted: every URL the tab visited during the action is allowed.
+ * `navigations` is null when the engine's navigation stream was not open for the whole action (path unknown).
+ */
+export function actEvidenceVerdict(navigations: string[] | null, effect: any): string | null {
+  const unknown = 'video withheld, its path could not be verified'
+  if (!navigations || typeof effect?.urlBefore !== 'string' || typeof effect?.urlAfter !== 'string') return unknown
+  // The stream must account for a navigation the action reports.
+  if (effect.urlBefore !== effect.urlAfter && !navigations.includes(effect.urlAfter)) return unknown
+  const bad = [effect.urlBefore, ...navigations, effect.urlAfter].find((u) => !allowedUrl(u))
+  return bad === undefined ? null : 'video withheld, the action passed through a refused page'
+}
+
+/** Every main-frame navigation the engine reports (all tabs) from `mark()` until `stop()`; null if the stream broke. */
+async function watchNavigations(base: string, token: string, deadline: number) {
+  const ac = new AbortController()
+  const timer = setTimeout(() => ac.abort(), Math.max(1_000, deadline - Date.now()))
+  const seen: string[] = []
+  let from = -1, broken = false, got = false, ready: () => void
+  const isReady = new Promise<void>((r) => { ready = r })
+  const r = await fetch(`${base}/events`, { headers: { 'x-engine-token': token, 'x-driver-id': 'post-merge-check' }, signal: ac.signal })
+  if (r.status !== 200 || !r.body || !String(r.headers.get('content-type')).includes('text/event-stream')) {
+    clearTimeout(timer); ac.abort(); return null
+  }
+  const done = (async () => {
+    const dec = new TextDecoder()
+    let buf = ''
+    for await (const chunk of r.body as any) {
+      buf += dec.decode(chunk, { stream: true })
+      got = true; ready()
+      let i
+      while ((i = buf.indexOf('\n\n')) >= 0) {
+        const block = buf.slice(0, i); buf = buf.slice(i + 2)
+        for (const l of block.split('\n')) {
+          if (!l.startsWith('data: ')) continue
+          try { const e = JSON.parse(l.slice(6)); if (e?.event === 'navigation') seen.push(String(e.url ?? '')) } catch { seen.push('') }
+        }
+      }
+    }
+    broken = true
+  })().catch(() => { broken = true })
+  return {
+    /** Waits for the stream and the engine's replay of recent events, then starts counting. */
+    mark: async () => { await Promise.race([isReady, new Promise((r) => setTimeout(r, 10_000))]); await new Promise((r) => setTimeout(r, 500)); from = seen.length; return got && !broken },
+    stop: async () => {
+      await new Promise((r) => setTimeout(r, 500))
+      const out = broken || from < 0 ? null : seen.slice(from)
+      clearTimeout(timer); ac.abort(); await done
+      return out
+    },
+  }
+}
+
+const httpWhy = (r: { status: number; j: any }) => `HTTP ${r.status}${r.j?.code ? `, ${quote(r.j.code, 40)}` : ''}`
+
+/** One engine call, its timeout cut to the run's deadline. */
+async function engine(base: string, token: string, deadline: number, path: string, body?: object, ms = 180_000) {
+  const r = await fetch(`${base}${path}`, {
     method: body ? 'POST' : 'GET',
     headers: { 'x-engine-token': token, 'x-driver-id': 'post-merge-check', 'Content-Type': 'application/json' },
     body: body ? JSON.stringify(body) : undefined,
-    signal: AbortSignal.timeout(ms),
+    signal: AbortSignal.timeout(Math.max(1_000, Math.min(ms, deadline - Date.now()))),
   })
   let j: any = null
   try { j = await r.json() } catch { /* not JSON: treated as a failure, never printed */ }
   return { status: r.status, j }
 }
 
-async function runCheck(token: string, c: { path: string; instruction: string; expected: string }) {
-  const open = await engine(token, '/tab', { op: 'open', url: `${SITE}${c.path}`, owner: 'post-merge-check' })
-  if (open.status !== 200 || open.j?.ok === false) return { ok: false, reason: `could not open the page (HTTP ${open.status}${open.j?.code ? `, ${quote(open.j.code, 40)}` : ''})`, evidence: '' }
-  // The action may navigate: post no evidence unless the tab is still on an allowed page of the site.
-  const away = async () => {
-    const at = await engine(token, '/eval', { expression: 'location.href' }, 30_000)
-    const href = typeof at.j?.value === 'string' ? at.j.value : ''
-    return href.startsWith(`${SITE}/`) ? liveCheckRefusal(href.slice(SITE.length)) : 'left www.voice-native.com'
+async function runCheck(base: string, token: string, deadline: number, c: Check): Promise<Result> {
+  const call = (path: string, body?: object, ms?: number) => engine(base, token, deadline, path, body, ms)
+  const infra = (reason: string): Result => ({ kind: 'infra', reason, evidence: '' })
+  const open = await call('/tab', { op: 'open', url: `${SITE}${c.path}`, owner: 'post-merge-check' })
+  if (open.status !== 200 || open.j?.ok === false) return infra(`could not open the page (${httpWhy(open)})`)
+  try {
+    // The tab must be on an allowed page of the site: before the action (a redirect) and after it.
+    const away = async (): Promise<Result | null> => {
+      const at = await call('/eval', { expression: 'location.href' }, 30_000)
+      if (at.status !== 200 || at.j?.ok !== true) return infra(`could not read the page address (${httpWhy(at)})`)
+      const href = typeof at.j.value === 'string' ? at.j.value : ''
+      const why = href.startsWith(`${SITE}/`) ? liveCheckRefusal(href.slice(SITE.length)) : 'left www.voice-native.com'
+      return why ? { kind: 'refused', reason: `evidence withheld, the page moved (${why})`, evidence: '' } : null
+    }
+    const before = await away()
+    if (before) return before
+    let actEvidence = ''
+    if (c.instruction) {
+      // Its video and screenshot are posted only when every page the tab visited during the action is allowed.
+      const nav = await watchNavigations(base, token, deadline).catch(() => null)
+      const watching = nav ? await nav.mark() : false
+      let navigations: string[] | null = null
+      // Stopped even when /act throws, so the stream never outlives the check.
+      const act = await call('/act', { instruction: c.instruction }).finally(async () => { navigations = nav ? await nav.stop() : null })
+      if (act.status !== 200 || !act.j) return infra(`the action did not run (${httpWhy(act)})`)
+      const withheld = actEvidenceVerdict(watching ? navigations : null, act.j.effect)
+      actEvidence = withheld ? withheld : evidenceMd(act.j.evidence, base, 'action')
+      if (act.j.ok !== true) {
+        const moved = await away()
+        if (moved) return { ...moved, evidence: withheld ? withheld : '' }
+        return { kind: 'mismatch', reason: `the action ran but changed nothing (${act.j.code ? quote(act.j.code, 40) : 'not ok'})`, evidence: actEvidence }
+      }
+    }
+    const after = await away()
+    if (after) return { ...after, evidence: actEvidence.startsWith('video withheld') ? actEvidence : '' }
+    const ev = await call('/eval', { expression: `document.body.innerText.includes(${JSON.stringify(c.expected)})` }, 30_000)
+    if (ev.status !== 200 || ev.j?.ok !== true) return infra(`could not read the page text (${httpWhy(ev)})`)
+    const shot = await call('/shot', {}, 60_000).catch(() => null)
+    const evidence = [actEvidence, shot?.status === 200 ? evidenceMd(shot.j?.evidence, base, 'page', false) : ''].filter(Boolean).join('\n')
+    return ev.j.value === 'true' ? { kind: 'pass', reason: 'expected text found', evidence } : { kind: 'mismatch', reason: 'expected text not found', evidence }
+  } finally {
+    await call('/tab', { op: 'close' }, 30_000).catch(() => {})
   }
-  let evidence = ''
-  if (c.instruction) {
-    const act = await engine(token, '/act', { instruction: c.instruction })
-    evidence = evidenceMd(act.j?.evidence, 'action')
-    if (act.status !== 200 || act.j?.ok !== true) {
-      const reason = `the action did not complete (HTTP ${act.status}${act.j?.code ? `, ${quote(act.j.code, 40)}` : ''})`
-      return { ok: false, reason, evidence: (await away()) ? '' : evidence }
+}
+
+/** Stops starting new checks when less than this is left; a check's calls are cut to the deadline anyway. */
+const CHECK_RESERVE_MS = 120_000
+
+/**
+ * Runs the due PRs' Live check lines and posts the results. No marker, and no comment at all, when the engine
+ * never came up or every check failed on the engine, so the next deploy retries. The issue hears "did not match"
+ * only for real mismatches.
+ */
+export async function runLive({ due, sha, token, post, issueClosed, base = ENGINE, deadline, healthUntil, sleep = (ms: number) => new Promise((r) => setTimeout(r, ms)) }: {
+  due: any[]; sha: string; token: string; post: (n: number, body: string) => void; issueClosed: (n: number) => boolean
+  base?: string; deadline: number; healthUntil: number; sleep?: (ms: number) => Promise<unknown>
+}) {
+  // A stopped engine boots on the first request (about 2 minutes).
+  let healthy = false
+  while (!healthy) {
+    healthy = await fetch(`${base}/health`, { signal: AbortSignal.timeout(30_000) }).then((r) => r.ok).catch(() => false)
+    if (healthy || Date.now() >= healthUntil) break
+    await sleep(10_000)
+  }
+  if (!healthy) return console.log(`The engine did not come up; nothing posted, ${due.length} PR(s) retry on the next deploy.`)
+  for (const p of due) {
+    if (deadline - Date.now() < CHECK_RESERVE_MS) { console.log(`Time budget spent; PR #${p.number} and later retry on the next deploy.`); break }
+    const issue = linkedIssue(p)
+    const results: { c: Check; r: Result }[] = []
+    for (const [i, c] of parseLiveChecks(p.body).entries()) {
+      const refused = liveCheckRefusal(c.path) ?? (/key|secret|token|credential|password|settings|admin/i.test(c.instruction) ? 'refused: the instruction names keys or a refused page' : null)
+      const r: Result = refused ? { kind: 'refused', reason: `not run: ${refused}`, evidence: '' }
+        : deadline - Date.now() < CHECK_RESERVE_MS ? { kind: 'infra', reason: 'not run: the time budget ran out', evidence: '' }
+        : await runCheck(base, token, deadline, c).catch((e) => ({ kind: 'infra' as const, reason: `engine call failed (${(e as Error).name})`, evidence: '' }))
+      console.log(`PR #${p.number} check ${i + 1}: ${r.kind}`)
+      results.push({ c, r })
+    }
+    const count = (k: Kind) => results.filter((x) => x.r.kind === k).length
+    const [passed, mismatched, infra] = [count('pass'), count('mismatch'), count('infra')]
+    if (!results.length || infra === results.length) { console.log(`PR #${p.number}: every check failed on the engine; nothing posted, it retries on the next deploy.`); continue }
+    const label: Record<Kind, string> = { pass: 'pass', mismatch: 'FAIL', infra: 'could not run (engine)', refused: 'not run' }
+    const rows = results.map(({ c, r }) => `- [${r.kind === 'pass' ? 'x' : ' '}] \`${quote(c.path, 200)}\` expects "${quote(c.expected, 200)}": ${label[r.kind]}, ${r.reason}${r.evidence ? `\n\n${r.evidence.split('\n').map((l) => `  ${l}`).join('\n')}\n` : ''}`)
+    const tally = [`${passed} passed`, mismatched ? `${mismatched} did not match` : '', results.length - passed - mismatched ? `${results.length - passed - mismatched} could not run` : ''].filter(Boolean).join(', ')
+    const head = `**Live check after deploy** of ${sha.slice(0, 7)} for #${p.number}: ${passed === results.length ? `all ${passed} passed` : `${tally} of ${results.length}`} on ${SITE}.`
+    post(p.number, [LIVE_MARKER, head, ...rows].join('\n'))
+    if (issue && issue !== p.number) {
+      const note = mismatched
+        ? (issueClosed(issue) ? 'The fix did not match on the live build. This issue was closed by the merge; nothing here reopens it, the owner decides.'
+          : 'The fix did not match on the live build; this issue stays open until it does.')
+        : passed === results.length ? 'Evidence from the live build; the owner decides whether to close.'
+        : 'Some checks could not run on the live build; nothing here is a verdict on the fix, the owner decides.'
+      post(issue, [head, note, ...rows].join('\n'))
     }
   }
-  const moved = await away()
-  if (moved) return { ok: false, reason: `evidence withheld, the page moved (${moved})`, evidence: '' }
-  const ev = await engine(token, '/eval', { expression: `document.body.innerText.includes(${JSON.stringify(c.expected)})` }, 30_000)
-  const shot = await engine(token, '/shot', {}, 60_000)
-  evidence = [evidence, evidenceMd(shot.j?.evidence, 'page')].filter(Boolean).join('\n')
-  if (ev.j?.ok !== true) return { ok: false, reason: 'could not read the page text', evidence }
-  return ev.j.value === 'true' ? { ok: true, reason: 'expected text found', evidence } : { ok: false, reason: 'expected text not found', evidence }
 }
+
+/** Per-run budget, under the live-check job's timeout-minutes (30) less setup. */
+const RUN_BUDGET_MS = 22 * 60_000
 
 async function live(sha: string) {
   if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error('--live needs the deployed commit sha')
-  const since = Date.now() - 7 * 864e5
+  const start = Date.now()
+  const since = start - 7 * 864e5
   const merged = ghOne(`repos/${REPO}/pulls?state=closed&sort=updated&direction=desc&per_page=100`)
     .filter((p) => liveEligible(p, since))
   const due = []
@@ -156,34 +293,10 @@ async function live(sha: string) {
   if (!due.length) return console.log('No merged PR in this deploy has an unrun Live check line.')
   const token = process.env.OSBORN_ENGINE_TOKEN ?? ''
   if (!token) return console.log(`Skipped: OSBORN_ENGINE_TOKEN is not set, so ${due.length} PR(s) with Live check lines were not run.`)
-  // A stopped engine boots on the first request (about 2 minutes).
-  const until = Date.now() + 300_000
-  while (Date.now() < until) {
-    const h = await fetch(`${ENGINE}/health`, { signal: AbortSignal.timeout(30_000) }).then((r) => r.ok).catch(() => false)
-    if (h) break
-    await new Promise((r) => setTimeout(r, 10_000))
-  }
-  for (const p of due) {
-    const issue = linkedIssue(p)
-    const rows = []
-    let failed = 0
-    for (const [i, c] of parseLiveChecks(p.body).entries()) {
-      const refused = liveCheckRefusal(c.path) ?? (/key|secret|token|credential|password|settings|admin/i.test(c.instruction) ? 'refused: the instruction names keys or a refused page' : null)
-      const r = refused ? { ok: false, reason: `not run: ${refused}`, evidence: '' } : await runCheck(token, c).catch((e) => ({ ok: false, reason: `engine call failed (${(e as Error).name})`, evidence: '' }))
-      if (!r.ok) failed++
-      console.log(`PR #${p.number} check ${i + 1}: ${r.ok ? 'pass' : 'fail'}`)
-      rows.push(`- [${r.ok ? 'x' : ' '}] \`${quote(c.path, 200)}\` expects "${quote(c.expected, 200)}": ${r.ok ? 'pass' : 'FAIL'}, ${r.reason}${r.evidence ? `\n\n${r.evidence.split('\n').map((l) => `  ${l}`).join('\n')}\n` : ''}`)
-    }
-    const head = `**Live check after deploy** of ${sha.slice(0, 7)} for #${p.number}: ${failed ? `${failed} of ${rows.length} did not match` : `all ${rows.length} passed`} on ${SITE}.`
-    comment(p.number, [LIVE_MARKER, head, ...rows].join('\n'))
-    if (issue && issue !== p.number) {
-      const closed = ghOne(`repos/${REPO}/issues/${issue}`).state === 'closed'
-      const note = !failed ? 'Evidence from the live build; the owner decides whether to close.'
-        : closed ? 'The fix did not match on the live build. This issue was closed by the merge; nothing here reopens it, the owner decides.'
-        : 'The fix did not match on the live build; this issue stays open until it does.'
-      comment(issue, [head, note, ...rows].join('\n'))
-    }
-  }
+  await runLive({
+    due, sha, token, post: comment, deadline: start + RUN_BUDGET_MS, healthUntil: Date.now() + 300_000,
+    issueClosed: (n) => ghOne(`repos/${REPO}/issues/${n}`).state === 'closed',
+  })
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

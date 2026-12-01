@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { sweep, render, refs, parseClaim, ledger, renderLedger, refsOnly, notDone, findLedger, writeLedger, LEDGER_MARKER, LEDGER_TITLE } from '../../scripts/issue-sweep.js'
+import { sweep, render, refs, parseClaim, ledger, renderLedger, refsOnly, notDone, findLedger, writeLedger, quote, groupComments, LEDGER_MARKER, LEDGER_TITLE } from '../../scripts/issue-sweep.js'
 
 const now = Date.parse('2026-11-24T00:00:00Z')
 const d = (n: number) => new Date(now - n * 864e5).toISOString()
@@ -89,4 +89,15 @@ assert.equal(writeLedger({ number: 7 }, 'b', send), 'Updated #7')
 assert.equal(writeLedger(undefined, 'b', send), 'Created #99')
 assert.deepEqual(calls.map((x) => [x[0], x[2]]), [['PATCH', null], ['POST', LEDGER_TITLE]])
 assert.match(calls[0][1], /\/issues\/7$/)
+
+// Quoted text cannot form links, images or code spans.
+assert.equal(quote('![x](http://e) `c` \\[y]'), '\\!\\[x\\](http://e) \\`c\\` \\\\\\[y\\]')
+// One repo-wide comment fetch, grouped by issue_url (PR comments too; review comments have no issue_url).
+const g = groupComments([
+  { issue_url: 'https://api.github.com/repos/o/r/issues/4', body: 'a' },
+  { issue_url: 'https://api.github.com/repos/o/r/issues/12', body: 'b' },
+  { issue_url: 'https://api.github.com/repos/o/r/issues/4', body: 'c' },
+  { body: 'no url' },
+])
+assert.deepEqual(Object.fromEntries(Object.entries(g).map(([k, v]) => [k, v.map((c) => c.body)])), { 4: ['a', 'c'], 12: ['b'] })
 console.log('issue-sweep ok')

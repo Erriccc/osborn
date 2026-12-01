@@ -99,9 +99,20 @@ export const BOT = 'github-actions[bot]'
 const OWNER = (process.env.OWNER || 'Erriccc').trim()
 const QUESTION = 'Question for owner:'
 
-/** Quoted issue text is data: no @mentions (zero-width space after @), no HTML, one line. */
+/** Quoted issue text is data: no @mentions (zero-width space after @), no HTML, no links, images or code spans, one line. */
 export const quote = (s: string, max = 300) =>
   String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, max).replace(/@/g, '@​').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/[\\`[\]!]/g, (c) => `\\${c}`)
+
+/** Repo-wide comments (one paginated call) grouped by issue or PR number, from their issue_url. */
+export const groupComments = (all: any[]): Record<number, any[]> => {
+  const out: Record<number, any[]> = {}
+  for (const c of all) {
+    const n = Number(/\/issues\/(\d+)$/.exec(String(c.issue_url ?? ''))?.[1])
+    if (n) (out[n] ??= []).push(c)
+  }
+  return out
+}
 
 /** `Refs #N` targets in a PR body (not Fixes/Closes/Resolves). */
 export const refsOnly = (body: string): number[] => [...String(body ?? '').matchAll(/\bRefs:?\s+#(\d+)\b/gi)].map((m) => +m[1])
@@ -200,9 +211,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const done = new Set(closedPrs.map((p) => p.head?.ref))
   const branches = gh(`repos/${REPO}/branches?per_page=100`).map((b) => b.name).filter((n) => !done.has(n))
   const ledgerMode = process.argv.includes('--ledger')
-  const comments = {}
-  // The ledger reads every open issue's and PR's comments (questions, Not done lists); the sweep only claimed issues'.
-  for (const i of (ledgerMode ? items : issues).filter((x) => x.comments && (ledgerMode || claimed(x))))
+  let comments = {}
+  // The ledger reads every open issue's and PR's comments (questions, Not done lists) in one paginated call since the
+  // oldest open item (none can be older); the sweep only claimed issues', one call each.
+  if (ledgerMode) {
+    const oldest = items.map((i) => i.created_at).sort()[0]
+    if (oldest) comments = groupComments(gh(`repos/${REPO}/issues/comments?since=${encodeURIComponent(oldest)}&per_page=100`))
+  } else for (const i of issues.filter((x) => x.comments && claimed(x)))
     comments[i.number] = gh(`repos/${REPO}/issues/${i.number}/comments?per_page=100`)
   if (!ledgerMode) {
     const r = sweep({ issues, prs, openPrs, branches, comments, config })
