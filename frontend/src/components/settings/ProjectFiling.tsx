@@ -1,8 +1,8 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
-import { SettingsRow, Switch, inputClass, primaryClass } from './ui'
-import { agentError, UNREACHABLE, type AgentRequest } from '@/lib/agent-read'
+import { useState } from 'react'
+import { SettingsRow, Switch, inputClass, primaryClass, useAgentSetting } from './ui'
+import type { AgentRequest } from '@/lib/agent-read'
 
 // The focused project's GitHub filing (#685, #663): on/off and the repo it files to. The first "on" with no
 // repo is the one-time confirmation, which also turns filing on. What a public repo may receive is the
@@ -12,20 +12,8 @@ export interface ProjectFilingState { on: boolean; repo?: string; via?: 'origin'
 const projectName = (dir?: string) => dir?.split('/').filter(Boolean).pop() || 'this project'
 
 export default function ProjectFiling({ request, ready = true }: { request: AgentRequest; ready?: boolean }) {
-  const [state, setState] = useState<ProjectFilingState | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
+  const { state, error, busy, apply } = useAgentSetting<ProjectFilingState>(request, 'project-filing', ready)
   const [repoInput, setRepoInput] = useState('')
-
-  const apply = useCallback(async (body?: Record<string, unknown>) => {
-    setBusy(true)
-    try {
-      const { ok, status, d } = await request('project-filing', body ? { method: 'POST', body } : {})
-      if (ok) { setState(d as ProjectFilingState); setError(null) } else setError(agentError(status, d, UNREACHABLE))
-    } catch { setError(UNREACHABLE) } finally { setBusy(false) }
-  }, [request])
-
-  useEffect(() => { if (ready) void apply() }, [ready, apply])
 
   if (!state) return error ? <SettingsRow label="GitHub filing" sublabel={error} /> : null
   const name = projectName(state.dir)

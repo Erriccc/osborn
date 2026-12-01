@@ -1,11 +1,28 @@
 'use client'
 
-import type { ReactNode } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { agentError, UNREACHABLE, type AgentRequest } from '@/lib/agent-read'
 
 // ── Shared presentational primitives for the Settings page ──
-// These are layout-only; all state/handlers live in the page. Styling matches
+// These are layout-only, except useAgentSetting below. Styling matches
 // the theme tokens (--background/--surface/--surface-2/
 // --border-subtle/--accent/--text-*, font-display serif headings).
+
+/** A Settings row backed by one agent route: GET once `ready`, `apply(body)` POSTs a change; the route answers the new state. */
+export function useAgentSetting<T>(request: AgentRequest, path: string, ready: boolean) {
+  const [state, setState] = useState<T | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const apply = useCallback(async (body?: Record<string, unknown>) => {
+    setBusy(true)
+    try {
+      const { ok, status, d } = await request(path, body ? { method: 'POST', body } : {})
+      if (ok) { setState(d as T); setError(null) } else setError(agentError(status, d, UNREACHABLE))
+    } catch { setError(UNREACHABLE) } finally { setBusy(false) }
+  }, [request, path])
+  useEffect(() => { if (ready) void apply() }, [ready, apply])
+  return { state, error, busy, apply }
+}
 
 // Text input and buttons inside a stacked row (inputs follow EmailOtpLogin).
 export const inputClass = 'min-h-[44px] w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--background)] px-2.5 text-[15px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]'
