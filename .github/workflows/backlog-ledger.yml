@@ -1,0 +1,108 @@
+name: backlog-ledger
+
+# Rewrites the one "Backlog ledger" issue (scripts/issue-sweep.ts --ledger --write):
+# Waiting on you (#710's rule), PRs awaiting merge, Leftovers after merge, Likely
+# duplicates. Replaces #710's unapplied waiting-on-owner.yml. On a merged agent PR
+# it also posts one "Prove on live" checklist, and after a website deploy it runs
+# merged PRs' `Live check:` lines on the hosted browser engine
+# (scripts/post-merge-check.ts). No model call; it never closes, labels or
+# starts the issue agent. The token cannot pin: the owner pins the issue once.
+on:
+  pull_request:
+    types: [closed]
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+  deployment_status:
+
+permissions: {}
+
+jobs:
+  # Its own job: the ledger's cancel-in-progress must never drop a merged PR's checklist.
+  proof:
+    if: >-
+      github.event_name == 'pull_request' && github.event.pull_request.merged == true &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Proof checklist on the merged PR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: npx --yes tsx@4.23.15 scripts/post-merge-check.ts --proof "$PR"
+
+  ledger:
+    if: >-
+      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' && github.event.pull_request.merged == true &&
+       github.event.pull_request.head.repo.full_name == github.repository)
+    # Each run rewrites the whole body, so a newer run replaces an older one.
+    concurrency:
+      group: backlog-ledger
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      issues: write
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Rewrite the Backlog ledger issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPO: ${{ github.repository }}
+          OWNER: Erriccc
+        run: npx --yes tsx@4.23.15 scripts/issue-sweep.ts --ledger --write
+
+  live-check:
+    # Railway reports each website deploy as a GitHub deployment.
+    if: >-
+      github.event_name == 'deployment_status' &&
+      github.event.deployment_status.state == 'success' &&
+      github.event.deployment.environment == 'osborn-frontend / production'
+    concurrency:
+      group: live-check
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      issues: write
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Run Live check lines on the hosted engine
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPO: ${{ github.repository }}
+          OSBORN_ENGINE_TOKEN: ${{ secrets.OSBORN_ENGINE_TOKEN }}
+          SHA: ${{ github.event.deployment.sha }}
+        run: |
+          if [ -n "$OSBORN_ENGINE_TOKEN" ]; then echo "::add-mask::$OSBORN_ENGINE_TOKEN"; fi
+          npx --yes tsx@4.23.15 scripts/post-merge-check.ts --live "$SHA"
