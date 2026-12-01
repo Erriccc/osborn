@@ -7,7 +7,6 @@
  * Flow: User speaks → STT → ClaudeLLM (Agent SDK) → TTS → User hears
  */
 
-import { NO_CREDIT_LINES_SETTINGS } from './no-credit-lines.js'
 import { llm, shortuuid, DEFAULT_API_CONNECT_OPTIONS, type APIConnectOptions, type ToolContextLike } from '@livekit/agents'
 import { query, type Options, type McpServerConfig, type SDKMessage, type SDKUserMessage, type Query as SDKQuery } from '@anthropic-ai/claude-agent-sdk'
 import { EventEmitter } from 'events'
@@ -2920,7 +2919,9 @@ class ClaudeLLMStream extends llm.LLMStream {
         // sub-agent killed at interrupt; flag on = survived; stopTask stops it.
         perTaskStopAffordance: true,
         settingSources: ['project', 'user'],
-        settings: NO_CREDIT_LINES_SETTINGS,
+        // No Co-Authored-By, "Generated with" or session link in commits and PRs (#696): flag settings
+        // sit above project and user settings, so no settings file turns them back on.
+        settings: { attribution: { commit: '', pr: '', sessionUrl: false } },
         extraArgs: { 'replay-user-messages': null },
         ...(this.#abortController && { abortController: this.#abortController }),
         ...(resumeSessionId && { resume: resumeSessionId }),
