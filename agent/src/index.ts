@@ -42,6 +42,7 @@ import { createRequire } from 'node:module'
 // 0.9.71: createRequire for resolving package.json versions inside ESM
 const __sdkVersionRequire = createRequire(import.meta.url)
 import { homedir, tmpdir, totalmem, freemem } from 'node:os'
+import { readDiskHealth } from './disk-health.js'
 import { PassThrough } from 'node:stream'
 import { createGunzip } from 'node:zlib'
 
@@ -1052,6 +1053,8 @@ function startApiServer(workingDir: string, port: number): void {
         },
         // Whole-machine memory — what the OOM killer watches. All values in MB.
         memory: { totalMb, usedMb, availableMb, usedPct, processRssMb },
+        // The volume holding user data (#429); null when unreadable.
+        disk: readDiskHealth(workingDir),
         // The entrypoint's boot-time volume sync to the image's osborn (null off a sandbox):
         // a failed update reads why here (disk_full / npm_failed, free vs needed MB).
         volumeSync: readVolumeSyncStatus(),
