@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { sweep, render, refs, parseClaim, ledger, renderLedger, refsOnly, notDone, findLedger, writeLedger, quote, groupComments, LEDGER_MARKER, LEDGER_TITLE } from '../../scripts/issue-sweep.js'
+import { sweep, render, refs, parseClaim, ledger, renderLedger, refsOnly, notDone, findLedger, writeLedger, quote, groupComments, openQuestion, continueDecision, MAX_CONTINUES, LEDGER_MARKER, LEDGER_TITLE } from '../../scripts/issue-sweep.js'
 
 const now = Date.parse('2026-11-24T00:00:00Z')
 const d = (n: number) => new Date(now - n * 864e5).toISOString()
@@ -100,4 +100,43 @@ const g = groupComments([
   { body: 'no url' },
 ])
 assert.deepEqual(Object.fromEntries(Object.entries(g).map(([k, v]) => [k, v.map((c) => c.body)])), { 4: ['a', 'c'], 12: ['b'] })
+// Auto-continue: openQuestion is #710's rule, shared with the ledger.
+assert.equal(openQuestion(lcomments[20])?.body.startsWith('Question for owner:'), true)
+assert.equal(openQuestion(lcomments[21]), null, 'an owner reply clears it')
+const at = (h: number) => new Date(now - h * 36e5).toISOString()
+const cc = (login: string, body: string, created: number, updated = created) => ({ user: { login }, body, created_at: at(created), updated_at: at(updated) })
+const BOTL = 'github-actions[bot]'
+const prevHand = cc(BOTL, 'PR #40\nNot done:\n- [ ] wire the API\n- [ ] tests\nLeft off at: API', 5, 4)
+const curHand = (body = 'PR #40\nNot done:\n- [ ] tests\nLeft off at: tests for the API') => cc(BOTL, body, 2, 1)
+const base = { comments: [cc('Erriccc', '/agent go', 6), prevHand, curHand()], trigger: 'owner', moved: true, runStartedAt: at(3), continueRuns: [] as string[] }
+assert.deepEqual(continueDecision(base), { action: 'dispatch', attempt: 1 }, 'continue: hand-off with Not done and Left off at, progress, no question')
+assert.deepEqual(continueDecision({ ...base, trigger: 'continue', continueRuns: [at(2.5)] }), { action: 'dispatch', attempt: 2 }, 'a continuation continues and counts itself')
+assert.equal(continueDecision({ ...base, comments: [...base.comments, cc(BOTL, 'Issue agent result (run x):\nNot done:\n- [ ] other\nLeft off at: y', 0.5)] }).action, 'dispatch', 'the result comment is not the hand-off')
+// Stop on an owner question (bot question with no later owner comment, or needs:founder).
+assert.equal(continueDecision({ ...base, comments: [...base.comments.slice(0, 2), curHand('Question for owner: which plan?\nNot done:\n- [ ] tests\nLeft off at: x')] }).action, 'skip')
+assert.equal(continueDecision({ ...base, comments: [...base.comments, cc(BOTL, 'Question for owner: automatic continuing stopped (no progress: Not done is unchanged).\n<!-- agent-continue:stop -->', 0.5)] }).reason, 'a question for the owner is open', 'the stop comment is a question, never a hand-off')
+assert.equal(continueDecision({ ...base, comments: [...base.comments, cc('Erriccc', '/agent also do X', 2)] }).reason, 'a newer owner /agent started its own run')
+assert.equal(continueDecision({ ...base, runStartedAt: undefined as any }).action, 'skip', 'no run start never dispatches')
+assert.equal(continueDecision({ ...base, comments: [...base.comments, cc(BOTL, 'Question for owner: CI is still red after 2 automatic tries.', 0.5)] }).action, 'skip', "agent-ci-retry's stop counts as a question")
+assert.equal(continueDecision({ ...base, comments: [cc(BOTL, 'Question for owner: old?', 7), ...base.comments] }).action, 'dispatch', 'a question the owner answered with /agent does not stop it')
+// Stop on no progress: head did not move and the same Not done set (either alone is progress).
+assert.deepEqual(continueDecision({ ...base, moved: false, comments: [base.comments[0], prevHand, curHand('Not done:\n- [ ] tests\n- [ ] wire the API\nLeft off at: API')] }).action, 'stop')
+assert.equal(continueDecision({ ...base, moved: false }).action, 'dispatch', 'Not done changed without a push')
+assert.equal(continueDecision({ ...base, comments: [base.comments[0], prevHand, curHand('Not done:\n- [ ] tests\n- [ ] wire the API\nLeft off at: API')] }).action, 'dispatch', 'pushed with the same list')
+// Nothing to continue.
+assert.equal(continueDecision({ ...base, comments: [base.comments[0], prevHand] }).reason, 'this run left no hand-off', 'a run killed before its hand-off does not continue')
+assert.equal(continueDecision({ ...base, comments: [base.comments[0], curHand('Not done: nothing\nLeft off at: x')] }).reason, 'Not done is empty')
+assert.equal(continueDecision({ ...base, comments: [base.comments[0], curHand('Not done:\n- [ ] tests')] }).reason, 'no "Left off at:" line')
+// Backstop: MAX_CONTINUES per owner /agent; a new /agent resets it; older runs do not count.
+const five = [5.5, 5, 4.5, 4, 3.5].map(at)
+assert.equal(MAX_CONTINUES, 5)
+const capped = continueDecision({ ...base, trigger: 'continue', continueRuns: five })
+assert.equal(capped.action, 'stop')
+assert.match((capped as any).reason, /5 automatic continuations/)
+assert.deepEqual(continueDecision({ ...base, continueRuns: [...five.map(() => at(8))] }), { action: 'dispatch', attempt: 1 }, 'runs before the /agent do not count')
+assert.deepEqual(continueDecision({ ...base, comments: [...base.comments, cc('Erriccc', '/agent keep going', 3.2)], continueRuns: five }), { action: 'dispatch', attempt: 1 }, 'a new owner /agent resets the count')
+assert.equal(continueDecision({ ...base, comments: [...base.comments, cc('stranger', '/agent go', 3.2)], continueRuns: five }).action, 'stop', "only the owner's /agent resets it")
+// Never after a CI fix run, nor for an unknown trigger.
+assert.equal(continueDecision({ ...base, trigger: 'ci-retry' }).action, 'skip')
+assert.equal(continueDecision({ ...base, trigger: '' }).action, 'skip')
 console.log('issue-sweep ok')
