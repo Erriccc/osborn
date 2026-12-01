@@ -11,6 +11,11 @@ export interface AttachedFile {
   uploadError?: string
 }
 
+const statusBorder = (af: AttachedFile) =>
+  af.uploadStatus === 'uploaded' ? 'border-green-500' :
+  af.uploadStatus === 'uploading' ? 'border-yellow-500 animate-pulse' :
+  af.uploadStatus === 'error' ? 'border-red-500' : 'border-gray-700'
+
 export function TextInput({
   draft,
   onSend,
@@ -48,17 +53,10 @@ export function TextInput({
     e.target.value = ''
   }
 
-  // Paste an image straight from the clipboard (e.g. a screenshot) into the
-  // composer -- routes through the same onAttachFile path the file picker uses,
-  // so upload + preview behave identically. Only intercepts when the clipboard
-  // carries image files; plain-text paste is untouched.
-  const handleDrop = (e: React.DragEvent) => {
-    if (e.dataTransfer?.files?.length) {
-      e.preventDefault()
-      onAttachFile(e.dataTransfer.files)
-    }
-  }
-
+  // Paste an image or video straight from the clipboard (e.g. a screenshot) into
+  // the composer -- routes through the same onAttachFile path the file picker
+  // uses, so upload + preview behave identically. Only intercepts when the
+  // clipboard carries image or video files; plain-text paste is untouched.
   const handlePaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
     const items = e.clipboardData?.items
     if (!items) return
@@ -78,6 +76,13 @@ export function TextInput({
     }
   }
 
+  const handleDrop = (e: React.DragEvent) => {
+    if (e.dataTransfer?.files?.length) {
+      e.preventDefault()
+      onAttachFile(e.dataTransfer.files)
+    }
+  }
+
   return (
     <div className="border-t border-gray-800/50 bg-gray-900/50 backdrop-blur-sm">
       {/* Attached files preview */}
@@ -89,29 +94,17 @@ export function TextInput({
                 <img
                   src={af.preview}
                   alt={af.file.name}
-                  className={`h-14 w-14 object-cover rounded-lg border shadow-md ${
-                    af.uploadStatus === 'uploaded' ? 'border-green-500' :
-                    af.uploadStatus === 'uploading' ? 'border-yellow-500 animate-pulse' :
-                    af.uploadStatus === 'error' ? 'border-red-500' : 'border-gray-700'
-                  }`}
+                  className={`h-14 w-14 object-cover rounded-lg border shadow-md ${statusBorder(af)}`}
                 />
               ) : af.type === 'video' && af.preview ? (
                 <video
                   src={af.preview}
                   muted
                   preload="metadata"
-                  className={`h-14 w-14 object-cover rounded-lg border shadow-md ${
-                    af.uploadStatus === 'uploaded' ? 'border-green-500' :
-                    af.uploadStatus === 'uploading' ? 'border-yellow-500 animate-pulse' :
-                    af.uploadStatus === 'error' ? 'border-red-500' : 'border-gray-700'
-                  }`}
+                  className={`h-14 w-14 object-cover rounded-lg border shadow-md ${statusBorder(af)}`}
                 />
               ) : (
-                <div className={`h-14 w-14 bg-gray-800 rounded-lg border flex items-center justify-center shadow-md ${
-                  af.uploadStatus === 'uploaded' ? 'border-green-500' :
-                  af.uploadStatus === 'uploading' ? 'border-yellow-500 animate-pulse' :
-                  af.uploadStatus === 'error' ? 'border-red-500' : 'border-gray-700'
-                }`}>
+                <div className={`h-14 w-14 bg-gray-800 rounded-lg border flex items-center justify-center shadow-md ${statusBorder(af)}`}>
                   <svg className="w-6 h-6 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
                   </svg>

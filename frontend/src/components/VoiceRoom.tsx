@@ -1124,7 +1124,7 @@ function VoiceRoomInner({
         ))
 
         try {
-          const result = await uploadFile(fileToUpload.file, fileToUpload.type === 'image' ? 'images' : fileToUpload.type === 'video' ? 'videos' : 'files')
+          const result = await uploadFile(fileToUpload.file, `${fileToUpload.type}s`)
 
           if (!result.success) {
             console.error('Upload failed:', result.error)
