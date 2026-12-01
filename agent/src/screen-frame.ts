@@ -10,12 +10,11 @@ const SCREEN_MAX_EDGE = 1280
 const MAX_IMAGE_BASE64 = 5 * 1024 * 1024
 /** Images per share; past this a turn goes without a frame until the user shares again. */
 export const MAX_FRAMES_PER_SHARE = 20
-/** Base64 bytes of frames per share. */
-export const MAX_FRAME_BYTES_PER_SHARE = 12 * 1024 * 1024
 
-/** Ceiling across shares in one session's history (counted per session id); the API refuses a request over 32 MB and every frame stays in the session. */
+/** Ceiling across shares in one session's history (counted per session id). */
 export const MAX_TOTAL_FRAMES = MAX_FRAMES_PER_SHARE * 2
-export const MAX_TOTAL_FRAME_BYTES = MAX_FRAME_BYTES_PER_SHARE * 2
+/** Base64 bytes of frames in one session's history, shares together: the API refuses a request over 32 MB and every frame stays in the session. */
+export const MAX_TOTAL_FRAME_BYTES = 12 * 1024 * 1024
 
 /** Frames already in a session's history, kept for the process so a rebuilt ClaudeLLM or a switch back still counts them. */
 export const sessionFrameTotals = new Map<string, { frames: number; bytes: number }>()

@@ -38,7 +38,7 @@ import { isOwnApiCurl } from './canvas-key.js'
 import { currentIdOnPush } from './stale-turn.js'
 import { markPush, markHookDone } from './turn-timing.js'
 import { envWholeNumber } from './env-keys.js'
-import { latestScreenImage, turnTakesFrame, screenShareLive, MAX_FRAMES_PER_SHARE, MAX_FRAME_BYTES_PER_SHARE, MAX_TOTAL_FRAMES, MAX_TOTAL_FRAME_BYTES, shareEpoch, sessionFrameTotals, type ScreenImage } from './screen-frame.js'
+import { latestScreenImage, turnTakesFrame, screenShareLive, MAX_FRAMES_PER_SHARE, MAX_TOTAL_FRAMES, MAX_TOTAL_FRAME_BYTES, shareEpoch, sessionFrameTotals, type ScreenImage } from './screen-frame.js'
 
 // Directory of this module — used to locate co-located prompt files (e.g., compact-learnings instruction).
 const __claudeLlmDir = dirname(fileURLToPath(import.meta.url))
@@ -1403,6 +1403,7 @@ export class ClaudeLLM extends llm.LLM {
     }
     if (this.#resumeSessionId) {
       console.log(`   🔄 Resuming session: ${this.#resumeSessionId}`)
+      this.#swapFrames(this.#resumeSessionId)  // a rebuilt instance keeps the session's frame totals
     } else if (this.#continueSession) {
       console.log(`   🔄 Continuing most recent session`)
     }
@@ -1753,12 +1754,10 @@ export class ClaudeLLM extends llm.LLM {
    * Call this before sending the first message to resume from a previous session
    */
   setResumeSessionId(sessionId: string | null): void {
+    this.#swapFrames(sessionId || this.#sessionId)  // before the target is armed: some callers arm with no resetForSessionSwitch
     this.#resumeSessionId = sessionId
     // CRITICAL: Sync to opts so ClaudeLLMStream.run() picks up the resume ID
     this.#opts.resumeSessionId = sessionId || undefined
-    if (this.#sessionId && sessionId !== this.#sessionId) this.#parkFrames()  // armed with no live query, so no resetForSessionSwitch
-    const frames = sessionId && sessionFrameTotals.get(sessionId)
-    if (frames) { this.#framesSent = frames.frames; this.#frameBytes = frames.bytes }
 
     if (sessionId) {
       console.log(`🔄 Will resume session: ${sessionId}`)
@@ -1787,7 +1786,7 @@ export class ClaudeLLM extends llm.LLM {
     this.#workResultTurn.clear()
     this.#workSurfaced.clear()
     this.#spoken = []
-    this.#parkFrames(); this.#shareFrames = 0; this.#shareBytes = 0  // setResumeSessionId restores a target that has frames
+    this.#swapFrames(null); this.#shareFrames = 0  // setResumeSessionId loads the target's
 
     // Clear any pending permission request from previous session
     if (this.#pendingPermission) {
@@ -2327,13 +2326,17 @@ export class ClaudeLLM extends llm.LLM {
   #framesSent = 0       // this session's history: a session switch swaps it for the target's
   #frameBytes = 0
   #shareFrames = 0      // this share: a new share resets it
-  #shareBytes = 0
   #shareSeen = 0
 
-  /** Keep the leaving session's frame totals under its id and start the next session's at zero. */
-  #parkFrames(): void {
-    if (this.#sessionId) sessionFrameTotals.set(this.#sessionId, { frames: this.#framesSent, bytes: this.#frameBytes })
-    this.#framesSent = 0; this.#frameBytes = 0
+  /** The session the frame totals belong to: the armed resume target, else the live session. */
+  #frameKey(): string | null { return this.#opts.resumeSessionId || this.#sessionId }
+
+  /** Park the totals under the session they belong to and load `next`'s (zero when it has none). */
+  #swapFrames(next: string | null): void {
+    const key = this.#frameKey()
+    if (key && key !== next) sessionFrameTotals.set(key, { frames: this.#framesSent, bytes: this.#frameBytes })
+    const t = next && sessionFrameTotals.get(next)
+    this.#framesSent = t ? t.frames : 0; this.#frameBytes = t ? t.bytes : 0
   }
 
   /** The share's newest frame for a hub turn with the user's own words, or null (no share, background slot, cap
@@ -2342,9 +2345,9 @@ export class ClaudeLLM extends llm.LLM {
   async screenFrameFor(userText: string): Promise<{ image: ScreenImage | null; capped?: 'share' | 'session' }> {
     if (!this.#opts.hubTools || !turnTakesFrame(userText)) return { image: null }
     const epoch = shareEpoch()
-    if (epoch !== this.#shareSeen) { this.#shareSeen = epoch; this.#shareFrames = 0; this.#shareBytes = 0 }
+    if (epoch !== this.#shareSeen) { this.#shareSeen = epoch; this.#shareFrames = 0 }
     const capped = this.#framesSent >= MAX_TOTAL_FRAMES || this.#frameBytes >= MAX_TOTAL_FRAME_BYTES ? 'session'
-      : this.#shareFrames >= MAX_FRAMES_PER_SHARE || this.#shareBytes >= MAX_FRAME_BYTES_PER_SHARE ? 'share' : undefined
+      : this.#shareFrames >= MAX_FRAMES_PER_SHARE ? 'share' : undefined
     if (capped) {
       if (screenShareLive()) console.log(`🖥️ [SCREEN-FRAME] ${capped} cap reached (share ${this.#shareFrames}/${MAX_FRAMES_PER_SHARE}, session ${this.#framesSent}/${MAX_TOTAL_FRAMES}): turn goes without a frame`)
       return { image: null, capped }
@@ -2352,8 +2355,9 @@ export class ClaudeLLM extends llm.LLM {
     const image = await latestScreenImage()
     if (image) {
       this.#framesSent++; this.#shareFrames++
-      this.#frameBytes += image.data.length; this.#shareBytes += image.data.length
-      if (this.#sessionId) sessionFrameTotals.set(this.#sessionId, { frames: this.#framesSent, bytes: this.#frameBytes })  // survives a rebuilt instance
+      this.#frameBytes += image.data.length
+      const key = this.#frameKey()
+      if (key) sessionFrameTotals.set(key, { frames: this.#framesSent, bytes: this.#frameBytes })  // the constructor loads it back
       console.log(`🖥️ [SCREEN-FRAME] attached to user turn (${Math.round(image.data.length / 1024)} KB base64, share ${this.#shareFrames}/${MAX_FRAMES_PER_SHARE}, session ${this.#framesSent}/${MAX_TOTAL_FRAMES})`)
     }
     return { image }
