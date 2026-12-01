@@ -30,7 +30,7 @@ Recommendation: ship named Shortcuts and App Intents as "actions the agent can a
 
 ## Order
 1. Keep the web and PWA behaviour as is (Share hidden, reason in the tooltip).
-2. The Expo app in `mobile/` (`@livekit/react-native`) gets a ReplayKit broadcast extension, only if the founder wants phone screen share enough to pay for the account and the review.
+2. The Expo app in `mobile/` (`@livekit/react-native`) gets a ReplayKit broadcast extension (the founder accepted the paid account and review, see Decisions).
 3. App Intents and Shortcuts as a small action set.
 4. Safari extension only for logged-in web pages (#441 option D); it would overlap the in-app browser driver proposed in #441 with weaker control.
 
