@@ -62,6 +62,10 @@ type ReplayInput = {
  * turn took the text, even while the agent is 'thinking'. Not while the gate
  * triages or the agent speaks: those re-arm (bounded) instead of giving up.
  */
+/** A user transcript (interim or final) this recent means more words are still coming: queued speech waits (#720). */
+export const INTERIM_QUIET_MS = 1200
+export const transcriptRecent = (lastAt: number, now: number): boolean => lastAt > 0 && now - lastAt < INTERIM_QUIET_MS
+
 function replayStep(i: ReplayInput & { expired: boolean; attempts: number }):
   { act: 'speak' } | { act: 'expire' } | { act: 'rearm'; reason: string } | { act: 'skip'; reason: string } {
   if (!i.hasSession) return { act: 'skip', reason: 'no session' }

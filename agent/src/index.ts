@@ -9,7 +9,7 @@ import { voice, initializeLogger, type Agent } from '@livekit/agents'
 import { CloudTurnDetector } from './turn-detector-shim.js'
 import { SayPacer } from './say-pacer.js'
 import { speechRecord, appendSpeechRecord, type SpeechOutcome, type SpeechParts } from './speech-record.js'
-import { staleIdOnConsume, isStaleBlock, heardSlice, expiredChars, isExpired, ReplayScheduler, takePending, putBack, settleAfterSay, expireDecision, appendBlock, partitionForReplay, liveBlocks, joinBlocks, totalChars, type SuppressedBlock } from './stale-turn.js'
+import { transcriptRecent, staleIdOnConsume, isStaleBlock, heardSlice, expiredChars, isExpired, ReplayScheduler, takePending, putBack, settleAfterSay, expireDecision, appendBlock, partitionForReplay, liveBlocks, joinBlocks, totalChars, type SuppressedBlock } from './stale-turn.js'
 import {
   Room, RoomEvent, RemoteParticipant, LocalParticipant, DisconnectReason, ParticipantKind,
 } from '@livekit/rtc-node'
@@ -4212,6 +4212,7 @@ async function main() {
   let currentTts: any = null
   const sayPacer = new SayPacer<SayItem>()
   let sayPumpTimer: NodeJS.Timeout | null = null
+  let lastUserTranscriptAt = 0  // last interim or final from STT, for #720's 1.2 s no-queued-speech rule
   function pumpSay() {
     if (sayPumpTimer) { clearTimeout(sayPumpTimer); sayPumpTimer = null }
     if (!currentSession) {
@@ -4223,11 +4224,12 @@ async function main() {
     while (sayPacer.ready(activeSpeechHandles.size)) {
       // A live overlap may be a cough the SDK resumes from: wait, never park already-accepted chunks for it.
       if (userState === 'speaking') break
+      if (transcriptRecent(lastUserTranscriptAt, Date.now())) break  // words still arriving: the pump timer retries (#720)
       if (holdSay()) break
       const next = sayPacer.take()!
       if (!staleSay(next)) issueSay(next)
     }
-    if (sayPacer.size && userState === 'speaking') sayPumpTimer = setTimeout(pumpSay, 250)
+    if (sayPacer.size && (userState === 'speaking' || transcriptRecent(lastUserTranscriptAt, Date.now()))) sayPumpTimer = setTimeout(pumpSay, 250)
   }
   /** One line per outcome in the session's speech.jsonl (#694). */
   function recordSpeech(outcome: SpeechOutcome, p: SpeechParts) { appendSpeechRecord(currentLLM?.sessionId, currentLLM?.workingDirectory || workingDir, speechRecord(outcome, p)) }
@@ -4450,7 +4452,7 @@ async function main() {
       sameInterruption: lastInterruption === captured,
       hasText: !!lastInterruption?.suppressedBlocks.length,
       agentSpeaking: activeSpeechHandles.size > 0 || agentState === 'speaking',
-      gateTriaging: noiseGate.triaging || speechTimeline.shouldHold(),  // or the user's next chunk will take the text (#581)
+      gateTriaging: noiseGate.triaging || speechTimeline.shouldHold() || transcriptRecent(lastUserTranscriptAt, Date.now()),  // or the user's next chunk will take the text (#581)
     }),
     speak: () => speakBuffered('user quiet, no new turn'),
     expire: () => {
@@ -6514,6 +6516,7 @@ async function main() {
         const words = t.trim().split(/\s+/).filter(Boolean).length
         const tag = isFinal ? '📝 FINAL' : '✏️  interim'
         markTranscript(isFinal)
+        lastUserTranscriptAt = !isFinal && words > 0 ? Date.now() : 0  // a final means the user is done: nothing to wait for
         speechTimeline.onTranscript(words)
         console.log(`${tag} transcript (${words}w, ${t.length}c) [${new Date().toISOString()}]: "${t.slice(0, 120)}${t.length > 120 ? '…' : ''}"`)
       })
