@@ -222,14 +222,10 @@ export function ChatPanel({
           )
         })
       })()}
-      </div>
       {liveUserText?.trim() && (
-        <div className="flex justify-end px-2" aria-live="off">
-          <p className="max-w-[85%] rounded-2xl rounded-br-sm bg-amber-500/10 px-3 py-2 text-sm leading-relaxed text-gray-400 italic whitespace-pre-wrap">
-            {liveUserText}
-          </p>
-        </div>
+        <MessageBubble message={{ id: 'live-user', role: 'user', content: liveUserText, timestamp: new Date(0), isStreaming: true }} />
       )}
+      </div>
       {/* Inline research tracking spinner */}
       {activeResearch && (
         <div className="flex items-start gap-3 px-2">

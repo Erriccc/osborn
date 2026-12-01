@@ -5,6 +5,7 @@ import { MarkdownMessage } from '../MarkdownMessage'
 import { FileCard } from '../chat/FileCard'
 import { userBubbleText, MARKDOWN_CHAR_RE } from '@/lib/chat-echo'
 import { splitWords, revealedWordCount } from '@/lib/live-words'
+import { useTick } from '@/lib/use-tick'
 import { stripProvenance, type ChatMessage, type CompactionMarker, type MessagePart, type SpeakingChunk, type StewardVerdict, type AgentResultRecord } from './shared'
 
 // Phase 1 of "compaction integrity / visible memory": a persistent, expandable
@@ -387,11 +388,7 @@ function MessageContent({ content }: { content: string }) {
 // an estimate from time since playback began (lib/live-words).
 function RevealedWords({ text, startedAt, charsPerSec }: { text: string; startedAt: number; charsPerSec: number }) {
   const words = React.useMemo(() => splitWords(text), [text])
-  const [, tick] = useState(0)
-  useEffect(() => {
-    const id = setInterval(() => tick(n => n + 1), 120)
-    return () => clearInterval(id)
-  }, [])
+  useTick(120)
   const n = revealedWordCount(words, Date.now() - startedAt, charsPerSec)
   return (
     <>
