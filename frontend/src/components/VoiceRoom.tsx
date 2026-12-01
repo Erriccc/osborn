@@ -1114,11 +1114,10 @@ function VoiceRoomInner({
     if (isSupabaseConfigured()) {
       for (let i = 0; i < newFiles.length; i++) {
         const fileToUpload = newFiles[i]
-        const fileIndex = i
 
         // Update status to uploading
-        setAttachedFiles((prev) => prev.map((f, idx) =>
-          idx === prev.length - newFiles.length + fileIndex
+        setAttachedFiles((prev) => prev.map((f) =>
+          f.file === fileToUpload.file
             ? { ...f, uploadStatus: 'uploading' as const }
             : f
         ))
@@ -1131,8 +1130,8 @@ function VoiceRoomInner({
             addMessageRef.current?.('system', `Upload failed: ${result.error || 'Unknown error'}.${fileToUpload.file.size > MAX_UPLOAD_BYTES ? '' : ' Check Supabase Dashboard → Storage → osborn-storage bucket policies.'}`)
           }
 
-          setAttachedFiles((prev) => prev.map((f, idx) =>
-            idx === prev.length - newFiles.length + fileIndex
+          setAttachedFiles((prev) => prev.map((f) =>
+            f.file === fileToUpload.file
               ? {
                   ...f,
                   uploadStatus: result.success ? 'uploaded' as const : 'error' as const,
@@ -1142,8 +1141,8 @@ function VoiceRoomInner({
               : f
           ))
         } catch (err) {
-          setAttachedFiles((prev) => prev.map((f, idx) =>
-            idx === prev.length - newFiles.length + fileIndex
+          setAttachedFiles((prev) => prev.map((f) =>
+            f.file === fileToUpload.file
               ? { ...f, uploadStatus: 'error' as const, uploadError: (err as Error).message }
               : f
           ))

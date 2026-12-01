@@ -77,9 +77,13 @@ export function TextInput({
   }
 
   const handleDrop = (e: React.DragEvent) => {
+    const dropped = Array.from(e.dataTransfer?.files ?? []).filter((f) => /^(image|video|text)\//.test(f.type) || f.type === 'application/pdf' || f.type === 'application/json')
     if (e.dataTransfer?.files?.length) {
       e.preventDefault()
-      onAttachFile(e.dataTransfer.files)
+      if (dropped.length === 0) return
+      const dt = new DataTransfer()
+      dropped.forEach((f) => dt.items.add(f))
+      onAttachFile(dt.files)
     }
   }
 
@@ -183,7 +187,7 @@ export function TextInput({
           {/* Send — 44pt target on touch (P1.10) */}
           <button
             type="submit"
-            disabled={!text.trim() && attachedFiles.length === 0}
+            disabled={(!text.trim() && attachedFiles.length === 0) || attachedFiles.some((a) => a.uploadStatus === 'uploading')}
             className="w-9 h-9 max-sm:w-11 max-sm:h-11 flex items-center justify-center rounded-full bg-gradient-to-br from-amber-400 to-amber-600 hover:from-amber-500 hover:to-amber-700 disabled:from-gray-700 disabled:to-gray-700 disabled:cursor-not-allowed active:scale-95 transition-all shadow-[0_2px_12px_rgba(245,158,11,0.35)] disabled:shadow-none shrink-0"
           >
             <svg className="w-4 h-4 text-gray-950" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.4}>
