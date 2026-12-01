@@ -4144,6 +4144,7 @@ async function main() {
     suppressedBlocks: SuppressedBlock[]  // agent text we did NOT play because the user was speaking (see tts_say gate below), one entry per block with its own turn id and first-buffered time (#549)
     fullBlockText?: string  // full intended TTS block text — fallback when JSONL is empty
     messageId?: string       // the turn the barge-in cut off; marked stale only once it is consumed
+    heardNothing?: boolean   // cut before the first audio frame: spokenText is empty (#675)
     heardIsEstimate?: boolean  // spokenText came from a position or timer, not the SDK's synced transcript (#675)
     timestamp: number
   } | null = null
@@ -4153,7 +4154,7 @@ async function main() {
    * If interrupted: gather spoken text + JSONL context. Does NOT send to Claude yet —
    * that happens when the user's transcribed message arrives via chat().
    */
-  async function handleSpeechDone(handle: any, fullText: string, fullBlockText?: string, messageId?: string, heardIsEstimate = false) {
+  async function handleSpeechDone(handle: any, fullText: string, fullBlockText?: string, messageId?: string, heardIsEstimate = false, heardNothing = false) {
     if (!handle.interrupted) {
       lastInterruption = null
       return
@@ -4203,6 +4204,7 @@ async function main() {
       fullBlockText: fullBlockText && fullBlockText !== fullText ? fullBlockText : undefined,
       messageId,
       heardIsEstimate,
+      heardNothing,
       timestamp: Date.now(),
     }
     console.log(`📋 Interruption context stored (text: ${fullText.length} chars, JSONL: ${recentMessages.length} chars, block: ${fullBlockText?.length ?? 0} chars, suppressed carried: ${totalChars(carriedSuppressed)} chars)`)
@@ -4363,8 +4365,8 @@ async function main() {
               spokenText = heardSlice(data.text, elapsedSec * CHARS_PER_SEC)
               method = 'wall-clock'
             } else {
-              // Fallback: interrupt fired before first frame — nothing played yet: the opening word at most (#675)
-              spokenText = heardSlice(data.text, 0)
+              // Interrupt fired before the first frame: the user heard none of it (#675)
+              spokenText = ''
               method = 'before-first-frame'
             }
 
@@ -4380,7 +4382,7 @@ async function main() {
             // A chunk that never reached its first frame was not heard at all: the SDK's last playback belongs to the one before it.
             if (playbackStartedAt === null) recordSpeech('cut', { messageId: data.messageId, unheard: data.text })
             else recordSpeech('cut', { messageId: data.messageId, heard: spokenText, unheard: data.text.startsWith(spokenText) ? data.text.slice(spokenText.length) : data.text, estimate: !sdkTranscript })
-            handleSpeechDone(sh, spokenText, data.text, data.messageId, !sdkTranscript)
+            handleSpeechDone(sh, spokenText, data.text, data.messageId, !sdkTranscript, method === 'before-first-frame')
           } else {
             bargeInPausedAt = null
             console.log(`✅ [${sayId}] session.say DONE`)
@@ -4531,6 +4533,7 @@ async function main() {
       suppressedText: joinBlocks(live),
       fullBlockText: heard ? lastInterruption.fullBlockText : undefined,
       heardIsEstimate: heard && !!lastInterruption.heardIsEstimate,
+      heardNothing: heard && !!lastInterruption.heardNothing,
     }
     staleTurnId = staleIdOnConsume(heard ? lastInterruption : null, staleTurnId)
     if (ctx.suppressedText) console.log(`🤐 [suppressed] CONSUMED ${ctx.suppressedText.length} chars by chat() (may not reach the prompt if the turn text was empty)`)
