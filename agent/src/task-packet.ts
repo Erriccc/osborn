@@ -62,7 +62,10 @@ export function listPackets(dir: string, core: CoreAgents): PacketListing[] {
     const path = join(root, file)
     let p: any
     try {
-      if (statSync(path).size > MAX_BYTES) return { file, errors: ['larger than 200 KB'] }
+      const st = statSync(path)
+      // A FIFO or device (a symlink to /dev/zero) would block or never end the synchronous read.
+      if (!st.isFile()) return { file, errors: ['not a regular file'] }
+      if (st.size > MAX_BYTES) return { file, errors: ['larger than 200 KB'] }
       p = JSON.parse(readFileSync(path, 'utf8'))
     } catch { return { file, errors: ['not valid JSON'] } }
     const errors = validatePacket(p, core)
