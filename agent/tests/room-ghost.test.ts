@@ -1,5 +1,6 @@
 import assert from 'node:assert'
 import { cleanupGhostRoom } from '../src/room-ghost.js'
+import { MEETING_CANVAS_IDENTITY } from '../src/data-sender-auth.js'
 
 const mk = (identities: string[], fail: { remove?: boolean; list?: boolean } = {}) => {
   const calls: string[] = []
@@ -17,6 +18,9 @@ assert.equal(await cleanupGhostRoom('r', 'agent', m.c), 'removed')
 assert.deepEqual(m.calls, ['remove r agent'])
 // Only a hidden viewer left: nobody is in the room.
 m = mk(['viewer-1a2b3c4d'])
+assert.equal(await cleanupGhostRoom('r', 'agent', m.c), 'deleted')
+// Only the meeting canvas left: it is not a person either.
+m = mk([MEETING_CANVAS_IDENTITY])
 assert.equal(await cleanupGhostRoom('r', 'agent', m.c), 'deleted')
 // The removal failed and the agent is still listed: it does not count as someone else.
 m = mk(['agent'], { remove: true })
