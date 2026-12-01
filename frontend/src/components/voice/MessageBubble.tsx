@@ -316,8 +316,8 @@ function parseMessageParts(content: string): MessagePart[] {
 // Render text content with inline image support
 function MessageContent({ content }: { content: string }) {
   const IMAGE_EXTS = /\.(png|jpg|jpeg|gif|webp|svg|bmp)$/i
-  // Match [Image: name](url) and [File: name](url)
   const VIDEO_EXTS = /\.(mp4|mov|webm|m4v)(\?|$)/i
+  // Match [Image: name](url) and [File: name](url)
   const attachRegex = /\[(?:Image|File):\s*([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g
 
   const parts: { type: 'text' | 'image' | 'video' | 'file'; text?: string; url?: string; name?: string }[] = []

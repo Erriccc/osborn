@@ -16,6 +16,15 @@ const statusBorder = (af: AttachedFile) =>
   af.uploadStatus === 'uploading' ? 'border-yellow-500 animate-pulse' :
   af.uploadStatus === 'error' ? 'border-red-500' : 'border-gray-700'
 
+// The picker's file types; a drop is filtered by the same list.
+const ACCEPT = 'image/*,video/*,.mp4,.mov,.webm,.pdf,.txt,.md,.json,.ts,.tsx,.js,.jsx,.py,.go,.rs,.java,.c,.cpp,.h'
+const accepts = (f: File) => ACCEPT.split(',').some((a) =>
+  a.endsWith('/*') ? f.type.startsWith(a.slice(0, -1)) : f.name.toLowerCase().endsWith(a))
+
+// Browsers type a .ts file as video (video/mp2t, video/vnd.dlna.mpeg-tts); here it is TypeScript.
+export const attachmentKind = (f: File): AttachedFile['type'] =>
+  f.type.startsWith('image/') ? 'image' : f.type.startsWith('video/') && !/\.tsx?$/i.test(f.name) ? 'video' : 'file'
+
 export function TextInput({
   draft,
   onSend,
@@ -77,7 +86,7 @@ export function TextInput({
   }
 
   const handleDrop = (e: React.DragEvent) => {
-    const dropped = Array.from(e.dataTransfer?.files ?? []).filter((f) => /^(image|video|text)\//.test(f.type) || f.type === 'application/pdf' || f.type === 'application/json')
+    const dropped = Array.from(e.dataTransfer?.files ?? []).filter(accepts)
     if (e.dataTransfer?.files?.length) {
       e.preventDefault()
       if (dropped.length === 0) return
@@ -156,7 +165,7 @@ export function TextInput({
           ref={fileInputRef}
           type="file"
           multiple
-          accept="image/*,video/*,.mp4,.mov,.webm,.pdf,.txt,.md,.json,.ts,.tsx,.js,.jsx,.py,.go,.rs,.java,.c,.cpp,.h"
+          accept={ACCEPT}
           onChange={handleFileSelect}
           className="hidden"
         />

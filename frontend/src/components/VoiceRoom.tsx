@@ -45,7 +45,7 @@ import { InstancesPanel } from './voice/InstancesPanel'
 import { AudioControls } from './voice/AudioControls'
 import { RoomsSidebar, RoomsBar, type Room } from './voice/RoomsRail'
 import { getToolRiskLevel, type PermissionRequest, type ApprovalMode } from './voice/PermissionModal'
-import { TextInput, type AttachedFile } from './voice/TextInput'
+import { TextInput, attachmentKind, type AttachedFile } from './voice/TextInput'
 import { AgentsPopover } from './voice/AgentsPopover'
 import { SkillViewer, rolesData, type NamedAgent, type RolesData } from './AgentStore'
 import { useSkillStore, type SkillTransport } from '../lib/skill-store'
@@ -1097,12 +1097,11 @@ function VoiceRoomInner({
 
   const handleAttachFile = useCallback(async (files: FileList) => {
     const newFiles: AttachedFile[] = Array.from(files).map((file) => {
-      const isImage = file.type.startsWith('image/')
-      const isVideo = file.type.startsWith('video/')
+      const type = attachmentKind(file)
       return {
         file,
-        type: isImage ? 'image' : isVideo ? 'video' : 'file',
-        preview: isImage || isVideo ? URL.createObjectURL(file) : undefined,
+        type,
+        preview: type === 'file' ? undefined : URL.createObjectURL(file),
         uploadStatus: 'pending' as const,
       }
     })
