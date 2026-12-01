@@ -1,0 +1,44 @@
+diff --git a/.github/workflows/issue-agent.yml b/.github/workflows/issue-agent.yml
+index b16a04c9..04298cbb 100644
+--- a/.github/workflows/issue-agent.yml
++++ b/.github/workflows/issue-agent.yml
+@@ -42,7 +42,8 @@ jobs:
+     if: >-
+       (github.event.sender.login == 'Erriccc' && (
+         (github.event_name == 'issues' && github.event.action == 'opened' &&
+-         github.event.issue.user.login == 'Erriccc') ||
++         github.event.issue.user.login == 'Erriccc' &&
++         !contains(github.event.issue.labels.*.name, 'user-report')) ||
+         (github.event_name == 'issue_comment' && startsWith(github.event.comment.body, '/agent')))) ||
+       (github.event_name == 'workflow_dispatch' && github.event.sender.login == 'github-actions[bot]')
+     runs-on: ubuntu-latest
+@@ -123,6 +124,15 @@ jobs:
+         run: |
+           npm ci --prefix tests/voice-e2e --include=dev --ignore-scripts --no-audit --no-fund
+           npx --prefix tests/voice-e2e playwright install --with-deps chromium
++      # The owner's /agent answers the question the agent marked needs:founder.
++      - name: Clear needs:founder
++        if: github.event_name == 'issue_comment'
++        continue-on-error: true
++        env:
++          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
++          GH_REPO: ${{ github.repository }}
++          NUM: ${{ needs.target.outputs.issue || needs.target.outputs.pr }}
++        run: gh issue edit "$NUM" --remove-label needs:founder
+       - id: claude
+         uses: anthropics/claude-code-action@v1
+         with:
+@@ -138,11 +148,11 @@ jobs:
+             --disallowedTools "Bash(gh pr merge:*)" "Bash(git push origin main:*)"
+             "Bash(git push origin HEAD:main:*)" "Bash(git push -f:*)" "Bash(git push --force:*)"
+             --allowedTools "Bash(gh issue comment:*)" "Bash(gh issue edit:*)" "Bash(gh pr create:*)" "Bash(gh pr edit:*)" "Bash(date:*)"
++            "Bash(gh issue create:*)" "Bash(gh issue list:*)" "Bash(gh pr list:*)"
+           # Commits authored as the owner (CLAUDE.md), not the default claude[bot].
+           bot_id: '97201349'
+           bot_name: Erriccc
+-          # On during the testing phase (founder decision): logs are public. Turn off once runs are stable.
+-          show_full_output: true
++          show_full_output: false
+           # Claude waits for sub-agents instead of backgrounding them: a
+           # backgrounded steward died when the run ended (#480, run 45943983205).
+           settings: '{"env":{"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS":"1"}}'
