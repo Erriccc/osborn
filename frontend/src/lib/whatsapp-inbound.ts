@@ -48,14 +48,3 @@ export function textMessages(body: unknown): { id: string; from: string; text: s
   }
   return out
 }
-
-/** Message ids already handled, oldest dropped past `max`: Meta redelivers a message until it gets a fast 200. */
-export function createSeenIds(max = 1000): (id: string) => boolean {
-  const seen = new Set<string>()
-  return (id) => {
-    if (seen.has(id)) return true
-    seen.add(id)
-    if (seen.size > max) seen.delete(seen.values().next().value as string)
-    return false
-  }
-}

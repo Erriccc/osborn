@@ -3,7 +3,8 @@ import { machineForPhone, serviceClient } from '@/lib/sandbox-claims'
 import { wakeUserAgent } from '@/lib/connect-agent'
 import { touchLastSeen } from '@/lib/last-seen'
 import { toUsE164 } from '@/lib/phone'
-import { createSeenIds, textMessages, verifyChallenge, verifyMetaSignature } from '@/lib/whatsapp-inbound'
+import { createRateLimiter } from '@/lib/demo-rate-limit'
+import { textMessages, verifyChallenge, verifyMetaSignature } from '@/lib/whatsapp-inbound'
 
 /**
  * /api/whatsapp/webhook — Meta WhatsApp Cloud API webhook (#679, messages in).
@@ -24,7 +25,8 @@ export async function GET(request: Request) {
 
 // One wake per number at a time: a burst of texts or a Meta retry joins the one in flight.
 const waking = new Set<string>()
-const seenBefore = createSeenIds()
+// Message ids already handled (Meta redelivers until it gets a fast 200): a limit of one per id, oldest dropped past 1000.
+const seenIds = createRateLimiter({ limit: 1, windowMs: Infinity, maxKeys: 1000 })
 
 async function wakeFor(e164: string): Promise<void> {
   if (waking.has(e164)) return
@@ -57,7 +59,7 @@ export async function POST(request: Request) {
   const ownNumber = process.env.META_WA_PHONE_ID
   const senders = Array.from(new Set(textMessages(parsed)
     .filter((m) => !ownNumber || m.phoneNumberId === ownNumber)
-    .filter((m) => !seenBefore(m.id))
+    .filter((m) => !seenIds.limited(m.id))
     .filter((m) => /^1\d{10}$/.test(m.from)).map((m) => toUsE164(m.from)).filter((n): n is string => !!n)))
   for (const from of senders) {
     void wakeFor(from).catch((e) => console.error(`[whatsapp] wake failed: ${(e as Error).message}`))

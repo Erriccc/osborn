@@ -2,7 +2,7 @@
 // Run: cd frontend && npx tsx tests/whatsapp-inbound.test.ts
 import assert from 'node:assert'
 import { createHmac } from 'node:crypto'
-import { createSeenIds, textMessages, verifyChallenge, verifyMetaSignature } from '../src/lib/whatsapp-inbound'
+import { textMessages, verifyChallenge, verifyMetaSignature } from '../src/lib/whatsapp-inbound'
 
 const body = '{"a":1}'
 const sig = 'sha256=' + createHmac('sha256', 's3cret').update(body).digest('hex')
@@ -28,7 +28,5 @@ assert.deepEqual(textMessages(null), [])
 
 assert.equal(textMessages({ entry: [{ changes: [{ value: { metadata: { phone_number_id: 'P1' }, messages: [{ from: '1', id: 'w2', type: 'text', text: { body: 'hi' } }] } }] }] })[0].phoneNumberId, 'P1')
 assert.deepEqual(textMessages(msg({ from: '1', type: 'text', text: { body: 'no id' } })), [])
-const seen = createSeenIds(2)
-assert(!seen('a') && seen('a') && !seen('b') && !seen('c') && !seen('a'))
 
 console.log('whatsapp-inbound: ok')
