@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { staleIdOnConsume, isStaleBlock, currentIdOnPush, ReplayScheduler, takePending, putBack, settleAfterSay, isExpired, expireDecision, appendBlock, partitionForReplay, liveBlocks, joinBlocks, expiredChars, heardSlice, transcriptRecent, interimStamp, INTERIM_QUIET_MS } from '../src/stale-turn.js'
+import { staleIdOnConsume, isStaleBlock, currentIdOnPush, ReplayScheduler, takePending, putBack, settleAfterSay, isExpired, expireDecision, appendBlock, partitionForReplay, liveBlocks, joinBlocks, expiredChars, heardSlice, transcriptRecent, interimStamp } from '../src/stale-turn.js'
 import { noiseGate } from '../src/noise-gate.js'
 
 let stale: string | null = null
@@ -68,7 +68,7 @@ assert.equal(isExpired(0, 60_000), false); assert.equal(isExpired(0, 60_001), tr
     assert.equal(st.li.suppressedBlocks.length, 0, 'spoken text is cleared (B/A never replay twice)')
     // gate triaging: skipped, re-armed, then speaks after the gate dropped the utterance
     log.length = 0; st.li = mk('reply B', now); st.triaging = true
-    sch.arm(); advance(1300); assert.match(log[0], /WAITING 7 chars \(speech hold or noise gate/)
+    sch.arm(); advance(1300); assert.match(log[0], /WAITING 7 chars \(user talking, speech hold or noise gate/)
     st.triaging = false; advance(1300); assert.equal(log.at(-1), 'speak')
     // agent speaking, then done: re-arm continues until quiet
     log.length = 0; st.li = mk('reply C', now); st.speaking = true
@@ -214,7 +214,7 @@ assert.equal(heardSlice('one\ntwo three', 9), 'one\ntwo', 'cut at the last white
   assert.equal(interimStamp(500, false, 2, true, 9000), 500, 'while the agent speaks an interim is echo: no stamp')
   assert.equal(interimStamp(500, false, 6, true, 9000), 500, 'a long echo does not stamp either')
   assert.equal(transcriptRecent(0, 5000), false, 'no transcript yet')
-  assert.equal(transcriptRecent(1000, 1000 + INTERIM_QUIET_MS - 1), true, 'inside the window')
-  assert.equal(transcriptRecent(1000, 1000 + INTERIM_QUIET_MS), false, 'window over')
+  assert.equal(transcriptRecent(1000, 2199), true, 'inside the window')
+  assert.equal(transcriptRecent(1000, 2200), false, 'window over')
 }
 console.log('stale-turn: ok')

@@ -48,7 +48,7 @@ const SUPPRESSED_MAX_AGE_MS = 60_000
 export const isExpired = (timestamp: number, now: number): boolean => now - timestamp > SUPPRESSED_MAX_AGE_MS
 const MAX_REPLAY_REARMS = 5
 /** The user's quiet window: the replay's delay, and how long queued speech waits after an interim, which means more words are coming (#720). */
-export const INTERIM_QUIET_MS = 1200
+const INTERIM_QUIET_MS = 1200
 export const transcriptRecent = (lastAt: number, now: number): boolean => lastAt > 0 && now - lastAt < INTERIM_QUIET_MS
 /** The next interim stamp: a final clears it (the user is done); an interim stamps unless it is empty or the agent is speaking (its own echo; a real barge-in is VAD's job, and the agent's speech already holds queued speech). */
 export const interimStamp = (prev: number, isFinal: boolean, words: number, agentSpeaking: boolean, now: number): number =>
@@ -75,7 +75,7 @@ function replayStep(i: ReplayInput & { expired: boolean; attempts: number }):
   if (!i.sameInterruption) return { act: 'skip', reason: 'replaced or consumed by a new turn' }
   if (!i.hasText) return { act: 'skip', reason: 'nothing buffered' }
   if (i.expired) return { act: 'expire' }
-  const busy = i.gateTriaging ? 'speech hold or noise gate' : i.agentSpeaking ? 'agent speaking' : ''
+  const busy = i.gateTriaging ? 'user talking, speech hold or noise gate' : i.agentSpeaking ? 'agent speaking' : ''
   if (busy) return i.attempts < MAX_REPLAY_REARMS ? { act: 'rearm', reason: busy } : { act: 'skip', reason: `${busy}, gave up` }
   return { act: 'speak' }
 }
