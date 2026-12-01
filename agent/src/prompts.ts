@@ -1828,14 +1828,16 @@ export function getInterruptedNote(c: { spokenText: string; heardNothing?: boole
     ...(c.heardNothing
       ? [`What the user heard before cutoff: nothing of the part being spoken. The cut came before its first word played, so this part and everything after it are unheard:`, `"${c.fullBlockText ?? ''}"`]
       : [`What the user heard before cutoff:`, `"${c.spokenText}"`]),
-    ...(c.heardIsEstimate && !c.heardNothing ? [`(This is an estimate from playback timing. The user may have heard less than this, so do not assume they heard even the end of it.)`] : []),
+    ...(c.heardIsEstimate ? [`(This is an estimate from playback timing. The user may have heard less than this, so do not assume they heard even the end of it.)`] : []),
     ``,
     `WHAT THE USER DID NOT HEAR (you wrote this but it was cut off):`,
-    `Anything in "Your recent messages" below that appears AFTER the quoted heard text is content the user did not hear. The user has no memory of it.`,
+    c.heardNothing
+      ? `Anything in "Your recent messages" below that appears from the quoted unheard part onward is content the user did not hear. The user has no memory of it.`
+      : `Anything in "Your recent messages" below that appears AFTER the quoted heard text is content the user did not hear. The user has no memory of it.`,
     ``,
     `Your recent messages (full untruncated — you wrote these):`,
     c.recentMessages
-      || (c.fullBlockText
+      || (c.fullBlockText && !c.heardNothing  // heardNothing already quoted it above
         ? `(JSONL unavailable — full TTS block text follows)\n"${c.fullBlockText}"`
         : '(no recent messages found)'),
     suppressedBlock,

@@ -34,7 +34,7 @@ export function isStaleBlock(
 export function heardSlice(text: string, chars: number): string {
   const n = Math.max(0, Math.min(Math.round(chars), text.length))
   const i = text.slice(0, n + 1).search(/\s\S*$/)
-  return text.slice(0, i > 0 ? i : n) || text.split(/\s/, 1)[0] || text  // never empty: a cut still counts as an interruption
+  return text.slice(0, i > 0 ? i : n) || text.split(/\s/, 1)[0] || text  // never empty for a position that played
 }
 
 /**

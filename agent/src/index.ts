@@ -4382,7 +4382,7 @@ async function main() {
             }))
             if (unplayed) recordSpeech('cut', { messageId: data.messageId, unheard: data.text })
             else recordSpeech('cut', { messageId: data.messageId, heard: spokenText, unheard: data.text.startsWith(spokenText) ? data.text.slice(spokenText.length) : data.text, estimate: !sdkTranscript })
-            handleSpeechDone(sh, spokenText, data.text, data.messageId, !sdkTranscript, method === 'before-first-frame')
+            handleSpeechDone(sh, spokenText, data.text, data.messageId, !sdkTranscript && !unplayed, unplayed && !sdkTranscript)
           } else {
             bargeInPausedAt = null
             console.log(`✅ [${sayId}] session.say DONE`)
