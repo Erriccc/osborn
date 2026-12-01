@@ -12,10 +12,10 @@ Scope only. It does not commit to a build. The platform facts below come from cu
 |---|---|---|
 | **Web page in Safari** (`getDisplayMedia`) | A tab or screen, when the browser supports it | iPhone Safari has not offered `getDisplayMedia`; iPadOS support is the open check in #472. The UI already hides the Share button and says why where the API is missing. Nothing to build; it follows Apple |
 | **PWA (Add to Home Screen)** | Same engine as Safari | Same API gap. No background capture |
-| **Native shell with a ReplayKit broadcast extension** | The whole device screen, over other apps | Needs an iOS app with a Broadcast Upload Extension (a separate process with a ~50 MB memory cap), App Groups to hand frames to the app, a paid developer account and App Store review. LiveKit's iOS SDK documents this route; the extension must publish into the same room |
+| **Native shell with a ReplayKit broadcast extension** | The whole device screen, over other apps | Needs an iOS app with a Broadcast Upload Extension (a separate process with a ~50 MB memory cap), App Groups to hand frames to the app, and signing (check whether a free personal team suffices for a sideloaded test; the App Store needs the paid account and review). LiveKit's iOS SDK documents this route; the extension must publish into the same room |
 | **In-app capture (`RPScreenRecorder`)** | Our own app only | Cannot see other apps. Useful only for "share what Osborn shows" |
 
-Recommendation: do nothing for Safari and the PWA until Apple ships the API. A native shell (the Capacitor app in `docs/README-mobile.md`, or the RN path in `docs/react-native-scope.md`) can add the broadcast extension later. It needs its own PR, a device to test on and a paid account.
+Recommendation: do nothing for Safari and the PWA until Apple ships the API. The native apps (Capacitor shell in `frontend/native/`, Expo app in `mobile/`) can add the broadcast extension later. It needs its own PR, a device to test on and, for the App Store, a paid account.
 
 ## App automation: the routes
 
@@ -29,10 +29,10 @@ Recommendation: do nothing for Safari and the PWA until Apple ships the API. A n
 Recommendation: ship named Shortcuts and App Intents as "actions the agent can ask for", with approval on each one. They are the only route that reaches other apps, and Apple's rules keep the user in control. Do not promise "use any app on my phone": iOS does not permit it.
 
 ## Order
-1. Keep the web and PWA behaviour as is (disabled Share with a reason).
-2. Native shell with a ReplayKit broadcast extension, only if the founder wants phone screen share enough to pay for the account and the review.
-3. App Intents and Shortcuts as a small action set, after the shell exists.
-4. Safari extension only for logged-in web pages (#441 option D); it duplicates the in-app browser driver with weaker control.
+1. Keep the web and PWA behaviour as is (Share hidden, reason in the tooltip).
+2. The Expo app in `mobile/` (`@livekit/react-native`) gets a ReplayKit broadcast extension, only if the founder wants phone screen share enough to pay for the account and the review.
+3. App Intents and Shortcuts as a small action set.
+4. Safari extension only for logged-in web pages (#441 option D); it would overlap the in-app browser driver proposed in #441 with weaker control.
 
 ## Verify before building
 - Whether iPadOS and iPhone Safari expose `getDisplayMedia` on the current iOS release (#472 iPad check).
