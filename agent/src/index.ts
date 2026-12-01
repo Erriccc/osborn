@@ -4212,7 +4212,7 @@ async function main() {
   let currentTts: any = null
   const sayPacer = new SayPacer<SayItem>()
   let sayPumpTimer: NodeJS.Timeout | null = null
-  let lastUserTranscriptAt = 0  // last interim or final from STT, for #720's 1.2 s no-queued-speech rule
+  let lastUserTranscriptAt = 0  // last non-empty interim from STT (a final clears it), for #720's 1.2 s no-queued-speech rule
   function pumpSay() {
     if (sayPumpTimer) { clearTimeout(sayPumpTimer); sayPumpTimer = null }
     if (!currentSession) {
@@ -4222,9 +4222,8 @@ async function main() {
       return
     }
     while (sayPacer.ready(activeSpeechHandles.size)) {
-      // A live overlap may be a cough the SDK resumes from: wait, never park already-accepted chunks for it.
-      if (userState === 'speaking') break
-      if (transcriptRecent(lastUserTranscriptAt, Date.now())) break  // words still arriving: the pump timer retries (#720)
+      // A live overlap may be a cough the SDK resumes from, or words are still arriving (#720): wait, never park already-accepted chunks for it.
+      if (userState === 'speaking' || transcriptRecent(lastUserTranscriptAt, Date.now())) break
       if (holdSay()) break
       const next = sayPacer.take()!
       if (!staleSay(next)) issueSay(next)
@@ -5552,6 +5551,7 @@ async function main() {
       // Older suppressed text still pending: speak it first so a later block never
       // plays before an earlier one, and the earlier one is never lost (#539 B).
       if (lastInterruption?.suppressedBlocks.length) {
+        if (transcriptRecent(lastUserTranscriptAt, Date.now())) { appendSuppressedText(item.text, item.messageId); replayTimer.arm(); return }  // words still arriving (#720): the replay speaks both, in order
         speakBuffered('ahead of a newer block')
       }
 

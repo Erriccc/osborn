@@ -47,6 +47,9 @@ export function currentIdOnPush(retired: Set<string>, current: string | null): s
 const SUPPRESSED_MAX_AGE_MS = 60_000
 export const isExpired = (timestamp: number, now: number): boolean => now - timestamp > SUPPRESSED_MAX_AGE_MS
 const MAX_REPLAY_REARMS = 5
+/** The user's quiet window: the replay's delay, and how long queued speech waits after an interim, which means more words are coming (#720). */
+export const INTERIM_QUIET_MS = 1200
+export const transcriptRecent = (lastAt: number, now: number): boolean => lastAt > 0 && now - lastAt < INTERIM_QUIET_MS
 
 type ReplayInput = {
   hasSession: boolean
@@ -54,7 +57,7 @@ type ReplayInput = {
   sameInterruption: boolean   // lastInterruption is still the object captured when the timer armed
   hasText: boolean
   agentSpeaking: boolean
-  gateTriaging: boolean       // the noise gate holds a barge-in utterance: its turn will consume the text
+  gateTriaging: boolean       // the noise gate holds a barge-in utterance, or the user is still talking: their turn will consume the text
 }
 
 /**
@@ -62,10 +65,6 @@ type ReplayInput = {
  * turn took the text, even while the agent is 'thinking'. Not while the gate
  * triages or the agent speaks: those re-arm (bounded) instead of giving up.
  */
-/** A user transcript (interim or final) this recent means more words are still coming: queued speech waits (#720). */
-export const INTERIM_QUIET_MS = 1200
-export const transcriptRecent = (lastAt: number, now: number): boolean => lastAt > 0 && now - lastAt < INTERIM_QUIET_MS
-
 function replayStep(i: ReplayInput & { expired: boolean; attempts: number }):
   { act: 'speak' } | { act: 'expire' } | { act: 'rearm'; reason: string } | { act: 'skip'; reason: string } {
   if (!i.hasSession) return { act: 'skip', reason: 'no session' }
@@ -159,7 +158,7 @@ export class ReplayScheduler<C extends Pending> {
       else if (step.act === 'expire') this.d.expire()
       else if (step.act === 'rearm') { this.#attempts++; this.d.log(`REPLAY WAITING ${totalChars(captured.suppressedBlocks)} chars (${step.reason}, retry ${this.#attempts})`); this.arm(false) }
       else this.d.log(`REPLAY SKIPPED ${totalChars(captured.suppressedBlocks)} chars (${step.reason})`)
-    }, this.d.delayMs ?? 1200)
+    }, this.d.delayMs ?? INTERIM_QUIET_MS)
   }
 }
 
