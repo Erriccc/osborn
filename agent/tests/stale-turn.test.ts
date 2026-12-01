@@ -197,6 +197,8 @@ assert.equal(heardSlice('hi there and more', 0.03 * 14), 'hi', 'a 0.03 s positio
 assert.equal(heardSlice('single', 0), 'single', 'one word: nothing shorter to claim')
 assert.equal(heardSlice('short', 99), 'short', 'clamped to the text')
 assert.equal(heardSlice('a b', 1), 'a')
+assert.equal(heardSlice('Sure.\n\nHere we go', 0), 'Sure.', 'first word splits on any whitespace (#675)')
+assert.equal(heardSlice('one\ntwo three', 9), 'one\ntwo', 'cut at the last whitespace, newline included')
 // A residual: expired blocks are counted in chars, by the same clock as the partition
 {
   const bs = [{ text: 'abcd', at: 0 }, { text: 'xy', at: 50_000 }]
