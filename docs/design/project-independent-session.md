@@ -29,16 +29,16 @@ A live call is tied to one project's chat page (`/chat?session=...`). To see the
 | LiveKit connection, mic, mute, End | Claude session id and JSONL history |
 | Call bar, level meter (#579), "connected to" chip | `cwd`, files panel, `spec.md`, search index |
 | Approval mode, noise gate, voice settings | Project privacy mode (#663), recall scope (#657) |
-| Phone / meeting attachments | Steward sign-off, follow-through ledger |
+| Phone / meeting attachments | Steward sign-off |
 | Notifications | Work and follow-through ledgers (`loops.jsonl` per session), artifacts, permissions ("Always" is per session) |
 
 ## Hopping mid-call
 
-1. User says or clicks "go to Kachi". A project-to-session lookup finds the project's newest session. It is not built: `resolveDispatchTarget` refuses the focused session, a full or busy slot and anything written in the last 3 minutes, and `pickSession` matches titles only, so neither fits a hop back within minutes. Reuse its folder match without those checks.
+1. User says or clicks "go to Kachi". A project-to-session lookup finds the project's newest session. It is not built: extract the folder match from `resolveDispatchTarget` (it refuses the focused session and a full or busy slot, which a hop does not need; `pickSession` matches titles only). Keep its 3-minute live-window check, which guards against a second process resuming a session open elsewhere, and count the session the hop just left as our own write (`ownWriteAt`).
 2. Finish-then-switch: if the current session is busy it is deferred (`session_switch_pending`), with "Switch now" and Cancel.
 3. The switch runs through `requestSessionSwitch` / `performSessionSwitch`. Same room, new `query()` with `resume`.
-4. The chip, files, history and recap swap to the new project. Nothing from the old project's context is injected.
-5. Leaving a busy session should park it as a background slot (`demoteSupported:false` today). Its result comes back as a `[NOTIFICATION]` turn (`reportSlotWhenIdle` / `getSpokeReport`); the work ledger tracks delivery only when `OSBORN_WORK_LEDGER=on`.
+4. The chip, files, history and recap swap to the new project. Nothing from the old project's context is injected, unless the owner wants the verbatim pass-through (open question below).
+5. Leaving a busy session should park it as a background slot (`demoteSupported:false` today). It takes a background-slot seat (`OSBORN_MAX_BG_SLOTS`, default 2, `slot-manager.ts`) and can be refused at the cap. Its result comes back as a `[NOTIFICATION]` turn (`reportSlotWhenIdle` / `getSpokeReport`); the work ledger tracks delivery only when `OSBORN_WORK_LEDGER=on`.
 
 ## Already in the code
 
@@ -66,7 +66,7 @@ A live call is tied to one project's chat page (`/chat?session=...`). To see the
 ## Open questions (owner)
 
 - Do you expect "like I said in the other project" to work after a hop? If yes, add the verbatim last-utterances pass-through (item above).
-- Warm sessions: no documented limit and memory per warm session is unmeasured (heap-OOM history on 8 GB machines). Keep one warm session at a time ("pool of 1") until measured?
+- Warm sessions: parked sessions fall under the background-slot cap (`OSBORN_MAX_BG_SLOTS`, default 2, set for the heap-OOM history on 8 GB machines). Should the default drop to 1 until memory per warm session is measured?
 
 ## First experiment
 
