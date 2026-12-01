@@ -1,0 +1,44 @@
+# iOS screen sharing and app automation: scope (#473)
+
+Scope only. It does not commit to a build. The platform facts below come from current knowledge of Apple, LiveKit and WebKit documentation and were not tested on a device; each has a check under "Verify before building".
+
+## What the founder wants
+1. Share the screen from iPhone Safari or an iOS app into a live call, so the agent sees it (the desktop case is #472).
+2. Let the agent use other apps or run automations (Safari extension, Shortcuts, native shell).
+
+## Screen sharing: the routes
+
+| Route | What it shares | Limits |
+|---|---|---|
+| **Web page in Safari** (`getDisplayMedia`) | A tab or screen, when the browser supports it | iPhone Safari has not offered `getDisplayMedia`; iPadOS support is the open check in #472. The UI already hides the Share button and says why where the API is missing. Nothing to build; it follows Apple |
+| **PWA (Add to Home Screen)** | Same engine as Safari | Same API gap. No background capture |
+| **Native shell with a ReplayKit broadcast extension** | The whole device screen, over other apps | Needs an iOS app with a Broadcast Upload Extension (a separate process with a ~50 MB memory cap), App Groups to hand frames to the app, a paid developer account and App Store review. LiveKit's iOS SDK documents this route; the extension must publish into the same room |
+| **In-app capture (`RPScreenRecorder`)** | Our own app only | Cannot see other apps. Useful only for "share what Osborn shows" |
+
+Recommendation: do nothing for Safari and the PWA until Apple ships the API. A native shell (the Capacitor app in `docs/README-mobile.md`, or the RN path in `docs/react-native-scope.md`) can add the broadcast extension later. It needs its own PR, a device to test on and a paid account.
+
+## App automation: the routes
+
+| Route | Can do | Cannot do |
+|---|---|---|
+| **Safari Web Extension** | Read and click DOM in Safari pages the user opened; messages to the containing app | Other apps; screenshots; network or console; runs only while Safari shows the page (see the iOS rows in #441) |
+| **Shortcuts / App Intents** | Run a named user shortcut or an intent our app exposes (open a URL, send a message, set a timer) from a URL scheme or an intent; the user approves each shortcut | Free-form control of another app's UI; reading its screen |
+| **Native shell (our own app)** | Everything our app exposes, intents, notifications, share sheet | Driving other apps: iOS has no public API for it. The Accessibility APIs that allow it are not available to third-party apps |
+| **Remote Mac or cloud device** | Full control of a device we own (Simulator, a cloud phone farm) | It is not the user's phone |
+
+Recommendation: ship named Shortcuts and App Intents as "actions the agent can ask for", with approval on each one. They are the only route that reaches other apps, and Apple's rules keep the user in control. Do not promise "use any app on my phone": iOS does not permit it.
+
+## Order
+1. Keep the web and PWA behaviour as is (disabled Share with a reason).
+2. Native shell with a ReplayKit broadcast extension, only if the founder wants phone screen share enough to pay for the account and the review.
+3. App Intents and Shortcuts as a small action set, after the shell exists.
+4. Safari extension only for logged-in web pages (#441 option D); it duplicates the in-app browser driver with weaker control.
+
+## Verify before building
+- Whether iPadOS and iPhone Safari expose `getDisplayMedia` on the current iOS release (#472 iPad check).
+- The broadcast extension's memory cap and the LiveKit iOS SDK's current broadcast guide.
+- Whether App Intents can be started from our app by voice without opening the Shortcuts app.
+
+## Open questions for the founder
+- Is a paid developer account and App Store review acceptable for phone screen share?
+- Which actions should a Shortcut or App Intent cover first?
