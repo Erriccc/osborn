@@ -1,7 +1,8 @@
 'use client'
 
 import { useState } from 'react'
-import { SettingsRow, Switch, inputClass, primaryClass, useAgentSetting } from './ui'
+import { SettingsRow, Switch, inputClass, primaryClass } from './ui'
+import { useAgentSetting } from '@/lib/use-agent-setting'
 import type { AgentRequest } from '@/lib/agent-read'
 
 // The focused project's GitHub filing (#685, #663): on/off and the repo it files to. The first "on" with no

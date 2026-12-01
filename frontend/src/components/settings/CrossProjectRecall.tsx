@@ -1,6 +1,7 @@
 'use client'
 
-import { SettingsRow, Switch, useAgentSetting } from './ui'
+import { SettingsRow, Switch } from './ui'
+import { useAgentSetting } from '@/lib/use-agent-setting'
 import type { AgentRequest } from '@/lib/agent-read'
 
 // Cross-project recall (#657): off by default, so a session recalls only what was said in its own project.
