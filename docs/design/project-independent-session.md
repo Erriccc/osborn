@@ -30,15 +30,15 @@ A live call is tied to one project's chat page (`/chat?session=...`). To see the
 | Call bar, level meter (#579), "connected to" chip | `cwd`, files panel, `spec.md`, search index |
 | Approval mode, noise gate, voice settings | Project privacy mode (#663), recall scope (#657) |
 | Phone / meeting attachments | Steward sign-off, follow-through ledger |
-| Notifications, the hub's work ledger | Per-session artifacts and permissions ("Always" is per session) |
+| Notifications | Work and follow-through ledgers (`loops.jsonl` per session), artifacts, permissions ("Always" is per session) |
 
 ## Hopping mid-call
 
-1. User says or clicks "go to Kachi". The hub resolves the project's newest session (`resolveDispatchTarget`, `pickSession`).
+1. User says or clicks "go to Kachi". A project-to-session lookup finds the project's newest session. It is not built: `resolveDispatchTarget` refuses the focused session, a full or busy slot and anything written in the last 3 minutes, and `pickSession` matches titles only, so neither fits a hop back within minutes. Reuse its folder match without those checks.
 2. Finish-then-switch: if the current session is busy it is deferred (`session_switch_pending`), with "Switch now" and Cancel.
 3. The switch runs through `requestSessionSwitch` / `performSessionSwitch`. Same room, new `query()` with `resume`.
 4. The chip, files, history and recap swap to the new project. Nothing from the old project's context is injected.
-5. Leaving a busy session should park it as a background slot (`demoteSupported:false` today). Its result comes back as a `[NOTIFICATION]` through the work ledger.
+5. Leaving a busy session should park it as a background slot (`demoteSupported:false` today). Its result comes back as a `[NOTIFICATION]` turn (`reportSlotWhenIdle` / `getSpokeReport`); the work ledger tracks delivery only when `OSBORN_WORK_LEDGER=on`.
 
 ## Already in the code
 
@@ -49,7 +49,7 @@ A live call is tied to one project's chat page (`/chat?session=...`). To see the
 
 ## Not built (the gap this issue is about)
 
-1. **Shell outside the chat page.** A provider above `/chat` and `/dashboard` that owns the room, so navigating does not end the call. (Today `ChatSessionProvider` is mounted in `frontend/src/app/chat/layout.tsx`: it spans the `/chat` pages, not `/dashboard`.)
+1. **Shell outside the chat page.** A provider above `/chat` and `/dashboard` that owns the room, so navigating does not end the call. It connects only when a call starts, so opening the dashboard wakes nothing (#730). (Today `ChatSessionProvider` is mounted in `frontend/src/app/chat/layout.tsx`: it spans the `/chat` pages, not `/dashboard`.)
 2. **Call bar** on every page: chip, mic, End, level meter.
 3. **Demote on leave**, so the session left behind keeps running (`demoteSupported`).
 4. **Session ownership by user, not project:** a session list that can show one live session as spanning projects, with a title that follows the work.
