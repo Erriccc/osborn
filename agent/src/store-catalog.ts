@@ -163,7 +163,7 @@ export async function normaliseSource(src: CatalogSource, snap: Snapshot, read: 
 
 const GH_API = 'https://api.github.com'
 const GH_RAW = 'https://raw.githubusercontent.com'
-const COMMIT_SHA = /^[0-9a-f]{40}$/  // also keeps a hand-edited provenance sha out of URLs and git's argv
+export const COMMIT_SHA = /^[0-9a-f]{40}$/  // also keeps a hand-edited provenance sha out of URLs and git's argv
 const ghHeaders = (): Record<string, string> => ({
   'User-Agent': 'osborn-store',
   ...(process.env.GITHUB_TOKEN ? { Authorization: `Bearer ${process.env.GITHUB_TOKEN}` } : {}),

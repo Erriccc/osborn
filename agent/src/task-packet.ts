@@ -4,15 +4,15 @@
  * Agents are stored-agent rows (`parseUserAgents`), so a packet cannot override a built-in agent.
  */
 import { createHash } from 'node:crypto'
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { isRepoSlug } from './config.js'
 import { CONTROL_OR_BIDI } from './dispatch.js'
 import { stableJson } from './approval-policy.js'
 import { parseUserAgents, isRole, type CoreAgents } from './agent-store.js'
+import { COMMIT_SHA } from './store-catalog.js'
 
 const PACKET_VERSION = 1
-const COMMIT_SHA = /^[0-9a-f]{40}$/
 const HASH = /^[0-9a-f]{64}$/
 const MAX_BYTES = 200_000
 
@@ -57,8 +57,9 @@ interface PacketListing { file: string; hash?: string; summary?: string; repo?: 
 /** The packets under `<dir>/.osborn/packets`, each validated, with the hash an approval would be bound to. */
 export function listPackets(dir: string, core: CoreAgents): PacketListing[] {
   const root = join(dir, '.osborn', 'packets')
-  if (!existsSync(root)) return []
-  return readdirSync(root).filter((f) => f.endsWith('.json')).sort().map((file) => {
+  let names: string[]
+  try { names = readdirSync(root) } catch { return [] }  // missing, unreadable or not a folder
+  return names.filter((f) => f.endsWith('.json')).sort().map((file) => {
     const path = join(root, file)
     let p: any
     try {
