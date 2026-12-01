@@ -38,7 +38,7 @@ import { isOwnApiCurl } from './canvas-key.js'
 import { currentIdOnPush } from './stale-turn.js'
 import { markPush, markHookDone } from './turn-timing.js'
 import { envWholeNumber } from './env-keys.js'
-import { latestScreenImage, turnTakesFrame, screenShareLive, MAX_FRAMES_PER_SHARE, MAX_FRAME_BYTES_PER_SHARE, MAX_TOTAL_FRAMES, MAX_TOTAL_FRAME_BYTES, shareEpoch, type ScreenImage } from './screen-frame.js'
+import { latestScreenImage, turnTakesFrame, screenShareLive, MAX_FRAMES_PER_SHARE, MAX_FRAME_BYTES_PER_SHARE, MAX_TOTAL_FRAMES, MAX_TOTAL_FRAME_BYTES, shareEpoch, sessionFrameTotals, type ScreenImage } from './screen-frame.js'
 
 // Directory of this module — used to locate co-located prompt files (e.g., compact-learnings instruction).
 const __claudeLlmDir = dirname(fileURLToPath(import.meta.url))
@@ -1757,7 +1757,7 @@ export class ClaudeLLM extends llm.LLM {
     // CRITICAL: Sync to opts so ClaudeLLMStream.run() picks up the resume ID
     this.#opts.resumeSessionId = sessionId || undefined
     if (this.#sessionId && sessionId !== this.#sessionId) this.#parkFrames()  // armed with no live query, so no resetForSessionSwitch
-    const frames = sessionId && this.#sessionFrames.get(sessionId)
+    const frames = sessionId && sessionFrameTotals.get(sessionId)
     if (frames) { this.#framesSent = frames.frames; this.#frameBytes = frames.bytes }
 
     if (sessionId) {
@@ -2326,14 +2326,13 @@ export class ClaudeLLM extends llm.LLM {
 
   #framesSent = 0       // this session's history: a session switch swaps it for the target's
   #frameBytes = 0
-  #sessionFrames = new Map<string, { frames: number; bytes: number }>()  // a switched-away session keeps its frames
   #shareFrames = 0      // this share: a new share resets it
   #shareBytes = 0
   #shareSeen = 0
 
   /** Keep the leaving session's frame totals under its id and start the next session's at zero. */
   #parkFrames(): void {
-    if (this.#sessionId) this.#sessionFrames.set(this.#sessionId, { frames: this.#framesSent, bytes: this.#frameBytes })
+    if (this.#sessionId) sessionFrameTotals.set(this.#sessionId, { frames: this.#framesSent, bytes: this.#frameBytes })
     this.#framesSent = 0; this.#frameBytes = 0
   }
 
@@ -2354,6 +2353,7 @@ export class ClaudeLLM extends llm.LLM {
     if (image) {
       this.#framesSent++; this.#shareFrames++
       this.#frameBytes += image.data.length; this.#shareBytes += image.data.length
+      if (this.#sessionId) sessionFrameTotals.set(this.#sessionId, { frames: this.#framesSent, bytes: this.#frameBytes })  // survives a rebuilt instance
       console.log(`🖥️ [SCREEN-FRAME] attached to user turn (${Math.round(image.data.length / 1024)} KB base64, share ${this.#shareFrames}/${MAX_FRAMES_PER_SHARE}, session ${this.#framesSent}/${MAX_TOTAL_FRAMES})`)
     }
     return { image }

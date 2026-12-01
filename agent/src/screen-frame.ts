@@ -17,7 +17,11 @@ export const MAX_FRAME_BYTES_PER_SHARE = 12 * 1024 * 1024
 export const MAX_TOTAL_FRAMES = MAX_FRAMES_PER_SHARE * 2
 export const MAX_TOTAL_FRAME_BYTES = MAX_FRAME_BYTES_PER_SHARE * 2
 
+/** Frames already in a session's history, kept for the process so a rebuilt ClaudeLLM or a switch back still counts them. */
+export const sessionFrameTotals = new Map<string, { frames: number; bytes: number }>()
+
 let shareCount = 0
+let lastShareSid = ''
 /** Counts shares started in this process; a change means the user shared again. */
 export function shareEpoch(): number { return shareCount }
 
@@ -48,7 +52,7 @@ export function fitWithin(width: number, height: number, max = SCREEN_MAX_EDGE):
 /** Open a stream on a subscribed screen-share track and keep only its newest frame. */
 export function startScreenCapture(track: RemoteTrack, sid: string): void {
   stopScreenCapture()
-  shareCount++
+  if (sid !== lastShareSid) { shareCount++; lastShareSid = sid }  // a reconnect that re-subscribes the same track is not a new share
   const reader = new VideoStream(track).getReader()
   const entry = { sid, reader, latest: null as Frame | null }
   current = entry
