@@ -1,0 +1,27 @@
+import assert from 'node:assert/strict'
+import { deriveMoments, momentsMarkdown } from '../src/lib/key-moments'
+import type { ChatMessage } from '../src/components/voice/shared'
+
+const row = (id: string, extra: Partial<ChatMessage>, t = 0): ChatMessage =>
+  ({ id, role: 'assistant', content: '', timestamp: new Date(Date.UTC(2026, 0, 1, 10, t)), category: 'chat', ...extra })
+
+const msgs: ChatMessage[] = [
+  row('a', { role: 'user', content: 'hello there' }),
+  row('b', { role: 'user', content: "ok let's go with option B" }, 1),
+  row('c', { steward: { verdict: 'CLEAN', summary: 'nothing duplicated' } as any }, 2),
+  row('d', { role: 'system', stewardGate: { gate: 'deny', message: 'no' } as any, content: 'Steward gate refused: no' }, 3),
+  row('e', { role: 'system', stewardGate: { gate: 'advise', message: 'hm' } as any, content: 'warned' }, 4),
+  row('f', { fileRef: { filePath: '/x/plan.md', fileName: 'plan.md' } }, 5),
+  row('g', { role: 'system', agentResult: { agent: 'writer', result: 'done\n  it', at: '' } as any }, 6),
+  row('h', { role: 'user', content: 'ship it', category: 'log' }, 7),
+  row('i', { role: 'user', content: 'let us go with '.repeat(20) }, 8),
+]
+const m = deriveMoments(msgs)
+assert.deepEqual(m.map(x => [x.rowId, x.kind]), [['b', 'decision'], ['c', 'verdict'], ['d', 'blocked'], ['f', 'file'], ['g', 'result']])
+assert.equal(m[1].label, 'CLEAN: nothing duplicated')
+assert.equal(m[4].label, 'writer: done it')
+assert.ok(m.every((x, i) => i === 0 || x.pos >= m[i - 1].pos) && m.every(x => x.pos >= 0 && x.pos <= 1))
+assert.deepEqual(deriveMoments([]), [])
+assert.equal(momentsMarkdown([]), '')
+assert.match(momentsMarkdown(m), /^# Key moments\n\n- 10:01 \*\*Decision\*\* ok let's go with option B/)
+console.log('key-moments: ok')

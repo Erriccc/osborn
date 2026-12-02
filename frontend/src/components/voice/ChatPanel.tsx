@@ -1,8 +1,10 @@
 'use client'
 
-import { useState, useEffect, useRef, useCallback, type ReactNode } from 'react'
+import { useState, useEffect, useRef, useCallback, useMemo, type ReactNode } from 'react'
 import { MessageBubble } from './MessageBubble'
 import { ApprovalCard, type PermissionRequest } from './PermissionModal'
+import { KeyMomentsRail } from './KeyMomentsRail'
+import { deriveMoments } from '@/lib/key-moments'
 import type { ChatMessage, SpeakingChunk } from './shared'
 
 // Suggestion prompts (AI SDK style)
@@ -52,6 +54,7 @@ export function ChatPanel({
   const [showSpeakingPill, setShowSpeakingPill] = useState(false)
   const showSpeakingPillRef = useRef(false)
   const speakingElRef = useRef<HTMLElement | null>(null)
+  const moments = useMemo(() => deriveMoments(messages), [messages])
 
   // Track whether the user is near the bottom of the scroll container.
   // We update this synchronously on every scroll event so the auto-scroll
@@ -143,6 +146,7 @@ export function ChatPanel({
           </svg>
         </button>
       )}
+      <KeyMomentsRail moments={moments} scrollEl={scrollRef.current} />
       {corner && <div className="absolute bottom-3 right-3 lg:bottom-auto lg:top-2 lg:right-2 z-20">{corner}</div>}
       <div
         ref={scrollRef}
@@ -204,8 +208,8 @@ export function ChatPanel({
             && msg.toolName !== 'fast-brain' && prev.toolName !== 'fast-brain'
             && kind(prev) === kind(msg)
           return (
+            <div key={msg.id} data-row-id={msg.id}>
             <MessageBubble
-              key={msg.id}
               message={msg}
               grouped={grouped}
               speakingChunk={speakingChunk}
@@ -215,6 +219,7 @@ export function ChatPanel({
               onReplay={() => onReplay?.(msg)}
               isLiked={likedIds?.has(msg.id)}
             />
+            </div>
           )
         })
       })()}
