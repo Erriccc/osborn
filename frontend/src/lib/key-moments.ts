@@ -22,7 +22,10 @@ export const KIND_TITLE: Record<MomentKind, string> = {
 }
 
 // A short spoken or typed commitment: "let's go with B", "ship it", "I decided ...".
-const DECISION = /\b(let'?s go with|go with|we(?:'ll| will) use|i(?:'ve)? decided|decided to|ship it|do it|that'?s the plan|sounds good,? (?:do|go|build))\b/i
+const DECISION = /\b(let'?s go with|we(?:'ll| will) use|i(?:'ve)? decided|decided to|ship it|that'?s the plan)\b/i
+const NEGATED = /\b(don'?t|do not|not|never|no)\b[^.!?]*$/i
+// Ticks closer than this share a pixel or two of a ~500px rail; the later one is dropped.
+const MIN_GAP = 0.03
 const MAX_DECISION_WORDS = 40
 const MAX_LABEL = 90
 
@@ -37,7 +40,7 @@ function classify(m: ChatMessage): { kind: MomentKind; label: string } | null {
   if (m.compaction) return { kind: 'compaction', label: 'Conversation compacted' }
   if (m.role === 'user') {
     const text = oneLine(userBubbleText(m.content) ?? '')
-    if (text && text.split(' ').length <= MAX_DECISION_WORDS && DECISION.test(text)) return { kind: 'decision', label: clip(text) }
+    if (text && text.split(' ').length <= MAX_DECISION_WORDS && DECISION.test(text) && !text.endsWith('?') && !NEGATED.test(text.slice(0, text.search(DECISION)))) return { kind: 'decision', label: clip(text) }
   }
   return null
 }
@@ -49,7 +52,7 @@ export function deriveMoments(messages: ChatMessage[]): KeyMoment[] {
   const out: KeyMoment[] = []
   rows.forEach((m, i) => {
     const c = classify(m)
-    if (c) out.push({ rowId: m.id, kind: c.kind, label: c.label, at: m.timestamp.getTime(), pos: i / last })
+    if (c && (!out.length || i / last - out[out.length - 1].pos >= MIN_GAP)) out.push({ rowId: m.id, kind: c.kind, label: c.label, at: m.timestamp.getTime(), pos: i / last })
   })
   return out
 }
@@ -57,6 +60,6 @@ export function deriveMoments(messages: ChatMessage[]): KeyMoment[] {
 /** The highlights as markdown, for a post or a note. Empty when there is nothing to share. */
 export function momentsMarkdown(moments: KeyMoment[]): string {
   if (!moments.length) return ''
-  const t = (at: number) => new Date(at).toISOString().slice(11, 16)
-  return ['# Key moments', '', ...moments.map(m => `- ${t(m.at)} **${KIND_TITLE[m.kind]}** ${m.label}`)].join('\n')
+  const t = (at: number) => (at > 0 ? new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '')
+  return ['# Key moments', '', ...moments.map(m => `- ${t(m.at) ? `${t(m.at)} ` : ''}**${KIND_TITLE[m.kind]}** ${m.label}`)].join('\n')
 }
