@@ -35,7 +35,7 @@ const clip = (s: string) => clipTo(oneLine(s), MAX_LABEL)
 function classify(m: ChatMessage): { kind: MomentKind; label: string } | null {
   if (m.steward) return { kind: 'verdict', label: `${m.steward.verdict}: ${clip(m.steward.summary || '')}`.replace(/: $/, '') }
   if (m.stewardGate) return m.stewardGate.gate === 'deny' ? { kind: 'blocked', label: clip(m.content) } : null
-  if (m.agentResult) return { kind: 'result', label: clip(`${m.agentResult.agent}: ${m.agentResult.result}`) }
+  if (m.agentResult) return { kind: 'result', label: clip(m.content) }
   if (m.fileRef) return { kind: 'file', label: m.fileRef.fileName }
   if (m.compaction) return { kind: 'compaction', label: 'Conversation compacted' }
   if (m.role === 'user') {
@@ -45,9 +45,8 @@ function classify(m: ChatMessage): { kind: MomentKind; label: string } | null {
   return null
 }
 
-/** Moments in conversation order, positioned by row index so the rail needs no layout reads. */
-export function deriveMoments(messages: ChatMessage[]): KeyMoment[] {
-  const rows = messages.filter(m => m.category !== 'log')
+/** Moments in conversation order, positioned by index among the rows the chat shows, so the rail needs no layout reads. */
+export function deriveMoments(rows: ChatMessage[]): KeyMoment[] {
   const last = Math.max(1, rows.length - 1)
   const out: KeyMoment[] = []
   rows.forEach((m, i) => {

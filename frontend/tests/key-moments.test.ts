@@ -12,8 +12,8 @@ const msgs: ChatMessage[] = [
   row('d', { role: 'system', stewardGate: { gate: 'deny', message: 'no' } as any, content: 'Steward gate refused: no' }, 3),
   row('e', { role: 'system', stewardGate: { gate: 'advise', message: 'hm' } as any, content: 'warned' }, 4),
   row('f', { fileRef: { filePath: '/x/plan.md', fileName: 'plan.md' } }, 5),
-  row('g', { role: 'system', agentResult: { agent: 'writer', result: 'done\n  it', at: '' } as any }, 6),
-  row('h', { role: 'user', content: 'ship it', category: 'log' }, 7),
+  row('g', { role: 'system', content: 'writer: done\n  it', agentResult: { agent: 'writer', result: 'done\n  it', at: '' } as any }, 6),
+  row('h', { role: 'user', content: 'how is it going' }, 7),
   row('i', { role: 'user', content: 'let us go with '.repeat(20) }, 8),
 ]
 const m = deriveMoments(msgs)

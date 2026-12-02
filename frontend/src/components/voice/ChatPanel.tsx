@@ -54,7 +54,8 @@ export function ChatPanel({
   const [showSpeakingPill, setShowSpeakingPill] = useState(false)
   const showSpeakingPillRef = useRef(false)
   const speakingElRef = useRef<HTMLElement | null>(null)
-  const moments = useMemo(() => deriveMoments(messages), [messages])
+  const shown = useMemo(() => messages.filter(m => m.category !== 'log'), [messages])
+  const moments = useMemo(() => deriveMoments(shown), [shown])
 
   // Track whether the user is near the bottom of the scroll container.
   // We update this synchronously on every scroll event so the auto-scroll
@@ -196,9 +197,7 @@ export function ChatPanel({
       {/* Reading column — full width on phone/tablet, centered 3xl at lg+ so
           lines stop running 180 chars on wide monitors (Slack/Claude width). */}
       <div className="w-full lg:max-w-3xl lg:mx-auto space-y-1">
-      {(() => {
-        const shown = messages.filter(m => m.category !== 'log')
-        return shown.map((msg, i) => {
+      {shown.map((msg, i) => {
           // Slack-style grouping: show the avatar + sender name only on the
           // FIRST message of a run from the same sender (same role + kind).
           // System notices and fast-brain log lines never group.
@@ -221,8 +220,7 @@ export function ChatPanel({
             />
             </div>
           )
-        })
-      })()}
+        })}
       </div>
       {/* Inline research tracking spinner */}
       {activeResearch && (
