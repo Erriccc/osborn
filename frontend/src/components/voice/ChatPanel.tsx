@@ -208,7 +208,7 @@ export function ChatPanel({
             && msg.toolName !== 'fast-brain' && prev.toolName !== 'fast-brain'
             && kind(prev) === kind(msg)
           return (
-            <div key={msg.id} data-row-id={msg.id}>
+            <div key={msg.id} data-row-id={msg.id} className="empty:hidden">
             <MessageBubble
               message={msg}
               grouped={grouped}

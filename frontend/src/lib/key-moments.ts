@@ -3,6 +3,7 @@
 // the user's own decisions. Pure, so the rail and the highlights export share it.
 import type { ChatMessage } from '@/components/voice/shared'
 import { clip as clipTo } from './outputs-model'
+import { userBubbleText } from './chat-echo'
 
 export type MomentKind = 'verdict' | 'blocked' | 'result' | 'file' | 'decision' | 'compaction'
 
@@ -35,7 +36,7 @@ function classify(m: ChatMessage): { kind: MomentKind; label: string } | null {
   if (m.fileRef) return { kind: 'file', label: m.fileRef.fileName }
   if (m.compaction) return { kind: 'compaction', label: 'Conversation compacted' }
   if (m.role === 'user') {
-    const text = oneLine(m.content)
+    const text = oneLine(userBubbleText(m.content) ?? '')
     if (text && text.split(' ').length <= MAX_DECISION_WORDS && DECISION.test(text)) return { kind: 'decision', label: clip(text) }
   }
   return null
