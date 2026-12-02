@@ -2,6 +2,7 @@
 // steward verdicts, refused gates, sub-agent results, files made, compactions and
 // the user's own decisions. Pure, so the rail and the highlights export share it.
 import type { ChatMessage } from '@/components/voice/shared'
+import { clip as clipTo } from './outputs-model'
 
 export type MomentKind = 'verdict' | 'blocked' | 'result' | 'file' | 'decision' | 'compaction'
 
@@ -25,10 +26,9 @@ const MAX_DECISION_WORDS = 40
 const MAX_LABEL = 90
 
 const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim()
-const clip = (s: string) => { const t = oneLine(s); return t.length > MAX_LABEL ? `${t.slice(0, MAX_LABEL - 1)}…` : t }
+const clip = (s: string) => clipTo(oneLine(s), MAX_LABEL)
 
 function classify(m: ChatMessage): { kind: MomentKind; label: string } | null {
-  if (m.category === 'log') return null
   if (m.steward) return { kind: 'verdict', label: `${m.steward.verdict}: ${clip(m.steward.summary || '')}`.replace(/: $/, '') }
   if (m.stewardGate) return m.stewardGate.gate === 'deny' ? { kind: 'blocked', label: clip(m.content) } : null
   if (m.agentResult) return { kind: 'result', label: clip(`${m.agentResult.agent}: ${m.agentResult.result}`) }
@@ -54,8 +54,8 @@ export function deriveMoments(messages: ChatMessage[]): KeyMoment[] {
 }
 
 /** The highlights as markdown, for a post or a note. Empty when there is nothing to share. */
-export function momentsMarkdown(moments: KeyMoment[], title = 'Key moments'): string {
+export function momentsMarkdown(moments: KeyMoment[]): string {
   if (!moments.length) return ''
   const t = (at: number) => new Date(at).toISOString().slice(11, 16)
-  return [`# ${title}`, '', ...moments.map(m => `- ${t(m.at)} **${KIND_TITLE[m.kind]}** ${m.label}`)].join('\n')
+  return ['# Key moments', '', ...moments.map(m => `- ${t(m.at)} **${KIND_TITLE[m.kind]}** ${m.label}`)].join('\n')
 }

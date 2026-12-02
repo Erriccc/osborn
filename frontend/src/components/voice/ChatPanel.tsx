@@ -146,7 +146,7 @@ export function ChatPanel({
           </svg>
         </button>
       )}
-      <KeyMomentsRail moments={moments} scrollEl={scrollRef.current} />
+      <KeyMomentsRail moments={moments} scrollRef={scrollRef} />
       {corner && <div className="absolute bottom-3 right-3 lg:bottom-auto lg:top-2 lg:right-2 z-20">{corner}</div>}
       <div
         ref={scrollRef}
