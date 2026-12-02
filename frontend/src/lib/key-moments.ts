@@ -33,8 +33,8 @@ const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim()
 const clip = (s: string) => clipTo(oneLine(s), MAX_LABEL)
 
 function classify(m: ChatMessage): { kind: MomentKind; label: string } | null {
-  if (m.steward) return { kind: 'verdict', label: `${m.steward.verdict}: ${clip(m.steward.summary || '')}`.replace(/: $/, '') }
-  if (m.stewardGate) return m.stewardGate.gate === 'deny' ? { kind: 'blocked', label: clip(m.content) } : null
+  if (m.steward) return { kind: m.steward.verdict === 'BLOCK' ? 'blocked' : 'verdict', label: `${m.steward.verdict}: ${clip(m.steward.summary || '')}`.replace(/: $/, '') }
+  if (m.stewardGate) return m.stewardGate.gate === 'deny' ? { kind: 'blocked', label: clip(m.stewardGate.message ?? '') } : null
   if (m.agentResult) return { kind: 'result', label: clip(m.content) }
   if (m.fileRef) return { kind: 'file', label: m.fileRef.fileName }
   if (m.compaction) return { kind: 'compaction', label: 'Conversation compacted' }
@@ -51,8 +51,20 @@ export function deriveMoments(rows: ChatMessage[]): KeyMoment[] {
   const out: KeyMoment[] = []
   rows.forEach((m, i) => {
     const c = classify(m)
-    if (c && (!out.length || i / last - out[out.length - 1].pos >= MIN_GAP)) out.push({ rowId: m.id, kind: c.kind, label: c.label, at: m.timestamp.getTime(), pos: i / last })
+    if (c) out.push({ rowId: m.id, kind: c.kind, label: c.label, at: m.timestamp.getTime(), pos: i / last })
   })
+  return out
+}
+
+/** Ticks for the rail only: one per slot, a verdict or block winning over a result or file. The export keeps every moment. */
+export function thinForRail(moments: KeyMoment[]): KeyMoment[] {
+  const rank = (k: MomentKind) => (k === 'verdict' || k === 'blocked' ? 2 : 1)
+  const out: KeyMoment[] = []
+  for (const m of moments) {
+    const prev = out[out.length - 1]
+    if (!prev || m.pos - prev.pos >= MIN_GAP) out.push(m)
+    else if (rank(m.kind) > rank(prev.kind)) out[out.length - 1] = m
+  }
   return out
 }
 

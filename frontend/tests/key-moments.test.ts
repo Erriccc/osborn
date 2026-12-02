@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { deriveMoments, momentsMarkdown } from '../src/lib/key-moments'
+import { deriveMoments, momentsMarkdown, thinForRail } from '../src/lib/key-moments'
 import type { ChatMessage } from '../src/components/voice/shared'
 
 const row = (id: string, extra: Partial<ChatMessage>, t = 0): ChatMessage =>
@@ -25,5 +25,8 @@ assert.deepEqual(deriveMoments([]), [])
 assert.equal(momentsMarkdown([]), '')
 assert.match(momentsMarkdown(m), /^# Key moments\n\n- .*\*\*Decision\*\* ok let's go with option B/)
 for (const t of ["don't do it", 'should we go with Redis?', "I don't want to go with B, let's go with", 'how do I do it?']) assert.deepEqual(deriveMoments([row('n', { role: 'user', content: t })]), [], t)
-assert.equal(deriveMoments([row('x', { fileRef: { filePath: '/a', fileName: 'a' } }), row('y', { fileRef: { filePath: '/b', fileName: 'b' } }), ...Array.from({ length: 100 }, (_, i) => row('z' + i, {}))]).length, 1)
+const crowd = deriveMoments([row('x', { fileRef: { filePath: '/a', fileName: 'a' } }), row('y', { steward: { verdict: 'BLOCK', summary: 's' } as any }), ...Array.from({ length: 100 }, (_, i) => row('z' + i, {}))])
+assert.equal(crowd.length, 2)
+assert.deepEqual(thinForRail(crowd).map(x => [x.rowId, x.kind]), [['y', 'blocked']])
+assert.equal(m[2].label, 'no')
 console.log('key-moments: ok')

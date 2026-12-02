@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, type RefObject } from 'react'
-import { KIND_TITLE, momentsMarkdown, type KeyMoment, type MomentKind } from '@/lib/key-moments'
+import { KIND_TITLE, momentsMarkdown, thinForRail, type KeyMoment, type MomentKind } from '@/lib/key-moments'
 
 // Modelled on the transcript scrollbar markers of a code editor: a slim rail on the
 // chat's right edge, one tick per moment at its place in the conversation.
@@ -30,7 +30,7 @@ export function KeyMomentsRail({ moments, scrollRef }: { moments: KeyMoment[]; s
       <button onClick={copy} title={copied ? 'Copied' : 'Copy key moments'} aria-label="Copy key moments"
         className="pointer-events-auto mb-1 text-[10px] leading-none text-gray-400 hover:text-ink min-h-5 min-w-5">{copied ? '✓' : '⧉'}</button>
       <div className="relative flex-1 w-px bg-gray-700/60">
-        {moments.map(m => (
+        {thinForRail(moments).map(m => (
           <button key={m.rowId} onClick={() => jump(m)} title={`${KIND_TITLE[m.kind]}: ${m.label}`} aria-label={`${KIND_TITLE[m.kind]}: ${m.label}`}
             style={{ top: `${m.pos * 100}%` }}
             className="pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 left-1/2 w-5 h-5 flex items-center justify-center group">
