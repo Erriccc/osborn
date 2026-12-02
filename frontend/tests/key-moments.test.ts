@@ -14,7 +14,7 @@ const msgs: ChatMessage[] = [
   row('f', { fileRef: { filePath: '/x/plan.md', fileName: 'plan.md' } }, 5),
   row('g', { role: 'system', content: 'writer: done\n  it', agentResult: { agent: 'writer', result: 'done\n  it', at: '' } as any }, 6),
   row('h', { role: 'user', content: 'how is it going' }, 7),
-  row('i', { role: 'user', content: 'let us go with '.repeat(20) }, 8),
+  row('i', { role: 'user', content: "let's go with " + 'word '.repeat(40) }, 8),
 ]
 const m = deriveMoments(msgs)
 assert.deepEqual(m.map(x => [x.rowId, x.kind]), [['b', 'decision'], ['c', 'verdict'], ['d', 'blocked'], ['f', 'file'], ['g', 'result']])
