@@ -4,7 +4,6 @@ import { useState, useEffect, useRef, useCallback, useMemo, type ReactNode } fro
 import { MessageBubble } from './MessageBubble'
 import { ApprovalCard, type PermissionRequest } from './PermissionModal'
 import { KeyMomentsRail } from './KeyMomentsRail'
-import { deriveMoments } from '@/lib/key-moments'
 import type { ChatMessage, SpeakingChunk } from './shared'
 
 // Suggestion prompts (AI SDK style)
@@ -55,7 +54,6 @@ export function ChatPanel({
   const showSpeakingPillRef = useRef(false)
   const speakingElRef = useRef<HTMLElement | null>(null)
   const shown = useMemo(() => messages.filter(m => m.category !== 'log'), [messages])
-  const moments = useMemo(() => deriveMoments(shown), [shown])
 
   // Track whether the user is near the bottom of the scroll container.
   // We update this synchronously on every scroll event so the auto-scroll
@@ -147,7 +145,7 @@ export function ChatPanel({
           </svg>
         </button>
       )}
-      <KeyMomentsRail moments={moments} scrollRef={scrollRef} />
+      <KeyMomentsRail rows={shown} scrollRef={scrollRef} />
       {corner && <div className="absolute bottom-3 right-3 lg:bottom-auto lg:top-2 lg:right-2 z-20">{corner}</div>}
       <div
         ref={scrollRef}
