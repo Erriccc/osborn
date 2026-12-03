@@ -9,7 +9,7 @@ import { voice, initializeLogger, type Agent } from '@livekit/agents'
 import { CloudTurnDetector } from './turn-detector-shim.js'
 import { SayPacer } from './say-pacer.js'
 import { speechRecord, appendSpeechRecord, type SpeechOutcome, type SpeechParts } from './speech-record.js'
-import { staleIdOnConsume, isStaleBlock, heardSlice, expiredChars, isExpired, ReplayScheduler, takePending, putBack, settleAfterSay, expireDecision, appendBlock, partitionForReplay, liveBlocks, joinBlocks, totalChars, type SuppressedBlock } from './stale-turn.js'
+import { staleIdOnConsume, isStaleBlock, heardSlice, playedSeconds, expiredChars, isExpired, ReplayScheduler, takePending, putBack, settleAfterSay, expireDecision, appendBlock, partitionForReplay, liveBlocks, joinBlocks, totalChars, type SuppressedBlock } from './stale-turn.js'
 import {
   Room, RoomEvent, RemoteParticipant, LocalParticipant, DisconnectReason, ParticipantKind,
 } from '@livekit/rtc-node'
@@ -4389,15 +4389,10 @@ async function main() {
               // Best case: LiveKit gave us word-accurate transcript (requires alignedTranscript TTS)
               spokenText = sdkTranscript
               method = 'sdk-transcript'
-            } else if (sdkPlaybackSec > 0) {
-              // Second: LiveKit gave us playback duration — estimate chars from it
-              spokenText = heardSlice(data.text, sdkPlaybackSec * CHARS_PER_SEC)
-              method = 'sdk-position'
             } else if (playbackStartedAt !== null) {
-              // Third: use our wall-clock timer from first audio frame
-              const elapsedSec = (Date.now() - playbackStartedAt) / 1000
-              spokenText = heardSlice(data.text, elapsedSec * CHARS_PER_SEC)
-              method = 'wall-clock'
+              // Second: the SDK's playback position (it may be an earlier chunk's) capped by the wall clock since this chunk's first frame
+              spokenText = heardSlice(data.text, (playedSeconds(sdkPlaybackSec, playbackStartedAt, Date.now()) ?? 0) * CHARS_PER_SEC)
+              method = sdkPlaybackSec > 0 ? 'sdk-position' : 'wall-clock'
             } else {
               // Fallback: interrupt fired before first frame — nothing played yet: the opening word at most (#675)
               spokenText = heardSlice(data.text, 0)
