@@ -314,8 +314,6 @@ t('interruptedWork: only rows opened before this process with no result; closes 
   assert.ok(note.includes('writer: fix login') && note.includes('interrupted'))
 })
 
-rmSync(home, { recursive: true, force: true })
-console.log(`\n${pass} passed`)
 
 
 // #612: park a tangent, and tell a late result with its thread.
@@ -335,11 +333,14 @@ console.log(`\n${pass} passed`)
   t('a delivered row is not parked', () => {
     assert.deepEqual(L.parkableThreads([withThread, rec(5, { kind: 'work_delivered', id: tid, by: 'spoken' })], 'can you open the pull request for the login ticket'), [])
   })
-  t('a parked row is open and fileable only while its work is in flight', () => {
+  t('a parked row is open only while its work is in flight, and is never fileable', () => {
     const th = 'diagnose the disk full problem on the server'
     const parked = rec(3, { kind: 'open_loop', id: L.loopIds.parked(th), text: `Parked thread, work still in flight: ${th}`, fg: true, source: 'inferred', origin: 'system' })
     assert.equal(L.openLoops([withThread, parked]).some((i) => i.id === L.loopIds.parked(th)), true)
     assert.equal(L.openLoops([withThread, parked, rec(5, { kind: 'work_delivered', id: tid, by: 'spoken' })]).some((i) => i.id === L.loopIds.parked(th)), false)
+    assert.equal(L.foldLoops([withThread, parked, rec(5, { kind: 'work_delivered', id: tid, by: 'spoken' })]).get(L.loopIds.parked(th))!.open, false)
+    assert.equal(L.fileableLoops([withThread, parked]).some((i) => i.id === L.loopIds.parked(th)), false)
+    assert.equal(L.parkableThreads([withThread, parked], 'can you open the pull request for the login ticket').length, 0)
   })
   t('the late-result notice names the thread', () => {
     const row = { ...L.foldLoops([withThread, rec(9, { kind: 'work_result', id: tid, result: 'logs filled /var' })]).get(tid)! }
@@ -348,3 +349,6 @@ console.log(`\n${pass} passed`)
     assert.ok(note.includes('logs filled'), note)
   })
 }
+
+rmSync(home, { recursive: true, force: true })
+console.log(`\n${pass} passed`)

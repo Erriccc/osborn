@@ -31,7 +31,7 @@ import { monitorEventLoopDelay } from 'node:perf_hooks'
 import { stewardGate } from './steward-gate.js'
 import { issueGate } from './issue-gate.js'
 import { addressedPoints, turnPoints } from './points.js'
-import { appendLoopRecord, classifyPromptOrigin, diffTodos, extractAsks, loopIds, MAX_PROMPT_BYTES, parkableThreads, readLoopRecords, takeLoopsRecap, workLedgerEnabled, type LoopRecordInput, type SpokenLine } from './loops-ledger.js'
+import { appendLoopRecord, classifyPromptOrigin, diffTodos, extractAsks, loopIds, MAX_PROMPT_BYTES, namesThread, parkableThreads, readLoopRecords, takeLoopsRecap, workLedgerEnabled, type LoopRecordInput, type SpokenLine } from './loops-ledger.js'
 import { stripInjected } from './content/lens-strip.js'
 import { outboundText } from './follow-through-client.js'
 import { writeLastSession } from './content/lens-paths.js'
@@ -1441,8 +1441,10 @@ export class ClaudeLLM extends llm.LLM {
       if (origin === 'user_mic') {
         const said = stripInjected(String(prompt || ''), 'user').text
         this.#parkTangents(said, sessionId)
-        this.#lastAsk = said.replace(/\s+/g, ' ').trim().slice(0, 160)
-        this.#lastAskSid = sessionId || this.#sessionId
+        if (namesThread(said)) {
+          this.#lastAsk = said.replace(/\s+/g, ' ').trim().slice(0, 160)
+          this.#lastAskSid = sessionId || this.#sessionId
+        }
         const asks = extractAsks(prompt)
         for (const ask of asks) this.recordLoop({ kind: 'ask', id: loopIds.ask(ask), text: ask, source: 'explicit', origin }, sessionId)
         // A long turn (#455): each point is a local `point` item; the checklist rides on this turn's context.

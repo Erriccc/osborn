@@ -9,7 +9,7 @@ import { voice, initializeLogger, type Agent } from '@livekit/agents'
 import { CloudTurnDetector } from './turn-detector-shim.js'
 import { SayPacer } from './say-pacer.js'
 import { speechRecord, appendSpeechRecord, type SpeechOutcome, type SpeechParts } from './speech-record.js'
-import { staleIdOnConsume, isStaleBlock, heardSlice, playedSeconds, expiredChars, isExpired, ReplayScheduler, takePending, putBack, settleAfterSay, expireDecision, appendBlock, partitionForReplay, liveBlocks, joinBlocks, totalChars, type SuppressedBlock } from './stale-turn.js'
+import { staleIdOnConsume, isStaleBlock, heardSlice, playedSeconds, expiredChars, isExpired, ReplayScheduler, takePending, putBack, settleAfterSay, expireDecision, appendBlock, partitionForReplay, liveBlocks, joinBlocks, totalChars, UnheardGap, type SuppressedBlock } from './stale-turn.js'
 import {
   Room, RoomEvent, RemoteParticipant, LocalParticipant, DisconnectReason, ParticipantKind,
 } from '@livekit/rtc-node'
@@ -75,7 +75,6 @@ import { decideNextSession, planSwitch, resolveSessionCwd, keepNonConversationIt
 import { confirmGate, dryRunKey, REWIND_PREVIEW_TTL_MS, type RewindPreviewed } from './rewind-confirm.js'
 import { createSmitheryProxy, destroySmitheryProxy, parseSmitheryUrl, isSmitheryUrl, SmitheryAuthorizationError } from './smithery-proxy.js'
 import { DIRECT_MODE_PROMPT, PHONE_PERMISSION_DENIED, getSpokeReport, getUndeliveredNote, getInterruptedWorkNote, getNoiseCancelNote, getDroppedUnspokenNote, getUnheardGapNote } from './prompts.js'
-import { UnheardGap } from './unheard-gap.js'
 import { MCP_CATALOG, readApprovalMode, isProjectMode, projectModeOf, writeApprovalMode, writeProjectMode, writeCrossProjectRecall, isRepoSlug } from './config.js'
 import { launchLibraryOnSessionEnd, launchLibrarySweep, librarySweepHealth, setLibraryLiveSessions, isContentLensEnabled, launchLoopsFlush, flushLastSessionThenExit } from './content/lens-launch.js'
 import { hasContentModelKey } from './content/content-llm.js'
@@ -3478,7 +3477,7 @@ async function main() {
       if (noticeTimes.length && Date.now() - noticeTimes[noticeTimes.length - 1] < 20_000) return
       const text = unheardGap.take(Date.now())
       if (!text) return
-      droppedUnspokenChars = Math.max(0, droppedUnspokenChars - text.length)  // told here: the next user turn's dropped-text note must not count it again
+      droppedUnspokenChars = Math.max(0, droppedUnspokenChars - unheardGap.takenChars)  // told here: the next user turn's dropped-text note must not count it again
       const ctx = new llm.ChatContext()
       ctx.addMessage({ role: 'user', content: getUnheardGapNote(text) })
       currentLLM.chat({ chatCtx: ctx })
@@ -4300,6 +4299,8 @@ async function main() {
   type SayItem = { text: string; messageId?: string; chunkIndex?: number; speed?: number; retired?: (id: string) => boolean }
   // Turns a barge-in cut off: their unsent chunks stay in the next prompt but are never replayed aloud.
   const cutTurnIds = new Set<string>()
+  /** A block of a turn the user cut off or that was retired (#456): never spoken, never counted as unheard. */
+  const isCutBlock = (id?: string) => (!!id && cutTurnIds.has(id)) || isStaleBlock(staleTurnId, id, (t) => !!currentLLM?.isRetiredTurnId(t))
   let currentTts: any = null
   const sayPacer = new SayPacer<SayItem>()
   let sayPumpTimer: NodeJS.Timeout | null = null
@@ -4326,12 +4327,13 @@ async function main() {
   function dropExpired(blocks: SuppressedBlock[], now: number) {
     droppedUnspokenChars += expiredChars(blocks, now)
     const heardNever: string[] = []
+    let rawChars = 0
     for (const b of blocks) {
       if (!isExpired(b.at, now)) continue
       recordSpeech('stale', { messageId: b.turnId, unheard: b.text })
-      if (!(b.turnId && cutTurnIds.has(b.turnId)) && !isStaleBlock(staleTurnId, b.turnId, (id) => !!currentLLM?.isRetiredTurnId(id))) heardNever.push(b.text)
+      if (!isCutBlock(b.turnId)) { heardNever.push(b.text); rawChars += b.text.length }
     }
-    if (heardNever.length) unheardGap.add(heardNever.join(' '), now)
+    if (heardNever.length) unheardGap.add(heardNever.join(' '), now, rawChars)
   }
   /** A late block from a turn the user already cut off (#456): dropped, never buffered, or the 1.2s replay could still speak it. */
   function staleSay(d: SayItem): boolean {
@@ -4502,7 +4504,7 @@ async function main() {
     if (!blocks.length || !currentSession) return
     // Blocks of a turn the user cut off (a phone "stop that" interrupts without a new turn) are never spoken, but stay buffered so the next prompt still carries them; expired ones go.
     const now = Date.now()
-    const { speak, keep, expired } = partitionForReplay(blocks, now, (id) => !!id && cutTurnIds.has(id) || isStaleBlock(staleTurnId, id, (t) => !!currentLLM?.isRetiredTurnId(t)))
+    const { speak, keep, expired } = partitionForReplay(blocks, now, isCutBlock)
     lastInterruption = rest && { ...rest, suppressedBlocks: keep }
     dropExpired(blocks, now)
     if (expired) console.log(`🤐 [suppressed] REPLAY EXPIRED ${expired} block(s) older than 60s`)

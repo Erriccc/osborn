@@ -287,25 +287,25 @@ export function foldLoops(records: LoopRecord[]): Map<string, LoopItem> {
     if (isWorkKind(r.kind)) applyWork(item, r)
     items.set(r.id, item)
   }
+  // A parked tangent (#612) is moot once no delegated work for its thread is in flight (told or dropped).
+  const all = [...items.values()]
+  for (const item of all) {
+    if (item.open && item.id.startsWith('parked:') && !all.some((w) => w.open && isWorkKind(w.kind) && !!w.thread && loopIds.parked(w.thread) === item.id)) item.open = false
+  }
   return items
-}
-
-/** A parked tangent (#612) is moot once no delegated work for its thread is in flight (told or dropped): neither filed nor recapped. */
-function parkedMoot(item: LoopItem, items: LoopItem[]): boolean {
-  return item.id.startsWith('parked:') && !items.some((w) => w.open && isWorkKind(w.kind) && !!w.thread && loopIds.parked(w.thread) === item.id)
 }
 
 /** Items still open and not yet filed. */
 export function openLoops(records: LoopRecord[]): LoopItem[] {
-  const items = [...foldLoops(records).values()]
-  return items.filter((i) => i.open && !i.filedUrl && !i.judged && !!i.text && !parkedMoot(i, items))
+  return [...foldLoops(records).values()].filter((i) => i.open && !i.filedUrl && !i.judged && !!i.text)
 }
 
 /** Open items this machine may file: written by the foreground voice session only. */
 export function fileableLoops(records: LoopRecord[]): LoopItem[] {
   // A point inferred from a long turn stays local until a read-back exists (#461).
   // Delegated work is tracked for delivery here, never filed.
-  return openLoops(records).filter((i) => i.fg && i.kind !== 'point' && !isWorkKind(i.kind))
+  // A parked row is a local reminder: its text is the user's own speech and its claim ("work in flight") expires.
+  return openLoops(records).filter((i) => i.fg && i.kind !== 'point' && !isWorkKind(i.kind) && !i.id.startsWith('parked:'))
 }
 
 function isLoopRecord(o: any): o is LoopRecord {
@@ -427,14 +427,17 @@ function isStaleOrRedundant(row: LoopItem, ctx: { records: LoopRecord[]; now: nu
 
 const PARK_MIN_TERMS = 3
 
+/** A turn with enough key terms to name a thread: a one-word "yes" or "ok" never replaces the thread. */
+export const namesThread = (userText: string): boolean => terms(userText).size >= PARK_MIN_TERMS
+
 /**
  * Threads to park (#612): the user's thread for each delegation still open (running, or a result nobody has told)
  * when a turn of `userText` shares no key term with it. A short turn ("yes", "ok") never parks. Pure; the caller
- * records each as an `open_loop` (one row per thread text), which follow-through files in public mode.
+ * records each as an `open_loop` (one row per thread text), a local row that follow-through never files.
  */
 export function parkableThreads(records: LoopRecord[], userText: string, max = 2): string[] {
+  if (!namesThread(userText)) return []
   const now = terms(userText)
-  if (now.size < PARK_MIN_TERMS) return []
   const out: string[] = []
   const folded = foldLoops(records)
   for (const i of folded.values()) {
@@ -588,9 +591,9 @@ export function takeLoopsRecap(workingDir: string, max = RECAP_MAX, skipSession?
     const unfiled: Array<{ sessionId: string; item: LoopItem }> = []
     for (const { sessionId, path } of ledgersIn(osbDir)) {
       const folded = foldLoops(readLoopRecordsAt(path))
-      const all = [...folded.values()]
-      for (const item of all) {
-        if (parkedMoot(item, all)) continue
+      for (const item of folded.values()) {
+        // A parked tangent (#612) is open only while its work row is, and that row is recapped (or told) itself.
+        if (item.id.startsWith('parked:')) continue
         // One line per delegation: an open dispatch:<id> row ("Unfinished … run", "cut off") already says its work:<id>.
         if (item.id.startsWith('work:') && folded.get(loopIds.dispatch(item.id.slice(5)))?.open) continue
         // Foreground items only, as for filing: a background slot keeps its ledger local.

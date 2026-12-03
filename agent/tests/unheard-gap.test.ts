@@ -1,7 +1,7 @@
 // Unheard gap: reply text aged out unspoken is re-surfaced once, bounded, throttled.
 // Run: npx tsx agent/tests/unheard-gap.test.ts
 import assert from 'node:assert/strict'
-const { UnheardGap } = await import('../src/unheard-gap.js')
+const { UnheardGap } = await import('../src/stale-turn.js')
 const { getUnheardGapNote } = await import('../src/prompts.js')
 
 let pass = 0
