@@ -53,9 +53,12 @@ def ci_gate():
     try:
         head = gh("pr", "view", m.group(1), "--json", "headRefOid", "--jq", ".headRefOid")
         state = gh("api", f"repos/{os.environ.get('GITHUB_REPOSITORY', '')}/commits/{head}/status", "--jq",
-                   '[.statuses[] | select(.context == "agent-review") | .state][0] // ""') if re.fullmatch(r"[0-9a-f]{40}", head) else ""
+                   '[.statuses[] | select(.context == "agent-review") | .state + " " + .description][0] // ""') if re.fullmatch(r"[0-9a-f]{40}", head) else ""
     except Exception:
         state = ""
+    if state.endswith("minor finding(s)"):  # agent-review.yml: MINOR-only passes, but the PR stays a draft listing them
+        deny(f"Refused: PR #{m.group(1)} has only MINOR agent-review findings open; it stays a draft listing them.")
+    state = state.split(" ")[0]
     if state != "success":
         deny(f"Refused: the agent-review check is not green on PR #{m.group(1)}'s head ({state or 'not found'}). "
              "Wait for it with `gh pr checks <pr> --watch`, fix its findings and push; the PR stays a draft until then.")
