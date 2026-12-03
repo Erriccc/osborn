@@ -63,7 +63,7 @@ export type LoopSource = 'explicit' | 'inferred'
 export type BacklogHandler = 'session' | 'loop' | 'issue'
 
 export type LoopKind =
-  | 'session' | 'prompt' | 'ask' | 'point' | 'point_addressed'
+  | 'session' | 'prompt' | 'ask' | 'point' | 'point_addressed' | 'point_surfaced'
   | 'todo' | 'todo_status' | 'task' | 'task_status'
   | 'dispatch_started' | 'dispatch_stopped' | 'dispatch_severed'
   | 'steward_block' | 'steward_clear'
@@ -197,6 +197,8 @@ const OPENS: Partial<Record<LoopKind, (r: LoopRecord) => boolean>> = {
   // A point of a long turn (#455), its own kind so a build without it skips it; closed when the reply covered it.
   point: () => true,
   point_addressed: () => false,
+  // The point was brought back once at a pause (#455): still open, never brought back twice. Old builds skip the kind.
+  point_surfaced: () => true,
   todo: (r) => r.status !== 'completed',
   todo_status: (r) => r.status === 'pending' || r.status === 'in_progress',
   task: (r) => r.status !== 'completed' && r.status !== 'deleted',
@@ -244,7 +246,7 @@ function applyWork(item: LoopItem, r: LoopRecord): void {
   if (r.via) item.via = r.via
   if (r.thread && !item.thread) item.thread = r.thread
   if (r.kind === 'work_result') { item.result = r.result ?? r.text; item.resultAt = r.at }
-  if (r.kind === 'work_surfaced') { item.surfaced = (item.surfaced ?? 0) + 1; item.lastSurfacedAt = r.at }
+  if (r.kind === 'work_surfaced' || r.kind === 'point_surfaced') { item.surfaced = (item.surfaced ?? 0) + 1; item.lastSurfacedAt = r.at }
 }
 
 /** Fold the ledger: the last record per item id wins. `prompt` and `session` lines are never items. */
@@ -291,6 +293,7 @@ export function foldLoops(records: LoopRecord[]): Map<string, LoopItem> {
     }
     item.open = opens(r)
     if (isWorkKind(r.kind)) applyWork(item, r)
+    else if (r.kind === 'point_surfaced') item.surfaced = (item.surfaced ?? 0) + 1
     items.set(r.id, item)
   }
   // A parked tangent (#612) is moot once no delegated work for its thread is in flight (told or dropped).
@@ -518,6 +521,22 @@ export function pendingDeliveries(records: LoopRecord[], now: number, opts: { ma
     })
     .sort((a, b) => a.resultAt!.localeCompare(b.resultAt!))
     .slice(0, opts.max ?? 1)
+}
+
+/** A point of a long turn is brought back only while it is this fresh, and only once it is this old (the reply to the turn gets first go). */
+const POINT_SURFACE_WINDOW_MS = 20 * 60 * 1000
+const POINT_SETTLE_MS = 20 * 1000
+
+/** Points of a long turn (#455) the reply never covered, oldest first, to bring back once at the next pause. Local rows: never filed here. */
+export function pendingPoints(records: LoopRecord[], now: number, opts: { max?: number; sinceMs?: number } = {}): LoopItem[] {
+  return [...foldLoops(records).values()]
+    .filter((i) => i.kind === 'point' && i.fg && i.open && !i.judged && !i.filedUrl && !!i.text && !(i.surfaced ?? 0))
+    .filter((i) => {
+      const t = Date.parse(i.at)
+      return now - t >= POINT_SETTLE_MS && now - t <= POINT_SURFACE_WINDOW_MS && (opts.sinceMs === undefined || t >= opts.sinceMs)
+    })
+    .sort((a, b) => a.at.localeCompare(b.at))
+    .slice(0, opts.max ?? 3)
 }
 
 /** True while a new notice would break the limit: one per 5 minutes, three per hour, per process and per session (this session's `work_surfaced` records plus `extraAt`, the times this process sent). */
