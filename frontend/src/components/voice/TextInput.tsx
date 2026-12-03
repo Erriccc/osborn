@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useState, useRef } from 'react'
+import { VIDEO_ACCEPT, VIDEO_EXTS } from '@/lib/attachments'
 
 export interface AttachedFile {
   file: File
@@ -17,13 +18,16 @@ const statusBorder = (af: AttachedFile) =>
   af.uploadStatus === 'error' ? 'border-red-500' : 'border-gray-700'
 
 // The picker's file types; a drop is filtered by the same list.
-const ACCEPT = 'image/*,video/*,.mp4,.mov,.webm,.pdf,.txt,.md,.json,.ts,.tsx,.js,.jsx,.py,.go,.rs,.java,.c,.cpp,.h'
+const ACCEPT = `image/*,video/*,${VIDEO_ACCEPT},.pdf,.txt,.md,.json,.ts,.tsx,.js,.jsx,.py,.go,.rs,.java,.c,.cpp,.h`
 const accepts = (f: File) => ACCEPT.split(',').some((a) =>
   a.endsWith('/*') ? f.type.startsWith(a.slice(0, -1)) : f.name.toLowerCase().endsWith(a))
 
 // Browsers type a .ts file as video (video/mp2t, video/vnd.dlna.mpeg-tts); here it is TypeScript.
+export const isVideoFile = (f: File) => f.type.startsWith('video/') && !/\.tsx?$/i.test(f.name)
+
+// Only what the chat can play counts as video (mkv/avi/3gp do not play inline); anything else is a file card.
 export const attachmentKind = (f: File): AttachedFile['type'] =>
-  f.type.startsWith('image/') ? 'image' : f.type.startsWith('video/') && !/\.tsx?$/i.test(f.name) ? 'video' : 'file'
+  f.type.startsWith('image/') ? 'image' : isVideoFile(f) && VIDEO_EXTS.test(f.name) ? 'video' : 'file'
 
 export function TextInput({
   draft,
@@ -196,7 +200,7 @@ export function TextInput({
           {/* Send — 44pt target on touch (P1.10) */}
           <button
             type="submit"
-            disabled={(!text.trim() && attachedFiles.length === 0) || attachedFiles.some((a) => a.uploadStatus === 'uploading')}
+            disabled={(!text.trim() && attachedFiles.length === 0) || attachedFiles.some((a) => a.uploadStatus === 'uploading' || a.uploadStatus === 'pending')}
             className="w-9 h-9 max-sm:w-11 max-sm:h-11 flex items-center justify-center rounded-full bg-gradient-to-br from-amber-400 to-amber-600 hover:from-amber-500 hover:to-amber-700 disabled:from-gray-700 disabled:to-gray-700 disabled:cursor-not-allowed active:scale-95 transition-all shadow-[0_2px_12px_rgba(245,158,11,0.35)] disabled:shadow-none shrink-0"
           >
             <svg className="w-4 h-4 text-gray-950" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.4}>

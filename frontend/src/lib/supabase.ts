@@ -15,6 +15,8 @@ export interface UploadResult {
   success: boolean
   url?: string
   error?: string
+  /** Set when the file is over MAX_UPLOAD_BYTES, so callers need not re-check the size. */
+  errorCode?: 'too_large'
   fileName?: string
   fileType?: string
   size?: number
@@ -30,7 +32,7 @@ export async function uploadFile(file: File, folder: string = 'uploads'): Promis
 
   if (file.size > MAX_UPLOAD_BYTES) {
     const mb = Math.round(MAX_UPLOAD_BYTES / (1024 * 1024))
-    return { success: false, error: `${file.name} is ${(file.size / (1024 * 1024)).toFixed(1)} MB; the limit is ${mb} MB` }
+    return { success: false, error: `${file.name} is ${(file.size / (1024 * 1024)).toFixed(1)} MB; the limit is ${mb} MB`, errorCode: 'too_large' }
   }
 
   try {

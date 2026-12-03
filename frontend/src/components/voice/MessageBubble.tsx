@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react'
 import { MarkdownMessage } from '../MarkdownMessage'
 import { FileCard } from '../chat/FileCard'
+import { IMAGE_EXTS, VIDEO_EXTS } from '@/lib/attachments'
 import { userBubbleText, MARKDOWN_CHAR_RE } from '@/lib/chat-echo'
 import { stripProvenance, type ChatMessage, type CompactionMarker, type MessagePart, type SpeakingChunk, type StewardVerdict, type AgentResultRecord } from './shared'
 
@@ -315,8 +316,6 @@ function parseMessageParts(content: string): MessagePart[] {
 
 // Render text content with inline image support
 function MessageContent({ content }: { content: string }) {
-  const IMAGE_EXTS = /\.(png|jpg|jpeg|gif|webp|svg|bmp)$/i
-  const VIDEO_EXTS = /\.(mp4|mov|webm|m4v)(\?|$)/i
   // Match [Image: name](url) and [File: name](url)
   const attachRegex = /\[(?:Image|File):\s*([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g
 
