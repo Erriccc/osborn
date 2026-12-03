@@ -17,7 +17,8 @@
  *  - rephrase: the next request repeats most of this one's words, or opens "I said"/"again".
  *  - rework: the next request asks to redo or undo it.
  */
-import { renameSync, writeFileSync } from 'node:fs'
+import { mkdirSync, renameSync, writeFileSync } from 'node:fs'
+import { dirname } from 'node:path'
 import { getSessionPaths, readRawJsonl } from './session-access.js'
 import { getSidecarPath } from './session-store.js'
 
@@ -126,6 +127,7 @@ export function writeOutcomes(sessionId: string, projectDir: string): string | n
   if (!recs.length) return null
   const out = getSidecarPath(sessionId, projectDir, 'outcomes.jsonl')
   const tmp = `${out}.tmp`
+  mkdirSync(dirname(out), { recursive: true })
   writeFileSync(tmp, recs.map(r => JSON.stringify(r)).join('\n') + '\n', 'utf-8')
   renameSync(tmp, out)
   return out
