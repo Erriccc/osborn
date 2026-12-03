@@ -38,7 +38,7 @@ import { stripInjected } from './content/lens-strip.js'
 import { outboundText } from './follow-through-client.js'
 import { writeLastSession } from './content/lens-paths.js'
 import { parseStewardVerdict, appendStewardRecord, agentResultRecord, githubIssueBase, type StewardRecord } from './steward-verdict.js'
-import { ROLES, EDIT_TOOLS, roleOf, coreRole, installsSkillsSilently, parseFrontMatter, type Role, type WriteRule } from './agent-store.js'
+import { ROLES, EDIT_TOOLS, ROUTABLE_ROLES, parseRoleModels, roleOf, coreRole, installsSkillsSilently, parseFrontMatter, type Role, type WriteRule } from './agent-store.js'
 import { isOwnApiCurl } from './canvas-key.js'
 import { currentIdOnPush } from './stale-turn.js'
 import { markPush, markHookDone } from './turn-timing.js'
@@ -728,7 +728,29 @@ export function applyTurbo(
   if (!turbo) return agents
   const out: Record<string, any> = {}
   for (const [name, agent] of Object.entries(agents)) {
-    out[name] = { ...agent, model: FAST_MODEL }
+    // The quality gates keep their own model: turbo never downgrades the steward or reviewer (#703).
+    const gate = coreRole(name, NAMED_AGENTS)
+    out[name] = gate === 'steward' || gate === 'reviewer' ? agent : { ...agent, model: FAST_MODEL }
+  }
+  return out
+}
+
+/**
+ * Per-role model routing (#703): a built-in writer/tester named in `roleModels` (OSBORN_ROLE_MODELS,
+ * see parseRoleModels) gets that model id; every other agent, and every user agent, keeps its own.
+ * Off (returns the input) when the map is empty. NEVER mutates the input. Does not touch the
+ * process-wide Opus/Sonnet/Haiku aliases, so the reasoner, steward and reviewer are unaffected.
+ */
+export function applyRoleModels(
+  agents: Record<string, any>,
+  roleModels: Partial<Record<string, string>>,
+): Record<string, any> {
+  if (!Object.keys(roleModels).length) return agents
+  const out: Record<string, any> = {}
+  for (const [name, agent] of Object.entries(agents)) {
+    const role = coreRole(name, NAMED_AGENTS)
+    const id = role && (ROUTABLE_ROLES as readonly string[]).includes(role) ? roleModels[role] : undefined
+    out[name] = id ? { ...agent, model: id } : agent
   }
   return out
 }
@@ -3515,9 +3537,12 @@ class ClaudeLLMStream extends llm.LLMStream {
         // the override entirely. Explicitly apply applyTurbo(NAMED_AGENTS)
         // so built-in agents always get FAST_MODEL when turbo is on.
         agents: applyGrounding(
-          this.#llmRef.turbo
-            ? applyTurbo(this.#opts.agents ?? NAMED_AGENTS, true)
-            : (this.#opts.agents ?? NAMED_AGENTS),
+          applyRoleModels(
+            this.#llmRef.turbo
+              ? applyTurbo(this.#opts.agents ?? NAMED_AGENTS, true)
+              : (this.#opts.agents ?? NAMED_AGENTS),
+            parseRoleModels(process.env.OSBORN_ROLE_MODELS),
+          ),
           this.#sessionId,
           this.#opts.workingDirectory,
         ),

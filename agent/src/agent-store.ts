@@ -136,6 +136,23 @@ function roleBehaviours(role: Role, isCore: boolean): string[] {
 
 export const AGENT_MODELS = ['inherit', 'sonnet', 'opus', 'haiku', 'fable'] as const
 export const isAgentModel = (m: unknown): m is string => typeof m === 'string' && ((AGENT_MODELS as readonly string[]).includes(m) || /^claude-/.test(m))
+/** Roles a cheap model may take over (#703). The reasoner, steward and reviewer are never routed away from Claude. */
+export const ROUTABLE_ROLES = ['writer', 'tester'] as const
+
+/**
+ * Parse OSBORN_ROLE_MODELS, e.g. `writer=deepseek/deepseek-v4.1-flash-1017,tester=deepseek/deepseek-v4.1-flash-1017`.
+ * Only ROUTABLE_ROLES and plain model ids are kept; anything else is dropped. Empty/unset gives {} (routing off).
+ */
+export function parseRoleModels(raw: unknown): Partial<Record<Role, string>> {
+  const out: Partial<Record<Role, string>> = {}
+  if (typeof raw !== 'string') return out
+  for (const part of raw.split(',')) {
+    const [role, id] = part.split('=').map((x) => x.trim())
+    if ((ROUTABLE_ROLES as readonly string[]).includes(role) && /^[A-Za-z0-9][A-Za-z0-9._\/:~-]{0,100}$/.test(id || '')) out[role as Role] = id
+  }
+  return out
+}
+
 export const AGENT_LIMITS = { name: 40, description: 500, prompt: 20000 } as const
 
 /** Roles, chains and the editor's rules for the store (served by /agents and agents_status). */
