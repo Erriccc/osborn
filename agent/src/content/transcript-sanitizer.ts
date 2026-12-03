@@ -308,6 +308,9 @@ export function cleanTurnText(text: string, speaker: 'user' | 'assistant' = 'use
   return out || null
 }
 
+/** The person's own words in a user turn: index.ts user_text appends each attached file or image after a blank line and a [File:/[Image header. */
+export const cutAttachments = (text: string): string => text.split(/\n\n\[(?:File|Image)/)[0]
+
 /** Run the core over a record stream and return kept SanitizedRecords. Pure. */
 export function sanitizeTranscript(records: Iterable<RawRecord>): SanitizedRecord[] {
   const out: SanitizedRecord[] = []

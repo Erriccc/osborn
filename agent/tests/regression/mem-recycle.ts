@@ -81,7 +81,7 @@ check('R8b', /charsSeenMB/.test(llm) && /maxMsgKB/.test(llm) && /lastMsg/.test(l
 void tap
 
 // ── R9: checkpoints array is capped (bounded-leak fix, 0.9.264) ─────────────
-const cap = anchoredSlice(llm, 'captureCheckpoint(checkpointId: string)', { len: 900 })
+const cap = anchoredSlice(llm, 'captureCheckpoint(checkpointId: string', { endAnchor: 'Checkpoint captured' })
 check('R9a', /#checkpoints\.length > 600/.test(cap) && /splice\(1,/.test(cap),
   'captureCheckpoint caps the array (drop the middle, splice from index 1)')
 check('R9b', /splice\(1/.test(cap) && !/splice\(0/.test(cap),

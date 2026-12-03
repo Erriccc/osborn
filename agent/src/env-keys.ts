@@ -60,6 +60,7 @@ export const AGENT_ENV_KEYS: AgentEnvKey[] = [
   { key: 'OSBORN_OWNER_USER_ID', required: false, explicit: true, description: 'Machine owner user id; only a participant whose token metadata userId matches may control the agent. Unset = single-tenant newest-joiner mode.' },
   { key: 'OSBORN_FRONTEND_URL', required: false, explicit: true, description: 'Frontend base URL for artifact upload.' },
   { key: 'OSBORN_HOUSEKEEPING_DRYRUN', required: false, explicit: true, description: 'Set "0" to enable live housekeeping deletion; any other value / unset = dry-run (log only).' },
+  { key: 'OSBORN_DISK_CLEANUP', required: false, explicit: true, description: 'Set "on" to let the disk cleanup (disk-cleanup.ts, Fly only, runs with housekeeping every 6 h) delete idle checkouts under /workspace/wt and /workspace/lanes; unset = dry-run (log only). Independent of OSBORN_HOUSEKEEPING_DRYRUN.' },
   { key: 'DEV_DOMAIN', required: false, explicit: true, description: 'Wildcard dev-routing domain.' },
 ]
 

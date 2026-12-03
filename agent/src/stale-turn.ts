@@ -43,6 +43,17 @@ export function heardSlice(text: string, chars: number): string {
 }
 
 /**
+ * Seconds of this chunk that played before a cut. The SDK's last playback position can belong to an earlier chunk,
+ * so it never counts for more than the wall clock since this chunk's own first frame (#711 stage 3); with no first
+ * frame nothing played, so null.
+ */
+export function playedSeconds(sdkPlaybackSec: number, firstFrameAt: number | null, now: number): number | null {
+  if (firstFrameAt === null) return null
+  const wall = Math.max(0, (now - firstFrameAt) / 1000)
+  return sdkPlaybackSec > 0 ? Math.min(sdkPlaybackSec, wall) : wall
+}
+
+/**
  * Turn ids retired by a successful interrupt (#539 D). The SDK may emit no
  * `result` for an interrupted turn, so its id would otherwise name the next
  * reply and the gate would drop every block of it. Leftover blocks keep the

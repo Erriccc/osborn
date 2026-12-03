@@ -31,6 +31,7 @@ import { isTransportError } from './lens-model.js'
 import { hasContentModelKey } from './content-llm.js'
 import { DEFAULT_MIN_SPAN_MS, pageFileName, period, pickLibraryPeriod, segmentPeriods, type LibraryPeriod, type Segmentation } from './lens-library-select.js'
 import { rebuildIndex } from './lens-library-index.js'
+import { posInt } from '../lib/validate.js'
 import { contentHashFor, ingestPage, needsIngest, resolveIngestConfig, type IngestOptions, type IngestState } from './lens-ingest.js'
 
 export const MANIFEST_FILE = '.library-manifest.json'
@@ -142,8 +143,6 @@ export async function ingestPendingPages(dir: string, m: Manifest, o: IngestOpti
 export function libraryDirFor(dbPath: string, sessionId: string): string {
   return join(dirname(dbPath), 'library', sessionId.slice(0, 8))
 }
-
-const posInt = (n: unknown): n is number => Number.isInteger(n) && (n as number) > 0
 
 /** A manifest entry the segmentation can trust: finite row range and index, a page file, its own key. */
 function isValidEntry(key: string, e: any): e is ManifestEntry {

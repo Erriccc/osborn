@@ -3,7 +3,10 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react'
 import { MarkdownMessage } from '../MarkdownMessage'
 import { FileCard } from '../chat/FileCard'
+import { IMAGE_EXTS, VIDEO_EXTS } from '@/lib/attachments'
 import { userBubbleText, MARKDOWN_CHAR_RE } from '@/lib/chat-echo'
+import { splitWords, revealedWordCount } from '@/lib/live-words'
+import { useTick } from '@/lib/use-tick'
 import { stripProvenance, type ChatMessage, type CompactionMarker, type MessagePart, type SpeakingChunk, type StewardVerdict, type AgentResultRecord } from './shared'
 
 // Phase 1 of "compaction integrity / visible memory": a persistent, expandable
@@ -315,8 +318,6 @@ function parseMessageParts(content: string): MessagePart[] {
 
 // Render text content with inline image support
 function MessageContent({ content }: { content: string }) {
-  const IMAGE_EXTS = /\.(png|jpg|jpeg|gif|webp|svg|bmp)$/i
-  const VIDEO_EXTS = /\.(mp4|mov|webm|m4v)(\?|$)/i
   // Match [Image: name](url) and [File: name](url)
   const attachRegex = /\[(?:Image|File):\s*([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g
 
@@ -389,6 +390,20 @@ function MessageContent({ content }: { content: string }) {
         return <p key={i} className="text-sm leading-relaxed whitespace-pre-wrap">{text}</p>
       })}
     </div>
+  )
+}
+
+// The playing chunk, spoken words bright and the rest dim (#711). The count is
+// an estimate from time since playback began (lib/live-words).
+function RevealedWords({ text, startedAt, charsPerSec }: { text: string; startedAt: number; charsPerSec: number }) {
+  const words = React.useMemo(() => splitWords(text), [text])
+  useTick(120)
+  const n = revealedWordCount(words, Date.now() - startedAt, charsPerSec)
+  return (
+    <>
+      {words.slice(0, n).join('')}
+      <span className="text-gray-500">{words.slice(n).join('')}</span>
+    </>
   )
 }
 
@@ -606,7 +621,9 @@ export const MessageBubble = React.memo(function MessageBubble({
                       <span
                         className={isHighlighted ? 'bg-amber-500/20 rounded transition-colors' : undefined}
                       >
-                        {part.content}
+                        {isHighlighted && speakingChunk?.startedAt && speakingChunk.charsPerSec
+                          ? <RevealedWords text={part.content} startedAt={speakingChunk.startedAt} charsPerSec={speakingChunk.charsPerSec} />
+                          : part.content}
                       </span>
                     </p>
                   )

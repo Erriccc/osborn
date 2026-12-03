@@ -9,6 +9,7 @@ import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve, sep, posix } from 'node:path'
 import { promisify } from 'node:util'
 import MiniSearch from 'minisearch'
+import { COMMIT_SHA } from './lib/validate.js'
 import { STOPWORDS } from './stopwords.js'
 import { storeName, draftRole, isAgentModel, parseFrontMatter, catalogOrigin, unpinnedOrigin, pinnedSha, AGENT_LIMITS, type Role } from './agent-store.js'
 
@@ -163,7 +164,6 @@ export async function normaliseSource(src: CatalogSource, snap: Snapshot, read: 
 
 const GH_API = 'https://api.github.com'
 const GH_RAW = 'https://raw.githubusercontent.com'
-const COMMIT_SHA = /^[0-9a-f]{40}$/  // also keeps a hand-edited provenance sha out of URLs and git's argv
 const ghHeaders = (): Record<string, string> => ({
   'User-Agent': 'osborn-store',
   ...(process.env.GITHUB_TOKEN ? { Authorization: `Bearer ${process.env.GITHUB_TOKEN}` } : {}),
@@ -461,7 +461,7 @@ interface Recommendation { id: string; score: number; reason: string }
 // fillers the content lens adds (work, time, look, good, thing…) stay searchable here: in a
 // skill or agent description they name what it does ("time tracking", "look up").
 const STOP = new Set([...STOPWORDS, 'use', 'agent', 'skill', 'skills', 'agents', 'using', 'used', 'user', 'users', 'help', 'let', 'please', 'new'])
-const processTerm = (t: string) => { const w = t.toLowerCase(); return w.length < 3 || STOP.has(w) || /^\d+$/.test(w) ? null : w }
+export const processTerm = (t: string) => { const w = t.toLowerCase(); return w.length < 3 || STOP.has(w) || /^\d+$/.test(w) ? null : w }
 
 /** Ranks entries against what the user does (installed skills, agents, recent session titles); installed ids are left out. */
 export function recommend(entries: CatalogEntry[], signals: Signal[], installed: Set<string>, limit = 8): Recommendation[] {
