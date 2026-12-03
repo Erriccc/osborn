@@ -52,6 +52,8 @@ export function cleanItem(raw: unknown): FollowUpItem | null {
   if (!text) return null
   const detail = o.kind === 'tested_change' ? cleanDetail(o.detail) : undefined
   if (o.kind === 'tested_change' && !detail) return null
+  const snapshot = o.kind === 'tangent' ? cleanSnapshot(o.snapshot) : undefined
+  if (o.kind === 'tangent' && !snapshot) return null
   return {
     key: o.key,
     kind: o.kind,
@@ -60,6 +62,7 @@ export function cleanItem(raw: unknown): FollowUpItem | null {
     origin: o.origin as FollowUpItem['origin'],
     ...(typeof o.turn === 'number' && Number.isFinite(o.turn) ? { turn: o.turn } : {}),
     ...(detail ? { detail } : {}),
+    ...(snapshot ? { snapshot } : {}),
   }
 }
 
@@ -79,6 +82,14 @@ function cleanDetail(raw: unknown): FollowUpItem['detail'] | null {
   }
 }
 
+/** The snapshot of a parked tangent (#884), each line scrubbed like the text; null when it is not an object or has no lines. */
+function cleanSnapshot(raw: unknown): FollowUpItem['snapshot'] | null {
+  const d = raw as Record<string, unknown> | null
+  if (!d || typeof d !== 'object') return null
+  const snap = { decisions: strings(d.decisions, 8), openQuestions: strings(d.openQuestions, 8), running: strings(d.running, 8) }
+  return snap.decisions.length || snap.openQuestions.length || snap.running.length ? snap : null
+}
+
 /**
  * Wording that may describe an undisclosed vulnerability. A deliberately blunt, fail-closed screen
  * (a false hit only keeps an item local): the app has no private-advisory path, so a security
@@ -95,6 +106,11 @@ export function mayFile(item: FollowUpItem, repoPrivate: boolean): boolean {
   if (item.kind === 'tested_change' && item.detail) {
     const d = item.detail
     return !looksSecurityRelated([item.text, ...d.steps, ...d.doneWhen, d.unfinished ?? '', ...d.tests].join('\n'))
+  }
+  // A parked tangent (#884) files to a public repo on the same terms, with its snapshot screened too.
+  if (item.kind === 'tangent' && item.snapshot) {
+    const d = item.snapshot
+    return !looksSecurityRelated([item.text, ...d.decisions, ...d.openQuestions, ...d.running].join('\n'))
   }
   return isUserExplicit(item) && !looksSecurityRelated(item.text)
 }
