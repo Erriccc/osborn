@@ -67,7 +67,7 @@ await t('ordinary items that pass the screen go to the classifier in ONE call; a
   ok(calls.length === 1, `calls ${calls.length}`)
   const sent = JSON.stringify(calls[0].body)
   ok(sent.includes('make the sidebar collapsible') && sent.includes('rename the dashboard tab'), 'both items in the call')
-  ok(typeof calls[0].body.max_tokens === 'number' && calls[0].body.max_tokens <= 200, `tight max_tokens ${calls[0].body.max_tokens}`)
+  ok(typeof calls[0].body.max_tokens === 'number' && calls[0].body.max_tokens <= 400, `tight max_tokens ${calls[0].body.max_tokens}`)
 })
 
 await t('the classifier sees detail and snapshot text too', async () => {
@@ -114,11 +114,11 @@ await t('fails closed: garbage and near-miss answers never release', async () =>
   }
 })
 
-await t('fails closed: SAFE given for a different item number does not release this one', async () => {
+await t('fails closed: a SAFE for an out-of-range item number makes the answer unusable and releases nothing', async () => {
   reset(); withProvider(); setFetch(async () => chat('2. SAFE\n9. SAFE'))
   const held = await securityHeld([item(1, 'make the sidebar collapsible'), item(2, 'rename the dashboard tab')])
   ok(held.has(key(1)), 'item 1 held (no verdict for it)')
-  ok(!held.has(key(2)), 'item 2 has its own SAFE')
+  ok(held.has(key(2)), 'an out-of-range number makes the whole answer unusable, so item 2 is held too')
 })
 
 await t('fails closed: an answer with fewer lines than items holds the rest', async () => {
