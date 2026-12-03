@@ -14,6 +14,13 @@ export function cleanEnvKey(value: string | undefined | null): string {
   return v
 }
 
+/** True when ANTHROPIC_BASE_URL is unset or names api.anthropic.com (any path); an unparsable value counts as a gateway. */
+export function isAnthropicBase(base: string | undefined): boolean {
+  const b = cleanEnvKey(base)
+  if (!b) return true
+  try { return new URL(b).hostname === 'api.anthropic.com' } catch { return false }
+}
+
 /** The z.ai GLM Coding Plan key: Z_AI_PERSONAL_API_KEY, then ZAI_API_KEY. Empty when neither is set. */
 export function zaiApiKey(env: NodeJS.ProcessEnv = process.env): string {
   return cleanEnvKey(env.Z_AI_PERSONAL_API_KEY) || cleanEnvKey(env.ZAI_API_KEY)

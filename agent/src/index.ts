@@ -3671,7 +3671,7 @@ async function main() {
   let userAgentOrigins: Record<string, string> = {}
   const loggedDroppedAgents = new Set<string>()
   // Turbo mode — read from set_agents handshake (data.turbo). When true every
-  // agent (main + sub-agents) runs on FAST_MODEL. Default false = perfect no-op.
+  // agent (main + sub-agents, except the built-in steward and reviewer) runs on FAST_MODEL. Default false = perfect no-op.
   let turboMode = false
   // The per-user agents for the voice session's LLMs (direct, pipeline and recovery),
   // so a session switch or rebuild keeps them (headless background slots run the built-ins). applyTurbo runs after the
