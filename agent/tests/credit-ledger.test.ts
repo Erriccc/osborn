@@ -57,7 +57,7 @@ for (let t = 0; t < 300; t++) {
 // file reader skips torn lines and a missing file
 const dir = mkdtempSync(join(tmpdir(), 'credits-'))
 process.env.OSBORN_HOME = mkdtempSync(join(tmpdir(), 'credits-home-'))
-assert.deepEqual(readCredits(dir).entries, [])
+assert.deepEqual(readCredits(dir), { entries: [] })  // no log yet is not an error
 mkdirSync(join(process.env.OSBORN_HOME, 'credits'))
 writeFileSync(creditsFile(dir), JSON.stringify(d('a', 5)) + '\n{torn\n')
 assert.equal(readCredits(dir).entries.length, 1)

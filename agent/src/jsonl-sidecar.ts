@@ -32,12 +32,12 @@ export function appendJsonlLine(path: string, line: string): void {
   appendFileSync(path, lead + line + '\n', 'utf-8')
 }
 
-/** Why `path` must not be read synchronously (a FIFO or device such as /dev/zero would block or never end), or null. */
+/** Why `path` must not be read synchronously (a FIFO or device such as /dev/zero would block or never end), or null (also for a missing file). */
 export function readRefusal(path: string, maxBytes: number): 'unreadable' | 'not a regular file' | 'too large' | null {
   try {
     const st = statSync(path)
     return !st.isFile() ? 'not a regular file' : st.size > maxBytes ? 'too large' : null
-  } catch { return 'unreadable' }
+  } catch (e: any) { return e?.code === 'ENOENT' ? null : 'unreadable' }
 }
 
 /** Every line of `path` that parses as JSON, in file order. Missing file → []. Blank or torn lines are skipped. */
