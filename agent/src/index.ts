@@ -2742,12 +2742,6 @@ async function main() {
     hostActive = false
     hostSessionId = null
     hostWorkingDir = null
-    // A session a switch left running (#832) stops with the hang-up: say so on the phone, never silently.
-    const stopped = slots.values().filter((x: any) => x.demoted && !(x.llm?.busyState?.()?.idle ?? true)).map((x: any) => basename(x.workingDir))
-    if (stopped.length > 0) {
-      console.warn(`🛑 Hang-up stopped work a switch left running: ${stopped.join(', ')}`)
-      void notifyPhone(`Osborn stopped work left running in ${stopped.join(', ')} when the call ended. Reconnect and switch back to continue it.`)
-    }
     slots.releaseAll()
   }
 
@@ -3266,21 +3260,6 @@ async function main() {
     })
   }
 
-  // A headless slot's cold-start options (see spawnBackgroundSession for why each is set).
-  function slotSdkOptions(sessionId: string, slotWorkingDir: string) {
-    const bgEnv = buildSlotEnv(process.env)
-    return {
-      cwd: slotWorkingDir,
-      resume: sessionId,
-      permissionMode: 'bypassPermissions' as const,
-      enableFileCheckpointing: false,
-      settingSources: ['project', 'user'] as any,
-      plugins: OSBORN_PLUGINS,
-      settings: NO_CREDIT_SETTINGS,
-      env: { ...bgEnv, OSBORN_RECALL_SCOPE: slotWorkingDir, OSBORN_RUNTIME: '1' },
-    }
-  }
-
   // ============================================================
   // SLICE 1: spawnBackgroundSession
   // Creates a fully headless ClaudeLLM subprocess that resumes an
@@ -3358,7 +3337,18 @@ async function main() {
     // and intentionally run on the machine's Claude subscription (Tier 1), same as the
     // foreground session — the "never use the subscription" rule is reserved for the
     // future autonomous cron/event background primitive, not these.
-    const bgSdkOptions = slotSdkOptions(sessionId, slotWorkingDir)
+    const bgEnv = buildSlotEnv(process.env)
+
+    const bgSdkOptions = {
+      cwd: slotWorkingDir,
+      resume: sessionId,
+      permissionMode: 'bypassPermissions' as const,
+      enableFileCheckpointing: false,
+      settingSources: ['project', 'user'] as any,
+      plugins: OSBORN_PLUGINS,
+      settings: NO_CREDIT_SETTINGS,
+      env: { ...bgEnv, OSBORN_RECALL_SCOPE: slotWorkingDir, OSBORN_RUNTIME: '1' },
+    }
 
     // P1: persist the cold-start emitter + sdkOptions on the slot so a later
     // dispatch_background can reuse them. CRITICAL: pushMessage's fast path
@@ -3471,6 +3461,8 @@ async function main() {
         if (workId) hubWrite({ kind: 'work_dropped', id: workId, reason: 'reattached' })
         return
       }
+      // A demoted session that ends here never reaches the session-switch teardown: file its follow-through and library page now.
+      if (slot.demoted) launchLibraryOnSessionEnd(slot.id, slot.workingDir, 'demoted_end', liveSessionIds())
       // A hang-up or stop releases the slot on purpose; only a crash is a failure.
       const status = timedOut ? 'timed_out' : !gone ? 'done' : slot.released ? 'stopped' : 'failed'
       // This dispatch made the slot, so it frees the seat (a spoke stays open only when the panel opened it).
@@ -5027,11 +5019,12 @@ async function main() {
     const auto = inPhoneRoom() ? null : autoApproval(approvalMode, d.toolName, d.input || {}, cwd)
     if (auto?.approve) {
       console.log(`⚡ Background ${slotId.slice(0, 8)} auto-approved (${approvalMode}, ${auto.tier}): ${d.toolName}`)
+      void sendToFrontend({ type: 'permission_auto_approved', requestId: d.requestId, slotId, toolName: d.toolName, input: d.input || {}, description: `Background session (${basename(cwd)}): ${d.toolName}`, diff: '', mode: approvalMode, tier: auto.tier })
       inner.respondToPermission(true, undefined, d.requestId)
       return
     }
     console.log(`✋ Background ${slotId.slice(0, 8)} waits on an approval for ${d.toolName}`)
-    void sendToFrontend({ type: 'system', text: `A background session (${basename(cwd)}) is waiting on your approval for ${d.toolName}. Switch back to it to answer.` })
+    void sendToFrontend({ type: 'system', text: `A background session (${basename(cwd)}) is waiting on your approval for ${d.toolName}. Switch back to it to answer; an approval card already open for it no longer works.` })
   }
 
   /**
@@ -5225,13 +5218,7 @@ async function main() {
     // Single-flight: only the teardown/arm/notify section holds the guard; the
     // spoken acknowledgment runs after it is released (a say() that never
     // resolves must not wedge every later switch).
-    let seatTaken = false
     const outcome = await switchGuard.run(async (): Promise<string | null> => {
-      // The seat the plan counted was taken meanwhile: nothing is torn down; the switch is planned again (and defers).
-      if (plan.reason === 'demote') {
-        const leftKey = warmParkKey(currentLLM as any)
-        if (!leftKey || !slots.admit(leftKey, { leaving: true, freeing: plan.reattach ? findSlotKey(target) : null }).ok) { seatTaken = true; return null }
-      }
       if (pendingSwitch) { clearInterval(pendingSwitch.timer); pendingSwitch = null }
       clientNotes.dropRestored()
       const llmAny = currentLLM as any
@@ -5359,10 +5346,6 @@ async function main() {
         .catch((err) => console.log('⚠️ Switch acknowledgment failed:', err))
     })
 
-    if (seatTaken) {
-      await requestSessionSwitch(target, cwd, { origin, reply })
-      return
-    }
     if (!outcome.ran) {
       console.warn(`⚠️ Switch to ${target.slice(0, 8)} dropped — another switch is executing`)
       await sendToFrontend({

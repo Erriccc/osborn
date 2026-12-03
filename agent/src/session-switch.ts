@@ -18,6 +18,8 @@
  * session is never 'close'd here; it is 'background'.
  */
 
+import { envFlagUnlessOff } from './env-keys.js'
+
 import { dirname, isAbsolute } from 'node:path'
 import { projectPathToSlug } from './session-access.js'
 
@@ -109,7 +111,7 @@ export function canDemote(opts: {
   swappable: boolean
   leftSessionId: string | null | undefined
 }): boolean {
-  return !/^(off|0|false|no)$/i.test(String((opts.env ?? process.env).OSBORN_DEMOTE_ON_LEAVE ?? '').trim()) && opts.swappable && !!opts.leftSessionId
+  return envFlagUnlessOff((opts.env ?? process.env).OSBORN_DEMOTE_ON_LEAVE) && opts.swappable && !!opts.leftSessionId
 }
 
 export interface SwitchPlanContext {
