@@ -38,12 +38,12 @@ A live call is tied to one project's chat page (`/chat?session=...`). To see the
 2. A busy current session is demoted (step 5). With demote off it is finish-then-switch: deferred (`session_switch_pending`), with "Switch now" and Cancel.
 3. The switch runs through `requestSessionSwitch` / `performSessionSwitch`. Same room, new `query()` with `resume`.
 4. The chip, files, history and recap swap to the new project. Nothing from the old project's context is injected, unless the owner wants the verbatim pass-through (open question below).
-5. Leaving a busy session parks it as a background slot (demote, #832; `canDemote`, only with `OSBORN_DEMOTE_ON_LEAVE=on`, off by default until run against a real SDK subprocess). It takes a background-slot seat (`OSBORN_MAX_BG_SLOTS`, default 2, `slot-manager.ts`); at the cap the switch is refused (`slot_cap`) unless forced. Its result comes back as a `[NOTIFICATION]` turn (`reportSlotWhenIdle` / `getSpokeReport`); the work ledger tracks it only when `OSBORN_WORK_LEDGER=on`. Switching back re-attaches the same live subprocess.
+5. Leaving a busy session parks it as a background slot (demote, #832; `canDemote`, on by default, `OSBORN_DEMOTE_ON_LEAVE=off` disables). It takes a background-slot seat (`OSBORN_MAX_BG_SLOTS`, default 2, `slot-manager.ts`); at the cap the switch is deferred until idle (Switch now closes the session instead). A finished demoted session frees its seat. Its result comes back as a `[NOTIFICATION]` turn (`reportSlotWhenIdle` / `getSpokeReport`); the work ledger tracks it only when `OSBORN_WORK_LEDGER=on`. Switching back re-attaches the same live subprocess.
 
 ## Already in the code
 
 - Finish-then-switch in place (#74), `session-switch.ts`.
-- Demote on leave and re-attach (#832): `planSwitch` / `canDemote`, `SlotRegistry.demoteSeat` / `detach`, `handOverInner` in `index.ts`.
+- Demote on leave and re-attach (#832): `planSwitch` / `canDemote`, `SlotRegistry.admit` (`leaving`) / `detach`, `handOverInner` in `index.ts`.
 - Hub-and-spoke dispatch to another project's session and report back (#376), `dispatch.ts`; the Instances panel for background slots.
 - Keep-working after hang-up and re-attach to the same session.
 - Work ledger for delegated results (`OSBORN_WORK_LEDGER`).

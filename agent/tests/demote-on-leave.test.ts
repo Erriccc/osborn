@@ -150,11 +150,11 @@ t('moveListeners moves on and once listeners, keeps once as once, leaves other e
   assert.equal(got.at(-1), 'keep')
 })
 
-t('canDemote is off by default and on only with OSBORN_DEMOTE_ON_LEAVE=on/1/true', () => {
+t('canDemote is on by default and off only with OSBORN_DEMOTE_ON_LEAVE=off/0/false/no', () => {
   const base = { swappable: true, leftSessionId: OLD }
-  assert.equal(canDemote({ ...base, env: {} }), false)
-  for (const v of ['off', '0', 'false', 'no', '', 'yes']) assert.equal(canDemote({ ...base, env: { OSBORN_DEMOTE_ON_LEAVE: v } }), false, v)
-  for (const v of ['on', '1', 'true', 'ON']) assert.equal(canDemote({ ...base, env: { OSBORN_DEMOTE_ON_LEAVE: v } }), true, v)
+  assert.equal(canDemote({ ...base, env: {} }), true)
+  for (const v of ['off', '0', 'false', 'no', 'OFF']) assert.equal(canDemote({ ...base, env: { OSBORN_DEMOTE_ON_LEAVE: v } }), false, v)
+  for (const v of ['on', '1', '']) assert.equal(canDemote({ ...base, env: { OSBORN_DEMOTE_ON_LEAVE: v } }), true, v)
 })
 
 t('canDemote needs a swappable brain and a session id even when on', () => {
