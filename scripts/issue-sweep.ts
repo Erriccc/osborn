@@ -159,11 +159,11 @@ export const openQuestion = (comments: any[], owner = OWNER) => {
 /** A workflow stop notice (automatic continuing stopped, a CI fix that failed again): a status for the owner, not a question to decide. */
 export const isNotice = (c: any) => isBot(c?.user?.login) && /<!-- agent-(?:continue|ci-retry):stop/.test(String(c?.body ?? ''))
 
-/** Undirected #n links between issues and PRs, from bodies, owner comments and bot questions (text is data: only `#n` is read). */
-export function linkGraph(texts: { number: number; text: string }[]): Map<number, Set<number>> {
+/** `linked.get(n)`: the items whose own text names #n, plus the items a question on n names. "Part of #n" (a coordinator's child) is not a link. */
+function linkGraph(texts: { number: number; text: string; by?: boolean }[]): Map<number, Set<number>> {
   const g = new Map<number, Set<number>>()
-  const add = (a: number, b: number) => { if (a !== b) { (g.get(a) ?? g.set(a, new Set()).get(a)!).add(b); (g.get(b) ?? g.set(b, new Set()).get(b)!).add(a) } }
-  for (const t of texts) for (const n of refs(t.text)) add(t.number, n)
+  const add = (k: number, v: number) => { if (k !== v) (g.get(k) ?? g.set(k, new Set()).get(k)!).add(v) }
+  for (const t of texts) for (const n of refs(t.text.replace(/\bPart of #\d+/gi, ''))) t.by ? add(n, t.number) : add(t.number, n)
   return g
 }
 
@@ -180,21 +180,30 @@ export function ledger({ items, openPrs = [] as any[], mergedPrs = [] as any[], 
   const live = items.filter((i) => !own.has(i.number))
   const waiting = []
   const notices = []
-  // Links come from item and merged-PR text, the owner's comments and question lines; never the ledger issue or other bot text (a coordinator comment lists children).
-  const graph = linkGraph([...live, ...mergedPrs].map((x) => ({ number: x.number, text: `${x.title ?? ''}\n${x.body ?? ''}` })).concat(
-    Object.entries(comments).filter(([n]) => !own.has(+n)).flatMap(([n, cs]) => cs.map((c) => ({ number: +n, text: c.user?.login === owner ? String(c.body ?? '') : isBot(c.user?.login) ? String(c.body ?? '').split('\n').filter((l) => l.includes(QUESTION)).join('\n') : '' })))))
+  // An item's own text (owner-written issue bodies, merged PR bodies, the owner's comments) links to what it names; a bot question links the items its line names. Never other bot text (a coordinator comment lists children).
+  const mine = (x) => x.user?.login === owner
+  const graph = linkGraph([
+    ...live.filter(mine).map((x) => ({ number: x.number, text: `${x.title ?? ''}\n${x.body ?? ''}`, by: true })),
+    ...mergedPrs.map((x) => ({ number: x.number, text: `${x.title ?? ''}\n${x.body ?? ''}`, by: true })),
+    ...Object.entries(comments).filter(([n]) => !own.has(+n)).flatMap(([n, cs]) => cs.flatMap((c) => mine(c)
+      ? [{ number: +n, text: String(c.body ?? ''), by: true }]
+      : isBot(c.user?.login) ? [{ number: +n, text: String(c.body ?? '').split('\n').filter((l) => l.includes(QUESTION)).join('\n') }] : []))])
   for (const i of live) {
     const q = openQuestion(comments[i.number] ?? [], owner)
     // An owner comment on a linked issue or PR after the question was asked is the answer (#946), as is a design doc that chose.
     const asked = q ? Date.parse(q.updated_at ?? q.created_at) : 0
     const answered = !!q && !isNotice(q) && (decided.has(i.number) || [...(graph.get(i.number) ?? [])].some((j) => (comments[j] ?? []).some((c) => c.user?.login === owner && Date.parse(c.created_at) >= asked)))
     const founder = labelNames(i).includes('needs:founder')
-    if (!(q && !answered) && !founder) continue
-    if (q && !answered && isNotice(q) && !founder) { notices.push({ number: i.number, title: i.title, pr: !!i.pull_request, since: q.created_at, question: quote(String(q.body).split('\n').find((l) => l.includes(QUESTION))?.replace(/^.*?Question for owner:/, '') ?? ''), needsFounder: false }); continue }
-    const line = q && !answered ? String(q.body).split('\n').find((l) => l.includes(QUESTION))!.replace(/^.*?Question for owner:/, '') : ''
-    waiting.push({ number: i.number, title: i.title, pr: !!i.pull_request, since: q && !answered ? q.created_at : i.created_at, question: line.trim() ? quote(line) : null, needsFounder: founder })
+    const open = q && !answered
+    if (!open && !founder) continue
+    const line = open ? String(q.body).split('\n').find((l) => l.includes(QUESTION))!.replace(/^.*?Question for owner:/, '') : ''
+    const row = { number: i.number, title: i.title, pr: !!i.pull_request, since: open ? q.created_at : i.created_at, question: line.trim() ? quote(line) : null, needsFounder: founder }
+    if (open && isNotice(q) && !founder) { notices.push(row); continue }
+    waiting.push(row)
   }
-  waiting.sort((a, b) => Date.parse(a.since) - Date.parse(b.since))
+  const bySince = (a, b) => Date.parse(a.since) - Date.parse(b.since)
+  waiting.sort(bySince)
+  notices.sort(bySince)
   const awaiting = openPrs.map((p) => ({ number: p.number, title: p.title, draft: !!p.draft, created_at: p.created_at }))
     .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
   const openIssues = new Map<number, any>(live.filter((i) => !i.pull_request).map((i) => [i.number, i]))
@@ -215,8 +224,9 @@ export function ledger({ items, openPrs = [] as any[], mergedPrs = [] as any[], 
 export function renderLedger(l, duplicates: number[][], url = `https://github.com/${REPO}`, now = new Date()) {
   const link = (n: number, pr = false) => `[#${n}](${url}/${pr ? 'pull' : 'issues'}/${n})`
   const t = (s: string) => quote(s, 200)
-  const waiting = l.waiting.map((w) => `- ${link(w.number, w.pr)} ${t(w.title)} (since ${w.since.slice(0, 10)}${w.needsFounder ? ', needs:founder' : ''})${w.question ? `\n  > ${w.question}` : ''}${w.note ? `\n  > ${quote(w.note)}` : ''}`)
-  const notices = (l.notices ?? []).map((w) => `- ${link(w.number, w.pr)} ${t(w.title)} (since ${w.since.slice(0, 10)})${w.question ? `\n  > ${w.question}` : ''}${w.note ? `\n  > ${quote(w.note)}` : ''}`)
+  const row = (w) => `- ${link(w.number, w.pr)} ${t(w.title)} (since ${w.since.slice(0, 10)}${w.needsFounder ? ', needs:founder' : ''})${w.question ? `\n  > ${w.question}` : ''}${w.note ? `\n  > ${quote(w.note)}` : ''}`
+  const waiting = l.waiting.map(row)
+  const notices = (l.notices ?? []).map(row)
   const close = (l.close ?? []).map((c) => `- ${link(c.number)} ${t(c.title)}: ${[...c.prs.map((p) => `${p.how} in ${link(p.pr, true)}`), ...(c.proof ? ['proof posted'] : [])].join(', ')}`)
   const verb = { restart: 'restarted', rework: 'sent to redo on fresh main', update: 'updated from main', supersede: 'closed' }
   const acted = (l.acted ?? []).map((a) => `- ${link(a.number, true)} ${t(a.title)}: ${verb[a.action] ?? a.action} (${quote(a.sig)})`)
@@ -697,7 +707,7 @@ else if (isMain) {
     // --act only on the hourly or manual run; a merge-triggered run keeps the marker and dispatches nothing.
     const act = process.argv.includes('--act')
     const s = planStale({ prs: staleFacts(openPrs), marker: readStaleMarker(self?.body), comments, waiting: new Set([...l.waiting, ...l.notices].map((w) => w.number)), act })
-    l.notices = [...l.notices, ...s.waiting].sort((a, b) => Date.parse(a.since) - Date.parse(b.since))
+    l.waiting = [...l.waiting, ...s.waiting].sort((a, b) => Date.parse(a.since) - Date.parse(b.since))
     l.acted = s.acted
     l.staleMarker = staleMarker(s.marker)
     let body = renderLedger(l, r.duplicates)
