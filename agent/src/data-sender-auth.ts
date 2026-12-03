@@ -55,6 +55,9 @@ export const CONTROL_MESSAGE_TYPES: ReadonlySet<string> = new Set([
   'cancel_session_switch',
   // Keeps the agent working after the hang-up — state-changing, controller-only.
   'keep_working',
+  // Attention funding (#575): reads what was said and writes the opt-out list, so controller-only.
+  'attention_suggest',
+  'attention_optout',
   // File restore to a chat moment (#779): destructive, so controller-only.
   'rewind_files_preview',
   'rewind_files_confirm',
