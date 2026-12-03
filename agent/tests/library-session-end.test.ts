@@ -24,9 +24,8 @@ assert.deepEqual({ s: lastLibraryRun()?.session, why: lastLibraryRun()?.reason }
 // #269: every session-end call site keys the session the way keep-warm parking does (warmParkKey),
 // so a primed / just-switched session (no SDK init id yet) still gets its launch.
 const index = readFileSync(fileURLToPath(new URL('../src/index.ts', import.meta.url)), 'utf-8')
-// index.ts reaches it only through the launchSessionEnd wrapper, which forwards its arguments unchanged.
-assert.deepEqual([...index.matchAll(/launchLibraryOnSessionEnd\(([^)]*)\)/g)].map(m => m[1]), ['sessionId, cwd, ...rest'], 'only the wrapper calls it')
-const calls = [...index.matchAll(/(?<!function )launchSessionEnd\(([^,]+),/g)].map(m => m[1].trim())
+// index.ts calls launchLibraryOnSessionEnd directly (it also writes the outcome records, #843).
+const calls = [...index.matchAll(/launchLibraryOnSessionEnd\(([^,]+),/g)].map(m => m[1].trim())
 assert.ok(calls.length >= 3, 'all call sites found')
 for (const a of calls) assert.ok(/^warmParkKey\(|^warmSessionId$/.test(a), `call site passes ${a}, not warmParkKey(...)`)
 assert.ok(!/KEEP_WARM && currentLLM && \(currentLLM as any\)\.sessionId/.test(index), 'keep-warm gate uses warmParkKey too')
