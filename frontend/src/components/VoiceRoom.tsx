@@ -46,12 +46,14 @@ import { AudioControls } from './voice/AudioControls'
 import { RoomsSidebar, RoomsBar, type Room } from './voice/RoomsRail'
 import { getToolRiskLevel, type PermissionRequest, type ApprovalMode } from './voice/PermissionModal'
 import { TextInput, type AttachedFile } from './voice/TextInput'
+import { attachmentKind, isVideoFile } from '@/lib/attachments'
 import { AgentsPopover } from './voice/AgentsPopover'
 import { SkillViewer, rolesData, type NamedAgent, type RolesData } from './AgentStore'
 import { useSkillStore, type SkillTransport } from '../lib/skill-store'
 import { useUserAgents } from '../lib/user-agents'
 import { SkillsPopover } from './voice/SkillsPanel'
 import { ChatPanel } from './voice/ChatPanel'
+import type { FileRestoreState, PromptCheckpoint } from '@/lib/key-moments'
 import { CallPill } from './voice/CallPill'
 import { MeetingMuteControl, type MeetingMuteState } from './voice/MeetingMuteControl'
 import { RightPanel, PanelToggleButton, PANEL_ANCHOR_ATTR } from './panel/RightPanel'
@@ -441,6 +443,8 @@ function VoiceRoomInner({
   const [attachedFiles, setAttachedFiles] = useState<AttachedFile[]>([])
   const [agentState, setAgentState] = useState<string>('idle')
   const [speakingChunk, setSpeakingChunk] = useState<SpeakingChunk | null>(null)
+  // The user's turn so far while they speak (#711): replaced by each user_interim, cleared by the committed user_transcript.
+  const [liveUserText, setLiveUserText] = useState('')
   const [isMuted, setIsMuted] = useState(false)
   // Honesty guard: true only after the mic has been confirmed OFF (not merely
   // muted) for a grace period while the agent says it's listening — so the orb
@@ -1097,12 +1101,13 @@ function VoiceRoomInner({
 
   const handleAttachFile = useCallback(async (files: FileList) => {
     const newFiles: AttachedFile[] = Array.from(files).map((file) => {
-      const isImage = file.type.startsWith('image/')
+      const type = attachmentKind(file)
       return {
         file,
-        type: isImage ? 'image' : 'file',
-        preview: isImage ? URL.createObjectURL(file) : undefined,
-        uploadStatus: 'pending' as const,
+        type,
+        preview: type === 'file' ? undefined : URL.createObjectURL(file),
+        // Without Supabase nothing uploads: no status, so Send is not held and no "uploaded" tick shows.
+        uploadStatus: isSupabaseConfigured() ? 'pending' as const : undefined,
       }
     })
 
@@ -1113,25 +1118,24 @@ function VoiceRoomInner({
     if (isSupabaseConfigured()) {
       for (let i = 0; i < newFiles.length; i++) {
         const fileToUpload = newFiles[i]
-        const fileIndex = i
 
         // Update status to uploading
-        setAttachedFiles((prev) => prev.map((f, idx) =>
-          idx === prev.length - newFiles.length + fileIndex
+        setAttachedFiles((prev) => prev.map((f) =>
+          f.file === fileToUpload.file
             ? { ...f, uploadStatus: 'uploading' as const }
             : f
         ))
 
         try {
-          const result = await uploadFile(fileToUpload.file, fileToUpload.type === 'image' ? 'images' : 'files')
+          const result = await uploadFile(fileToUpload.file, `${fileToUpload.type}s`)
 
           if (!result.success) {
             console.error('Upload failed:', result.error)
-            addMessageRef.current?.('system', `Upload failed: ${result.error || 'Unknown error'}. Check Supabase Dashboard → Storage → osborn-storage bucket policies.`)
+            addMessageRef.current?.('system', `Upload failed: ${result.error || 'Unknown error'}.${result.errorCode === 'too_large' ? '' : ' Check Supabase Dashboard → Storage → osborn-storage bucket policies.'}`)
           }
 
-          setAttachedFiles((prev) => prev.map((f, idx) =>
-            idx === prev.length - newFiles.length + fileIndex
+          setAttachedFiles((prev) => prev.map((f) =>
+            f.file === fileToUpload.file
               ? {
                   ...f,
                   uploadStatus: result.success ? 'uploaded' as const : 'error' as const,
@@ -1141,8 +1145,8 @@ function VoiceRoomInner({
               : f
           ))
         } catch (err) {
-          setAttachedFiles((prev) => prev.map((f, idx) =>
-            idx === prev.length - newFiles.length + fileIndex
+          setAttachedFiles((prev) => prev.map((f) =>
+            f.file === fileToUpload.file
               ? { ...f, uploadStatus: 'error' as const, uploadError: (err as Error).message }
               : f
           ))
@@ -2075,7 +2079,10 @@ function VoiceRoomInner({
         }
         // Any voice state change (thinking/speaking/listening) = active session
         onVoiceActivity?.()
+      } else if (data.type === 'user_interim') {
+        setLiveUserText(typeof data.text === 'string' ? data.text : '')
       } else if (data.type === 'user_transcript') {
+        setLiveUserText('')
         if (data.text && data.text.trim()) {
           // Bug d9bb78b2: the echo of a message typed here is already on
           // screen. Drop it by clientMsgId, else by cleaned-text match.
@@ -2103,7 +2110,7 @@ function VoiceRoomInner({
         // P1.9: mark the AEC no-fly window (see ttsActiveUntilRef above).
         ttsActiveUntilRef.current = Date.now() + 1200
         if (data.messageId != null && data.chunkIndex != null) {
-          setSpeakingChunk({ messageId: data.messageId, chunkIndex: data.chunkIndex })
+          setSpeakingChunk({ messageId: data.messageId, chunkIndex: data.chunkIndex, startedAt: Date.now(), charsPerSec: typeof data.charsPerSec === 'number' ? data.charsPerSec : undefined })
         }
       } else if (data.type === 'assistant_response') {
         console.log('🤖 RAW assistant_response:', {
@@ -2121,10 +2128,10 @@ function VoiceRoomInner({
           console.warn('⚠️ assistant_response had empty or invalid text:', data)
         }
       } else if (data.type === 'system') {
-        // System messages from agent (task info, etc.)
+        // A line the user should read, for example why the voice provider stopped (#773).
         if (data.text && data.text.trim()) {
           console.log('⚙️ Adding system message:', data.text.substring(0, 50))
-          addMessageRef.current?.('system', data.text, undefined, 'log')
+          addMessageRef.current?.('system', data.text, undefined, 'chat')
         }
       } else if (data.type === 'research_task_started') {
         // Research started — show inline spinner in chat
@@ -2446,6 +2453,8 @@ function VoiceRoomInner({
           // The old session's sub-agent rows and permission prompt don't follow.
           setBackgroundFlows([])
           setPendingPermission(null)
+          setPromptCheckpoints([])
+          setFileRestore(null)
 
           // Replace the transcript with the target session's own history.
           setMessages([])
@@ -2962,6 +2971,12 @@ function VoiceRoomInner({
             return reconcileReplay(priorItems, sameSession ? prev : prev.filter(m => !m.fromCache))
           })
         }
+      } else if (data.type === 'checkpoint_captured' && typeof data.checkpointId === 'string' && typeof data.text === 'string') {
+        setPromptCheckpoints(prev => [...prev.filter(c => c.id !== data.checkpointId && c.id !== data.evicted), { id: data.checkpointId, text: data.text, clipped: data.clipped === true }])
+      } else if (data.type === 'rewind_files_preview_result') {
+        setFileRestore(prev => (prev && prev.checkpointId === data.checkpointId ? { ...prev, phase: data.canRewind ? 'confirm' : 'error', files: data.filesChanged || [], insertions: data.insertions, deletions: data.deletions, error: data.canRewind ? undefined : (data.error || 'Nothing can be restored to this moment.') } : prev))
+      } else if (data.type === 'rewind_files_result') {
+        setFileRestore(prev => (prev && prev.checkpointId === data.checkpointId ? { ...prev, phase: data.ok ? 'done' : 'error', skipped: data.ok ? Number(data.skippedLinks) || 0 : undefined, error: data.ok ? undefined : data.error } : prev))
       } else if (data.type === 'checkpoint_captured' || data.type === 'tts_chunks') {
         // Informational only — no UI action needed
       } else {
@@ -3059,6 +3074,14 @@ function VoiceRoomInner({
     }))
     sendToAgent(payload, { reliable: true })
     dispatchResumeChip({ type: 'start', label: resumeChipLabel(sessionId), now: Date.now() })
+  }, [sendToAgent])
+  // File restore to a chat moment (#779): preview first, restore only on an explicit confirm.
+  const [promptCheckpoints, setPromptCheckpoints] = useState<PromptCheckpoint[]>([])
+  const [fileRestore, setFileRestore] = useState<FileRestoreState | null>(null)
+  const handleRestoreStep = useCallback((step: 'preview' | 'confirm' | 'close', checkpointId: string) => {
+    if (step === 'close') { setFileRestore(null); return }
+    setFileRestore({ checkpointId, phase: step === 'preview' ? 'previewing' : 'restoring' })
+    sendToAgent(new TextEncoder().encode(JSON.stringify({ type: step === 'preview' ? 'rewind_files_preview' : 'rewind_files_confirm', checkpointId })), { reliable: true })
   }, [sendToAgent])
   const handleCancelSwitch = useCallback(() => {
     sendToAgent(new TextEncoder().encode(JSON.stringify({ type: 'cancel_session_switch' })), { reliable: true })
@@ -3182,6 +3205,7 @@ function VoiceRoomInner({
           base64 = canvas.toDataURL('image/jpeg', 0.6)
         }
 
+        URL.revokeObjectURL(img.src)
         resolve(base64)
       }
 
@@ -3204,7 +3228,11 @@ function VoiceRoomInner({
 
     if (files && files.length > 0) {
       for (const af of files) {
-        const isText = !af.file.type.startsWith('image/')
+        const isText = af.type === 'file'
+        if (isVideoFile(af.file) && !af.uploadedUrl) {
+          addMessageRef.current?.('system', `${af.file.name} was not sent: the video did not upload${af.uploadError ? ` (${af.uploadError})` : ''}.`)
+          continue
+        }
 
         // Use uploaded URL if available (Supabase), otherwise fall back to base64/text
         if (af.uploadedUrl) {
@@ -3231,6 +3259,7 @@ function VoiceRoomInner({
           console.log(`📷 Compressed image to ${base64.length} bytes`)
         }
       }
+      for (const af of files) if (af.preview) URL.revokeObjectURL(af.preview)
       setAttachedFiles([])
     }
 
@@ -4654,6 +4683,7 @@ function VoiceRoomInner({
           onSuggestionClick={(text) => handleSendText(text)}
           activeResearch={activeResearch}
           speakingChunk={speakingChunk}
+          liveUserText={liveUserText}
           onCopy={handleCopyMessage}
           onLike={handleLikeMessage}
           onIgnore={handleIgnoreMessage}
@@ -4662,6 +4692,10 @@ function VoiceRoomInner({
           pendingPermission={pendingPermission}
           onPermissionRespond={handlePermissionResponse}
           reviewMode={approvalMode === 'auto-review'}
+          promptCheckpoints={promptCheckpoints}
+          fileRestore={fileRestore}
+          onRestoreStep={handleRestoreStep}
+          canPostToX={projectMode === 'public'}
           corner={<CallPill muted={shownMuted} onToggleMute={toggleMute} onEnd={onDisconnect ? handleEnd : undefined} sharing={screenSharing} onToggleShare={canShareScreen ? toggleScreenShare : undefined} shareUnsupported={canShareScreen === false} />}
         />
 

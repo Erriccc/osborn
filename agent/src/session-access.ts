@@ -277,12 +277,17 @@ export interface SessionTranscripts {
 // PATH RESOLUTION
 // ============================================================
 
-function resolveClaudeDir(opts?: SessionAccessOptions): string {
+export function resolveClaudeDir(opts?: SessionAccessOptions): string {
   return opts?.claudeDir || process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')
 }
 
 export function projectPathToSlug(projectPath: string): string {
   return projectPath.replace(/\//g, '-')
+}
+
+/** Claude Code's own folder name: every non-alphanumeric becomes '-' (projectPathToSlug maps '/' only). */
+export function claudeCodeSlug(projectPath: string): string {
+  return projectPath.replace(/[^a-zA-Z0-9]/g, '-')
 }
 
 /**

@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { parseLiveChecks, liveCheckRefusal, liveEligible, linkedIssue, claimedItems, proofComment, actEvidenceVerdict, runLive, PROOF_MARKER, LIVE_MARKER, SITE } from '../../scripts/post-merge-check.js'
+import { readFileSync } from 'node:fs'
+import { parse as parseYaml } from 'yaml'
+import { parseLiveChecks, liveCheckRefusal, liveEligible, claimedItems, proofComment, actEvidenceVerdict, runLive, proofIssues, PROOF_MARKER, LIVE_MARKER, SITE } from '../../scripts/post-merge-check.js'
+import { linkedIssue } from '../../scripts/issue-sweep.js'
 
 const body = [
   '## What changed',
@@ -34,6 +37,7 @@ assert.ok(!liveEligible(merged, Date.parse('2026-12-01T00:00:00Z')), 'older than
 assert.equal(linkedIssue({ head: { ref: 'auto/12-fix' }, body: 'Fixes #3' }), 12)
 assert.equal(linkedIssue({ head: { ref: 'feat/x' }, body: 'see #9\nRefs #7' }), 7)
 assert.equal(linkedIssue({ head: { ref: 'feat/x' }, body: 'nothing' }), null)
+assert.equal(linkedIssue({ head: { ref: 'feat/x' }, body: 'Closes on proof: #8' }), 8, 'the proof line names the issue too')
 
 const pc = proofComment({ number: 5, head: { ref: 'auto/42-x' }, body: body.replace('Mic', 'ping @owner Mic') }, ['agent/src/index.ts'])
 assert.ok(pc.startsWith(PROOF_MARKER))
@@ -87,10 +91,12 @@ const srv = createServer((req, res) => {
 await new Promise<void>((r) => srv.listen(0, '127.0.0.1', () => r()))
 const base = `http://127.0.0.1:${(srv.address() as any).port}`
 const pr = { number: 10, head: { ref: 'feat/x' }, body: 'Live check: /pricing | open the team plan | Plans\nRefs #42' }
-async function run(m: Mode, { deadline = Date.now() + 600_000 } = {}) {
-  mode = m; calls.length = 0
+const closed: { n: number; body: string }[] = []
+async function run(m: Mode, { deadline = Date.now() + 600_000, due = [pr as any], openIssues = [] as number[] } = {}) {
+  mode = m; calls.length = 0; closed.length = 0
   const posts: { n: number; body: string }[] = []
-  await runLive({ due: [pr], sha: 'a'.repeat(40), token: 't', base, post: (n, body) => posts.push({ n, body }), issueClosed: () => false, deadline, healthUntil: Date.now(), sleep: async () => {} })
+  await runLive({ due, sha: 'a'.repeat(40), token: 't', base, post: (n, body) => { posts.push({ n, body }); return { html_url: `https://x/c/${n}` } },
+    issueClosed: (n) => !openIssues.includes(n), close: (n, body) => closed.push({ n, body }), deadline, healthUntil: Date.now(), sleep: async () => {} })
   return posts
 }
 
@@ -130,7 +136,26 @@ assert.ok(!/media\/act\./.test(posts[0].body), 'no navigation stream: no action 
 assert.match(posts[0].body, /video withheld, its path could not be verified/)
 assert.match(posts[0].body, /media\/page\.jpg/)
 
+// Closes on proof: every Live check passed and the body has the proof line, so the open issue closes with the evidence.
+const proofPr = { ...pr, body: '- [ ] Live check: /pricing | open the team plan | Plans\nCloses on proof: #42\n<!-- Closes on proof: #43 -->' }
+assert.deepEqual(proofIssues(proofPr.body), [42], 'HTML comments never count')
+posts = await run({ navs: [`${SITE}/pricing/team`], effect: fx }, { due: [proofPr], openIssues: [42] })
+assert.deepEqual(closed.map((c) => c.n), [42])
+assert.match(closed[0].body, /closes on that evidence \(https:\/\/x\/c\/10\)/)
+assert.deepEqual(posts.map((p) => p.n), [10], 'the close comment replaces the issue note')
+posts = await run({ navs: [`${SITE}/pricing/team`], effect: fx }, { openIssues: [42] })
+assert.deepEqual(closed, [], 'Refs only: nothing closes')
+posts = await run({ value: 'false', navs: [] }, { due: [proofPr], openIssues: [42] })
+assert.deepEqual(closed, [], 'a failed check leaves the issue open')
+assert.match(posts[1].body, /stays open until it does/)
+posts = await run({ navs: [`${SITE}/pricing/team`], effect: fx }, { due: [proofPr] })
+assert.deepEqual(closed, [], 'an issue already closed is not closed again')
+assert.match(posts[1].body, /owner decides whether to close/)
+
 for (const c of sse) c.end()
 srv.closeAllConnections()
 srv.close()
+const wf = parseYaml(readFileSync(new URL('../../.github/workflows/backlog-ledger.yml', import.meta.url), 'utf8'))
+for (const job of ['proof', 'live-check']) assert.equal(wf.jobs[job].permissions['pull-requests'], 'write', `${job} comments on the merged PR`)
+
 console.log('post-merge-check ok')

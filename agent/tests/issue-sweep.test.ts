@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { sweep, render, refs, parseClaim, ledger, renderLedger, refsOnly, notDone, findLedger, writeLedger, quote, groupComments, openQuestion, continueDecision, MAX_CONTINUES, LEDGER_MARKER, LEDGER_TITLE } from '../../scripts/issue-sweep.js'
+import { sweep, render, refs, parseClaim, ledger, renderLedger, refsOnly, notDone, findLedger, writeLedger, quote, groupComments, openQuestion, continueDecision, ownerCommentsToHandle, LEDGER_MARKER, LEDGER_TITLE,
+  linkedByMergedPrs, proofPosted, PROOF_MARKER } from '../../scripts/issue-sweep.js'
 
 const now = Date.parse('2026-11-24T00:00:00Z')
 const d = (n: number) => new Date(now - n * 864e5).toISOString()
@@ -71,6 +72,15 @@ assert.deepEqual(l.awaiting.map((p) => [p.number, p.draft]), [[26, false], [24, 
 assert.deepEqual(l.leftovers, [{ number: 23, title: 'Has leftovers', prs: [30], items: ['add tests', 'Live check'] }], 'newest Not done comment, unticked lines, Refs only')
 assert.deepEqual(refsOnly('Refs #5, fixes #6, refs: #7'), [5, 7])
 assert.deepEqual(notDone('- [ ] before\nNot done\n- [ ] a\n* [ ] b\n- [x] c'), ['a', 'b'])
+// Not done ends at the Verify after deploy list, an owner question or the next heading (the hand-off split).
+assert.deepEqual(notDone('Not done:\n- [ ] a\nVerify after deploy:\n- [ ] Live check: /x | | y\n- [ ] Verify: tap -> rings'), ['a'])
+assert.deepEqual(notDone('Not done: nothing\n\nVerify after deploy:\n- [ ] Live check: /x | | y'), [], 'only live proof left: nothing to continue')
+assert.deepEqual(notDone('**Not done**\n- [ ] a\n**Verify after deploy**\n- [ ] v'), ['a'], 'bold or heading markup still ends it')
+assert.deepEqual(notDone('Not done\n- [ ] a\n### Verify after deploy\n- [ ] v'), ['a'])
+assert.deepEqual(notDone('Not done\n- [ ] Verify after deploy fails on iPad'), ['Verify after deploy fails on iPad'], 'an item that mentions it is still an item')
+assert.deepEqual(notDone('Not done\n- [ ] a\nQuestion for owner: which?\n- [ ] q'), ['a'])
+assert.deepEqual(notDone('## Not done\n- [ ] a\n## Tested\n- [ ] t'), ['a'], 'a heading line that holds Not done itself does not end it')
+assert.deepEqual(refsOnly('Closes on proof: #8\nRefs #9\nFixes #10'), [8, 9])
 const md = renderLedger(l, [[1, 2]], 'https://github.com/o/r', new Date(now))
 assert.ok(md.startsWith(LEDGER_MARKER))
 assert.match(md, /## Waiting on you \(3\)/)
@@ -78,6 +88,40 @@ assert.match(md, /\[#24\]\(https:\/\/github\.com\/o\/r\/pull\/24\) Agent PR \(dr
 assert.match(md, /Merged with Refs: \[#30\]/)
 assert.match(md, /## Likely duplicates \(1\)\n- \[#1\]/)
 assert.ok(!/@(?!​)/.test(md), 'no live @mention')
+
+// Close?: an open issue whose newest bot comment is the coordinator's proof, with no owner comment after it, is listed
+// as "proof posted" (never closed); a merged-PR link and a proof on one issue make one entry.
+{
+  const APPL = 'osborn-voice-native[bot]'
+  const proof = (login: string, at: number, body = `${PROOF_MARKER}\nMerged in #30: done-when met.\nReady to close: owner closes.`) => c(login, body, at)
+  const pc = {
+    40: [proof(APPL, 3)],
+    41: [proof(APPL, 3), c('Erriccc', 'not yet: the iPad case still fails', 2)],
+    42: [proof(APPL, 3), c(APPL, 'Started work on this issue.', 2)],
+    43: [proof('stranger', 3)],
+    44: [proof(APPL, 3), c('github-actions[bot]', 'Issue agent result (run x):\n\ndone', 2)],
+    45: [proof(APPL, 3)],
+    46: [c(APPL, `quoted: ${PROOF_MARKER}`, 3)],
+    47: [c('Erriccc', 'earlier', 4), proof('github-actions[bot]', 3)],
+  }
+  assert.ok(proofPosted(pc[40]))
+  assert.equal(proofPosted(pc[41]), null, 'a later owner comment is an objection')
+  assert.equal(proofPosted(pc[42]), null, 'a newer bot comment replaces it')
+  assert.equal(proofPosted(pc[43]), null, "a stranger's marker is not proof")
+  assert.ok(proofPosted(pc[44]), "the workflow's result comment does not hide it")
+  assert.equal(proofPosted(pc[46]), null, 'the marker must open the comment')
+  assert.ok(proofPosted(pc[47]), 'an owner comment before it is no objection')
+  const open = [40, 41, 42, 43, 44, 46, 47].map((n) => issue(n, `Issue ${n}`, 5)).concat([{ ...issue(45, 'a PR', 5), pull_request: {} }])
+  const close = linkedByMergedPrs(open, [{ number: 30, body: 'Refs #44', closing: [] }], pc)
+  assert.deepEqual(close, [
+    { number: 40, title: 'Issue 40', prs: [], proof: true },
+    { number: 44, title: 'Issue 44', prs: [{ pr: 30, how: 'refs' }], proof: true },
+    { number: 47, title: 'Issue 47', prs: [], proof: true },
+  ])
+  assert.deepEqual(linkedByMergedPrs(open, [{ number: 30, body: 'Refs #41', closing: [] }]), [{ number: 41, title: 'Issue 41', prs: [{ pr: 30, how: 'refs' }] }], 'no comments: the PR rule alone, unchanged')
+  const cmd = renderLedger({ waiting: [], awaiting: [], leftovers: [], close }, [], 'https://github.com/o/r', new Date(now))
+  assert.match(cmd, /## Close\? \(3\)\n- \[#40\]\(https:\/\/github\.com\/o\/r\/issues\/40\) Issue 40: proof posted\n- \[#44\]\([^)]*\) Issue 44: refs in \[#30\]\([^)]*\), proof posted/)
+}
 
 // One ledger issue: a stranger's look-alike is ignored, the lowest of ours wins, a found one is edited, never a second created.
 const by = (number: number, login: string, title: string, body = '') => ({ number, title, body, user: { login } })
@@ -116,14 +160,20 @@ assert.equal(continueDecision({ ...base, comments: [...base.comments, editedQ, c
 assert.equal(openQuestion([editedQ, cc('Erriccc', 'use v2', 2)]), null, 'owner comment after the edit answers it')
 assert.deepEqual(continueDecision(base), { action: 'dispatch', attempt: 1 }, 'continue: hand-off with Not done and Left off at, progress, no question')
 assert.deepEqual(continueDecision({ ...base, trigger: 'continue', continueRuns: [at(2.5)] }), { action: 'dispatch', attempt: 2 }, 'a continuation continues and counts itself')
+assert.deepEqual(continueDecision({ ...base, trigger: 'rework' }), { action: 'dispatch', attempt: 1 }, "the sweep's rework continues on its new PR")
+assert.equal(continueDecision({ ...base, trigger: 'rework', comments: [base.comments[0], prevHand] }).action, 'stop', 'a rework with no hand-off is a posted stop')
+assert.equal(continueDecision({ ...base, trigger: 'ci-retry' }).action, 'skip', 'a CI fix run never continues')
 assert.equal(continueDecision({ ...base, comments: [...base.comments, cc(BOTL, 'Issue agent result (run x):\nNot done:\n- [ ] other\nLeft off at: y', 0.5)] }).action, 'dispatch', 'the result comment is not the hand-off')
 // Stop on an owner question (bot question with no later owner comment, or needs:founder).
-assert.equal(continueDecision({ ...base, comments: [...base.comments.slice(0, 2), curHand('Question for owner: which plan?\nNot done:\n- [ ] tests\nLeft off at: x')] }).action, 'skip')
+assert.equal(continueDecision({ ...base, comments: [...base.comments.slice(0, 2), curHand('Question for owner: which plan?\nNot done:\n- [ ] tests\nLeft off at: x')] }).action, 'stop', 'an open question stops with a posted reason')
 assert.equal(continueDecision({ ...base, comments: [...base.comments, cc(BOTL, 'Question for owner: automatic continuing stopped (no progress: Not done is unchanged).\n<!-- agent-continue:stop -->', 0.5)] }).reason, 'a question for the owner is open', 'the stop comment is a question, never a hand-off')
 assert.equal(continueDecision({ ...base, comments: [...base.comments, cc('Erriccc', '/agent also do X', 2)] }).reason, 'a newer owner /agent started its own run')
-assert.equal(continueDecision({ ...base, runStartedAt: undefined as any }).action, 'skip', 'no run start never dispatches')
-assert.equal(continueDecision({ ...base, comments: [...base.comments, cc(BOTL, 'Question for owner: CI is still red after 2 automatic tries.', 0.5)] }).action, 'skip', "agent-ci-retry's stop counts as a question")
+assert.equal(continueDecision({ ...base, runStartedAt: undefined as any }).action, 'stop', 'no run start never dispatches')
+assert.equal(continueDecision({ ...base, comments: [...base.comments, cc(BOTL, 'Question for owner: CI is still red after 2 automatic tries.', 0.5)] }).action, 'stop', "agent-ci-retry's stop counts as a question")
 assert.equal(continueDecision({ ...base, comments: [cc(BOTL, 'Question for owner: old?', 7), ...base.comments] }).action, 'dispatch', 'a question the owner answered with /agent does not stop it')
+const APP = 'osborn-voice-native[bot]'
+assert.equal(continueDecision({ ...base, comments: [...base.comments, cc(APP, 'Question for owner: which?', 0.5)] }).action, 'stop', "the loop App's question counts as the agent's")
+assert.equal(continueDecision({ ...base, comments: [...base.comments, cc('stranger[bot]', 'Question for owner: which?', 0.5)] }).action, 'dispatch', "another bot's question does not")
 // Stop on no progress: head did not move and the same Not done set (either alone is progress).
 assert.deepEqual(continueDecision({ ...base, moved: false, comments: [base.comments[0], prevHand, curHand('Not done:\n- [ ] tests\n- [ ] wire the API\nLeft off at: API')] }).action, 'stop')
 assert.equal(continueDecision({ ...base, moved: false }).action, 'dispatch', 'Not done changed without a push')
@@ -131,17 +181,54 @@ assert.equal(continueDecision({ ...base, comments: [base.comments[0], prevHand, 
 // Nothing to continue.
 assert.equal(continueDecision({ ...base, comments: [base.comments[0], prevHand] }).reason, 'this run left no hand-off', 'a run killed before its hand-off does not continue')
 assert.equal(continueDecision({ ...base, comments: [base.comments[0], curHand('Not done: nothing\nLeft off at: x')] }).reason, 'Not done is empty')
-assert.equal(continueDecision({ ...base, comments: [base.comments[0], curHand('Not done:\n- [ ] tests')] }).reason, 'no "Left off at:" line')
-// Backstop: MAX_CONTINUES per owner /agent; a new /agent resets it; older runs do not count.
+assert.equal(continueDecision({ ...base, comments: [base.comments[0], prevHand] }).action, 'stop', 'a missing hand-off is a posted stop, never silent')
+assert.equal(continueDecision({ ...base, comments: [base.comments[0], curHand('Not done: nothing\nLeft off at: x')] }).action, 'skip', 'a finished run ends without a note')
+// No "Left off at:" line (run 47029510931): Not done items alone continue, resuming from the first item.
+assert.deepEqual(continueDecision({ ...base, comments: [base.comments[0], prevHand, curHand('Not done:\n- [ ] tests')] }), { action: 'dispatch', attempt: 1 }, 'Not done without Left off at continues')
+assert.equal(continueDecision({ ...base, moved: false, comments: [base.comments[0], prevHand, curHand('Not done:\n- [ ] tests\n- [ ] wire the API')] }).action, 'stop', 'no-progress still stops without Left off at')
+assert.equal(continueDecision({ ...base, comments: [base.comments[0], prevHand, curHand('Question for owner: which?\nNot done:\n- [ ] tests')] }).action, 'stop', 'an open question still stops without Left off at')
+// No cap (owner decision): only no progress or an open question stops a chain; the count numbers the next run.
 const five = [5.5, 5, 4.5, 4, 3.5].map(at)
-assert.equal(MAX_CONTINUES, 5)
-const capped = continueDecision({ ...base, trigger: 'continue', continueRuns: five })
-assert.equal(capped.action, 'stop')
-assert.match((capped as any).reason, /5 automatic continuations/)
+assert.deepEqual(continueDecision({ ...base, trigger: 'continue', continueRuns: five }), { action: 'dispatch', attempt: 6 }, 'no hard cap on continuations')
 assert.deepEqual(continueDecision({ ...base, continueRuns: [...five.map(() => at(8))] }), { action: 'dispatch', attempt: 1 }, 'runs before the /agent do not count')
-assert.deepEqual(continueDecision({ ...base, comments: [...base.comments, cc('Erriccc', '/agent keep going', 3.2)], continueRuns: five }), { action: 'dispatch', attempt: 1 }, 'a new owner /agent resets the count')
-assert.equal(continueDecision({ ...base, comments: [...base.comments, cc('stranger', '/agent go', 3.2)], continueRuns: five }).action, 'stop', "only the owner's /agent resets it")
+assert.deepEqual(continueDecision({ ...base, comments: [...base.comments, cc('Erriccc', '/agent keep going', 3.2)], continueRuns: five }), { action: 'dispatch', attempt: 1 }, 'a new owner /agent restarts the numbering')
+// Owner comments since the last completed run: T0 (earlier instruction), T1 (the /agent that replaced a queued run), T2 (mid-run).
+{
+  const res = cc(BOTL, 'Issue agent result (run 1):\nNot done: nothing', 10)
+  const all = [cc('Erriccc', 'old, handled', 12), res, cc('Erriccc', 'T0 do A', 8), cc('stranger', 'noise', 7.5), cc('Erriccc', '/agent T1 do B', 7), cc('Erriccc', 'T2 do C', 2.5)]
+  assert.deepEqual(ownerCommentsToHandle(all).map((c) => c.body), ['T0 do A', '/agent T1 do B', 'T2 do C'], 'all owner comments after the last result, not just the trigger')
+  assert.deepEqual(ownerCommentsToHandle(all, 'Erriccc', at(3)).map((c) => c.body), ['T2 do C'], 'the pre-hand-off re-check sees only comments after the run start')
+  assert.equal(ownerCommentsToHandle([cc('Erriccc', 'first', 3)]).length, 1, 'no earlier result: every owner comment')
+  const same = [base.comments[0], prevHand, curHand('PR #40\nNot done:\n- [ ] wire the API\n- [ ] tests\nLeft off at: API')]
+  assert.equal(continueDecision({ ...base, moved: false, comments: same }).action, 'stop', 'baseline: no progress stops')
+  assert.equal(continueDecision({ ...base, moved: false, comments: [...same, cc('Erriccc', 'T2 also do C', 2.5)] }).action, 'dispatch', 'a mid-run owner comment is a reason to continue')
+}
 // Never after a CI fix run, nor for an unknown trigger.
 assert.equal(continueDecision({ ...base, trigger: 'ci-retry' }).action, 'skip')
 assert.equal(continueDecision({ ...base, trigger: '' }).action, 'skip')
+// The workflow's continue step: every non-dispatch, non-skip outcome writes the stop note; skip writes nothing.
+{
+  const { readFileSync, mkdtempSync, existsSync } = await import('node:fs')
+  const { execFileSync } = await import('node:child_process')
+  const { tmpdir } = await import('node:os')
+  const yml = readFileSync(new URL('../../.github/workflows/issue-agent.yml', import.meta.url), 'utf8')
+  const run = /\n {6}- id: decide\n[\s\S]*?\n {8}run: \|\n([\s\S]*?)\n {6}#/.exec(yml)![1].replace(/^ {10}/gm, '')
+  const decide = (line: string | null) => {
+    const dir = mkdtempSync(`${tmpdir()}/continue-`)
+    const stub = line === null ? 'exit 1' : `printf '%b\\n' ${JSON.stringify(line)}`
+    const script = run.replace(/npx --yes tsx@[\d.]+ scripts\/issue-sweep\.ts --continue[^)]*/, `{ ${stub}; }`)
+    assert.notEqual(script, run, 'the stub replaced the decision command')
+    execFileSync('bash', ['-e', '-c', script], { env: { ...process.env, RUNNER_TEMP: dir, GITHUB_OUTPUT: `${dir}/out` }, encoding: 'utf8' })
+    const out = existsSync(`${dir}/out`) ? readFileSync(`${dir}/out`, 'utf8') : ''
+    return { out, note: existsSync(`${dir}/continue-stop.md`) ? readFileSync(`${dir}/continue-stop.md`, 'utf8') : null }
+  }
+  assert.deepEqual(decide('npm noise\ndispatch 2'), { out: 'attempt=2\n', note: null })
+  assert.deepEqual(decide('skip Not done is empty'), { out: '', note: null }, 'a finished run posts nothing')
+  const s1 = decide('stop a question for the owner is open')
+  assert.equal(s1.out, 'stop=true\n')
+  assert.match(s1.note!, /^Question for owner: automatic continuing stopped \(a question for the owner is open\)\./)
+  assert.match(decide('stop this run left no hand-off').note!, /\(this run left no hand-off\)/)
+  assert.match(decide('').note!, /unexpected decision output/, 'empty output still posts a reason')
+  assert.match(decide(null).note!, /\(the continue decision failed\)/, 'a crashed decision still posts a reason')
+}
 console.log('issue-sweep ok')

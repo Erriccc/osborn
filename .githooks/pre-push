@@ -6,6 +6,12 @@ bad=0
 while read -r lref lsha rref rsha; do
   [ "$lsha" = "$zero" ] && continue
   case "$rref" in refs/heads/*) ;; *) continue ;; esac
+  # The issue agent in GitHub Actions records no review on its branch (auto/*, or the PR branch issue-agent.yml
+  # passes as OSBORN_AGENT_BRANCH): agent-review.yml reviews the pushed head.
+  if [ "${GITHUB_ACTIONS:-}" = true ]; then
+    case "$rref" in refs/heads/auto/*) continue ;; esac
+    [ -n "${OSBORN_AGENT_BRANCH:-}" ] && [ "$rref" = "refs/heads/$OSBORN_AGENT_BRANCH" ] && continue
+  fi
   if [ "$(cat "$gd/steward-reviewed" 2>/dev/null)" != "$lsha" ]; then
     echo "pre-push: refused $rref: no steward sign-off for $lsha. Run the steward on origin/main...$lsha; on CLEAN it runs .claude/hooks/record-review.sh steward-reviewed." >&2
     bad=1

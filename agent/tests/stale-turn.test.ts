@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { staleIdOnConsume, isStaleBlock, currentIdOnPush, ReplayScheduler, takePending, putBack, settleAfterSay, isExpired, expireDecision, appendBlock, partitionForReplay, liveBlocks, joinBlocks, expiredChars, heardSlice } from '../src/stale-turn.js'
+import { staleIdOnConsume, isStaleBlock, currentIdOnPush, ReplayScheduler, takePending, putBack, settleAfterSay, isExpired, expireDecision, appendBlock, partitionForReplay, liveBlocks, joinBlocks, expiredChars, heardSlice, playedSeconds } from '../src/stale-turn.js'
 import { noiseGate } from '../src/noise-gate.js'
 
 let stale: string | null = null
@@ -205,5 +205,12 @@ assert.equal(heardSlice('one\ntwo three', 9), 'one\ntwo', 'cut at the last white
   assert.equal(expiredChars(bs, 60_100), 4)
   assert.equal(expiredChars(bs, 1000), 0)
   assert.equal(partitionForReplay(bs, 60_100, () => false).expired, 1)
+}
+// #711 stage 3: the SDK's position never counts for more than this chunk's own wall clock
+{
+  assert.equal(playedSeconds(3, null, 5000), null, 'no first frame: nothing played')
+  assert.equal(playedSeconds(3, 4700, 5000), 0.3, 'stale earlier-chunk position capped by this chunk')
+  assert.equal(playedSeconds(0.2, 4000, 5000), 0.2, 'a smaller SDK position is kept')
+  assert.equal(playedSeconds(0, 4000, 5000), 1, 'no SDK position: wall clock')
 }
 console.log('stale-turn: ok')

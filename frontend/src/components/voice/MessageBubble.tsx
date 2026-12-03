@@ -3,7 +3,10 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react'
 import { MarkdownMessage } from '../MarkdownMessage'
 import { FileCard } from '../chat/FileCard'
+import { IMAGE_EXTS, VIDEO_EXTS } from '@/lib/attachments'
 import { userBubbleText, MARKDOWN_CHAR_RE } from '@/lib/chat-echo'
+import { splitWords, revealedWordCount } from '@/lib/live-words'
+import { useTick } from '@/lib/use-tick'
 import { stripProvenance, type ChatMessage, type CompactionMarker, type MessagePart, type SpeakingChunk, type StewardVerdict, type AgentResultRecord } from './shared'
 
 // Phase 1 of "compaction integrity / visible memory": a persistent, expandable
@@ -315,11 +318,10 @@ function parseMessageParts(content: string): MessagePart[] {
 
 // Render text content with inline image support
 function MessageContent({ content }: { content: string }) {
-  const IMAGE_EXTS = /\.(png|jpg|jpeg|gif|webp|svg|bmp)$/i
   // Match [Image: name](url) and [File: name](url)
   const attachRegex = /\[(?:Image|File):\s*([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g
 
-  const parts: { type: 'text' | 'image' | 'file'; text?: string; url?: string; name?: string }[] = []
+  const parts: { type: 'text' | 'image' | 'video' | 'file'; text?: string; url?: string; name?: string }[] = []
   let lastIndex = 0
   let match
 
@@ -331,7 +333,7 @@ function MessageContent({ content }: { content: string }) {
     const name = match[1]
     const url = match[2]
     const isImage = IMAGE_EXTS.test(name) || IMAGE_EXTS.test(url)
-    parts.push({ type: isImage ? 'image' : 'file', url, name })
+    parts.push({ type: isImage ? 'image' : VIDEO_EXTS.test(name) || VIDEO_EXTS.test(url) ? 'video' : 'file', url, name })
     lastIndex = match.index + match[0].length
   }
   if (lastIndex < content.length) {
@@ -351,6 +353,15 @@ function MessageContent({ content }: { content: string }) {
               <img src={p.url} alt={p.name || 'Image'}
                 className="max-w-full max-h-64 sm:max-h-80 rounded-lg object-contain cursor-pointer hover:opacity-90 transition-opacity"
                 onClick={() => window.open(p.url, '_blank')} loading="lazy" />
+              {p.name && <p className="text-[10px] text-gray-500 mt-1 truncate">{p.name}</p>}
+            </div>
+          )
+        }
+        if (p.type === 'video') {
+          return (
+            <div key={i} className="rounded-lg overflow-hidden">
+              <video src={p.url} controls preload="metadata" playsInline
+                className="max-w-full max-h-64 sm:max-h-80 rounded-lg bg-black" />
               {p.name && <p className="text-[10px] text-gray-500 mt-1 truncate">{p.name}</p>}
             </div>
           )
@@ -379,6 +390,20 @@ function MessageContent({ content }: { content: string }) {
         return <p key={i} className="text-sm leading-relaxed whitespace-pre-wrap">{text}</p>
       })}
     </div>
+  )
+}
+
+// The playing chunk, spoken words bright and the rest dim (#711). The count is
+// an estimate from time since playback began (lib/live-words).
+function RevealedWords({ text, startedAt, charsPerSec }: { text: string; startedAt: number; charsPerSec: number }) {
+  const words = React.useMemo(() => splitWords(text), [text])
+  useTick(120)
+  const n = revealedWordCount(words, Date.now() - startedAt, charsPerSec)
+  return (
+    <>
+      {words.slice(0, n).join('')}
+      <span className="text-gray-500">{words.slice(n).join('')}</span>
+    </>
   )
 }
 
@@ -596,7 +621,9 @@ export const MessageBubble = React.memo(function MessageBubble({
                       <span
                         className={isHighlighted ? 'bg-amber-500/20 rounded transition-colors' : undefined}
                       >
-                        {part.content}
+                        {isHighlighted && speakingChunk?.startedAt && speakingChunk.charsPerSec
+                          ? <RevealedWords text={part.content} startedAt={speakingChunk.startedAt} charsPerSec={speakingChunk.charsPerSec} />
+                          : part.content}
                       </span>
                     </p>
                   )
