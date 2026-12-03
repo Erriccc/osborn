@@ -224,7 +224,7 @@ const prs3 = [
   pr(6),
   pr(7, { base: { ref: 'auto/6-x' } }),
 ]
-const checks7 = { s1: green, s2: green, s3: green, s4: green, s5: green, s6: running, s7: green }
+const checks7 = { s1: green, s2: green, s3: green, s4: { 'agent-tests': 'pass' }, s5: green, s6: running, s7: green }
 const o = mergeOrder({ openPrs: prs3, checks: checks7, closing: new Map([[1, [50]], [2, [51, 52]]]) })
 assert.deepEqual(o.map((e) => e.number), [2, 1, 6, 4, 5, 3, 7], 'ready first, the PR that unblocks most (2: PR 3 + two issues) before 1; then CI running (6 unblocks 7), no sign-off and a green draft; blocked PRs last, never before what they wait on')
 assert.deepEqual(o.map((e) => e.mark), ['ready', 'ready', 'not ready: CI running', 'not ready: no steward sign-off', 'draft: CI green and steward signed off, mark it ready', 'blocked by #2', 'blocked by #6'])
