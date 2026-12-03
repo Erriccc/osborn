@@ -324,7 +324,7 @@ export function isFollowThroughEnabled(): boolean {
   return envFlagUnlessOff(process.env.OSBORN_FOLLOW_THROUGH)
 }
 
-export type LoopsFlushTarget = { sessionId: string; cwd: string } | 'drain' | 'last'
+export type LoopsFlushTarget = { sessionId: string; cwd: string } | 'drain' | 'last' | { sweep: string[] }
 export type LoopsFlushResult = 'spawned' | 'disabled' | 'no-worker' | 'error'
 
 /**
@@ -337,7 +337,9 @@ export function launchLoopsFlush(target: LoopsFlushTarget, reason: string, timeo
   if (!isFollowThroughEnabled()) return Promise.resolve('disabled')
   const cmd = resolveWorkerCommand('loops-flush-worker')
   if (!cmd) return Promise.resolve('no-worker')
-  const args = target === 'drain' ? ['--drain'] : target === 'last' ? ['--last'] : ['--session', target.sessionId, '--cwd', target.cwd]
+  const args = target === 'drain' ? ['--drain'] : target === 'last' ? ['--last']
+    : 'sweep' in target ? ['--drain', '--idle-min', '25', ...(target.sweep.length ? ['--skip', target.sweep.join(',')] : [])]
+    : ['--session', target.sessionId, '--cwd', target.cwd]
   return new Promise<LoopsFlushResult>((resolve) => {
     let child: ChildProcess
     try {
