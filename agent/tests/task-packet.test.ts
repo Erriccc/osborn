@@ -21,6 +21,9 @@ assert.deepEqual(validatePacket(crlf, NAMED_AGENTS), [], 'CRLF in a prompt is no
 // every refusal
 const cases: [string, (p: any) => void][] = [
   ['version', (p) => { p.version = 2 }],
+  ['unknown model', (p) => { p.agents[0].model = 'gpt-5' }],
+  ['unknown model', (p) => { p.agents[0].model = 'claude-opus\u202e' }],
+  ['plain strings', (p) => { p.agents[0].tools = ['Edit\u200b'] }],
   ['task.repo', (p) => { p.task.repo = 'nope' }],
   ['task.commit', (p) => { p.task.commit = 'main' }],
   ['task.issues', (p) => { p.task.issues = [] }],

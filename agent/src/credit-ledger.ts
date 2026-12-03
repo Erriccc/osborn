@@ -12,13 +12,12 @@ import { posInt } from './lib/validate.js'
 
 export type CreditEntry =
   | { kind: 'donate'; id: string; at: string; donor: string; cents: number; ref: string }
-  | { kind: 'spend'; id: string; at: string; cents: number; run: string; issue?: number; packet?: string }
+  | { kind: 'spend'; id: string; at: string; cents: number; run: string; issue?: number }
   | { kind: 'refund'; id: string; at: string; donation: string; cents: number }
   | { kind: 'expire'; id: string; at: string; donation: string }
 
 export interface DonationState { id: string; donor: string; cents: number; remaining: number; spent: { run: string; issue?: number; cents: number }[]; refunded: number; expired: boolean }
 export interface CreditState { balance: number; donations: DonationState[]; errors: string[] }
-
 
 /** Fold the log. An entry that breaks a rule is reported and skipped, so a bad line never changes a balance. */
 export function foldCredits(entries: CreditEntry[], opts: { perIssueCapCents?: number } = {}): CreditState {

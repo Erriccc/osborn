@@ -103,8 +103,7 @@ export const genModel = (): string => (process.env.OSBORN_CONTENT_MODEL || '').t
 export const today = (now = Date.now()) => new Date(now).toISOString().slice(0, 10)
 
 /** Machine-scoped ledger dir: $OSBORN_HOME, else ~/.osborn. The DAY cap is per machine, not per project. */
-export const ledgerDir = osbornHomeDir
-export const ledgerPath = (): string => join(ledgerDir(), LEDGER_FILE)
+export const ledgerPath = (): string => join(osbornHomeDir(), LEDGER_FILE)
 
 interface Ledger {
   days: Record<string, number>
@@ -142,7 +141,7 @@ const LOCK_TRIES = 40
  * Returns false when the lock could not be taken (callers decide fail-closed vs best-effort).
  */
 function withLedger(fn: (l: Ledger) => Ledger | null, tries = LOCK_TRIES): boolean {
-  const dir = ledgerDir()
+  const dir = osbornHomeDir()
   mkdirSync(dir, { recursive: true })
   const path = join(dir, LEDGER_FILE)
   return withFileLock(`${path}.lock`, () => {

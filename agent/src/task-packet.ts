@@ -8,7 +8,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { readRefusal } from './jsonl-sidecar.js'
 import { join } from 'node:path'
 import { isRepoSlug } from './config.js'
-import { parseUserAgents, isRole, type CoreAgents } from './agent-store.js'
+import { parseUserAgents, isRole, isAgentModel, type CoreAgents } from './agent-store.js'
 import { storeName } from './store-name.js'
 import { posInt, safeText, HIDDEN_CHARS, stableJson, COMMIT_SHA } from './lib/validate.js'
 
@@ -38,9 +38,15 @@ export function validatePacket(p: any, core: CoreAgents): string[] {
   for (const d of dropped) bad.push(`agent ${d.name}: ${d.reason}`)
   // The hash covers the raw rows: a disabled row or a name that normalises differently must not ride along unreported.
   for (const r of rows) if (r?.enabled !== undefined || storeName(r?.name) !== r?.name) bad.push(`agent ${JSON.stringify(r?.name)}: must not set enabled, and its name must be a-z, 0-9, -`)
-  for (const r of rows) for (const k of ['prompt', 'description']) if (typeof r?.[k] === 'string' && (r[k].replace(/\r\n/g, '\n').replace(HIDDEN_CHARS, '') !== r[k].replace(/\r\n/g, '\n'))) bad.push(`agent ${r?.name}: ${k} has hidden characters`)
-  for (const r of rows) if (r?.forkedFrom !== undefined || r?.forked_from !== undefined) bad.push(`agent ${r?.name}: must not set forkedFrom (a fork would inherit a role the donor is not shown)`)
-  for (const r of rows) if (r?.role !== undefined && !isRole(r.role)) bad.push(`agent ${r?.name}: unknown role`)
+  const clean = (x: string) => x.replace(/\r\n/g, '\n').replace(HIDDEN_CHARS, '') === x.replace(/\r\n/g, '\n')
+  for (const r of rows) {
+    const n = r?.name
+    for (const k of ['prompt', 'description']) if (typeof r?.[k] === 'string' && !clean(r[k])) bad.push(`agent ${n}: ${k} has hidden characters`)
+    if (r?.forkedFrom !== undefined || r?.forked_from !== undefined) bad.push(`agent ${n}: must not set forkedFrom (a fork would inherit a role the donor is not shown)`)
+    if (r?.role !== undefined && !isRole(r.role)) bad.push(`agent ${n}: unknown role`)
+    if (r?.model !== undefined && !(isAgentModel(r.model) && clean(r.model))) bad.push(`agent ${n}: unknown model`)
+    if (r?.tools !== undefined && !(Array.isArray(r.tools) && r.tools.every((t: unknown) => typeof t === 'string' && t.trim() === t && clean(t)))) bad.push(`agent ${n}: tools must be plain strings`)
+  }
   const chain = p.workflow?.chain
   if (!Array.isArray(chain) || !chain.length) bad.push('workflow.chain must list the agents in order')
   else for (const c of chain) if (!Object.hasOwn(agents, c) && !Object.hasOwn(core, c)) bad.push(`workflow.chain names unknown agent ${JSON.stringify(c)}`)
