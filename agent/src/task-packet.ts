@@ -1,6 +1,6 @@
 /**
  * Task packet (#571): one reviewable JSON manifest (`.osborn/packets/*.json`) holding what a donor's agent needs for
- * one piece of work. It is data, never run by itself. `packetHash` is the hash a donor's approval will bind to (`approvalRefusals` checks it; nothing calls that yet, and no runner or approval store exists).
+ * one piece of work. It is data, never run by itself. `packetHash` is the hash a donor's approval will bind to (nothing enforces it yet: no approval path or runner exists).
  * Agents are stored-agent rows (`parseUserAgents`), so a packet cannot override a built-in agent.
  */
 import { createHash } from 'node:crypto'
@@ -80,17 +80,4 @@ export function listPackets(dir: string, core: CoreAgents): PacketListing[] {
     const errors = validatePacket(p, core)
     return errors.length ? { file, errors } : { file, hash: packetHash(p), summary: p.provenance.summary, repo: p.task.repo, issues: p.task.issues, errors }
   })
-}
-
-/** What a donor's approval records: the exact content hash, never a file name. */
-export interface PacketApproval { hash: string; approvedAt: string }
-
-export const approvePacket = (p: unknown): PacketApproval => ({ hash: packetHash(p), approvedAt: new Date().toISOString() })
-
-/** Why a run may not start: empty when the packet is valid and equals what the donor approved. */
-export function approvalRefusals(p: unknown, a: PacketApproval | undefined, core: CoreAgents): string[] {
-  const bad = validatePacket(p, core)
-  if (bad.length) return bad
-  if (!a) return ['no approval for this packet']
-  return a.hash === packetHash(p) ? [] : ['packet changed since it was approved']
 }
