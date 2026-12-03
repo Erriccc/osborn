@@ -182,7 +182,7 @@ const plainLine = (p: { title: string; body?: string }, max = 140) => {
  * Order: ready (not draft, CI green, steward signed off) before still-checking before the rest; inside a group, the PR that
  * unblocks more (PRs built on it, issues it closes) first, then the oldest; a PR never precedes an open PR it depends on.
  */
-export function mergeOrder({ openPrs, comments = {} as Record<number, any[]>, checks = {} as Record<string, any[]>, owner = OWNER }: { openPrs: any[]; comments?: Record<number, any[]>; checks?: Record<string, any[]>; owner?: string }) {
+export function mergeOrder({ openPrs, items = [] as any[], comments = {} as Record<number, any[]>, checks = {} as Record<string, any[]>, owner = OWNER }: { openPrs: any[]; items?: any[]; comments?: Record<number, any[]>; checks?: Record<string, any[]>; owner?: string }) {
   const open = new Set(openPrs.map((p) => p.number))
   // A fork's branch names (its `main` too) are not this repo's: only a same-repo head can be stacked on or get a note.
   const same = (p) => p.head?.repo?.full_name === p.base?.repo?.full_name
@@ -194,15 +194,17 @@ export function mergeOrder({ openPrs, comments = {} as Record<number, any[]>, ch
     const blockedBy = [...deps].filter((n) => n !== p.number && open.has(n)).sort((a, b) => a - b)
     const ci = ciState(checks[p.head?.sha])
     const signed = signedOff(p.body)
-    const asked = !!openQuestion(comments[p.number] ?? [], owner) || labelNames(p).includes('needs:founder')
+    const issue = linkedIssue(p)
+    // The agent asks on the issue (comment and needs:founder label), not on its PR.
+    const asked = [p.number, issue].some((n) => n && (openQuestion(comments[n] ?? [], owner) || [...items, ...openPrs].some((i) => i.number === n && labelNames(i).includes('needs:founder'))))
     // CI and sign-off are judged first: the issue agent opens every PR as a draft, and a draft with green CI is one click from ready.
-    const why = ci === 'red' ? 'CI red' : ci === 'pending' ? 'CI running' : ci === 'none' ? 'no CI result yet' : !signed ? 'no steward sign-off' : ''
+    // No check runs at all means no CI workflow covers the PR's paths (docs, scripts), so there is nothing to wait for.
+    const why = ci === 'red' ? 'CI red' : ci === 'pending' ? 'CI running' : !signed ? 'no steward sign-off' : notDone(p.body).length ? 'open findings in Not done' : ''
     const mark = blockedBy.length ? `blocked by ${blockedBy.map((n) => `#${n}`).join(', ')}`
       : asked ? 'waiting on you'
       : why ? `not ready: ${why}${p.draft ? ' (draft)' : ''}`
       : p.draft ? 'draft: CI green and steward signed off, mark it ready' : 'ready'
-    const group = mark === 'ready' ? 0 : /CI red|blocked|waiting/.test(mark) ? 2 : 1
-    const issue = linkedIssue(p)
+    const group = mark === 'ready' ? 0 : /CI red|blocked|waiting|findings/.test(mark) ? 2 : 1
     const closing = [...new Set(closes(p.body))]
     return { number: p.number, title: p.title, line: plainLine(p), draft: !!p.draft, agent: same(p) && String(p.head?.ref ?? '').startsWith('auto/'),
       created_at: p.created_at, mark, ready: mark === 'ready', group, blockedBy, closes: closing, worksOn: issue && !closing.includes(issue) ? [issue] : [], unblocks: [] as number[] }
@@ -278,7 +280,7 @@ export function ledger({ items, openPrs = [] as any[], mergedPrs = [] as any[], 
     waiting.push({ number: i.number, title: i.title, pr: !!i.pull_request, since: q?.created_at ?? i.created_at, question: line.trim() ? quote(line) : null, needsFounder: founder })
   }
   waiting.sort((a, b) => Date.parse(a.since) - Date.parse(b.since))
-  const order = mergeOrder({ openPrs, comments, checks, owner })
+  const order = mergeOrder({ openPrs, items, comments, checks, owner })
   const inPr = new Map<number, number>()
   for (const p of openPrs) { const n = linkedIssue(p); if (n && !inPr.has(n)) inPr.set(n, p.number) }
   const openIssues = new Map<number, any>(live.filter((i) => !i.pull_request).map((i) => [i.number, i]))
@@ -299,7 +301,7 @@ export function ledger({ items, openPrs = [] as any[], mergedPrs = [] as any[], 
 export function renderLedger(l, duplicates: number[][], url = `https://github.com/${REPO}`, now = new Date()) {
   const link = (n: number, pr = false) => `[#${n}](${url}/${pr ? 'pull' : 'issues'}/${n})`
   const t = (s: string) => quote(s, 200)
-  const merge = l.order.map((e) => `${e.position}. ${link(e.number, true)} ${e.line}: **${e.mark}**.\n   Why here: ${e.why}.`)
+  const merge = l.order.map((e) => `${e.position}. ${link(e.number, true)} ${e.line}: **${e.mark}**${e.draft && !e.mark.includes('draft') ? ' (draft)' : ''}.\n   Why here: ${e.why}.`)
   const waiting = l.waiting.map((w) => `- ${link(w.number, w.pr)} ${t(w.title)}: **waiting on you** (since ${w.since.slice(0, 10)}${w.needsFounder ? ', needs:founder' : ''})${w.question ? `\n  > ${w.question}` : ''}`)
   const left = l.leftovers.map((x) => `### ${link(x.number)} ${t(x.title)}\n${x.openPr ? `**blocked by ${link(x.openPr, true)}** (open PR)` : '**waiting on you**: comment `/agent` on the issue to continue'}. Merged with Refs: ${x.prs.map((n) => link(n, true)).join(', ')}\n${x.items.map((s) => `- [ ] ${s}`).join('\n')}`)
   const dupes = duplicates.map((g) => `- ${g.map((n) => link(n)).join(' ')}`)
@@ -419,11 +421,15 @@ else if (isMain) {
     const skip = self ? [self.number] : []
     const r = sweep({ issues: issues.filter((i) => !skip.includes(i.number)), prs, openPrs, branches, comments, config })
     const checks = {}
-    for (const p of openPrs) checks[p.head?.sha] = gh(`repos/${REPO}/commits/${p.head?.sha}/check-runs?per_page=100`).flatMap((x) => x.check_runs ?? [])
+    for (const p of openPrs) checks[p.head?.sha] = (() => { try { return gh(`repos/${REPO}/commits/${p.head?.sha}/check-runs?per_page=100`).flatMap((x) => x.check_runs ?? []) } catch { return [] } })()
     const l = ledger({ items, openPrs, mergedPrs: prs, comments, checks, skip })
     let body = renderLedger(l, r.duplicates)
-    if (body.length > 65000) body = `${body.slice(0, 64000)}\n\n</details>\n\n(truncated at GitHub's body limit: run \`npx tsx scripts/issue-sweep.ts --ledger\` for the full list)`
+    if (body.length > 65000) body = `${body.slice(0, 64000)}${(body.slice(0, 64000).match(/<details>/g) ?? []).length > (body.slice(0, 64000).match(/<\/details>/g) ?? []).length ? '\n\n</details>' : ''}\n\n(truncated at GitHub's body limit: run \`npx tsx scripts/issue-sweep.ts --ledger\` for the full list)`
     if (!process.argv.includes('--write')) console.log(process.argv.includes('--json') ? JSON.stringify(l, null, 2) : body)
-    else console.log(writeLedger(self, body), writeNotes(planNotes(l.order, comments)))
+    else {
+      console.log(writeLedger(self, body))
+      // The ledger is written; one refused comment (a locked PR) must not fail the run or skip the rest.
+      for (const n of planNotes(l.order, comments)) try { console.log(writeNotes([n])) } catch (e) { console.log(`PR #${n.pr}: merge-order note not written (${(e as Error).message.split('\n')[0].slice(0, 120)})`) }
+    }
   }
 }
