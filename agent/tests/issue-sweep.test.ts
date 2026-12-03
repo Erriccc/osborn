@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { sweep, render, refs, parseClaim } from '../../scripts/issue-sweep.js'
+import { sweep, render, refs, parseClaim, ledger, renderLedger, refsOnly, notDone, findLedger, writeLedger, quote, groupComments, openQuestion, continueDecision, MAX_CONTINUES, LEDGER_MARKER, LEDGER_TITLE } from '../../scripts/issue-sweep.js'
 
 const now = Date.parse('2026-11-24T00:00:00Z')
 const d = (n: number) => new Date(now - n * 864e5).toISOString()
@@ -45,4 +45,103 @@ const old = sweep({ issues: [issue(40, 'e', 3, { labels: [{ name: 'q:claimed' }]
 assert.deepEqual(old.expiredClaims, [], 'an expired comment claim is not listed while a network branch or open PR holds the issue')
 const dup = sweep({ issues: [issue(11, 'alpha beta gamma', 1), issue(12, 'beta gamma delta', 1), issue(13, 'gamma delta epsilon', 1), issue(14, 'Voice', 1), issue(15, 'Voice', 1)], prs: [], now, dupThreshold: 0.3 })
 assert.deepEqual(dup.duplicates, [[11, 12], [12, 13]])
+
+// Backlog ledger
+const c = (login: string, body: string, at: number) => ({ user: { login }, body, created_at: d(at) })
+const items = [
+  issue(20, 'Asked, unanswered', 5),
+  issue(21, 'Asked, owner replied', 6),
+  issue(22, 'Labelled only', 9, { labels: [{ name: 'needs:founder' }] }),
+  issue(23, 'Has leftovers', 4),
+  { ...issue(24, 'Agent PR', 2), pull_request: {} },
+  issue(25, 'Backlog ledger', 1),
+  { ...issue(26, 'Older', 8), pull_request: {} },
+]
+const lcomments = {
+  20: [c('github-actions[bot]', 'Question for owner: ping @someone <b>now</b>?\nmore', 3)],
+  21: [c('github-actions[bot]', 'Question for owner: x?', 4), c('Erriccc', 'answer', 3)],
+  23: [c('github-actions[bot]', 'Not done:\n- [ ] old item', 3), c('github-actions[bot]', 'PR #30\nNot done:\n- [x] shipped\n- [ ] add tests\n- [ ] Live check', 2)],
+  24: [c('github-actions[bot]', 'Question for owner: merge?', 1)],
+  26: [c('stranger', 'Question for owner: spam?', 1)],
+}
+const l = ledger({ items, openPrs: [{ number: 24, title: 'Agent PR', draft: true, created_at: d(2) }, { number: 26, title: 'Older', draft: false, created_at: d(8) }], mergedPrs: [{ number: 30, body: 'Refs #23', merged_at: d(2) }, { number: 31, body: 'Fixes #20', merged_at: d(2) }], comments: lcomments, skip: [25] })
+assert.deepEqual(l.waiting.map((w) => w.number), [22, 20, 24], 'oldest first; an owner reply clears a question; needs:founder counts; a non-bot question does not; the ledger skips itself')
+assert.equal(l.waiting[1].question, 'ping @​someone &lt;b&gt;now&lt;/b&gt;?')
+assert.deepEqual(l.awaiting.map((p) => [p.number, p.draft]), [[26, false], [24, true]])
+assert.deepEqual(l.leftovers, [{ number: 23, title: 'Has leftovers', prs: [30], items: ['add tests', 'Live check'] }], 'newest Not done comment, unticked lines, Refs only')
+assert.deepEqual(refsOnly('Refs #5, fixes #6, refs: #7'), [5, 7])
+assert.deepEqual(notDone('- [ ] before\nNot done\n- [ ] a\n* [ ] b\n- [x] c'), ['a', 'b'])
+const md = renderLedger(l, [[1, 2]], 'https://github.com/o/r', new Date(now))
+assert.ok(md.startsWith(LEDGER_MARKER))
+assert.match(md, /## Waiting on you \(3\)/)
+assert.match(md, /\[#24\]\(https:\/\/github\.com\/o\/r\/pull\/24\) Agent PR \(draft\)/)
+assert.match(md, /Merged with Refs: \[#30\]/)
+assert.match(md, /## Likely duplicates \(1\)\n- \[#1\]/)
+assert.ok(!/@(?!​)/.test(md), 'no live @mention')
+
+// One ledger issue: a stranger's look-alike is ignored, the lowest of ours wins, a found one is edited, never a second created.
+const by = (number: number, login: string, title: string, body = '') => ({ number, title, body, user: { login } })
+assert.equal(findLedger([by(3, 'stranger', LEDGER_TITLE), by(9, 'github-actions[bot]', 'x', LEDGER_MARKER), by(7, 'Erriccc', LEDGER_TITLE)])?.number, 7)
+assert.equal(findLedger([by(3, 'stranger', LEDGER_TITLE, LEDGER_MARKER)]), undefined)
+const calls: any[] = []
+const send = (m: string, path: string, b: any) => { calls.push([m, path, b.title ?? null]); return { number: 99 } }
+assert.equal(writeLedger({ number: 7 }, 'b', send), 'Updated #7')
+assert.equal(writeLedger(undefined, 'b', send), 'Created #99')
+assert.deepEqual(calls.map((x) => [x[0], x[2]]), [['PATCH', null], ['POST', LEDGER_TITLE]])
+assert.match(calls[0][1], /\/issues\/7$/)
+
+// Quoted text cannot form links, images or code spans.
+assert.equal(quote('![x](http://e) `c` \\[y]'), '\\!\\[x\\](http://e) \\`c\\` \\\\\\[y\\]')
+// One repo-wide comment fetch, grouped by issue_url (PR comments too; review comments have no issue_url).
+const g = groupComments([
+  { issue_url: 'https://api.github.com/repos/o/r/issues/4', body: 'a' },
+  { issue_url: 'https://api.github.com/repos/o/r/issues/12', body: 'b' },
+  { issue_url: 'https://api.github.com/repos/o/r/issues/4', body: 'c' },
+  { body: 'no url' },
+])
+assert.deepEqual(Object.fromEntries(Object.entries(g).map(([k, v]) => [k, v.map((c) => c.body)])), { 4: ['a', 'c'], 12: ['b'] })
+// Auto-continue: openQuestion is #710's rule, shared with the ledger.
+assert.equal(openQuestion(lcomments[20])?.body.startsWith('Question for owner:'), true)
+assert.equal(openQuestion(lcomments[21]), null, 'an owner reply clears it')
+const at = (h: number) => new Date(now - h * 36e5).toISOString()
+const cc = (login: string, body: string, created: number, updated = created) => ({ user: { login }, body, created_at: at(created), updated_at: at(updated) })
+const BOTL = 'github-actions[bot]'
+const prevHand = cc(BOTL, 'PR #40\nNot done:\n- [ ] wire the API\n- [ ] tests\nLeft off at: API', 5, 4)
+const curHand = (body = 'PR #40\nNot done:\n- [ ] tests\nLeft off at: tests for the API') => cc(BOTL, body, 2, 1)
+const base = { comments: [cc('Erriccc', '/agent go', 6), prevHand, curHand()], trigger: 'owner', moved: true, runStartedAt: at(3), continueRuns: [] as string[] }
+// A question edited into a comment later: an owner comment from before the edit does not answer it.
+const editedQ = cc(BOTL, 'Question for owner: which API?', 5.8, 2.5)
+assert.equal(openQuestion([editedQ, cc('Erriccc', 'thanks', 4)]), editedQ, 'owner comment before the edit leaves it open')
+assert.equal(continueDecision({ ...base, comments: [...base.comments, editedQ, cc('Erriccc', 'thanks', 4)] }).reason, 'a question for the owner is open')
+assert.equal(openQuestion([editedQ, cc('Erriccc', 'use v2', 2)]), null, 'owner comment after the edit answers it')
+assert.deepEqual(continueDecision(base), { action: 'dispatch', attempt: 1 }, 'continue: hand-off with Not done and Left off at, progress, no question')
+assert.deepEqual(continueDecision({ ...base, trigger: 'continue', continueRuns: [at(2.5)] }), { action: 'dispatch', attempt: 2 }, 'a continuation continues and counts itself')
+assert.equal(continueDecision({ ...base, comments: [...base.comments, cc(BOTL, 'Issue agent result (run x):\nNot done:\n- [ ] other\nLeft off at: y', 0.5)] }).action, 'dispatch', 'the result comment is not the hand-off')
+// Stop on an owner question (bot question with no later owner comment, or needs:founder).
+assert.equal(continueDecision({ ...base, comments: [...base.comments.slice(0, 2), curHand('Question for owner: which plan?\nNot done:\n- [ ] tests\nLeft off at: x')] }).action, 'skip')
+assert.equal(continueDecision({ ...base, comments: [...base.comments, cc(BOTL, 'Question for owner: automatic continuing stopped (no progress: Not done is unchanged).\n<!-- agent-continue:stop -->', 0.5)] }).reason, 'a question for the owner is open', 'the stop comment is a question, never a hand-off')
+assert.equal(continueDecision({ ...base, comments: [...base.comments, cc('Erriccc', '/agent also do X', 2)] }).reason, 'a newer owner /agent started its own run')
+assert.equal(continueDecision({ ...base, runStartedAt: undefined as any }).action, 'skip', 'no run start never dispatches')
+assert.equal(continueDecision({ ...base, comments: [...base.comments, cc(BOTL, 'Question for owner: CI is still red after 2 automatic tries.', 0.5)] }).action, 'skip', "agent-ci-retry's stop counts as a question")
+assert.equal(continueDecision({ ...base, comments: [cc(BOTL, 'Question for owner: old?', 7), ...base.comments] }).action, 'dispatch', 'a question the owner answered with /agent does not stop it')
+// Stop on no progress: head did not move and the same Not done set (either alone is progress).
+assert.deepEqual(continueDecision({ ...base, moved: false, comments: [base.comments[0], prevHand, curHand('Not done:\n- [ ] tests\n- [ ] wire the API\nLeft off at: API')] }).action, 'stop')
+assert.equal(continueDecision({ ...base, moved: false }).action, 'dispatch', 'Not done changed without a push')
+assert.equal(continueDecision({ ...base, comments: [base.comments[0], prevHand, curHand('Not done:\n- [ ] tests\n- [ ] wire the API\nLeft off at: API')] }).action, 'dispatch', 'pushed with the same list')
+// Nothing to continue.
+assert.equal(continueDecision({ ...base, comments: [base.comments[0], prevHand] }).reason, 'this run left no hand-off', 'a run killed before its hand-off does not continue')
+assert.equal(continueDecision({ ...base, comments: [base.comments[0], curHand('Not done: nothing\nLeft off at: x')] }).reason, 'Not done is empty')
+assert.equal(continueDecision({ ...base, comments: [base.comments[0], curHand('Not done:\n- [ ] tests')] }).reason, 'no "Left off at:" line')
+// Backstop: MAX_CONTINUES per owner /agent; a new /agent resets it; older runs do not count.
+const five = [5.5, 5, 4.5, 4, 3.5].map(at)
+assert.equal(MAX_CONTINUES, 5)
+const capped = continueDecision({ ...base, trigger: 'continue', continueRuns: five })
+assert.equal(capped.action, 'stop')
+assert.match((capped as any).reason, /5 automatic continuations/)
+assert.deepEqual(continueDecision({ ...base, continueRuns: [...five.map(() => at(8))] }), { action: 'dispatch', attempt: 1 }, 'runs before the /agent do not count')
+assert.deepEqual(continueDecision({ ...base, comments: [...base.comments, cc('Erriccc', '/agent keep going', 3.2)], continueRuns: five }), { action: 'dispatch', attempt: 1 }, 'a new owner /agent resets the count')
+assert.equal(continueDecision({ ...base, comments: [...base.comments, cc('stranger', '/agent go', 3.2)], continueRuns: five }).action, 'stop', "only the owner's /agent resets it")
+// Never after a CI fix run, nor for an unknown trigger.
+assert.equal(continueDecision({ ...base, trigger: 'ci-retry' }).action, 'skip')
+assert.equal(continueDecision({ ...base, trigger: '' }).action, 'skip')
 console.log('issue-sweep ok')
