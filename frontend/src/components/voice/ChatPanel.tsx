@@ -20,6 +20,7 @@ export function ChatPanel({
   onSuggestionClick,
   activeResearch,
   speakingChunk,
+  liveUserText,
   onCopy,
   onLike,
   onIgnore,
@@ -38,6 +39,8 @@ export function ChatPanel({
   onSuggestionClick?: (text: string) => void
   activeResearch?: { taskId: string; task: string; toolCount: number } | null
   speakingChunk?: SpeakingChunk | null
+  // What the user has said so far in the turn being spoken (#711); '' hides it.
+  liveUserText?: string
   onCopy?: (msg: ChatMessage) => void
   onLike?: (msg: ChatMessage) => void
   onIgnore?: (msg: ChatMessage) => void
@@ -99,7 +102,8 @@ export function ChatPanel({
     }
     // pendingPermission in deps: scroll the inline approval card into view when
     // it appears so a request never surfaces off-screen below the fold.
-  }, [messages, activeResearch, pendingPermission])
+    // liveUserText: the live bubble grows below the last message (#711).
+  }, [messages, activeResearch, pendingPermission, liveUserText])
 
   // A new user turn while replaying ends the replay, so the live answer is never hidden.
   const lastUserId = useMemo(() => [...allRows].reverse().find(r => r.role === 'user')?.id ?? null, [allRows])
@@ -252,6 +256,9 @@ export function ChatPanel({
             </div>
           )
         })}
+      {liveUserText?.trim() && (
+        <MessageBubble message={{ id: 'live-user', role: 'user', content: liveUserText, timestamp: new Date(0), isStreaming: true }} />
+      )}
       </div>
       {/* Inline research tracking spinner */}
       {activeResearch && (
