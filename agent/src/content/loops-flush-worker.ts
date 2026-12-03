@@ -10,7 +10,8 @@
  *
  * Self-contained: never throws, always exits.
  */
-import { flushSession } from '../loops-flush.js'
+import { statSync } from 'node:fs'
+import { flushSession, sweepable } from '../loops-flush.js'
 import { readPublicSince } from '../config.js'
 import { fileableLoops, listLedgers, readLoopRecordsAt } from '../loops-ledger.js'
 import { readLastSession } from './lens-paths.js'
@@ -26,7 +27,16 @@ async function main(): Promise<number> {
   if (!isFollowThroughEnabled()) return 0
   const targets: Array<{ id: string; cwd: string }> = []
   if (process.argv.includes('--drain')) {
+    // --idle-min N (the periodic sweep, #452) leaves alone a ledger written in the last N minutes and any --skip session.
+    const idleMs = (Number(arg('--idle-min')) || 0) * 60_000
+    const live = new Set((arg('--skip') ?? '').split(',').filter(Boolean))
+    const now = Date.now()
     for (const l of listLedgers()) {
+      if (idleMs || live.size) {
+        let m = 0
+        try { m = statSync(l.path).mtimeMs } catch { continue }
+        if (!sweepable(m, now, idleMs, live, l.sessionId)) continue
+      }
       if (l.cwd && readPublicSince(l.cwd) && fileableLoops(readLoopRecordsAt(l.path)).length) targets.push({ id: l.sessionId, cwd: l.cwd })
     }
   } else if (process.argv.includes('--last')) {
