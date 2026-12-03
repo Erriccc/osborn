@@ -3187,7 +3187,7 @@ class ClaudeLLMStream extends llm.LLMStream {
                     skillsWritten++
                     skillNames.push('learned-behaviors')
                     progress('Wrote skill', 'learned-behaviors')
-                    noteCorrections(learnings, sessionId, this.#opts.workingDirectory || process.cwd()) // #845
+                    for (const rec of noteCorrections(learnings, sessionId, this.#opts.workingDirectory || process.cwd())) this.recordLoop(rec, sessionId) // #845
                   } else {
                     console.log('🧠 PostCompact: no BEHAVIORAL_LEARNINGS section found or too short — skipping')
                   }

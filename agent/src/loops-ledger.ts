@@ -381,9 +381,9 @@ export const loopIds = {
   queued: (project: string, instruction: string) => `queued:${loopKey('queued', `${project} ${instruction}`)}`,
   /** Keyed by the parked thread, so parking it again updates one issue. */
   tangent: (thread: string) => `tangent:${loopKey('tangent', thread)}`,
-  /** Keyed by the experience sentence, so a retest of the same change updates one issue. */
   /** Keyed by the correction's own key, so every session that repeats it folds onto one issue. */
   correction: (key: string) => `correction:${key}`,
+  /** Keyed by the experience sentence, so a retest of the same change updates one issue. */
   tested: (experience: string) => `tested:${loopKey('tested_change', experience)}`,
   steward: () => 'steward',
 }

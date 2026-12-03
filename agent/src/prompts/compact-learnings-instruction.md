@@ -46,7 +46,7 @@ A skill is worth extracting only if: (1) it was confirmed working in this sessio
 ## Section 4: BEHAVIORAL_LEARNINGS
 Format: === BEHAVIORAL_LEARNINGS ===
 Capture user corrections, preferences, and anti-patterns in these subsections:
-USER CORRECTIONS: one line per correction the user made, in exactly this form (no quotes, no secrets, no file paths, under 200 characters per field):
+USER CORRECTIONS: one line per correction the user made, in exactly this form (no quotes, no secrets, no file paths, under 80 characters per field):
 - CORRECTION: WRONG: <what Osborn did wrong> | WANTED: <what the user wanted instead>
 (Only corrections the user made in this conversation; never copy a correction from the existing skills or earlier summaries. Use the same wording each time the user makes the same correction.)
 USER PREFERENCES:

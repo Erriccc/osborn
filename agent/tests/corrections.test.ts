@@ -9,9 +9,9 @@ const home = mkdtempSync(join(tmpdir(), 'corrections-home-'))
 process.env.CLAUDE_CONFIG_DIR = join(home, '.claude')
 process.env.OSBORN_HOME = join(home, '.osborn')
 
-const { parseCorrectionLines, stripCorrectionsForSkill, correctionKey, recordCorrections, correctionCounts, noteCorrections } =
+const { parseCorrectionLines, stripCorrectionsForSkill, correctionKey, noteCorrections } =
   await import('../src/corrections.js')
-const { getLoopsPath, readLoopRecordsAt } = await import('../src/loops-ledger.js')
+const { appendLoopRecord, readLoopRecords, fileableLoops } = await import('../src/loops-ledger.js')
 
 let pass = 0
 const t = async (name: string, fn: () => unknown) => {
@@ -26,7 +26,6 @@ const one = { wrong: 'used tabs', wanted: 'use two spaces' }
 const line = 'CORRECTION: turn=3 | WRONG: used tabs | WANTED: use two spaces'
 const project = join(dir, 'proj')
 mkdirSync(project)
-const ledger = (sid: string, cwd = project) => readLoopRecordsAt(getLoopsPath(sid, cwd)).filter((r) => r.kind === 'correction')
 
 await t('parser reads well-formed lines and bullets', () => {
   const r = parseCorrectionLines(`${line}\n- CORRECTION: turn=12 | WRONG: a | WANTED: b\n`)
@@ -58,31 +57,6 @@ await t('skill text rewrites CORRECTION lines so they are not parsed again', () 
   assert.deepEqual(parseCorrectionLines(out), [])
 })
 
-await t('counts are per project and per distinct session', () => {
-  const f = fresh()
-  recordCorrections(f, 's1', [one], 1000, '/a')
-  recordCorrections(f, 's2', [one], 2000, '/b')
-  recordCorrections(f, 's1', [one], 3000, '/a')
-  const k = correctionKey(one.wrong, one.wanted)
-  assert.equal(correctionCounts(f, '/a').get(k)?.count, 1)
-  recordCorrections(f, 's3', [one], 4000, '/a')
-  assert.equal(correctionCounts(f, '/a').get(k)?.count, 2)
-  assert.equal(correctionCounts(f, '/a', 3500).get(k)?.count, 1)
-})
-
-await t('a project reached through a symlink counts with its real path', () => {
-  const f = fresh()
-  const link = join(dir, 'link')
-  symlinkSync(project, link)
-  recordCorrections(f, 's1', [one], 1, project)
-  recordCorrections(f, 's2', [one], 2, link)
-  assert.equal(correctionCounts(f, link).get(correctionKey(one.wrong, one.wanted))?.count, 2)
-})
-
-await t('an unknown session is not recorded', () => {
-  assert.equal(recordCorrections(fresh(), 'unknown', [one]), 0)
-})
-
 await t('key is 12 hex and stable under case, punctuation, whitespace', () => {
   const k = correctionKey('Used tabs', 'Use two spaces')
   assert.match(k, /^[0-9a-f]{12}$/)
@@ -90,20 +64,40 @@ await t('key is 12 hex and stable under case, punctuation, whitespace', () => {
   assert.notEqual(correctionKey('used tabs', 'use four spaces'), k)
 })
 
-await t('one session, or a one-off, opens no ledger item; a second session does', () => {
+await t('one session, or a one-off, opens no item; a second session does', () => {
   const f = fresh()
   const text = `${line}\nCORRECTION: WRONG: one-off wrong | WANTED: one-off wanted`
-  assert.equal(noteCorrections(text, 's1', project, f, 1000), 0)
-  assert.equal(noteCorrections(text, 's1', project, f, 1500), 0)
-  assert.equal(ledger('s1').length, 0)
-  assert.equal(noteCorrections(line, 's2', project, f, 2000), 1)
-  const rows = ledger('s2')
-  assert.equal(rows.length, 1)
-  assert.equal(rows[0].source, 'inferred')
-  assert.equal(rows[0].origin, 'system')
-  assert.match(String(rows[0].id), /^correction:[0-9a-f]{12}$/)
-  assert.match(String(rows[0].text), /used tabs/)
-  assert.match(String(rows[0].text), /use two spaces/)
+  assert.equal(noteCorrections(text, 's1', project, f, 1000).length, 0)
+  assert.equal(noteCorrections(text, 's1', project, f, 1500).length, 0)
+  const recs = noteCorrections(line, 's2', project, f, 2000)
+  assert.equal(recs.length, 1)
+  assert.equal(recs[0].kind, 'correction')
+  assert.equal(recs[0].source, 'inferred')
+  assert.equal(recs[0].origin, 'system')
+  assert.match(String(recs[0].id), /^correction:[0-9a-f]{12}$/)
+  assert.match(String(recs[0].text), /used tabs/)
+  assert.match(String(recs[0].text), /use two spaces/)
+  assert.ok(String(recs[0].text).length <= 200)
+})
+
+await t('the same session repeating a correction does not count twice', () => {
+  const f = fresh()
+  noteCorrections(line, 's1', project, f, 1)
+  assert.equal(noteCorrections(line, 's1', project, f, 2).length, 0)
+})
+
+await t('a project reached through a symlink counts with its real path', () => {
+  const f = fresh()
+  const link = join(dir, 'link')
+  symlinkSync(project, link)
+  noteCorrections(line, 's1', project, f, 1)
+  assert.equal(noteCorrections(line, 's2', link, f, 2).length, 1)
+})
+
+await t('an unknown session is not recorded', () => {
+  const f = fresh()
+  noteCorrections(line, 'unknown', project, f, 1)
+  assert.equal(noteCorrections(line, 's1', project, f, 2).length, 0)
 })
 
 await t('another project does not count toward the repeat', () => {
@@ -111,7 +105,23 @@ await t('another project does not count toward the repeat', () => {
   const other = join(dir, 'other')
   mkdirSync(other)
   noteCorrections(line, 's1', other, f, 1)
-  assert.equal(noteCorrections(line, 's2', project, f, 2), 0)
+  assert.equal(noteCorrections(line, 's2', project, f, 2).length, 0)
+})
+
+await t('secrets in a correction are redacted before it is stored', () => {
+  const r = parseCorrectionLines('CORRECTION: WRONG: used key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789 | WANTED: use env')
+  assert.equal(r.length, 1)
+  assert.ok(!r[0].wrong.includes('abcdefghijklmnopqrstuvwxyz0123456789'))
+})
+
+await t('a recorded item with the foreground flag is fileable', () => {
+  const f = fresh()
+  noteCorrections(line, 's1', project, f, 1)
+  const [rec] = noteCorrections(line, 's2', project, f, 2)
+  appendLoopRecord('s2', project, { kind: 'session', cwd: project, fg: true })
+  appendLoopRecord('s2', project, { ...rec, fg: true })
+  const items = fileableLoops(readLoopRecords('s2', project))
+  assert.equal(items.filter((i) => i.kind === 'correction').length, 1)
 })
 
 rmSync(dir, { recursive: true, force: true })

@@ -1,26 +1,27 @@
 /**
  * corrections.ts — structured user corrections, counted across sessions (#845, part of #379).
  *
- * PostCompact asks for one line per correction (`CORRECTION: WRONG: … | WANTED: …`, `turn=<n> |` optional);
+ * PostCompact asks for one line per correction (`CORRECTION: WRONG: … | WANTED: …`, `turn=<n> |` accepted);
  * each parsed line is appended to `$OSBORN_HOME/corrections.jsonl`. A correction made in at least
  * `MIN_REPEAT_SESSIONS` distinct sessions of one project becomes a `correction` ledger item, which the
  * normal follow-through flush files (`flushSession`: public mode, repo, token, issue filer, cap, dedup);
  * a one-off is never proposed.
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { appendLoopRecord, loopIds, loopKey } from './loops-ledger.js'
-import { osbornHomeDir } from './lib/safe-artifact-path.js'
+import { join } from 'node:path'
+import { loopIds, loopKey, type LoopRecordInput } from './loops-ledger.js'
+import { appendJsonlLine, readJsonlLines } from './jsonl-sidecar.js'
+import { canonicalize, osbornHomeDir } from './lib/safe-artifact-path.js'
+import { redactSecrets } from './content/secret-rules.js'
 import { getCorrectionSkillLine } from './prompts.js'
 
 const MIN_REPEAT_SESSIONS = 2
-const MAX_FIELD = 200
+const MAX_FIELD = 85 // two fields plus the fixed text of `correctionItemText` stay under the 200 characters a filed item keeps
 
-export interface ParsedCorrection { wrong: string; wanted: string }
+interface ParsedCorrection { wrong: string; wanted: string }
 
-export const correctionsFile = (): string => join(osbornHomeDir(), 'corrections.jsonl')
+const correctionsFile = (): string => join(osbornHomeDir(), 'corrections.jsonl')
 
-const LINE_SRC = String.raw`^(\s*(?:[-*]\s*)?)CORRECTION:\s*(?:turn=\d{1,6}\s*\|\s*)?WRONG:\s*(.+?)\s*\|\s*WANTED:\s*(.+?)\s*$`
+const LINE_SRC = String.raw`^([ \t]*(?:[-*][ \t]*)?)CORRECTION:[ \t]*(?:turn=\d{1,6}[ \t]*\|[ \t]*)?WRONG:[ \t]*(.+?)[ \t]*\|[ \t]*WANTED:[ \t]*(.+?)[ \t]*$`
 
 /** Well-formed lines only; anything else in the section is skipped. */
 export function parseCorrectionLines(section: string): ParsedCorrection[] {
@@ -28,8 +29,8 @@ export function parseCorrectionLines(section: string): ParsedCorrection[] {
   for (const line of String(section || '').split('\n')) {
     const m = new RegExp(LINE_SRC).exec(line)
     if (!m) continue
-    const wrong = m[2].trim().slice(0, MAX_FIELD)
-    const wanted = m[3].trim().slice(0, MAX_FIELD)
+    const wrong = redactSecrets(m[2].trim()).slice(0, MAX_FIELD)
+    const wanted = redactSecrets(m[3].trim()).slice(0, MAX_FIELD)
     if (wrong && wanted) out.push({ wrong, wanted })
   }
   return out
@@ -41,44 +42,32 @@ export const stripCorrectionsForSkill = (text: string): string =>
 
 export const correctionKey = (wrong: string, wanted: string): string => loopKey('correction', `${wrong} => ${wanted}`)
 
-interface Row { key: string; at: number; sessionId: string; cwd?: string; wrong: string; wanted: string }
-
-const realDir = (p: string): string => { try { return realpathSync(p) } catch { return p } }
+interface Row { kind?: string; key: string; at: number; sessionId: string; cwd?: string; wrong: string; wanted: string }
 
 function readRows(file: string): Row[] {
-  if (!existsSync(file)) return []
-  const rows: Row[] = []
-  for (const line of readFileSync(file, 'utf-8').split('\n')) {
-    if (!line) continue
-    try {
-      const r = JSON.parse(line)
-      if (r && r.kind === 'correction' && typeof r.key === 'string') rows.push(r)
-    } catch { /* a torn line is skipped */ }
-  }
-  return rows
+  return readJsonlLines(file).filter((r): r is Row => !!r && (r as Row).kind === 'correction' && typeof (r as Row).key === 'string')
 }
 
 /** Appends each correction once per session and key. */
-export function recordCorrections(file: string, sessionId: string, parsed: ParsedCorrection[], now: number = Date.now(), cwd?: string): number {
+function recordCorrections(file: string, sessionId: string, parsed: ParsedCorrection[], now: number = Date.now(), cwd?: string): number {
   if (!sessionId || sessionId === 'unknown') return 0
-  const dir = cwd ? realDir(cwd) : undefined
+  const dir = cwd ? canonicalize(cwd) : undefined
   const seen = new Set(readRows(file).map((r) => `${r.sessionId}:${r.key}`))
   let n = 0
-  mkdirSync(dirname(file), { recursive: true })
   for (const c of parsed) {
     const key = correctionKey(c.wrong, c.wanted)
     const id = `${sessionId}:${key}`
     if (seen.has(id)) continue
     seen.add(id)
-    appendFileSync(file, JSON.stringify({ kind: 'correction', key, at: now, sessionId, ...(dir ? { cwd: dir } : {}), wrong: c.wrong, wanted: c.wanted }) + '\n', 'utf-8')
+    appendJsonlLine(file, JSON.stringify({ kind: 'correction', key, at: now, sessionId, ...(dir ? { cwd: dir } : {}), wrong: c.wrong, wanted: c.wanted }))
     n++
   }
   return n
 }
 
 /** Per key: the number of distinct sessions of this project (rows at or after `since`) that made the correction. */
-export function correctionCounts(file: string, cwd?: string, since = 0): Map<string, { count: number; wrong: string; wanted: string }> {
-  const dir = cwd ? realDir(cwd) : undefined
+function correctionCounts(file: string, cwd?: string, since = 0): Map<string, { count: number; wrong: string; wanted: string }> {
+  const dir = cwd ? canonicalize(cwd) : undefined
   const sessions = new Map<string, Set<string>>()
   const text = new Map<string, { wrong: string; wanted: string }>()
   for (const r of readRows(file)) {
@@ -93,28 +82,28 @@ export function correctionCounts(file: string, cwd?: string, since = 0): Map<str
 }
 
 /** The ledger text of a repeated correction; stable across counts so every session folds onto one item. */
-export const correctionItemText = (wrong: string, wanted: string): string =>
-  `The user corrected this in more than one session. Osborn did: ${wrong}. They wanted: ${wanted}`
+const correctionItemText = (wrong: string, wanted: string): string => `Repeated correction: ${wrong} → ${wanted}`
 
 /**
- * Records this compaction's corrections, then opens a `correction` ledger item in the session for each one
- * now repeated in `MIN_REPEAT_SESSIONS`+ sessions of this project. Filing is `flushSession`'s. Never throws.
+ * Records this compaction's corrections and returns a `correction` ledger record for each one now repeated in
+ * `MIN_REPEAT_SESSIONS`+ sessions of this project; the caller writes them with `recordLoop` (so they carry the
+ * foreground flag) and the follow-through flush files them. Never throws.
  */
-export function noteCorrections(learnings: string, sessionId: string, projectDir: string, file: string = correctionsFile(), now: number = Date.now()): number {
+export function noteCorrections(learnings: string, sessionId: string, projectDir: string, file: string = correctionsFile(), now: number = Date.now()): LoopRecordInput[] {
   try {
     const parsed = parseCorrectionLines(learnings)
-    if (!parsed.length) return 0
+    if (!parsed.length) return []
     recordCorrections(file, sessionId, parsed, now, projectDir)
     const counts = correctionCounts(file, projectDir)
-    let opened = 0
+    const out: LoopRecordInput[] = []
     for (const c of parsed) {
       const key = correctionKey(c.wrong, c.wanted)
       if ((counts.get(key)?.count ?? 0) < MIN_REPEAT_SESSIONS) continue
-      if (appendLoopRecord(sessionId, projectDir, { kind: 'correction', id: loopIds.correction(key), text: correctionItemText(c.wrong, c.wanted), source: 'inferred', origin: 'system' })) opened++
+      out.push({ kind: 'correction', id: loopIds.correction(key), text: correctionItemText(c.wrong, c.wanted), source: 'inferred', origin: 'system' })
     }
-    return opened
+    return out
   } catch (e) {
     console.error('⚠️ PostCompact: corrections record failed:', e instanceof Error ? e.message : e)
-    return 0
+    return []
   }
 }
