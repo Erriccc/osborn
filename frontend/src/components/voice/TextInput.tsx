@@ -5,11 +5,25 @@ import React, { useState, useRef } from 'react'
 export interface AttachedFile {
   file: File
   preview?: string
-  type: 'image' | 'file'
+  type: 'image' | 'video' | 'file'
   uploadStatus?: 'pending' | 'uploading' | 'uploaded' | 'error'
   uploadedUrl?: string
   uploadError?: string
 }
+
+const statusBorder = (af: AttachedFile) =>
+  af.uploadStatus === 'uploaded' ? 'border-green-500' :
+  af.uploadStatus === 'uploading' ? 'border-yellow-500 animate-pulse' :
+  af.uploadStatus === 'error' ? 'border-red-500' : 'border-gray-700'
+
+// The picker's file types; a drop is filtered by the same list.
+const ACCEPT = 'image/*,video/*,.mp4,.mov,.webm,.pdf,.txt,.md,.json,.ts,.tsx,.js,.jsx,.py,.go,.rs,.java,.c,.cpp,.h'
+const accepts = (f: File) => ACCEPT.split(',').some((a) =>
+  a.endsWith('/*') ? f.type.startsWith(a.slice(0, -1)) : f.name.toLowerCase().endsWith(a))
+
+// Browsers type a .ts file as video (video/mp2t, video/vnd.dlna.mpeg-tts); here it is TypeScript.
+export const attachmentKind = (f: File): AttachedFile['type'] =>
+  f.type.startsWith('image/') ? 'image' : f.type.startsWith('video/') && !/\.tsx?$/i.test(f.name) ? 'video' : 'file'
 
 export function TextInput({
   draft,
@@ -48,17 +62,17 @@ export function TextInput({
     e.target.value = ''
   }
 
-  // Paste an image straight from the clipboard (e.g. a screenshot) into the
-  // composer -- routes through the same onAttachFile path the file picker uses,
-  // so upload + preview behave identically. Only intercepts when the clipboard
-  // carries image files; plain-text paste is untouched.
+  // Paste an image or video straight from the clipboard (e.g. a screenshot) into
+  // the composer -- routes through the same onAttachFile path the file picker
+  // uses, so upload + preview behave identically. Only intercepts when the
+  // clipboard carries image or video files; plain-text paste is untouched.
   const handlePaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
     const items = e.clipboardData?.items
     if (!items) return
     const imageFiles: File[] = []
     for (let i = 0; i < items.length; i++) {
       const item = items[i]
-      if (item.kind === 'file' && item.type.startsWith('image/')) {
+      if (item.kind === 'file' && (item.type.startsWith('image/') || item.type.startsWith('video/'))) {
         const f = item.getAsFile()
         if (f) imageFiles.push(f)
       }
@@ -67,6 +81,17 @@ export function TextInput({
       e.preventDefault()
       const dt = new DataTransfer()
       imageFiles.forEach((f) => dt.items.add(f))
+      onAttachFile(dt.files)
+    }
+  }
+
+  const handleDrop = (e: React.DragEvent) => {
+    const dropped = Array.from(e.dataTransfer?.files ?? []).filter(accepts)
+    if (e.dataTransfer?.files?.length) {
+      e.preventDefault()
+      if (dropped.length === 0) return
+      const dt = new DataTransfer()
+      dropped.forEach((f) => dt.items.add(f))
       onAttachFile(dt.files)
     }
   }
@@ -82,18 +107,17 @@ export function TextInput({
                 <img
                   src={af.preview}
                   alt={af.file.name}
-                  className={`h-14 w-14 object-cover rounded-lg border shadow-md ${
-                    af.uploadStatus === 'uploaded' ? 'border-green-500' :
-                    af.uploadStatus === 'uploading' ? 'border-yellow-500 animate-pulse' :
-                    af.uploadStatus === 'error' ? 'border-red-500' : 'border-gray-700'
-                  }`}
+                  className={`h-14 w-14 object-cover rounded-lg border shadow-md ${statusBorder(af)}`}
+                />
+              ) : af.type === 'video' && af.preview ? (
+                <video
+                  src={af.preview}
+                  muted
+                  preload="metadata"
+                  className={`h-14 w-14 object-cover rounded-lg border shadow-md ${statusBorder(af)}`}
                 />
               ) : (
-                <div className={`h-14 w-14 bg-gray-800 rounded-lg border flex items-center justify-center shadow-md ${
-                  af.uploadStatus === 'uploaded' ? 'border-green-500' :
-                  af.uploadStatus === 'uploading' ? 'border-yellow-500 animate-pulse' :
-                  af.uploadStatus === 'error' ? 'border-red-500' : 'border-gray-700'
-                }`}>
+                <div className={`h-14 w-14 bg-gray-800 rounded-lg border flex items-center justify-center shadow-md ${statusBorder(af)}`}>
                   <svg className="w-6 h-6 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
                   </svg>
@@ -136,12 +160,12 @@ export function TextInput({
 
       {/* Composer — pill input, integrated attach, accent send; safe-area
           padding so the iOS home indicator never crowds it. */}
-      <form onSubmit={handleSubmit} className="p-2 sm:p-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:pb-3">
+      <form onSubmit={handleSubmit} onDragOver={(e) => e.preventDefault()} onDrop={handleDrop} className="p-2 sm:p-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:pb-3">
         <input
           ref={fileInputRef}
           type="file"
           multiple
-          accept="image/*,.pdf,.txt,.md,.json,.ts,.tsx,.js,.jsx,.py,.go,.rs,.java,.c,.cpp,.h"
+          accept={ACCEPT}
           onChange={handleFileSelect}
           className="hidden"
         />
@@ -172,7 +196,7 @@ export function TextInput({
           {/* Send — 44pt target on touch (P1.10) */}
           <button
             type="submit"
-            disabled={!text.trim() && attachedFiles.length === 0}
+            disabled={(!text.trim() && attachedFiles.length === 0) || attachedFiles.some((a) => a.uploadStatus === 'uploading')}
             className="w-9 h-9 max-sm:w-11 max-sm:h-11 flex items-center justify-center rounded-full bg-gradient-to-br from-amber-400 to-amber-600 hover:from-amber-500 hover:to-amber-700 disabled:from-gray-700 disabled:to-gray-700 disabled:cursor-not-allowed active:scale-95 transition-all shadow-[0_2px_12px_rgba(245,158,11,0.35)] disabled:shadow-none shrink-0"
           >
             <svg className="w-4 h-4 text-gray-950" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.4}>

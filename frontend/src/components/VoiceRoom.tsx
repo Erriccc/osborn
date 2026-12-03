@@ -19,7 +19,7 @@ import { LogsDrawer, MachineChipBadge, IDE_DOT_CLASS, IDE_STATE_LABEL, CODE_ICON
 import { ApprovalPicker } from './voice/ApprovalPicker'
 import { PrivacyPicker, type ProjectMode } from './voice/PrivacyPicker'
 import { FilesExplorerModal } from './FilesExplorerModal'
-import { uploadFile, isSupabaseConfigured, type UploadResult } from '../lib/supabase'
+import { uploadFile, isSupabaseConfigured, MAX_UPLOAD_BYTES, type UploadResult } from '../lib/supabase'
 import { createSupabaseBrowser } from '../lib/supabase-browser'
 import { submitBugReport } from '../lib/bug-report'
 import { chatDocumentTitle, groupSessionsByDate, deriveSessionTitle, sessionActivityTime, sortSessionsByActivity } from '@/lib/sessions'
@@ -45,7 +45,7 @@ import { InstancesPanel } from './voice/InstancesPanel'
 import { AudioControls } from './voice/AudioControls'
 import { RoomsSidebar, RoomsBar, type Room } from './voice/RoomsRail'
 import { getToolRiskLevel, type PermissionRequest, type ApprovalMode } from './voice/PermissionModal'
-import { TextInput, type AttachedFile } from './voice/TextInput'
+import { TextInput, attachmentKind, type AttachedFile } from './voice/TextInput'
 import { AgentsPopover } from './voice/AgentsPopover'
 import { SkillViewer, rolesData, type NamedAgent, type RolesData } from './AgentStore'
 import { useSkillStore, type SkillTransport } from '../lib/skill-store'
@@ -1097,11 +1097,11 @@ function VoiceRoomInner({
 
   const handleAttachFile = useCallback(async (files: FileList) => {
     const newFiles: AttachedFile[] = Array.from(files).map((file) => {
-      const isImage = file.type.startsWith('image/')
+      const type = attachmentKind(file)
       return {
         file,
-        type: isImage ? 'image' : 'file',
-        preview: isImage ? URL.createObjectURL(file) : undefined,
+        type,
+        preview: type === 'file' ? undefined : URL.createObjectURL(file),
         uploadStatus: 'pending' as const,
       }
     })
@@ -1113,25 +1113,24 @@ function VoiceRoomInner({
     if (isSupabaseConfigured()) {
       for (let i = 0; i < newFiles.length; i++) {
         const fileToUpload = newFiles[i]
-        const fileIndex = i
 
         // Update status to uploading
-        setAttachedFiles((prev) => prev.map((f, idx) =>
-          idx === prev.length - newFiles.length + fileIndex
+        setAttachedFiles((prev) => prev.map((f) =>
+          f.file === fileToUpload.file
             ? { ...f, uploadStatus: 'uploading' as const }
             : f
         ))
 
         try {
-          const result = await uploadFile(fileToUpload.file, fileToUpload.type === 'image' ? 'images' : 'files')
+          const result = await uploadFile(fileToUpload.file, `${fileToUpload.type}s`)
 
           if (!result.success) {
             console.error('Upload failed:', result.error)
-            addMessageRef.current?.('system', `Upload failed: ${result.error || 'Unknown error'}. Check Supabase Dashboard → Storage → osborn-storage bucket policies.`)
+            addMessageRef.current?.('system', `Upload failed: ${result.error || 'Unknown error'}.${fileToUpload.file.size > MAX_UPLOAD_BYTES ? '' : ' Check Supabase Dashboard → Storage → osborn-storage bucket policies.'}`)
           }
 
-          setAttachedFiles((prev) => prev.map((f, idx) =>
-            idx === prev.length - newFiles.length + fileIndex
+          setAttachedFiles((prev) => prev.map((f) =>
+            f.file === fileToUpload.file
               ? {
                   ...f,
                   uploadStatus: result.success ? 'uploaded' as const : 'error' as const,
@@ -1141,8 +1140,8 @@ function VoiceRoomInner({
               : f
           ))
         } catch (err) {
-          setAttachedFiles((prev) => prev.map((f, idx) =>
-            idx === prev.length - newFiles.length + fileIndex
+          setAttachedFiles((prev) => prev.map((f) =>
+            f.file === fileToUpload.file
               ? { ...f, uploadStatus: 'error' as const, uploadError: (err as Error).message }
               : f
           ))
@@ -3202,7 +3201,11 @@ function VoiceRoomInner({
 
     if (files && files.length > 0) {
       for (const af of files) {
-        const isText = !af.file.type.startsWith('image/')
+        const isText = af.type === 'file'
+        if (af.type === 'video' && !af.uploadedUrl) {
+          addMessageRef.current?.('system', `${af.file.name} was not sent: the video did not upload${af.uploadError ? ` (${af.uploadError})` : ''}.`)
+          continue
+        }
 
         // Use uploaded URL if available (Supabase), otherwise fall back to base64/text
         if (af.uploadedUrl) {

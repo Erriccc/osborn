@@ -44,15 +44,24 @@ jobs:
   # its body, else none (the run works on the PR alone). A fork PR gets a
   # comment and no run: the agent job holds write tokens and secrets. Its own
   # job so the agent's concurrency group is per issue (else per PR).
-  # A dispatch runs only when the repo's own token sent it (agent-ci-retry.yml
-  # or the continue job) and the open same-repo PR's head is still that sha.
+  # A dispatch runs only when the repo's own token or the loop's GitHub App
+  # (osborn-voice-native) sent it (agent-ci-retry.yml or the continue job) and
+  # the open same-repo PR's head is still that sha.
+  #
+  # Loop App: where the steps below write to GitHub (dispatch, push, PR,
+  # comment) they mint a short-lived token for the osborn-voice-native App, so
+  # its pushes and PRs start checks and its dispatches pass claude-code-action's
+  # bot check (GITHUB_TOKEN events start no workflows). Each mint is scoped down
+  # to that job's GITHUB_TOKEN permissions. Until vars.LOOP_APP_CLIENT_ID is set
+  # the mint is skipped and every step falls back to GITHUB_TOKEN as before.
   target:
     if: >-
       (github.event.sender.login == 'Erriccc' && (
         (github.event_name == 'issues' && github.event.action == 'opened' &&
          github.event.issue.user.login == 'Erriccc') ||
         (github.event_name == 'issue_comment' && startsWith(github.event.comment.body, '/agent')))) ||
-      (github.event_name == 'workflow_dispatch' && github.event.sender.login == 'github-actions[bot]')
+      (github.event_name == 'workflow_dispatch' && (github.event.sender.login == 'github-actions[bot]' ||
+        github.event.sender.login == 'osborn-voice-native[bot]'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -133,24 +142,38 @@ jobs:
         run: |
           npm ci --prefix tests/voice-e2e --include=dev --ignore-scripts --no-audit --no-fund
           npx --prefix tests/voice-e2e playwright install --with-deps chromium
+      # The agent pushes its branch and opens its PR, so its token is the App's:
+      # contents/issues/pull-requests only (no actions, workflows or admin).
+      - id: app-token
+        if: vars.LOOP_APP_CLIENT_ID != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.LOOP_APP_CLIENT_ID }}
+          private-key: ${{ secrets.LOOP_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-issues: write
+          permission-pull-requests: write
       - id: claude
         uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          # Post with the repo's own token so comments come from the
-          # GitHub Actions bot, not the Claude app.
-          github_token: ${{ secrets.GITHUB_TOKEN }}
+          # Post and push as the loop App (else the repo's own token), not the
+          # Claude app. The action hands this token to the agent's git and gh.
+          github_token: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
           # Never merge or push to main (the Main ruleset is the real guard).
           # Allow the GitHub writes the job exists for: the auto-mode check
-          # blocked `gh issue comment` in the first two runs.
+          # blocked `gh issue comment` in the first two runs. Auto mode is set explicitly: allowed_bots turns off the action's auto default.
           claude_args: >-
-            --max-turns 200
+            --permission-mode auto --max-turns 200
             --disallowedTools "Bash(gh pr merge:*)" "Bash(git push origin main:*)"
             "Bash(git push origin HEAD:main:*)" "Bash(git push -f:*)" "Bash(git push --force:*)"
-            --allowedTools "Bash(gh issue comment:*)" "Bash(gh issue edit:*)" "Bash(gh pr create:*)" "Bash(gh pr edit:*)" "Bash(date:*)" "Bash(.claude/hooks/record-review.sh steward-reviewed)" "Bash(.claude/hooks/record-review.sh pre-pr-reviewed)" "Bash(.claude/hooks/record-review.sh pre-pr-findings-open)" "Bash(.claude/hooks/record-review.sh comment-id:*)" "Bash(gh pr ready --undo:*)" "Bash(gh api --method PATCH repos/${{ github.repository }}/issues/comments/* -F body=@scratch/*)"
+            --allowedTools "Bash(gh issue comment:*)" "Bash(gh issue edit:*)" "Bash(gh pr create:*)" "Bash(gh pr edit:*)" "Bash(gh issue view:*)" "Bash(gh issue list:*)" "Bash(gh pr view:*)" "Bash(gh pr diff:*)" "Bash(gh pr list:*)" "Bash(gh pr checks:*)" "Bash(date:*)" "Bash(.claude/hooks/record-review.sh steward-reviewed)" "Bash(.claude/hooks/record-review.sh pre-pr-reviewed)" "Bash(.claude/hooks/record-review.sh pre-pr-findings-open)" "Bash(.claude/hooks/record-review.sh comment-id:*)" "Bash(gh pr ready --undo:*)" "Bash(gh api --method PATCH repos/${{ github.repository }}/issues/comments/* -F body=@scratch/*)"
           # Commits authored as the owner (CLAUDE.md), not the default claude[bot].
           bot_id: '97201349'
           bot_name: Erriccc
+          # Dispatches (continue job, agent-ci-retry.yml) run as the loop App, or
+          # github-actions[bot] before it is set up; the target job's gate is the real filter.
+          allowed_bots: 'osborn-voice-native,github-actions'
           # On during the testing phase (founder decision): logs are public. Turn off once runs are stable.
           show_full_output: true
           # Claude waits for sub-agents instead of backgrounding them: a
@@ -171,11 +194,20 @@ jobs:
       # on the PR when /agent was commented on one (with a Refs line to its
       # issue), else on the issue. The prompt sends the agent's progress
       # comment to the same place. The result text only ever goes through a
-      # file, never through an expression.
+      # file, never through an expression. A fresh App token: the agent's may
+      # have expired (1 hour) by now.
+      - id: result-token
+        if: always() && vars.LOOP_APP_CLIENT_ID != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.LOOP_APP_CLIENT_ID }}
+          private-key: ${{ secrets.LOOP_APP_PRIVATE_KEY }}
+          permission-issues: write
+          permission-pull-requests: write
       - name: Post result on the issue or PR
         if: always()
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ steps.result-token.outputs.token || secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           COMMENT_NUMBER: ${{ needs.target.outputs.pr || needs.target.outputs.issue }}
           REFS_ISSUE: ${{ needs.target.outputs.pr && needs.target.outputs.issue || '' }}
@@ -221,6 +253,8 @@ jobs:
   # pull_request and whose paths filter matches the PR's files. A PR that
   # edits a workflow keeps the click, so its new workflow code runs only once
   # approved. This is its own job so only this token has actions: write.
+  # Once the loop App token is live, the agent's pushes start these checks
+  # natively, so this job becomes redundant; kept until that is seen working.
   ci-dispatch:
     needs: [target, agent]
     if: always() && (needs.target.outputs.issue || needs.target.outputs.pr)
@@ -242,10 +276,19 @@ jobs:
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
+      - id: app-token
+        if: vars.LOOP_APP_CLIENT_ID != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.LOOP_APP_CLIENT_ID }}
+          private-key: ${{ secrets.LOOP_APP_PRIVATE_KEY }}
+          permission-actions: write
+          permission-contents: read
+          permission-pull-requests: read
       - name: Run PR checks on the agent's PR
         id: checks
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           ISSUE_NUMBER: ${{ needs.target.outputs.issue }}
           PR_NUMBER: ${{ needs.target.outputs.pr }}
@@ -341,8 +384,22 @@ jobs:
             stop)
               printf 'Question for owner: automatic continuing stopped (%s). Reply with `/agent <instructions>` to continue.\n\n<!-- agent-continue:stop -->\n' \
                 "$rest" > "$RUNNER_TEMP/continue-stop.md"
-              gh pr comment "$PR" --body-file "$RUNNER_TEMP/continue-stop.md" ;;
+              echo "stop=true" >> "$GITHUB_OUTPUT" ;;
           esac
+      # Posted in its own step so the npm code above never holds the App token.
+      - id: app-token
+        if: steps.decide.outputs.stop == 'true' && vars.LOOP_APP_CLIENT_ID != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.LOOP_APP_CLIENT_ID }}
+          private-key: ${{ secrets.LOOP_APP_PRIVATE_KEY }}
+          permission-pull-requests: write
+      - if: steps.decide.outputs.stop == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ needs.ci-dispatch.outputs.pr }}
+        run: gh pr comment "$PR" --body-file "$RUNNER_TEMP/continue-stop.md"
 
   # Its own job so only this token has actions: write, and no npm code runs
   # with it (as in agent-ci-retry.yml). target re-checks the pinned head.
@@ -354,8 +411,15 @@ jobs:
     permissions:
       actions: write
     steps:
+      - id: app-token
+        if: vars.LOOP_APP_CLIENT_ID != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.LOOP_APP_CLIENT_ID }}
+          private-key: ${{ secrets.LOOP_APP_PRIVATE_KEY }}
+          permission-actions: write
       - env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           PR: ${{ needs.ci-dispatch.outputs.pr }}
           SHA: ${{ needs.ci-dispatch.outputs.sha }}
