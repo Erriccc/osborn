@@ -1,0 +1,42 @@
+// worker-sync (#883): copies roles/skills/workflows as regular files only, replaces stale ones, accepts only a full sha.
+import assert from 'node:assert/strict'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+// @ts-ignore plain .mjs script
+import { isPin, syncClaude } from '../../scripts/worker-sync.mjs'
+
+assert.equal(isPin('a'.repeat(40)), true)
+assert.equal(isPin('main'), false)
+assert.equal(isPin('abc123'), false)
+assert.equal(isPin('A'.repeat(40)), false)
+assert.equal(isPin(undefined), false)
+
+const root = mkdtempSync(join(tmpdir(), 'ws-test-'))
+const src = join(root, 'src')
+const dest = join(root, 'dest')
+mkdirSync(join(src, 'agents'), { recursive: true })
+mkdirSync(join(src, 'skills', 'x'), { recursive: true })
+mkdirSync(join(src, 'hooks'), { recursive: true })
+writeFileSync(join(src, 'agents', 'writer.md'), 'W')
+writeFileSync(join(src, 'agents', 'steward.md'), 'S')
+writeFileSync(join(src, 'skills', 'x', 'SKILL.md'), 'K')
+writeFileSync(join(src, 'hooks', 'evil.sh'), 'nope')
+writeFileSync(join(root, 'secret.txt'), 'outside')
+symlinkSync(join(root, 'secret.txt'), join(src, 'agents', 'link.md'))
+
+// A stale agent in the worker must not survive the sync.
+mkdirSync(join(dest, 'agents'), { recursive: true })
+writeFileSync(join(dest, 'agents', 'stale.md'), 'old')
+
+const r = syncClaude(src, join(dest))
+assert.deepEqual(r.agents, ['steward', 'writer'])
+assert.equal(r.skipped, 1)
+assert.equal(r.copied, 3)
+assert.equal(readFileSync(join(dest, 'skills', 'x', 'SKILL.md'), 'utf8'), 'K')
+assert.equal(existsSync(join(dest, 'agents', 'stale.md')), false)
+assert.equal(existsSync(join(dest, 'agents', 'link.md')), false)
+assert.equal(existsSync(join(dest, 'hooks')), false, 'only agents, skills and workflows are synced')
+assert.deepEqual(readdirSync(join(dest, 'agents')).sort(), ['steward.md', 'writer.md'])
+
+console.log('worker-sync.test: ok')

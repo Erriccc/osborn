@@ -1,0 +1,39 @@
+# Template for a WORKER repo (not this one): runs Claude Code on an issue with Osborn's
+# roles, skills and workflows loaded from this repo at a pinned commit (#883).
+# Copy to <worker repo>/.github/workflows/osborn-worker.yml. The trigger itself is #625.
+name: osborn-worker
+
+on:
+  issues:
+    types: [labeled]
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  # No id-token, no deployments, no actions: the worker cannot deploy.
+
+env:
+  # Bumping this is a deliberate commit; branch and tag names are refused by worker-sync.
+  OSBORN_PIN: 0000000000000000000000000000000000000000
+
+jobs:
+  worker:
+    if: startsWith(github.event.label.name, 'agent:') && github.event.sender.login == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      # Files only, from the pinned commit; nothing from the issue text reaches this step.
+      - name: Load Osborn roles at the pin
+        run: |
+          curl -fsSL "https://raw.githubusercontent.com/Erriccc/osborn/${OSBORN_PIN}/scripts/worker-sync.mjs" -o "$RUNNER_TEMP/worker-sync.mjs"
+          node "$RUNNER_TEMP/worker-sync.mjs" "$OSBORN_PIN" .
+      - uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        # The worker's whole secret list: this token and the job's own GITHUB_TOKEN.
+        # Never the main Railway/Fly/Supabase tokens, LiveKit keys or OSBORN_ENGINE_TOKEN.
