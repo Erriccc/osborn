@@ -37,7 +37,8 @@ export function foldCredits(entries: CreditEntry[], opts: { perIssueCapCents?: n
       ds.set(e.id, { id: e.id, donor: e.donor, cents: e.cents, remaining: e.cents, spent: [], refunded: 0, expired: false })
     } else if (e.kind === 'spend') {
       const total = live().reduce((n, d) => n + d.remaining, 0)
-      if (!posInt(e.cents) || !e.run) { bad('needs run and positive cents'); continue }
+      // A string or null issue would be counted apart from the number and slip past the per-issue cap.
+      if (!posInt(e.cents) || typeof e.run !== 'string' || !e.run || (e.issue !== undefined && !posInt(e.issue))) { bad('needs run, positive cents and a whole issue number if any'); continue }
       if (e.cents > total) { bad('exceeds the balance'); continue }
       if (e.issue !== undefined && opts.perIssueCapCents !== undefined && (perIssue.get(e.issue) ?? 0) + e.cents > opts.perIssueCapCents) { bad('exceeds the per-issue cap'); continue }
       let left = e.cents
