@@ -44,7 +44,7 @@ export interface CutoverStore {
 export type Backup = { takenAt: string; rows: InstanceRow[]; pool: PoolRow[]; hash: string }
 
 export class CutoverRefusal extends Error {
-  constructor(public code: 'no-backup' | 'backup-mismatch' | 'not-live' | 'unstable', message: string) {
+  constructor(public code: 'no-backup' | 'backup-mismatch' | 'not-live' | 'unstable' | 'nothing-to-flip', message: string) {
     super(message)
     this.name = 'CutoverRefusal'
   }
