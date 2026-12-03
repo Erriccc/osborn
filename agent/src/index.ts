@@ -62,7 +62,7 @@ import { foldCredits, readCredits } from './credit-ledger.js'
 import { createClaudeLLM, NAMED_AGENTS, applyTurbo, requestAuthRestart, NO_CREDIT_SETTINGS } from './claude-llm.js'
 import { matchRepos } from './repo-match.js'
 import { SOURCES, loadCatalog, findEntry, installSkill, agentDraft, recommend, skillProvenance, installedIds, findUpdates } from './store-catalog.js'
-import { readProjectBacklog, setBacklogState } from './project-backlog.js'
+import { isQueuedOpen, readProjectBacklog, setBacklogState } from './project-backlog.js'
 import { parseUserAgents, mergeAgents, describeAgents, describeRoles, coreRole, AGENT_LIMITS, storeWriteRefusal, storeWriteOriginAllowed, coreSkillNames, installMissingCoreSkills, skillForkedFrom, forkSkill, removeUserSkill, addUserSkill, readUserSkill, parseFrontMatter, skillHeading, storeName, type AgentDef, type Role } from './agent-store.js'
 import { clearPipelineFastBrainSession, prewarmBM25Index, probeFastBrain, fastBrainModelStatus } from './pipeline-fastbrain.js'
 import type { FastBrainPanelResult } from './pipeline-direct-llm.js'
@@ -3320,7 +3320,7 @@ async function main() {
 
   // At the slot cap the instruction is kept in the TARGET project's own ledger (#378), so it files to that project's repo, never the hub's.
   const keepQueued = (sessionId: string, cwd: string, instruction: string, project: string, typed = false): string =>
-    appendQueuedLoop(sessionId, cwd, instruction, project, { typed }) && (queuedOfferer.add(project, instruction, typed), true) ? ` It is saved as a queued item for ${project}; it has not started.` : ''
+    appendQueuedLoop(sessionId, cwd, instruction, project, { typed }) && (queuedOfferer.add(project, instruction, typed, cwd), true) ? ` It is saved as a queued item for ${project}; it has not started.` : ''
   // A freed slot offers ONE item this process queued to the hub (#378), never a ledger's; it starts one on its own only through the opt-in backlog loop below.
   const queuedOfferer = makeOfferer({
     hubIdle: () => (currentLLM as any)?.busyState?.()?.idle ?? true,
@@ -3504,15 +3504,17 @@ async function main() {
       // The approval mode decides, as for any tool call (an MCP call is a high tier: only allow-all approves it).
       const auto = autoApproval(approvalMode, 'mcp__dispatch__send', {}, (currentLLM as any)?.workingDirectory)
       if (!auto.approve) return
-      const next = queuedOfferer.takeForLoop()
+      // Items wait because the cap was full: no free seat, no try spent (and no duplicate queued record).
+      if (slots.size >= slots.max) return
+      const next = queuedOfferer.takeForLoop(isQueuedOpen)
       if (!next) return
       const input = { project: next.project, instruction: next.instruction }
       loopSentAt.push(now)
-      void sendToFrontend({ type: 'permission_auto_approved', requestId: `backlog-loop-${now}`, toolName: 'mcp__dispatch__send', input, description: `Backlog loop sent a queued item to ${next.project}`, diff: '', mode: approvalMode, tier: auto.tier })
       void dispatchByName(next.project, next.instruction).then((r) => {
         console.log(`🔁 [BACKLOG-LOOP] ${next.project}: ${r}`)
         if (r.startsWith('Not sent')) void sendToFrontend({ type: 'system', text: `Backlog loop: ${r}` })
-      })
+        else void sendToFrontend({ type: 'permission_auto_approved', requestId: `backlog-loop-${now}`, toolName: 'mcp__dispatch__send', input, description: `Backlog loop sent a queued item to ${next.project}`, diff: '', mode: approvalMode, tier: auto.tier })
+      }).catch((err) => console.warn(`⚠️ Backlog loop dispatch failed: ${(err as Error).message}`))
     } catch (err) { console.warn(`⚠️ Backlog loop failed: ${(err as Error).message}`) }
   }
   setInterval(runBacklogLoop, 30_000).unref()

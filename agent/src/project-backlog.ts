@@ -10,7 +10,7 @@
  * prompts are never backlog items.
  */
 import { statSync } from 'node:fs'
-import { appendLoopRecord, foldLoops, loopKey, projectLedgers, readLoopRecordsAt, type BacklogHandler, type LoopItem, type LoopKind, type LoopRecord } from './loops-ledger.js'
+import { appendLoopRecord, foldLoops, loopKey, projectLedgers, queuedLoopRecord, readLoopRecordsAt, type BacklogHandler, type LoopItem, type LoopKind, type LoopRecord } from './loops-ledger.js'
 
 type BacklogState = 'open' | 'in_progress' | 'done' | 'dismissed'
 const BACKLOG_STATES: BacklogState[] = ['open', 'in_progress', 'done', 'dismissed']
@@ -98,6 +98,13 @@ export function orderForDispatch<T extends { source?: 'explicit' | 'inferred'; a
       || (x.b.at ?? '').localeCompare(y.b.at ?? '')
       || x.i - y.i)
     .map((x) => x.b)
+}
+
+/** Whether the queued item for `instruction` is still open in the project's backlog (not dismissed, done or started since). */
+export function isQueuedOpen(cwd: string, project: string, instruction: string): boolean {
+  const rec = queuedLoopRecord(instruction, project)
+  const key = loopKey(rec.kind, rec.text ?? '')
+  return readProjectBacklog(cwd).some((i) => i.key === key && i.state === 'open')
 }
 
 /** The newest session ledgers of a project: a long-lived folder is read in bounded time on the HTTP handler. */

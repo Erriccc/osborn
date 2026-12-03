@@ -13,7 +13,7 @@ const OFFER_REPEAT_MS = 60 * 60 * 1000
 const MAX_OFFERS = 2
 const MAX_LOOP_TRIES = 2
 
-type Held = { k: string; project: string; instruction: string; offers: number; last: number; source: 'explicit' | 'inferred'; at: string; tries: number }
+type Held = { k: string; cwd: string; project: string; instruction: string; offers: number; last: number; source: 'explicit' | 'inferred'; at: string; tries: number }
 
 export function makeOfferer(deps: { hubIdle: () => boolean; now?: () => number }) {
   const items = new Map<string, Held>()
@@ -21,9 +21,9 @@ export function makeOfferer(deps: { hubIdle: () => boolean; now?: () => number }
   const key = (project: string, instruction: string) => queuedLoopRecord(instruction, project).id!
   return {
     /** Remember an item this process queued, with its full (already validated) instruction. `typed`: the user's own words. */
-    add(project: string, instruction: string, typed = false): void {
+    add(project: string, instruction: string, typed = false, cwd = ''): void {
       const k = key(project, instruction)
-      if (dispatchFieldsOk(project, instruction) && !items.has(k)) items.set(k, { k, project, instruction: instruction.trim(), offers: 0, last: -Infinity, source: typed ? 'explicit' : 'inferred', at: new Date(now()).toISOString(), tries: 0 })
+      if (dispatchFieldsOk(project, instruction) && !items.has(k)) items.set(k, { k, cwd, project, instruction: instruction.trim(), offers: 0, last: -Infinity, source: typed ? 'explicit' : 'inferred', at: new Date(now()).toISOString(), tries: 0 })
     },
     /** The hub sent it: stop offering. */
     started(project: string, instruction: string): void { items.delete(key(project, instruction)) },
@@ -39,11 +39,15 @@ export function makeOfferer(deps: { hubIdle: () => boolean; now?: () => number }
       }
       return null
     },
-    /** The opt-in backlog loop's next item (same order), at most 2 tries each; it leaves the list only when `started` is called. */
-    takeForLoop(): { project: string; instruction: string } | null {
+    /**
+     * The opt-in backlog loop's next item (same order), at most 2 tries each; it leaves the list only when `started` is
+     * called. `stillOpen` (folder, project, instruction): an item the user dismissed or closed since is dropped, not sent.
+     */
+    takeForLoop(stillOpen: (cwd: string, project: string, instruction: string) => boolean = () => true): { project: string; instruction: string } | null {
       if (!deps.hubIdle()) return null
       for (const i of orderForDispatch([...items.values()])) {
         if (i.tries >= MAX_LOOP_TRIES) continue
+        if (i.cwd && !stillOpen(i.cwd, i.project, i.instruction)) { items.delete(i.k); continue }
         i.tries++
         i.last = now()  // in flight: not offered to the hub for an hour meanwhile (a "yes" there would send it twice)
         return { project: i.project, instruction: i.instruction }
