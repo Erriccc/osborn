@@ -65,6 +65,22 @@ const r3 = deriveOutcomes([
 assert.equal(r3[0].interruptions, 1)
 console.log('ok    voice interruption marker')
 
+// Real turn shapes: [time:] tags, the whole getInterruptedNote template, injected turns, typed "[SYSTEM design]".
+const { getInterruptedNote } = await import('../src/prompts.js')
+const note = (u: string) => getInterruptedNote({ spokenText: 'Sure, here is', userText: u, liveSubagents: [] })
+const r4 = deriveOutcomes([
+  user('2026-01-01T14:00:00Z', '[time: 2026-01-01 14:00] fix the login redirect bug'),
+  asst('2026-01-01T14:00:02Z', [say('ok')]),
+  user('2026-01-01T14:00:09Z', note('no, I meant the signup redirect')),
+  user('2026-01-01T14:00:10Z', '<task-notification>done</task-notification>'),
+  user('2026-01-01T14:00:11Z', '[EMERGENCY STOP] restart'),
+  user('2026-01-01T14:00:12Z', '[time: 2026-01-01 14:00] [SYSTEM design] fix login'),
+])
+assert.equal(r4.length, 3, 'injected turns are not requests; a typed [SYSTEM design] is')
+assert.equal(r4[0].interruptions, 1)
+assert.equal(r4[0].correction, true, 'the correction inside an [INTERRUPTED] template is found')
+console.log('ok    real turn shapes')
+
 // Sidechain entries are ignored.
 assert.equal(deriveOutcomes([user('2026-01-01T13:00:00Z', 'hi there friend', { isSidechain: true })]).length, 0)
 console.log('ok    sidechain ignored')

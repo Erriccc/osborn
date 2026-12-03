@@ -17,9 +17,16 @@
  *  - rephrase: the next request repeats most of this one's words, or opens "I said"/"again".
  *  - rework: the next request asks to redo or undo it.
  */
-import { renameSync, writeFileSync } from 'node:fs'
+import { mkdirSync } from 'node:fs'
+import { dirname } from 'node:path'
+import { writeAtomic } from './content/content-manifest.js'
+import { cleanTurnText, isAmbientTurn } from './content/transcript-sanitizer.js'
+import { readRefusal } from './jsonl-sidecar.js'
 import { getSessionPaths, readRawJsonl } from './session-access.js'
 import { getSidecarPath } from './session-store.js'
+
+/** Sessions of hundreds of MB exist; reading one whole on the main thread would stall voice. */
+const MAX_JSONL_BYTES = 64 * 1024 * 1024
 
 export interface OutcomeRecord {
   v: 1
@@ -38,9 +45,10 @@ export interface OutcomeRecord {
   model: string | null
 }
 
-const NOT_A_REQUEST = /^\s*\[(NOTIFICATION|SYSTEM|MEETING)/
-const INTERRUPT_MARK = /^\s*\[Request interrupted by user/
-const VOICE_INTERRUPT = /^\s*\[INTERRUPTED\]/
+// Leading [time: …] tags and <session_tail> blocks sit before a turn's own marker.
+const lead = (t: string): string => t.replace(/^\s*(?:\[time:[^\]]*\]\s*|<session_tail>[\s\S]*?<\/session_tail>\s*)*/, '')
+const INTERRUPT_MARK = /^\[Request interrupted by user/
+const VOICE_INTERRUPT = /^\[INTERRUPTED\]/
 const CORRECTION = /^\s*(no[\s,.!]|no$|nope|wrong|that'?s (not|wrong|incorrect)|not what i|i meant|i didn'?t (ask|say|mean|want)|actually[\s,])/i
 const REWORK = /\b(redo|re-do|try again|do it again|start over|undo|revert|roll ?back|rework)\b/i
 const ASK_AGAIN = /^\s*(i said|again[\s,.!]|as i said|like i said)/i
@@ -76,24 +84,26 @@ export function deriveOutcomes(entries: any[], sessionId: string | null = null):
     if (!e || e.isSidechain) continue
     const at = stamp(e)
     if (e.type === 'user' && !e.isMeta) {
-      const text = textOf(e)
-      if (text !== null && INTERRUPT_MARK.test(text)) {
+      const raw = textOf(e)
+      const head = raw === null ? '' : lead(raw)
+      if (raw !== null && INTERRUPT_MARK.test(head)) {
         const cur = recs[recs.length - 1]
         if (cur) { cur.interruptions++; cur.doneAt = at ?? cur.doneAt }
         continue
       }
-      if (text !== null && text.trim() && !NOT_A_REQUEST.test(text)) {
+      // cleanTurnText is the shared rule for what counts as the person's words (null: injected or system turn).
+      const body = raw !== null && !isAmbientTurn(head) ? cleanTurnText(raw, 'user') : null
+      if (body !== null) {
         const prev = recs[recs.length - 1]
         if (prev) {
           const p = texts[texts.length - 1]
-          const body = text.replace(VOICE_INTERRUPT, '').trim()
-          if (VOICE_INTERRUPT.test(text) && prev.interruptions === 0) prev.interruptions = 1
+          if (VOICE_INTERRUPT.test(head) && prev.interruptions === 0) prev.interruptions = 1
           if (CORRECTION.test(body)) prev.correction = true
           if (REWORK.test(body)) prev.rework = true
           if (ASK_AGAIN.test(body) || similar(p, body)) prev.rephrase = true
         }
         recs.push({ v: 1, sessionId, requestAt: at, doneAt: null, interruptions: 0, correction: false, rephrase: false, rework: false, subAgents: [], model: null })
-        texts.push(text.replace(VOICE_INTERRUPT, '').trim())
+        texts.push(body)
         continue
       }
     }
@@ -122,11 +132,11 @@ export function deriveOutcomes(entries: any[], sessionId: string | null = null):
 export function writeOutcomes(sessionId: string, projectDir: string): string | null {
   const paths = getSessionPaths(sessionId, projectDir)
   if (!paths.exists) return null
+  if (readRefusal(paths.conversation, MAX_JSONL_BYTES)) return null
   const recs = deriveOutcomes(readRawJsonl(paths.conversation), sessionId)
   if (!recs.length) return null
   const out = getSidecarPath(sessionId, projectDir, 'outcomes.jsonl')
-  const tmp = `${out}.tmp`
-  writeFileSync(tmp, recs.map(r => JSON.stringify(r)).join('\n') + '\n', 'utf-8')
-  renameSync(tmp, out)
+  mkdirSync(dirname(out), { recursive: true })
+  writeAtomic(out, recs.map(r => JSON.stringify(r)).join('\n') + '\n')
   return out
 }

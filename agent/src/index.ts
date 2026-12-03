@@ -84,7 +84,6 @@ import { hasContentModelKey } from './content/content-llm.js'
 import { resolveIngestConfig } from './content/lens-ingest.js'
 import { storeExists, openStore, recentRows, crossProjectRecallState, setCrossProjectRecall } from './session-store.js'
 import { readCompactionMarkers } from './compaction-log.js'
-import { writeOutcomes } from './outcomes.js'
 import { readStewardRecords, stewardPushRecords, stewardServedRecords } from './steward-verdict.js'
 import { createInterimRelay, wordCount } from './interim-relay.js'
 import { sessionListEntry, cleanHistoryRows, userEchoText, TypedEchoTracker, ClientNoteQueue, parseFavoriteChanged, parseLegacyFavoriteNotice } from './transcript-wiring.js'
@@ -234,12 +233,6 @@ function changeSkill(op: 'add' | 'fork' | 'remove', name: unknown, arg?: unknown
 }
 
 // Generate a short, user-friendly room code
-/** Session ended: write its per-request outcome records (#843), local only, never throws. */
-function launchSessionEnd(sessionId: string | null | undefined, cwd: string | undefined, ...rest: [string, string[]?]): void {
-  launchLibraryOnSessionEnd(sessionId, cwd, ...rest)
-  if (sessionId && cwd) setImmediate(() => { try { writeOutcomes(sessionId, cwd) } catch (err) { console.warn('⚠️ outcomes: write failed:', err instanceof Error ? err.message : err) } })
-}
-
 function generateRoomCode(): string {
   const chars = 'abcdefghjkmnpqrstuvwxyz23456789'
   let code = ''
@@ -3001,7 +2994,7 @@ async function main() {
       } catch (err) {
         console.error(`❌ killWarm(${reason}) abort failed:`, err instanceof Error ? err.message : err)
       } finally {
-        launchSessionEnd(warmSessionId, (warmLLM as any)?.workingDirectory || workingDir, `warm_${reason}`)
+        launchLibraryOnSessionEnd(warmSessionId, (warmLLM as any)?.workingDirectory || workingDir, `warm_${reason}`)
       }
     }
     if (warmLLM) console.log(`🧊 [KEEP-WARM] freed warm slot (${reason})`)
@@ -3201,7 +3194,7 @@ async function main() {
     } catch (err) {
       console.error(`❌ killCurrentLLM(${reason}) failed:`, err instanceof Error ? err.message : err)
     } finally {
-      launchSessionEnd(warmParkKey(currentLLM as any), (currentLLM as any)?.workingDirectory || workingDir, reason)
+      launchLibraryOnSessionEnd(warmParkKey(currentLLM as any), (currentLLM as any)?.workingDirectory || workingDir, reason)
     }
   }
 
@@ -5096,7 +5089,7 @@ async function main() {
       }
 
       // 4. Close the old query (idle, or forced) and clear its resume state.
-      launchSessionEnd(warmParkKey(llmAny), llmAny.workingDirectory || workingDir, 'session_switch', [...liveSessionIds(), target])
+      launchLibraryOnSessionEnd(warmParkKey(llmAny), llmAny.workingDirectory || workingDir, 'session_switch', [...liveSessionIds(), target])
       cancelPushOf(currentLLM)
       currentLLM.resetForSessionSwitch()
 
