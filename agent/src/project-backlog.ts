@@ -60,7 +60,9 @@ function rowsOf(records: LoopRecord[]): Array<{ item: LoopItem; state: BacklogSt
   return out
 }
 
-const RANK: Record<BacklogState, number> = { open: 0, in_progress: 1, done: 2, dismissed: 3 }
+const RANK: Record<BacklogState, number> = { in_progress: 0, open: 1, done: 2, dismissed: 3 }
+/** List order: open first, then what is already being handled. */
+const LIST_ORDER: Record<BacklogState, number> = { open: 0, in_progress: 1, done: 2, dismissed: 3 }
 
 /** Merge the rows of several ledgers: one row per key; the most advanced state wins among open and in_progress, a finished one only if every copy is finished. */
 export function mergeBacklog(ledgers: LoopRecord[][]): BacklogItem[] {
@@ -81,7 +83,7 @@ export function mergeBacklog(ledgers: LoopRecord[][]): BacklogItem[] {
       else if (!prev.handler && handler) prev.handler = handler
     }
   }
-  return [...byKey.values()].sort((a, b) => RANK[a.state] - RANK[b.state] || b.at.localeCompare(a.at) || a.key.localeCompare(b.key))
+  return [...byKey.values()].sort((a, b) => LIST_ORDER[a.state] - LIST_ORDER[b.state] || b.at.localeCompare(a.at) || a.key.localeCompare(b.key))
 }
 
 /** The newest session ledgers of a project: a long-lived folder is read in bounded time on the HTTP handler. */
