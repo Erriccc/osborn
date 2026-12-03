@@ -56,7 +56,7 @@ import { createPatch } from 'diff'
 import { loadConfig, getMcpServers, getEnabledMcpServerNames, getVoiceMode, getDirectConfig, listSessions, listAllClaudeSessions, extractCwd, slugToPath, getClaudeProjectsDir, getSessionDir, invalidateSessionListCache, getMostRecentSessionId, sessionExists, cleanupOrphanedMetadata, getSessionSummary, getConversationHistory, ensureSessionWorkspace, getSessionWorkspace, getMcpServerStatusList, buildMcpServersForKeys, listWorkspaceArtifacts, listLibraryFiles, type VoiceMode, type SessionInfo, type SessionSummary } from './config.js'
 import { isSafeArtifactPath } from './lib/safe-artifact-path.js'
 import { cleanupHousekeeping } from './housekeeping.js'
-import { createSTT, createTTS } from './voice-io.js'
+import { createSTT, createTTS, voiceProviderFault } from './voice-io.js'
 import { listPackets } from './task-packet.js'
 import { foldCredits, readCredits } from './credit-ledger.js'
 import { createClaudeLLM, NAMED_AGENTS, applyTurbo, requestAuthRestart, NO_CREDIT_SETTINGS } from './claude-llm.js'
@@ -6377,6 +6377,7 @@ async function main() {
     // ============================================================
     let lastRecoveryTime = 0
     const MIN_RECOVERY_INTERVAL = 3000  // 3 seconds between recovery attempts
+    const lastVoiceFaultAt: Record<string, number> = {} // outlives recovery, so a fault is shown once a minute (#773)
 
     function wireSessionEvents(sess: voice.AgentSession, agt: voice.Agent) {
       // Transcript dedup state (reset per wiring)
@@ -6718,6 +6719,12 @@ async function main() {
         console.log(`📊 [ERROR-COUNTER] type=${errType} recoverable=${recoverable} ttsErrorCount=${__ttsErrorCounter}/${__maxUnrecov} llmErrorCount=${__llmErrorCounter}/${__maxUnrecov} willCloseNext=${willCloseNext} t=${new Date().toISOString()}`)
         const inner = ev.error?.error  // the session wraps the plugin's TTSError/STTError {label, error}
         if (isSonioxLimit(String(ev.error?.label ?? ''), inner?.statusCode, inner?.message)) console.warn(`⚠️ ${ev.error.label} RATE/STREAM LIMIT: ${String(inner?.message ?? '').slice(0, 160)}`)
+        // Say why the voice stopped (#773), once a minute per cause, so it is not only a log line.
+        const fault = voiceProviderFault(ev.error)
+        if (fault && Date.now() - (lastVoiceFaultAt[fault] ?? 0) > 60_000) {
+          lastVoiceFaultAt[fault] = Date.now()
+          sendToFrontend({ type: 'system', text: fault }).catch(() => {})
+        }
 
         // OpenAI race: voice queue collided with server-side VAD auto-response
         if (msg.includes('conversation_already_has_active_response') || msg.includes('active_response')) {
