@@ -91,15 +91,17 @@ export interface AgentResultRecord {
   role?: string
   result: string
   at: string
+  /** A verifier runs after this agent (its role has a chain): the text is shown at once, marked as still being checked (#837). */
+  checkedBy?: string
 }
 export type StewardRecord = StewardVerdict | StewardGateRecord | AgentResultRecord
 
 const MAX_RESULT = 4000
 const MAX_RESULT_PUSH = 600
-export function agentResultRecord(agent: string, role: string | null | undefined, result: string, at = new Date().toISOString()): AgentResultRecord | null {
+export function agentResultRecord(agent: string, role: string | null | undefined, result: string, at = new Date().toISOString(), checkedBy?: string): AgentResultRecord | null {
   const text = redactSecrets(String(result ?? ''), { assistant: true }).trim()
   if (!agent || !text) return null
-  return { agent, ...(role ? { role } : {}), result: cap(text, MAX_RESULT), at }
+  return { agent, ...(role ? { role } : {}), result: cap(text, MAX_RESULT), at, ...(checkedBy ? { checkedBy } : {}) }
 }
 
 const LABELS: Record<string, string> = {

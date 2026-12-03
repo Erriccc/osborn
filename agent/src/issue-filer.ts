@@ -4,8 +4,8 @@
  * Runs only at a follow-through flush point (flushSession), never per delegation: it reads one batch of open
  * ledger items plus the repo's recent issues (open and closed) and decides per item: file, duplicate of an
  * existing issue, merge into another item of the batch, or skip. Capture stays code-only. The daily cap is a
- * product choice with no default: OSBORN_ISSUE_FILER_DAILY_CAP unset means the filer is off and the flush
- * files exactly as before.
+ * product choice: 30 a day, overridable with OSBORN_ISSUE_FILER_DAILY_CAP; `0`, `off` or any value that is not
+ * a whole number turns the filer off (the flush then files as before). There is no fallback to unfiltered filing when it cannot run (#457).
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -16,13 +16,17 @@ import { envWholeNumber } from './env-keys.js'
 import { outboundText, type FollowThroughItem, type KnownIssue } from './follow-through-client.js'
 import { getIssueFilerPrompt } from './prompts.js'
 
-const MODEL = 'claude-haiku-5-5'
+export const MODEL = 'claude-haiku-5-5'
 const FILER_TIMEOUT_MS = 20_000
 const MAX_TOKENS = 1500
 
-/** The daily cap on issues the filer may create: a whole number of 1 or more, else the filer is off. */
+/** Issues the filer may create per machine per UTC day: the route's per-account DAILY_ITEM_CAP (owner's choice on #457; issue-filer.test.ts keeps them equal). */
+const DEFAULT_FILER_DAILY_CAP = 30
+
+/** The daily cap on issues the filer may create: unset = 30, a whole number of 1 or more, `0`/`off`/any other value = the filer is off. */
 export function filerDailyCap(env: NodeJS.ProcessEnv = process.env): number | null {
-  return envWholeNumber(env.OSBORN_ISSUE_FILER_DAILY_CAP) || null
+  const raw = env.OSBORN_ISSUE_FILER_DAILY_CAP
+  return raw?.trim() ? envWholeNumber(raw) || null : DEFAULT_FILER_DAILY_CAP
 }
 
 const capFile = () => join(osbornHomeDir(), 'issue-filer-cap.json')
@@ -85,13 +89,20 @@ export function parseFilerReply(text: string, items: FilerItem[], known: KnownIs
   return [...out.values()]
 }
 
+/** The key the filer may send to api.anthropic.com. A gateway's key is never sent there: with a non-Anthropic ANTHROPIC_BASE_URL set there is none, and nothing is filed. */
+export function filerApiKey(env: NodeJS.ProcessEnv = process.env): string {
+  const base = env.ANTHROPIC_BASE_URL?.trim()
+  return base && !/^https:\/\/api\.anthropic\.com\/?$/.test(base) ? '' : cleanEnvKey(env.ANTHROPIC_API_KEY)
+}
+
 /** One model call. Null on any failure (no key, HTTP error, bad reply): the items stay open for the next flush. */
 export async function runIssueFiler(
   items: FilerItem[], known: KnownIssue[],
   opts: { apiKey?: string; fetchFn?: typeof fetch } = {},
 ): Promise<FilerDecision[] | null> {
-  const apiKey = opts.apiKey ?? cleanEnvKey(process.env.ANTHROPIC_API_KEY)
-  if (!apiKey || !items.length) return null
+  const apiKey = opts.apiKey ?? filerApiKey()
+  if (!items.length) return null
+  if (!apiKey) return null
   try {
     const r = await (opts.fetchFn ?? fetch)('https://api.anthropic.com/v1/messages', {
       method: 'POST',
@@ -99,7 +110,7 @@ export async function runIssueFiler(
       body: JSON.stringify({ model: MODEL, max_tokens: MAX_TOKENS, system: getIssueFilerPrompt(), messages: [{ role: 'user', content: buildFilerInput(items, known) }] }),
       signal: AbortSignal.timeout(FILER_TIMEOUT_MS),
     })
-    if (r.status !== 200) return null
+    if (r.status !== 200) { console.warn(`[issue-filer] Anthropic answered HTTP ${r.status}; nothing filed this flush`); return null }
     const body: any = await r.json().catch(() => null)
     const text = Array.isArray(body?.content) ? body.content.filter((b: any) => b?.type === 'text').map((b: any) => b.text).join('') : ''
     return parseFilerReply(text, items, known)

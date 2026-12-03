@@ -36,6 +36,16 @@ type Frame = { width: number; height: number }
 
 let current: { sid: string; reader: ReadableStreamDefaultReader<any>; latest: Frame | null } | null = null
 
+/** Readable names for the numeric track kind and source the room logs print. */
+export function trackLabel(kind?: number, source?: number): string {
+  const k = kind === TrackKind.KIND_VIDEO ? 'video' : kind === TrackKind.KIND_AUDIO ? 'audio' : `kind${kind}`
+  const s = source === TrackSource.SOURCE_SCREENSHARE ? 'screen_share'
+    : source === TrackSource.SOURCE_SCREENSHARE_AUDIO ? 'screen_share_audio'
+    : source === TrackSource.SOURCE_CAMERA ? 'camera'
+    : source === TrackSource.SOURCE_MICROPHONE ? 'microphone' : `source${source}`
+  return `${k}/${s}`
+}
+
 export function isScreenShareVideo(track: { kind?: number } | undefined, publication: { source?: number } | undefined): boolean {
   return track?.kind === TrackKind.KIND_VIDEO && publication?.source === TrackSource.SOURCE_SCREENSHARE
 }

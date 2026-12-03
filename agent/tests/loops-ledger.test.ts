@@ -195,7 +195,7 @@ t('queued: appendQueuedLoop writes into the target project ledger (not the hub),
     const body = JSON.parse(init.body); posts.push(body)
     return { status: 200, json: async () => ({ results: body.items.map((i: any) => ({ key: i.key, action: 'created', url: 'https://github.com/me/audos/issues/1' })) }) }
   }) as any
-  const flushed = await flushSession('aud-1', '/work/audos', { publicSince: () => '2000-01-01T00:00:00.000Z', fetchFn, syncToken: 'x', frontendUrl: 'http://127.0.0.1:9', repoFor: (c) => (c === '/work/audos' ? 'me/audos' : 'me/hub') })
+  const flushed = await flushSession('aud-1', '/work/audos', { publicSince: () => '2000-01-01T00:00:00.000Z', fetchFn, filerCap: null, syncToken: 'x', frontendUrl: 'http://127.0.0.1:9', repoFor: (c) => (c === '/work/audos' ? 'me/audos' : 'me/hub') })
   t('spoken path: flush files it to the target project repo as inferred, once', () => {
     assert.equal(flushed.status, 'done'); assert.equal(flushed.filed, 1)
     assert.equal(posts.length, 1); assert.equal(posts[0].repo, 'me/audos')
@@ -233,6 +233,14 @@ t('plan file write: spec.md, other files and non-text content are not recorded',
   assert.equal(L.planFileRecord('/x/osb/s/findings.md', '---\ntitle: Auth audit\n---\nBody')!.text, 'Plan file findings.md: title: Auth audit — Body')
   assert.equal(L.planFileRecord('/x/osb/s/plan.md', undefined), null)
   assert.equal(L.planFileRecord('/x/osb/s/findings.md', '  \n'), null)
+})
+
+t('plan file dismissed in the Backlog stays closed when rewritten; itemKey is stable across rewrites', () => {
+  const a = L.planFileRecord('/x/osb/s/plan.md', '# First')!
+  const b = L.planFileRecord('/x/osb/s/plan.md', '# Second')!
+  const rs = [rec({ ...a }), rec({ kind: 'backlog_state', id: a.id, status: 'dismissed' }), rec({ ...b })]
+  assert.equal(L.fileableLoops(rs).length, 0)
+  assert.equal(L.itemKey({ kind: 'plan_file', id: a.id!, text: a.text! }), L.itemKey({ kind: 'plan_file', id: b.id!, text: b.text! }))
 })
 
 rmSync(root, { recursive: true, force: true })
