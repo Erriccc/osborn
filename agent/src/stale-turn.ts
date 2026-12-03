@@ -49,9 +49,9 @@ export function currentIdOnPush(retired: Set<string>, current: string | null): s
 const SUPPRESSED_MAX_AGE_MS = 60_000
 export const isExpired = (timestamp: number, now: number): boolean => now - timestamp > SUPPRESSED_MAX_AGE_MS
 const MAX_REPLAY_REARMS = 5
-/** The user's quiet window: the replay's delay, and how long queued speech waits after an interim, which means more words are coming (#720). */
-const INTERIM_QUIET_MS = 1200
-export const transcriptRecent = (lastAt: number, now: number): boolean => lastAt > 0 && now - lastAt < INTERIM_QUIET_MS
+/** The user's quiet window (#720), longer than a pause inside a sentence: the replay's delay, how long queued speech waits after an interim, and how long the agent's duck holds after VAD quiet (a new onset cancels it). */
+export const USER_QUIET_MS = 1200
+export const transcriptRecent = (lastAt: number, now: number): boolean => lastAt > 0 && now - lastAt < USER_QUIET_MS
 /** The next interim stamp: a final clears it (the user is done); an interim stamps unless it is under MIN_WORDS (echo and noise fragments) or the agent is speaking (its own echo; a real barge-in is VAD's job, and the agent's speech already holds queued speech). */
 export const interimStamp = (prev: number, isFinal: boolean, words: number, agentSpeaking: boolean, now: number): number =>
   isFinal ? 0 : words >= MIN_WORDS && !agentSpeaking ? now : prev
@@ -163,7 +163,7 @@ export class ReplayScheduler<C extends Pending> {
       else if (step.act === 'expire') this.d.expire()
       else if (step.act === 'rearm') { this.#attempts++; this.d.log(`REPLAY WAITING ${totalChars(captured.suppressedBlocks)} chars (${step.reason}, retry ${this.#attempts})`); this.arm(false) }
       else this.d.log(`REPLAY SKIPPED ${totalChars(captured.suppressedBlocks)} chars (${step.reason})`)
-    }, this.d.delayMs ?? INTERIM_QUIET_MS)
+    }, this.d.delayMs ?? USER_QUIET_MS)
   }
 }
 
