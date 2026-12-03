@@ -2031,17 +2031,7 @@ export class ClaudeLLM extends llm.LLM {
 
   /** Restore files to a recorded prompt checkpoint, on the persistent query the preview checked and no other (#779). */
   async rewindToPrompt(checkpointId: string): Promise<boolean> {
-    const q: any = this.#persistentQuery
-    if (!this.#promptCheckpoints.includes(checkpointId) || !q || typeof q.rewindFiles !== 'function') return false
-    try {
-      const r: any = await q.rewindFiles(checkpointId)
-      if (r?.canRewind === false) throw new Error(r.error || 'cannot rewind')
-      console.log(`🔄 Files rewound to prompt checkpoint: ${checkpointId.substring(0, 8)}...`)
-      return true
-    } catch (err: any) {
-      console.error('⚠️ Rewind failed:', err?.message)
-      return false
-    }
+    return this.#promptCheckpoints.includes(checkpointId) && this.#rewindOn([this.#persistentQuery], checkpointId)
   }
 
   /**
@@ -2056,7 +2046,12 @@ export class ClaudeLLM extends llm.LLM {
     }
     // Prefer persistent query (has the full session context), then the latest
     // query (#activeQueries holds the persistent one too, so it is tried once).
-    for (const q of new Set([this.#persistentQuery, [...this.#activeQueries].pop()])) {
+    return this.#rewindOn([this.#persistentQuery, [...this.#activeQueries].pop()], id)
+  }
+
+  /** Rewind files on the first of `queries` that can; a refused rewind (`canRewind: false`) is a failure. */
+  async #rewindOn(queries: (SDKQuery | null | undefined)[], id: string): Promise<boolean> {
+    for (const q of new Set(queries)) {
       if (!q || typeof q.rewindFiles !== 'function') continue
       try {
         const r: any = await q.rewindFiles(id)

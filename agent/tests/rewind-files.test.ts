@@ -33,7 +33,7 @@ assert.equal(gate(prev, 'c1', 1100, true, { ...dry, canRewind: false }, true), '
 assert.equal(gate(prev, 'c1', 1100, true, { ...dry, filesChanged: ['a.ts'] }, true), 'files_changed', 'file list changed')
 assert.equal(gate(prev, 'c1', 1100, true, { ...dry, insertions: 9 }, true), 'files_changed', 'line counts changed')
 assert.equal(gate(prev, 'c1', 1100, true, { ...dry, filesChanged: ['a.ts', 'b.ts'] }, true), 'go', 'same files in another order')
-assert.match(llm, /async rewindToPrompt[\s\S]*?#persistentQuery[\s\S]*?#promptCheckpoints\.includes/, 'rewindToPrompt is persistent-only and prompt-only')
+assert.match(llm, /async rewindToPrompt\([^)]*\)[^{]*\{\s*return this\.#promptCheckpoints\.includes\(checkpointId\) && this\.#rewindOn\(\[this\.#persistentQuery\], checkpointId\)/, 'rewindToPrompt is persistent-only and prompt-only')
 assert.match(llm, /rewindFiles\(checkpointId, \{ dryRun: true \}\)/, 'preview is a dry run')
 assert.match(llm, /callbacks\.onCheckpoint\(msg\.uuid, realPromptText\(msg\)\)/, 'the persistent session (direct and pipeline) records prompt restore points')
 assert.match(llm, /unknown restore point/,'only a recorded prompt checkpoint can be previewed')
