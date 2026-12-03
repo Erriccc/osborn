@@ -19,7 +19,7 @@ export type CreditEntry =
   | { kind: 'expire'; id: string; at: string; donation: string }
 
 /** Where a pledge can go (#565): the project itself, a replicable dev environment, or an upstream project as `upstream:owner/name`. */
-export const isRoute = (r: unknown): r is string => typeof r === 'string' && (r === 'project' || r === 'environment' || (r.startsWith('upstream:') && isRepoSlug(r.slice(9))))
+const isRoute = (r: unknown): r is string => typeof r === 'string' && (r === 'project' || r === 'environment' || (r.startsWith('upstream:') && isRepoSlug(r.slice(9))))
 export interface DonationState {
   id: string; donor: string; cents: number
   /** Unspent and unallocated: what the streamer can still allocate, and what a spend with no route draws from. */
@@ -74,8 +74,8 @@ export function foldCredits(entries: CreditEntry[], opts: { perIssueCapCents?: n
       // A string or null issue would be counted apart from the number and slip past the per-issue cap.
       if (!posInt(e.cents) || typeof e.run !== 'string' || !e.run || (e.issue !== undefined && !posInt(e.issue)) || (route !== undefined && !isRoute(route))) { bad('needs run, positive cents, a whole issue number and a known route if any'); continue }
       // A spend with a route draws from credit set aside for it; with none, from unallocated credit.
-      const pool = [...ds.values()].filter((d) => !d.expired && (route === undefined ? d.remaining : d.allocated[route] ?? 0) > 0)
       const have = (d: DonationState) => (route === undefined ? d.remaining : d.allocated[route] ?? 0)
+      const pool = [...ds.values()].filter((d) => !d.expired && have(d) > 0)
       if (e.cents > pool.reduce((n, d) => n + have(d), 0)) { bad('exceeds the balance'); continue }
       if (e.issue !== undefined && opts.perIssueCapCents !== undefined && (perIssue.get(e.issue) ?? 0) + e.cents > opts.perIssueCapCents) { bad('exceeds the per-issue cap'); continue }
       let left = e.cents
@@ -121,7 +121,7 @@ export function planAllocation(entries: CreditEntry[], req: { donation?: unknown
   if (!posInt(cents)) return { error: 'cents must be a positive whole number' }
   const parts = req.split !== undefined
     ? splitByPercent(cents, Array.isArray(req.split) ? req.split.map((p: any) => ({ route: p?.route, percent: p?.percent })) : [])
-    : isRoute(req.route) ?[{ route: req.route, cents }] : null
+    : isRoute(req.route) ? [{ route: req.route, cents }] : null
   if (!parts) return { error: 'send a route (project, environment or upstream:owner/name) or a split of whole percentages that adds to 100' }
   const added: CreditEntry[] = parts.map((p) => ({ kind: 'allocate', id: randomUUID(), at: now, donation: d.id, route: p.route, cents: p.cents }))
   const after = foldCredits([...entries, ...added])
