@@ -1,4 +1,4 @@
-// Project backlog (#462): per-project merge of the follow-through ledgers, the state machine and dispatch order.
+// Project backlog (#462): per-project merge of the follow-through ledgers, the state machine.
 // Run with `npx tsx agent/tests/project-backlog.test.ts`.
 import assert from 'node:assert'
 import { mkdtempSync, mkdirSync, rmSync } from 'node:fs'
@@ -7,8 +7,8 @@ import { join } from 'node:path'
 
 const tmp = mkdtempSync(join(tmpdir(), 'backlog-'))
 process.env.CLAUDE_CONFIG_DIR = tmp
-const { appendLoopRecord, loopIds } = await import('../src/loops-ledger.js')
-const { mergeBacklog, orderForDispatch, readProjectBacklog, setBacklogState } = await import('../src/project-backlog.js')
+const { appendLoopRecord, fileableLoops, loopIds, projectLedgers, readLoopRecordsAt } = await import('../src/loops-ledger.js')
+const { mergeBacklog, readProjectBacklog, setBacklogState } = await import('../src/project-backlog.js')
 
 try {
   // A folder with no repo and no ledgers still has a (empty) backlog.
@@ -72,15 +72,11 @@ try {
   assert.equal(merged.length, 1)
   assert.equal(merged[0].state, 'in_progress')
 
-  // Dispatch order: local first, outbound issues last; own asks, then oldest, inside a sink.
-  const ordered = orderForDispatch([
-    { n: 1, sink: 'issue' as const, source: 'explicit' as const, at: '1' },
-    { n: 2, sink: 'loop' as const, source: 'inferred' as const, at: '2' },
-    { n: 3, sink: 'session' as const, source: 'inferred' as const, at: '3' },
-    { n: 4, sink: 'loop' as const, source: 'explicit' as const, at: '4' },
-    { n: 5, sink: 'issue' as const, source: 'inferred' as const, at: '0' },
-  ]).map((b) => b.n)
-  assert.deepEqual(ordered, [3, 4, 2, 1, 5])
+  // A dismissed item is closed in the ledger too: it is never filed. A foreground sub-agent run is not an item.
+  const all = projectLedgers(cwd).flatMap((l) => readLoopRecordsAt(l.path))
+  assert.equal(fileableLoops(all).some((i) => i.text === q.text), false)
+  appendLoopRecord('s3', cwd, { kind: 'dispatch_started', id: 'dispatch:x', text: 'sub-agent run', fg: true })
+  assert.equal(readProjectBacklog(cwd).some((i) => i.text === 'sub-agent run'), false)
   console.log('project-backlog: ok')
 } finally {
   rmSync(tmp, { recursive: true, force: true })

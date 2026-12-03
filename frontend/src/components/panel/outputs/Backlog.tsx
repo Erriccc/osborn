@@ -17,13 +17,16 @@ interface BacklogReply { dir?: string; items: BacklogItem[] }
 const LABEL: Record<BacklogState, string> = { open: 'Open', in_progress: 'In progress', done: 'Done', dismissed: 'Dismissed' }
 const HANDLED: Record<string, string> = { session: 'in this session', loop: 'by an agent loop', issue: 'sent as an issue' }
 const SHOWN = 8
+/** The drawer's sticky section header (OutputsTab.Section uses it too). */
+export const SECTION_HEADER = 'px-3 py-1.5 text-[10px] font-semibold text-gray-500 uppercase tracking-wider bg-gray-900 sticky top-0 z-10'
 
 export function Backlog({ active }: { active: boolean }) {
   const { agentUrl } = usePanelData()
   const request = useMemo(() => agentRequest(agentUrl), [agentUrl])
   const { state, error, busy, apply } = useAgentSetting<BacklogReply>(request, 'backlog', active && !!agentUrl)
   const [all, setAll] = useState(false)
-  if (!state) return error ? <div className="px-3 py-2 text-[11px] text-gray-500">Backlog: {error}</div> : null
+  const errorLine = error ? <div className="px-3 py-1 text-[11px] text-red-400">Backlog: {error}</div> : null
+  if (!state) return errorLine
   const live = state.items.filter((i) => i.state === 'open' || i.state === 'in_progress')
   const finished = state.items.length - live.length
   const rows = all ? state.items : live.slice(0, SHOWN)
@@ -31,11 +34,12 @@ export function Backlog({ active }: { active: boolean }) {
   const move = (i: BacklogItem, to: BacklogState) => void apply({ key: i.key, state: to })
   return (
     <section aria-label="Backlog" data-testid="outputs-backlog">
-      <div className="px-3 py-1.5 text-[10px] font-semibold text-gray-500 uppercase tracking-wider bg-gray-900 sticky top-0 z-10 flex items-center gap-2"
-        title="Kept on this machine. An item leaves it only when you send it as an issue.">
+      <div className={`${SECTION_HEADER} flex items-center gap-2`}
+        title="Kept on this machine. In public mode, open items are filed to the project repo.">
         <span>Backlog{name ? ` · ${name}` : ''}</span>
         <span className="ml-auto normal-case tracking-normal font-normal">{live.length} open</span>
       </div>
+      {errorLine}
       {rows.length === 0 ? (
         <div className="px-3 py-3 text-xs text-gray-500">Nothing open. Asks and loose ends from this project collect here.</div>
       ) : rows.map((i) => (

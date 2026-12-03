@@ -9,12 +9,10 @@
  * counts as it), `issue` (sent out: the ledger's `filed` url is kept on the row). Delegated-work rows and raw
  * prompts are never backlog items.
  */
-import { existsSync, readdirSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { appendLoopRecord, foldLoops, getLoopsPath, listLedgers, loopKey, readLoopRecordsAt, type LoopItem, type LoopKind, type LoopRecord } from './loops-ledger.js'
+import { appendLoopRecord, foldLoops, loopKey, projectLedgers, readLoopRecordsAt, type BacklogHandler, type LoopItem, type LoopKind, type LoopRecord } from './loops-ledger.js'
 
 export type BacklogState = 'open' | 'in_progress' | 'done' | 'dismissed'
-export type BacklogHandler = 'session' | 'loop' | 'issue'
+export type { BacklogHandler }
 export const BACKLOG_STATES: BacklogState[] = ['open', 'in_progress', 'done', 'dismissed']
 export const BACKLOG_HANDLERS: BacklogHandler[] = ['session', 'loop', 'issue']
 
@@ -32,12 +30,7 @@ export interface BacklogItem {
   issueUrl?: string
 }
 
-const NOT_ITEMS = new Set<string>(['session', 'prompt', 'recapped', 'filed', 'judged', 'held', 'backlog_state'])
-
-/** Allowed moves: open → in_progress|done|dismissed, in_progress → open|done|dismissed, a finished item may be reopened. */
-export function canMove(from: BacklogState, to: BacklogState): boolean {
-  return from !== to && BACKLOG_STATES.includes(to)
-}
+const NOT_ITEMS = new Set<string>(['session', 'prompt', 'recapped', 'filed', 'judged', 'held', 'backlog_state', 'dispatch_started', 'dispatch_stopped', 'dispatch_severed'])
 
 /** One session ledger's rows: its item state, from the item fold plus the last `backlog_state` / `started` record per id. */
 function rowsOf(records: LoopRecord[]): Array<{ item: LoopItem; state: BacklogState; handler?: BacklogHandler }> {
@@ -51,12 +44,11 @@ function rowsOf(records: LoopRecord[]): Array<{ item: LoopItem; state: BacklogSt
   const out: Array<{ item: LoopItem; state: BacklogState; handler?: BacklogHandler }> = []
   for (const item of foldLoops(records).values()) {
     // Delegated work is tracked for delivery (work ledger), not a backlog entry; a sub-agent run is its own record.
-    if (!item.fg || !item.text || item.kind.startsWith('work_')) continue
+    if (!item.fg || !item.text || item.kind.startsWith('work_') || item.kind.startsWith('dispatch_')) continue
     const m = moved.get(item.id)
     let state: BacklogState = item.open ? 'open' : 'done'
     let handler: BacklogHandler | undefined
     if (last.get(item.id)?.kind === 'started') { state = 'in_progress'; handler = 'loop' }
-    if (item.kind === 'dispatch_started' && item.open) { state = 'in_progress'; handler = 'loop' }
     if (item.filedUrl) { handler = 'issue'; if (state === 'open') state = 'in_progress' }
     // An explicit move is newer than the derived state only when it was recorded after the item's last change.
     if (m && (!last.get(item.id) || m.at >= last.get(item.id)!.at) && m.status && BACKLOG_STATES.includes(m.status as BacklogState)) {
@@ -92,24 +84,16 @@ export function mergeBacklog(ledgers: LoopRecord[][]): BacklogItem[] {
   return [...byKey.values()].sort((a, b) => RANK[a.state] - RANK[b.state] || b.at.localeCompare(a.at) || a.key.localeCompare(b.key))
 }
 
-/** The ledgers of one project folder (its `osb` dir under Claude's project store). */
-function projectLedgerPaths(cwd: string): Array<{ sessionId: string; path: string }> {
-  const osb = dirname(dirname(getLoopsPath('_', cwd)))
-  let sessions: string[] = []
-  try { sessions = readdirSync(osb) } catch { return [] }
-  return sessions.map((sessionId) => ({ sessionId, path: join(osb, sessionId, 'loops.jsonl') })).filter((l) => existsSync(l.path))
-}
-
 /** The backlog of the project folder `cwd`: every session's ledger, merged. A folder with no ledgers has an empty backlog. */
 export function readProjectBacklog(cwd: string): BacklogItem[] {
-  return mergeBacklog(projectLedgerPaths(cwd).map((l) => readLoopRecordsAt(l.path)))
+  return mergeBacklog(projectLedgers(cwd).map((l) => readLoopRecordsAt(l.path)))
 }
 
 /** Move an item (by backlog `key`) to a state, recorded in every session ledger that holds it. Returns how many were written; 0 when the key is unknown or the move is refused. */
 export function setBacklogState(cwd: string, key: string, to: BacklogState, handler?: BacklogHandler): number {
-  const ledgers = projectLedgerPaths(cwd)
+  const ledgers = projectLedgers(cwd)
   const current = mergeBacklog(ledgers.map((l) => readLoopRecordsAt(l.path))).find((i) => i.key === key)
-  if (!current || !canMove(current.state, to)) return 0
+  if (!current || current.state === to || !BACKLOG_STATES.includes(to)) return 0
   let n = 0
   for (const l of ledgers) {
     for (const { item } of rowsOf(readLoopRecordsAt(l.path))) {
@@ -120,26 +104,3 @@ export function setBacklogState(cwd: string, key: string, to: BacklogState, hand
   return n
 }
 
-/** Where an item goes: the user's own conversation or a local loop stay on this machine; an issue leaves it. */
-export type BacklogSink = BacklogHandler
-
-/**
- * Order a batch handed out at once (#462): private and local work first (session, then loop), outbound issues last;
- * inside a sink the user's own asks, then the oldest. Stable and pure.
- */
-export function orderForDispatch<T extends { sink: BacklogSink; source?: 'explicit' | 'inferred'; at?: string }>(batch: T[]): T[] {
-  const sinkRank: Record<BacklogSink, number> = { session: 0, loop: 1, issue: 2 }
-  return batch
-    .map((b, i) => ({ b, i }))
-    .sort((x, y) =>
-      sinkRank[x.b.sink] - sinkRank[y.b.sink]
-      || (x.b.source === 'explicit' ? 0 : 1) - (y.b.source === 'explicit' ? 0 : 1)
-      || (x.b.at ?? '').localeCompare(y.b.at ?? '')
-      || x.i - y.i)
-    .map((x) => x.b)
-}
-
-/** Every project that has a backlog on this machine, by the cwd its ledgers recorded. */
-export function projectsWithBacklog(): string[] {
-  return [...new Set(listLedgers().map((l) => l.cwd).filter((c): c is string => !!c))]
-}
