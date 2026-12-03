@@ -4281,13 +4281,15 @@ async function main() {
   }
   /** Chunks never sent to TTS are unheard text, carried to the next turn. */
   function parkUnsentSpeech(promptOnly = false) {
-    for (const d of sayPacer.clear()) {
-      if (promptOnly && d.messageId) {
-        cutTurnIds.add(d.messageId)
-        if (cutTurnIds.size > 16) cutTurnIds.delete(cutTurnIds.values().next().value)  // buffered blocks expire in 60s; only recent cuts matter
-      }
-      appendSuppressedText(d.text, d.messageId)
+    for (const d of sayPacer.clear()) parkCutText(d, promptOnly)
+  }
+  /** Unheard text carried to the next prompt; a barge-in's cut turn is never replayed aloud. */
+  function parkCutText(d: SayItem, cut = true) {
+    if (cut && d.messageId) {
+      cutTurnIds.add(d.messageId)
+      if (cutTurnIds.size > 16) cutTurnIds.delete(cutTurnIds.values().next().value)  // buffered blocks expire in 60s; only recent cuts matter
     }
+    appendSuppressedText(d.text, d.messageId)
   }
   /** Teardown (switch, join, disconnect, recovery): the old session's speech is forgotten, never carried. */
   function dropSpeech() {
@@ -4384,8 +4386,8 @@ async function main() {
             if (unplayed) recordSpeech('cut', { messageId: data.messageId, unheard: data.text })
             else recordSpeech('cut', { messageId: data.messageId, heard: spokenText, unheard: data.text.startsWith(spokenText) ? data.text.slice(spokenText.length) : data.text, estimate: !sdkTranscript })
             if (unplayed && !sdkTranscript && lastInterruption && wasCut(lastInterruption) && Date.now() - lastInterruption.timestamp < 2000) {
-              // The chunk that was playing already stored the cut; this one was flushed behind it. Keep that boundary and add this text as unheard.
-              appendSuppressedText(data.text, data.messageId)
+              // The chunk that was playing already stored the cut; this one was flushed behind it. Keep that boundary and add this text as unheard, never replayed.
+              parkCutText(data)
               return
             }
             handleSpeechDone(sh, spokenText, data.text, data.messageId, !sdkTranscript && !unplayed)
