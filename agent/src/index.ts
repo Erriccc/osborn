@@ -109,6 +109,7 @@ import { z } from 'zod'
 import { closeSessionBounded } from './lib/settle-within.js'
 import { markTranscript, markReplay, markUserState, markSay, markAudio } from './turn-timing.js'
 import { speechTimeline, speechTimelineHold } from './speech-timeline.js'
+import { attention, parseAttention } from './attention.js'
 
 // ============================================================
 // PIPELINE MODE: STT (Deepgram) → Claude Agent SDK → TTS
@@ -3456,7 +3457,7 @@ async function main() {
   const hubIdle = (): boolean => hubQuiet() && ((currentLLM as any).busyState?.()?.idle ?? false)
   function surfaceUndelivered(): void {
     try {
-      if (!workLedgerEnabled() || !hubIdle()) return
+      if (!workLedgerEnabled() || !hubIdle() || attention.holding()) return
       // An id handed over that was never followed by speech stays open (and may be surfaced again, twice at most);
       // aged out only here, once the agent is idle, so a long silent tool run does not lose it.
       for (const [id, at] of workSpoken) if (Date.now() - at > 90_000) workSpoken.delete(id)
@@ -3486,7 +3487,7 @@ async function main() {
   // Reply text that aged out unspoken (#612) is restated once in a quiet gap, never over the user, at most one per 2 minutes.
   function surfaceUnheard(): void {
     try {
-      if (!speechTimelineHold() || !hubIdle()) return
+      if (!speechTimelineHold() || !hubIdle() || attention.holding()) return
       if (noticeTimes.length && Date.now() - noticeTimes[noticeTimes.length - 1] < NOTICE_GAP_MS) return
       const text = unheardGap.take(Date.now())
       if (!text) return
@@ -4420,7 +4421,7 @@ async function main() {
    * next chunk's turn carries it, else the replay speaks it. Unsent queued chunks go first, so order is kept (#539 B).
    */
   function holdSay(d?: SayItem): boolean {
-    if (userState !== 'speaking' && !speechTimeline.shouldHold()) return false
+    if (userState !== 'speaking' && !speechTimeline.shouldHold() && !attention.holding()) return false
     parkUnsentSpeech()
     if (d) appendSuppressedText(d.text, d.messageId)
     if (userState !== 'speaking') replayTimer.arm()
@@ -4627,7 +4628,7 @@ async function main() {
       sameInterruption: lastInterruption === captured,
       hasText: !!lastInterruption?.suppressedBlocks.length,
       agentSpeaking: agentSpeaking(),
-      gateTriaging: noiseGate.triaging || speechTimeline.shouldHold() || speechTimeline.interimRecent(),  // or the user's next chunk will take the text (#581)
+      gateTriaging: noiseGate.triaging || speechTimeline.shouldHold() || speechTimeline.interimRecent() || attention.holding(),  // or the user's next chunk will take the text (#581)
     }),
     speak: () => speakBuffered('user quiet, no new turn'),
     expire: () => {
@@ -5050,7 +5051,7 @@ async function main() {
       voiceQueue.length = 0
       isProcessingQueue = false
       dropSpeech()
-      clearInterruption('performSessionSwitch', true); speechTimeline.reset()
+      clearInterruption('performSessionSwitch', true); speechTimeline.reset(); attention.reset()
       if (researchBatchTimer) { clearTimeout(researchBatchTimer); researchBatchTimer = null }
       stopProactiveLoop()
       if (activeResearch) {
@@ -6001,7 +6002,7 @@ async function main() {
     voiceQueue.length = 0
     isProcessingQueue = false
     dropSpeech()
-    clearInterruption('room-disconnect', true); speechTimeline.reset()
+    clearInterruption('room-disconnect', true); speechTimeline.reset(); attention.reset()
 
     if (researchBatchTimer) { clearTimeout(researchBatchTimer); researchBatchTimer = null }
     stopProactiveLoop()
@@ -6257,7 +6258,7 @@ async function main() {
     voiceQueue.length = 0
     isProcessingQueue = false
     dropSpeech()
-    clearInterruption('room-join', true); speechTimeline.reset()
+    clearInterruption('room-join', true); speechTimeline.reset(); attention.reset()
 
     if (researchBatchTimer) { clearTimeout(researchBatchTimer); researchBatchTimer = null }
     stopProactiveLoop()
@@ -7271,7 +7272,7 @@ async function main() {
     voiceQueue.length = 0
     isProcessingQueue = false
     dropSpeech()
-    clearInterruption('participant-disconnect', true); speechTimeline.reset()
+    clearInterruption('participant-disconnect', true); speechTimeline.reset(); attention.reset()
 
     if (researchBatchTimer) { clearTimeout(researchBatchTimer); researchBatchTimer = null }
     stopProactiveLoop()
@@ -8055,6 +8056,10 @@ async function main() {
       // rooms without Recall) — so the toggle also tells the agent, via a
       // non-interrupting [SYSTEM note (never priority 'now'), to switch its
       // conversational behavior in the same direction.
+      // What the user is watching (#836): hold spoken replies while media plays; the held text replays when it stops.
+      else if (data.type === 'user_attention') {
+        if (attention.set(parseAttention(data))) replayTimer.arm()
+      }
       else if (data.type === 'noise_cancel') {
         const turningOn = !!data.enabled
         setNoiseGate(turningOn, { quiet: false })
