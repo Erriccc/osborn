@@ -2839,7 +2839,7 @@ async function main() {
   // The restore point a dry run last approved, for the confirm step (#779).
   let rewindPreviewed: { id: string; at: number; files: string } | null = null
   // A dry run's sorted file list; null when it cannot rewind, so a confirm never matches a refused re-check.
-  const dryRunKey = (p: { canRewind: boolean; filesChanged?: string[] }) => (p.canRewind ? JSON.stringify([...(p.filesChanged || [])].sort()) : null)
+  const dryRunKey = (p: { canRewind: boolean; filesChanged?: string[]; insertions?: number; deletions?: number }) => (p.canRewind ? JSON.stringify([[...(p.filesChanged || [])].sort(), p.insertions || 0, p.deletions || 0]) : null)
 
   // ── KEEP WORKING AFTER HANG-UP ──
   // When the user ends the call while the agent is mid-task and chooses "Keep
@@ -7575,6 +7575,8 @@ async function main() {
         } else if (dryRunKey(await llm.previewRewind(id)) !== rewindPreviewed.files) {
           rewindPreviewed = null
           await reply({ type: 'rewind_files_result', ok: false, error: 'Files changed since the preview. Preview again.' })
+        } else if (!(llm.busyState?.()?.idle ?? false)) {
+          await reply({ type: 'rewind_files_result', ok: false, error: 'The agent is working. Wait for it to finish, then preview again.' })
         } else {
           rewindPreviewed = null
           const ok = await (llm.rewindAgent ? llm.rewindAgent(id) : llm.rewindToCheckpoint?.(id))
