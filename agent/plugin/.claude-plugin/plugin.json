@@ -1,0 +1,5 @@
+{
+  "name": "osborn",
+  "description": "Osborn's core agents (researcher, reasoner, planner, writer, tester, steward, reviewer), one source for the voice runtime, the issue agent and Claude Code Division of labor and chain enforcement (tester, steward, reviewer) for cloud runs; silent inside the Osborn runtime .",
+  "author": { "name": "Osborn Ojure" }
+}

@@ -37,6 +37,8 @@ import { getHeapStatistics } from 'node:v8'
 import { randomUUID, randomBytes, createHmac } from 'node:crypto'
 import { dispatchFieldsOk, resolveDispatchTarget, spokePhoneNotice } from './dispatch.js'
 import { dispatchServers } from './dispatch-tool.js'
+import { founderServers } from './founder-tool.js'
+import { FounderAnswers, frontendFounderClient, unreadItems, getFounderQueueNote, type FounderItem } from './founder-queue.js'
 import { newCanvasKey, secretMatches, withCanvasKey, canvasRouteAllowed, ttsLineSig } from './canvas-key.js'
 import httpProxy from 'http-proxy'
 import { createRequire } from 'node:module'
@@ -55,6 +57,7 @@ import { createGunzip } from 'node:zlib'
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = dirname(__filename)
 import { createPatch } from 'diff'
+import { writeSessionSlides } from './session-slides.js'
 import { loadConfig, getMcpServers, getEnabledMcpServerNames, getVoiceMode, getDirectConfig, listSessions, listAllClaudeSessions, extractCwd, slugToPath, getClaudeProjectsDir, getSessionDir, invalidateSessionListCache, getMostRecentSessionId, sessionExists, cleanupOrphanedMetadata, getSessionSummary, getConversationHistory, ensureSessionWorkspace, getSessionWorkspace, getMcpServerStatusList, buildMcpServersForKeys, listWorkspaceArtifacts, listLibraryFiles, type VoiceMode, type SessionInfo, type SessionSummary } from './config.js'
 import { isSafeArtifactPath } from './lib/safe-artifact-path.js'
 import { cleanupHousekeeping } from './housekeeping.js'
@@ -65,7 +68,7 @@ import { createClaudeLLM, NAMED_AGENTS, applyTurbo, requestAuthRestart, NO_CREDI
 import { matchRepos } from './repo-match.js'
 import { SOURCES, loadCatalog, findEntry, installSkill, agentDraft, recommend, skillProvenance, installedIds, findUpdates } from './store-catalog.js'
 import { readProjectBacklog, setBacklogState } from './project-backlog.js'
-import { parseUserAgents, mergeAgents, describeAgents, describeRoles, coreRole, AGENT_LIMITS, storeWriteRefusal, storeWriteOriginAllowed, coreSkillNames, installMissingCoreSkills, skillForkedFrom, forkSkill, removeUserSkill, addUserSkill, readUserSkill, parseFrontMatter, skillHeading, storeName, type AgentDef, type Role } from './agent-store.js'
+import { parseUserAgents, mergeAgents, describeAgents, describeRoles, coreRole, AGENT_LIMITS, storeWriteRefusal, storeWriteOriginAllowed, coreSkillNames, PLUGIN_DIR, OSBORN_PLUGINS, skillForkedFrom, forkSkill, removeUserSkill, addUserSkill, readUserSkill, parseFrontMatter, skillHeading, storeName, type AgentDef, type Role } from './agent-store.js'
 import { clearPipelineFastBrainSession, prewarmBM25Index, probeFastBrain, fastBrainModelStatus } from './pipeline-fastbrain.js'
 import type { FastBrainPanelResult } from './pipeline-direct-llm.js'
 import { ensureClaudeAuth, applyAuthFallback, replayInFlightAuth, startClaudeAuthOnDemand, isOnDemandAuthInFlight, probeActiveProviderKey, type ActiveProvider, type KeyHealthEntry } from './claude-auth.js'
@@ -77,7 +80,7 @@ import { decideNextSession, planSwitch, resolveSessionCwd, keepNonConversationIt
 import { confirmGate, dryRunKey, REWIND_PREVIEW_TTL_MS, type RewindPreviewed } from './rewind-confirm.js'
 import { createSmitheryProxy, destroySmitheryProxy, parseSmitheryUrl, isSmitheryUrl, SmitheryAuthorizationError } from './smithery-proxy.js'
 import { DIRECT_MODE_PROMPT, PHONE_PERMISSION_DENIED, getSpokeReport, getUndeliveredNote, getInterruptedWorkNote, getNoiseCancelNote, getDroppedUnspokenNote, getUnheardGapNote, getOpenPointsNote } from './prompts.js'
-import { MCP_CATALOG, readApprovalMode, isProjectMode, projectModeOf, writeApprovalMode, writeProjectMode, writeCrossProjectRecall, isRepoSlug } from './config.js'
+import { MCP_CATALOG, readApprovalMode, isProjectMode, projectModeOf, readPublicSince, writeApprovalMode, writeProjectMode, writeCrossProjectRecall, isRepoSlug, type ProjectMode } from './config.js'
 import { launchLibraryOnSessionEnd, launchLibrarySweep, librarySweepHealth, setLibraryLiveSessions, isContentLensEnabled, launchLoopsFlush, flushLastSessionThenExit } from './content/lens-launch.js'
 import { hasContentModelKey } from './content/content-llm.js'
 import { resolveIngestConfig } from './content/lens-ingest.js'
@@ -102,6 +105,7 @@ import { PHONE_CODE_HANGUP_GRACE_MS, PHONE_CODE_TIMEOUT_MS, addCodeDigit, checkP
 import { alwaysScope, answerPending, answerPendingWithoutId, approvalModeAnnouncement, approvalModeLabel, autoApproval, describePermission, isAlwaysAllowed, isApprovalMode, newSessionAllows, phoneApprovalPrompt, speakablePermission, type ApprovalMode, type PermissionAnswer } from './approval-policy.js'
 import { filingRepo, sweepDue } from './loops-flush.js'
 import { filerApiKey, filerDailyCap } from './issue-filer.js'
+import { matchFilingCommand, planFiling, filingAnswer, sayFilingChanged, noRepoNotice, type FilingPending } from './filing-voice.js'
 import { isFilingQuestion, sayFiling, matchVoiceAction, phoneMayChangeMode, promptHeard, sayBlocked, sayModeChanged, sayOutputs, saySessions, sayStatus, saySwitchOutcome, type SessionChoice, type VoiceAction } from './phone-voice-actions.js'
 import { readVolumeSyncStatus } from './volume-sync-status.js'
 import { llm } from '@livekit/agents'
@@ -183,23 +187,25 @@ const STORE_REPLY_TYPES: Record<string, string> = {
 // core prompts, the user's skills and the catalog. Neither answers every site's CORS. The
 // room view's token route (#383) is guarded the same way: its token hears every broadcast.
 const STORE_WRITE_PATHS = new Set(['/skills/fork', '/skills/remove', '/store/install'])
-const STORE_PATHS = new Set([...STORE_WRITE_PATHS, '/packets', '/credits', '/maintainer-runs', '/skills', '/skills/content', '/store/catalog', '/store/entry', '/match/repos', '/agents', '/view-token', '/project-filing', '/recall-scope', '/backlog'])
+const STORE_PATHS = new Set([...STORE_WRITE_PATHS, '/packets', '/credits', '/maintainer-runs', '/skills', '/skills/content', '/store/catalog', '/store/entry', '/match/repos', '/agents', '/view-token', '/project-filing', '/recall-scope', '/backlog', '/slides'])
 
 // Skills shipped with the package (core: maintained by Voice Native).
-const PKG_SKILLS_DIR = join(__dirname, '..', '.claude', 'skills')
+const PKG_SKILLS_DIR = join(PLUGIN_DIR, 'skills')
 const homeSkillsDir = () => join(homedir(), '.claude', 'skills')
 
 // Load skills list with name + description for frontend display
 type SkillListing = { name: string; description: string; folder: string; core: boolean; forkedFrom?: string; installedFrom?: { source: string; repo: string; sha: string } }
 function loadSkillsList(agentDir: string): SkillListing[] {
-  const skillsDir = join(agentDir, '.claude', 'skills')
-  if (!existsSync(skillsDir)) return []
+  const homeDir = join(agentDir, '.claude', 'skills')
   const core = coreSkillNames(PKG_SKILLS_DIR)
-  const skills: SkillListing[] = []
-  try {
-    for (const skillName of readdirSync(skillsDir)) {
-      const skillFile = join(skillsDir, skillName, 'SKILL.md')
-      if (existsSync(skillFile)) {
+  const byFolder = new Map<string, SkillListing>()
+  // Core skills load from the osborn plugin; a home skill of the same folder name wins.
+  for (const skillsDir of [PKG_SKILLS_DIR, homeDir]) {
+    if (!existsSync(skillsDir)) continue
+    try {
+      for (const skillName of readdirSync(skillsDir)) {
+        const skillFile = join(skillsDir, skillName, 'SKILL.md')
+        if (!existsSync(skillFile)) continue
         const { meta, body } = parseFrontMatter(readFileSync(skillFile, 'utf-8'))
         // Display name: the first # heading outside code (else the folder); description: front matter, else the paragraph after the heading
         const heading = skillHeading(body)
@@ -207,13 +213,13 @@ function loadSkillsList(agentDir: string): SkillListing[] {
         const description = typeof meta.description === 'string' && meta.description ? meta.description : heading.paragraph || ''
         const forkedFrom = skillForkedFrom(skillsDir, skillName)
         const installedFrom = skillProvenance(skillsDir, skillName)
-        skills.push({ name, description, folder: skillName, core: core.has(skillName), ...(forkedFrom ? { forkedFrom } : {}), ...(installedFrom ? { installedFrom } : {}) })
+        byFolder.set(skillName, { name, description, folder: skillName, core: core.has(skillName), ...(forkedFrom ? { forkedFrom } : {}), ...(installedFrom ? { installedFrom } : {}) })
       }
+    } catch (err) {
+      console.warn('⚠️ Failed to load skills list:', err)
     }
-  } catch (err) {
-    console.warn('⚠️ Failed to load skills list:', err)
   }
-  return skills
+  return Array.from(byFolder.values())
 }
 
 /** Adds, forks or removes a user skill (agent-store.ts rules). The one entry point for the
@@ -389,6 +395,21 @@ let canvasKey: string | null = null
 let projectDirHook: (() => string) | null = null
 /** Whether the project files to GitHub and where: the follow-through route's own target (`filingRepo`). */
 const filingState = (cwd: string) => ({ on: projectModeOf(cwd) === 'public', ...filingRepo(cwd), ...(filerDailyCap() && !filerApiKey() ? { blocked: 'no-key' as const } : {}) })
+/**
+ * The one writer of a project's filing setting (Settings route, the Privacy picker, voice): a {repo} links and turns
+ * filing on, a {mode} sets it, and public with no repo to file to is refused.
+ */
+function applyProjectFiling(dir: string, c: { mode: ProjectMode } | { repo: string }): { ok: true } | { ok: false; status: 400 | 409 | 500; error: string } {
+  if ('repo' in c) {
+    if (!isRepoSlug(c.repo)) return { ok: false, status: 400, error: 'repo must look like owner/name' }
+    if (!writeProjectMode(dir, 'public', undefined, undefined, c.repo)) return { ok: false, status: 500, error: 'config.yaml could not be written' }
+  } else {
+    if (c.mode === 'public' && !filingState(dir).repo) return { ok: false, status: 409, error: 'no repo to file to: confirm one first' }
+    if (!writeProjectMode(dir, c.mode)) return { ok: false, status: 500, error: 'config.yaml could not be written' }
+  }
+  console.log(`🕶️ Project filing: ${JSON.stringify(filingState(dir))}`)
+  return { ok: true }
+}
 // Read-only room view (#383): what the live session is doing, and with
 // `withToken` a hidden, subscribe-only LiveKit token (`viewer-*`) to watch its
 // broadcast stream. Null when no room is live. Set from main().
@@ -893,14 +914,10 @@ function startApiServer(workingDir: string, port: number): void {
       if (storeRefused()) return
       let body: any
       try { body = JSON.parse((await readBodyCapped(req.iterator({ destroyOnReturn: false }), 4096)) ?? '') } catch { return reply(400, { error: 'bad request' }) }
-      if (body?.repo !== undefined) {
-        if (!isRepoSlug(body.repo)) return reply(400, { error: 'repo must look like owner/name' })
-        if (!writeProjectMode(dir, 'public', undefined, undefined, body.repo)) return reply(500, { error: 'config.yaml could not be written' })
-      } else if (isProjectMode(body?.mode)) {
-        if (body.mode === 'public' && !filingState(dir).repo) return reply(409, { error: 'no repo to file to: confirm one first' })
-        if (!writeProjectMode(dir, body.mode)) return reply(500, { error: 'config.yaml could not be written' })
-      } else return reply(400, { error: 'send {mode} or {repo}' })
-      console.log(`🕶️ Project filing: ${JSON.stringify(filingState(dir))}`)
+      const applied = body?.repo !== undefined ? applyProjectFiling(dir, { repo: body.repo })
+        : isProjectMode(body?.mode) ? applyProjectFiling(dir, { mode: body.mode }) : null
+      if (!applied) return reply(400, { error: 'send {mode} or {repo}' })
+      if ('error' in applied) return reply(applied.status, { error: applied.error })
       return reply(200, { ...filingState(dir), dir })
     }
 
@@ -919,6 +936,19 @@ function startApiServer(workingDir: string, port: number): void {
       if (typeof body?.key !== 'string' || (body?.state !== 'done' && body?.state !== 'dismissed')) return reply(400, { error: 'send {key, state: done|dismissed}' })
       if (!setBacklogState(dir, body.key, body.state, 'session')) return reply(409, { error: 'unknown item or no change' })
       return reply(200, { dir, items: readProjectBacklog(dir) })
+    }
+
+    if (url.pathname === '/slides') {
+      // "Make slides" (#835): POST {session} writes slides.html from that session's spec.md findings into its workspace (the Outputs drawer lists it).
+      if (unauthorized()) return
+      if (req.method !== 'POST') return reply(405, { error: 'method not allowed' })
+      if (storeRefused()) return
+      let body: any
+      try { body = JSON.parse((await readBodyCapped(req.iterator({ destroyOnReturn: false }), 1024)) ?? '') } catch { return reply(400, { error: 'bad request' }) }
+      if (typeof body?.session !== 'string' || !/^[a-zA-Z0-9._-]{1,100}$/.test(body.session)) return reply(400, { error: 'send {session}' })
+      const out = writeSessionSlides(projectDirHook?.() ?? workingDir, body.session)
+      if (out.ok === false) return reply(out.reason === 'write-failed' ? 500 : 409, { error: out.reason })
+      return reply(200, { path: out.path, slides: out.slides, ms: out.ms })
     }
 
     if (url.pathname === '/recall-scope') {
@@ -2416,8 +2446,6 @@ async function main() {
   // Load configuration
   console.log('📁 Loading configuration...')
   const config = loadConfig()
-  const addedSkills = installMissingCoreSkills(homeSkillsDir(), PKG_SKILLS_DIR)
-  if (addedSkills.length) console.log(`📚 installed packaged skills: ${addedSkills.join(', ')}`)
   const mcpServers = getMcpServers(config)
   const enabledMcpNames = getEnabledMcpServerNames(config)
 
@@ -3311,8 +3339,9 @@ async function main() {
       permissionMode: 'bypassPermissions' as const,
       enableFileCheckpointing: false,
       settingSources: ['project', 'user'] as any,
+      plugins: OSBORN_PLUGINS,
       settings: NO_CREDIT_SETTINGS,
-      env: { ...bgEnv, OSBORN_RECALL_SCOPE: slotWorkingDir },
+      env: { ...bgEnv, OSBORN_RECALL_SCOPE: slotWorkingDir, OSBORN_RUNTIME: '1' },
     }
 
     // P1: persist the cold-start emitter + sdkOptions on the slot so a later
@@ -3524,7 +3553,7 @@ async function main() {
       currentLLM.chat({ chatCtx: ctx })
     } catch (err) { console.warn(`⚠️ Open-points surfacing failed: ${(err as Error).message}`) }
   }
-  setInterval(() => { surfaceUndelivered(); surfaceUnheard(); surfaceOpenPoints() }, 15_000).unref()
+  setInterval(() => { surfaceUndelivered(); surfaceUnheard(); surfaceOpenPoints(); tellNoRepoOnce() }, 15_000).unref()
 
   // The hub's `dispatch` tool (dispatch.ts, dispatch-tool.ts): an in-process MCP tool, so a call is structured
   // input that the permission dialog describes as it will run. Not in allowedTools, so canUseTool and the
@@ -3542,7 +3571,44 @@ async function main() {
     const sent = await dispatchToSlot(pick.sessionId, instruction.trim(), { cwd, report: { project: pick.project } })
     return sent.ok ? `Sent to ${pick.project}. Its result comes back as a notification.` : `Not sent: ${sent.error}`
   }
-  const hubTools = dispatchServers(dispatchByName)
+  // needs:founder queue (#885): read at a quiet pause, an answer posted only after a spoken yes (founder-queue.ts).
+  let founderItems: FounderItem[] = []
+  const founderTold = new Map<number, string>()  // issue/PR number -> ISO time it was last told
+  let founderRead: string | null = null  // when the queue was last read; comments after it count as new
+  let founderLastAt = 0
+  const FOUNDER_GAP_MS = 10 * 60_000
+  const founderClient = (): ReturnType<typeof frontendFounderClient> | null => {
+    const cwd = (currentLLM as any)?.workingDirectory as string | undefined
+    const repo = cwd ? filingRepo(cwd).repo : undefined
+    return repo ? frontendFounderClient(osbornFrontendUrl(), process.env.OSBORN_SYNC_TOKEN, repo, fetch, (d) => console.warn(`⚠️ [founder-queue] ${d}`)) : null
+  }
+  const founderAnswers = new FounderAnswers(
+    { list: async (s) => founderClient()?.list(s) ?? null, answer: async (n, t) => founderClient()?.answer(n, t) ?? null },
+    () => founderItems)
+  async function surfaceFounderQueue(): Promise<void> {
+    try {
+      const now = Date.now()
+      if (!hubIdle() || now - founderLastAt < FOUNDER_GAP_MS || inPhoneRoom()) return
+      if ((noticeTimes.length && now - noticeTimes[noticeTimes.length - 1] < NOTICE_GAP_MS) || now - lastUnheardAt < NOTICE_GAP_MS) return
+      if (process.env.OSBORN_FOUNDER_QUEUE === 'off') return
+      const client = founderClient()
+      if (!client) return
+      founderLastAt = now  // a failed read waits out the gap too
+      const items = await client.list(founderRead)
+      if (!items) return
+      founderRead = new Date(now).toISOString()
+      founderItems = items
+      const fresh = unreadItems(items, founderTold)
+      if (!fresh.length || !hubIdle()) return  // the user started talking during the read: next gap
+      for (const i of items) founderTold.set(i.number, founderRead)
+      noticeTimes.push(Date.now())
+      const ctx = new llm.ChatContext()
+      ctx.addMessage({ role: 'user', content: getFounderQueueNote(fresh) })
+      currentLLM.chat({ chatCtx: ctx })
+    } catch (err) { console.warn(`⚠️ Founder queue surfacing failed: ${(err as Error).message}`) }
+  }
+  setInterval(() => { void surfaceFounderQueue() }, 30_000).unref()
+  const hubTools = () => ({ ...dispatchServers(dispatchByName)(), ...founderServers(founderAnswers)() })
 
   // Backlog loop (#462), opt-in: OSBORN_BACKLOG_LOOP=on AND approval mode allow-all (the user already let tools run
   // without asking; a dispatch is an MCP call, so ask / auto-review never get here). Sends the next item this process
@@ -8494,13 +8560,66 @@ async function main() {
     return replies
   }
 
+  // "Link this project to owner/name", "turn filing on/off" (#909): read back, then a yes writes the same per-project
+  // setting as Settings. A change waits one turn for its yes/no, a minute at most.
+  let filingPending: { change: FilingPending; dir: string; expires: number } | null = null
+  function takeFilingCommand(text: string): boolean {
+    const pending = filingPending && Date.now() < filingPending.expires ? filingPending.change : null
+    const filingPendingDir = filingPending?.dir ?? workingDir
+    filingPending = null
+    const say = (line: string) => void (currentSession as any)?.say?.(line)
+    if (pending) {
+      const ans = filingAnswer(text)
+      if (ans === false) { say('Okay, nothing changed.'); return true }
+      if (ans === true) {
+        const dir = filingPendingDir
+        const res = applyProjectFiling(dir, pending.kind === 'link' ? { repo: pending.repo } : { mode: pending.mode })
+        sendToFrontend({ type: 'project_mode', mode: projectModeOf(dir), ...('error' in res ? { error: res.error } : {}) })
+        say(sayFilingChanged(pending, res.ok, filingState(dir).repo))
+        return true
+      }
+    }
+    const cmd = matchFilingCommand(text)
+    if (!cmd) return false
+    // A call is not a confirmed second factor: it may only switch filing off.
+    if (inPhoneRoom() && cmd.kind !== 'off') { say('I can change what gets filed to GitHub only in the app, not on a call. You can switch filing off here.'); return true }
+    // A waiting read-out permission request would take the caller's yes or no too.
+    if (pendingPermissionHolder()) { say('Answer the permission request first, then ask me again.'); return true }
+    const plan = planFiling(cmd, filingState(workingDir), workingDir)
+    if (plan.pending) filingPending = { change: plan.pending, dir: workingDir, expires: Date.now() + 60_000 }
+    say(plan.say)
+    return true
+  }
+
+  // Told once per process and project: items wait but no repo is linked, so the flush would stop at `no-repo` (#909).
+  const noRepoToldFor = new Set<string>()
+  function tellNoRepoOnce(): void {
+    try {
+      // Only into a quiet room, never on a call (the link command is refused there); the 15 s tick tries again.
+      if (!hubQuiet() || inPhoneRoom()) return
+      const dir = workingDir
+      if (noRepoToldFor.has(dir) || projectModeOf(dir) !== 'public') return
+      const st = filingState(dir)
+      if (st.repo) return
+      const since = readPublicSince(dir)
+      const n = readProjectBacklog(dir).filter((i) => i.state === 'open' && (!since || i.at >= since)).length
+      if (!n) return
+      noRepoToldFor.add(dir)
+      const line = noRepoNotice(n)
+      void sendToFrontend({ type: 'system', text: line })
+      void (currentSession as any)?.say?.(line)
+    } catch {}
+  }
+
   /** Spoken commands handled before the model turn: the phone actions, then "shh" (#587, any room; the gate's 'state' event tells the frontend). */
   function takeVoiceCommand(text: string): boolean {
+    founderAnswers.noteUserTurn(text)  // #885: the confirm tool posts only after a yes that is the very next turn
     if (takePhoneVoiceAction(text)) return true
     if (isFilingQuestion(text)) {
       void (currentSession as any)?.say?.(sayFiling(filingState(workingDir)))
       return true
     }
+    if (takeFilingCommand(text)) return true
     // On a call the caller gets no confirmation and has no voice way off: the classifier would drop directed speech.
     if (inPhoneRoom() || !isShhCue(text)) return false
     console.log('🤫 [shh] side-conversation filter on, no reply')

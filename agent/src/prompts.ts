@@ -519,25 +519,23 @@ Approvals are not yours to answer. The user answers them directly: the card in t
 //    Technical details go to workspace files; spoken output stays conversational.
 // ═══════════════════════════════════════════════════════════════
 
-/** The steward agent's instructions: one file, read by the Osborn agent and by this repo's
- *  Claude Code agent (.claude/agents/steward.md), so the two can never drift apart. */
-export function getStewardPrompt(): string {
-  return readFileSync(join(PROMPTS_FILE_DIR, 'steward.md'), 'utf-8').replaceAll('${SIGNOFF_COMMAND}', SIGNOFF_COMMAND)
-}
+/** The plugin folder every runtime loads (agent/plugin, Claude Code plugin layout, #638): agents/<name>.md. */
+export const PLUGIN_DIR = join(__dirname, '..', 'plugin')
+export const PLUGIN_NAME = 'osborn'
 
-/** A built-in sub-agent from prompts/<name>.md: front matter (description, model, comma-separated tools,
- *  optional grounded and critical_system_reminder) then the prompt. .claude/agents/<name>.md points at
- *  the same file, so the product and the repo's Claude Code runs use one definition. */
+/** A core sub-agent from plugin/agents/<name>.md: front matter (name, description, model, comma-separated tools,
+ *  Osborn-only role and grounded, optional critical_system_reminder) then the prompt. .claude/agents/<name>.md
+ *  points at the same file, so the product and the repo's Claude Code runs use one definition. */
 export function loadAgentDef(name: string): { description: string; tools: string[]; model: string; prompt: string; grounded?: true; criticalSystemReminder_EXPERIMENTAL?: string } {
-  const { meta, body } = parseFrontMatter(readFileSync(join(PROMPTS_FILE_DIR, `${name}.md`), 'utf-8'))
-  if (!meta.description || !meta.tools || !meta.model) throw new Error(`agent prompt ${name}.md has no description, tools or model`)
+  const { meta, body } = parseFrontMatter(readFileSync(join(PLUGIN_DIR, 'agents', `${name}.md`), 'utf-8'))
+  if (!meta.description || !meta.tools || !meta.model) throw new Error(`plugin agent ${name}.md has no description, tools or model`)
   return {
     description: String(meta.description),
     tools: String(meta.tools).split(',').map((t) => t.trim()),
     ...((meta.grounded === true || meta.grounded === 'true') ? { grounded: true as const } : {}),
     ...(meta.critical_system_reminder ? { criticalSystemReminder_EXPERIMENTAL: String(meta.critical_system_reminder) } : {}),
     model: String(meta.model),
-    prompt: body.trimEnd(),
+    prompt: body.trimEnd().replaceAll('${SIGNOFF_COMMAND}', SIGNOFF_COMMAND),
   }
 }
 

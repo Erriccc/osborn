@@ -1,4 +1,4 @@
-// The researcher, planner, writer, tester and reasoner are defined once, in agent/src/prompts/<name>.md,
+// The researcher, planner, writer, tester and reasoner are defined once, in agent/plugin/agents/<name>.md,
 // and read by claude-llm.ts and (through a pointer) by .claude/agents/<name>.md.
 // Run with `npx tsx agent/tests/shared-agent-files.test.ts`.
 import assert from 'node:assert'
@@ -10,7 +10,7 @@ import { loadAgentDef } from '../src/prompts.js'
 import { parseFrontMatter } from '../src/agent-store.js'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
-const SHARED = ['researcher', 'planner', 'writer', 'tester', 'reasoner'] as const
+const SHARED = ['researcher', 'planner', 'writer', 'tester', 'reasoner', 'steward', 'reviewer'] as const
 const front = (text: string) => {
   const { meta, body } = parseFrontMatter(text)
   assert.ok(Object.keys(meta).length, 'file has front matter')
@@ -18,15 +18,17 @@ const front = (text: string) => {
 }
 
 for (const n of SHARED) {
-  const file = readFileSync(join(root, 'agent/src/prompts', `${n}.md`), 'utf-8')
+  const file = readFileSync(join(root, 'agent/plugin/agents', `${n}.md`), 'utf-8')
   const { fm, body } = front(file)
   const a = (NAMED_AGENTS as any)[n]
-  assert.equal(a.prompt, body.trimEnd(), `${n}: loaded prompt equals the file`)
+  if (n !== 'steward') assert.equal(a.prompt, body.trimEnd(), `${n}: loaded prompt equals the file`)  // the steward's file holds a ${SIGNOFF_COMMAND} placeholder
   assert.equal(a.description, fm.description, `${n}: description`)
   assert.equal(a.model, fm.model, `${n}: model`)
   assert.deepEqual(a.tools, fm.tools.split(', '), `${n}: tools`)
   assert.deepEqual(loadAgentDef(n), a, `${n}: NAMED_AGENTS entry is the loaded definition`)
   assert.ok(a.prompt.length > 500 && a.description && a.model && a.tools.length, `${n}: complete`)
+
+  if (n === 'steward' || n === 'reviewer') continue  // their repo agent files (steward.md, pre-pr-reviewer.md) are written for this repo
 
   // The Claude Code agent file points at the shared prompt and carries the same description, model and tools.
   const pointerPath = join(root, '.claude/agents', `${n}.md`)
@@ -36,7 +38,8 @@ for (const n of SHARED) {
   assert.equal(ptr.fm.description, fm.description, `${n}: pointer description matches`)
   assert.equal(ptr.fm.model, fm.model, `${n}: pointer model matches`)
   assert.equal(ptr.fm.tools, fm.tools, `${n}: pointer tools match`)
-  assert.ok(ptr.body.includes(`agent/src/prompts/${n}.md`), `${n}: pointer names the shared file`)
+  assert.equal(fm.role, n, `${n}: file carries its role`)
+  assert.ok(ptr.body.includes(`agent/plugin/agents/${n}.md`), `${n}: pointer names the shared file`)
   assert.ok(ptr.body.length < 1200, `${n}: pointer stays thin`)
 }
 
