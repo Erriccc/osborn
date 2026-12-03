@@ -5,7 +5,7 @@
  * existing follow-through flush files it (loops-flush.ts) and the frontend writes the issue. Pure, no model call,
  * no GitHub here. Every line is redacted and clipped on the way in.
  */
-import { redactSecrets } from './content/secret-rules.js'
+import { outboundText as clean } from './follow-through-client.js'
 import { foldLoops, isWorkKind, loopIds, type LoopRecord, type LoopRecordInput } from './loops-ledger.js'
 
 export interface TangentSnapshot {
@@ -15,12 +15,7 @@ export interface TangentSnapshot {
 }
 
 const MAX_LINES = 8
-const MAX_LINE = 200
 
-const clean = (s: string): string => {
-  const t = redactSecrets(String(s || '')).replace(/\s+/g, ' ').trim()
-  return t.length > MAX_LINE ? t.slice(0, MAX_LINE - 1) + '…' : t
-}
 const unique = (xs: string[]): string[] => [...new Set(xs.map(clean).filter(Boolean))].slice(0, MAX_LINES)
 
 /** The bullet lines under a `## <heading>` of spec.md (sub-headings included), unfinished checkboxes only when `openOnly`. */
@@ -40,7 +35,7 @@ export function specLines(spec: string | null | undefined, heading: string, open
 }
 
 /** The snapshot for a tangent: spec.md's Decisions and open questions, open ledger questions, delegated work still running. */
-export function buildTangentSnapshot(records: LoopRecord[], spec?: string | null): TangentSnapshot {
+export function buildTangentSnapshot(records: LoopRecord[], spec?: string | null, thread?: string): TangentSnapshot {
   const items = [...foldLoops(records).values()]
   return {
     decisions: unique(specLines(spec, 'Decisions')),
@@ -48,7 +43,7 @@ export function buildTangentSnapshot(records: LoopRecord[], spec?: string | null
       ...items.filter((i) => i.open && i.kind === 'question').map((i) => i.text),
       ...specLines(spec, 'Open Questions', true),
     ]),
-    running: unique(items.filter((i) => i.open && isWorkKind(i.kind) && i.state === 'opened')
+    running: unique(items.filter((i) => i.open && isWorkKind(i.kind) && i.state === 'opened' && (!thread || i.thread === thread))
       .map((i) => `${i.role ? `${i.role}: ` : ''}${i.thread || i.text || 'background work'}`)),
   }
 }

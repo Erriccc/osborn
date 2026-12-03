@@ -1370,12 +1370,14 @@ export class ClaudeLLM extends llm.LLM {
     const sid = sessionId || this.#sessionId
     const cwd = this.#opts.workingDirectory
     if (!sid || !cwd || !this.#opts.followThrough || !workLedgerEnabled()) return
-    for (const th of parkableThreads(readLoopRecords(sid, cwd), String(prompt || ''))) {
+    const threads = parkableThreads(readLoopRecords(sid, cwd), String(prompt || ''))
+    if (!threads.length) return
+    const spec = readSessionSpec(cwd, sid)
+    for (const th of threads) {
       const text = `Parked thread, work still in flight: ${th}`
       this.recordLoop({ kind: 'open_loop', id: loopIds.parked(th), text: outboundText(text).slice(0, 200), source: 'inferred', origin: 'system' }, sid)
       // The same thread, with where the conversation stood, for the flush to file (#884; public-mode projects only).
-      const records = readLoopRecords(sid, cwd)
-      const tangent = tangentRecord(th, buildTangentSnapshot(records, readSessionSpec(cwd, sid)))
+      const tangent = tangentRecord(th, buildTangentSnapshot(readLoopRecords(sid, cwd), spec, th))
       if (tangent) this.recordLoop(tangent, sid)
     }
   }

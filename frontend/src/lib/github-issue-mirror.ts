@@ -315,7 +315,7 @@ const KIND_LABEL: Record<string, string> = {
   dispatch_started: 'Unfinished agent run', dispatch_severed: 'Unfinished agent run',
   question: 'Unanswered question', permission_pending: 'Approval never given', permission_settled: 'Approval never given',
   slot_refused: 'Refused background session', queued: 'Queued, not started',
-  budget_denied: 'Work cut off', steward_block: 'Blocked change', plan_file: 'Plan file', tested_change: 'Tested change', tangent: 'Parked thread', open_loop: 'Open item',
+  budget_denied: 'Work cut off', steward_block: 'Blocked change', plan_file: 'Plan file', tested_change: 'Tested change', open_loop: 'Open item',
 }
 
 // Pure: shape the inert follow-up issue.
@@ -344,8 +344,8 @@ export function buildTangentContent(item: FollowUpItem): { title: string; body: 
   const lines: string[] = ['The conversation moved on from this thread:', '', escapeHtml(text), '',
     '## Decisions', '', ...list(s.decisions, false), '',
     '## Open questions', '', ...list(s.openQuestions, true), '',
-    '## Running', '', ...list(s.running, false), '',
-    '<sub>Filed automatically by Osborn follow-through when the thread was parked; reply or close to dismiss.</sub>',
+    '## Running when parked', '', ...list(s.running, false), '',
+    '<sub>Recorded automatically by Osborn follow-through when the thread was parked; reply or close to dismiss.</sub>',
     `<!-- ${fingerprintToken(item.key)} do-not-remove -->`]
   return { title: `[parked] ${trim(text, 120)}`, body: lines.join('\n'), labels: [FOLLOW_THROUGH_LABEL, NOTED_LABEL], assignees: [] }
 }
