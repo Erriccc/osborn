@@ -10,9 +10,12 @@ import SessionBrowser from '@/components/SessionBrowser'
 import SetupWizard from '@/components/SetupWizard'
 import EmailOtpLogin from '@/components/EmailOtpLogin'
 import OAuthSignInButton from '@/components/OAuthSignInButton'
+
 import { clearSignOutLocalState } from '@/lib/transcript-cache'
 import { nextAfterSignIn } from '@/lib/signin-href'
 import { signInReturnError } from '@/lib/otp-resend'
+// Shown only once the GitHub provider is enabled in Supabase (a click on a disabled provider lands on Supabase's raw JSON error page). Build-time: set NEXT_PUBLIC_GITHUB_SIGNIN=on.
+const GITHUB_SIGNIN = process.env.NEXT_PUBLIC_GITHUB_SIGNIN === 'on'
 
 type Provider = 'gemini' | 'openai'
 type VoiceArch = 'realtime' | 'pipelined' | 'direct' | 'pipeline'
@@ -295,13 +298,17 @@ export default function Home() {
                   </div>
                 ) : (
                   <>
-                    <EmailOtpLogin supabase={supabase} />
-                    <div className="flex items-center gap-3" aria-hidden="true">
-                      <span className="h-px flex-1 bg-[var(--border)]" />
-                      <span className="text-[var(--text-muted)] text-[11px] uppercase tracking-wider">or</span>
-                      <span className="h-px flex-1 bg-[var(--border)]" />
-                    </div>
-                    <OAuthSignInButton supabase={supabase} provider="github" onStart={() => setConnectError(null)} />
+                    <EmailOtpLogin supabase={supabase} onOAuthStart={() => setConnectError(null)} />
+                    {GITHUB_SIGNIN && (
+                      <>
+                        <div className="flex items-center gap-3" aria-hidden="true">
+                          <span className="h-px flex-1 bg-[var(--border)]" />
+                          <span className="text-[var(--text-muted)] text-[11px] uppercase tracking-wider">or</span>
+                          <span className="h-px flex-1 bg-[var(--border)]" />
+                        </div>
+                        <OAuthSignInButton supabase={supabase} provider="github" onStart={() => setConnectError(null)} />
+                      </>
+                    )}
 
                     {connectError && (
                       <p role="alert" className="text-red-400 text-xs text-center">{connectError}</p>

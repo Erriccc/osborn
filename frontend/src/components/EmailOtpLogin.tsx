@@ -13,7 +13,7 @@ import { EMAIL_RE, INVALID_EMAIL_MESSAGE, OTP_NEWEST_NOTE, cooldownSecondsLeft, 
  *
  * Requires the Supabase "Magic Link" email template to include {{ .Token }}.
  */
-export default function EmailOtpLogin({ supabase }: { supabase: SupabaseClient }) {
+export default function EmailOtpLogin({ supabase, onOAuthStart }: { supabase: SupabaseClient; onOAuthStart?: () => void }) {
   const [step, setStep] = useState<'email' | 'code'>('email')
   const [email, setEmail] = useState('')
   const [code, setCode] = useState('')
@@ -65,7 +65,7 @@ export default function EmailOtpLogin({ supabase }: { supabase: SupabaseClient }
     codeRef.current?.focus()
   }
 
-  const googleButton = codesUsedUp && <OAuthSignInButton supabase={supabase} provider="google" />
+  const googleButton = codesUsedUp && <OAuthSignInButton supabase={supabase} provider="google" onStart={onOAuthStart} />
 
   async function verify(value: string) {
     if (value.length < 6 || verifying) return
