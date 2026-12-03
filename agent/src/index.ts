@@ -1005,7 +1005,7 @@ function startApiServer(workingDir: string, port: number): void {
     }
 
     if (req.method === 'GET' && url.pathname === '/packets') {
-      // Task packets (#571) in the focused project's .osborn/packets: valid ones with the hash an approval will bind to (not enforced yet; no client reads this).
+      // Task packets (#571) in the focused project's .osborn/packets: each with its refusals, a valid one with the hash an approval will bind to (not enforced yet; no client reads this).
       if (unauthorized() || storeRefused(true)) return
       return reply(200, { packets: listPackets(projectDirHook?.() ?? workingDir, NAMED_AGENTS) })
     }
