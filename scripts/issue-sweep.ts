@@ -12,6 +12,12 @@ const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$
 
 /** Issue numbers a text refers to: `#N` only, not hex colours (`#1e293b`) or other-repo refs (`owner/repo#10`). */
 export const refs = (text: string): number[] => [...text.matchAll(/(?<![\w/])#(\d+)\b/g)].map((m) => +m[1])
+/** Each number the PRs' titles or bodies refer to → the first PR that does (a PR's own number excluded). */
+const mentionedBy = (prs: any[]) => {
+  const m = new Map<number, number>()
+  for (const p of prs) for (const n of refs(`${p.title} ${p.body ?? ''}`)) if (n !== p.number && !m.has(n)) m.set(n, p.number)
+  return m
+}
 
 /** Latest-claim line parser. ms is NaN when the expiry is not a full ISO time with Z or an offset. */
 export function parseClaim(body: string) {
@@ -41,13 +47,9 @@ export function sweep({ issues, prs, openPrs = [] as any[], branches = [] as str
   const pick = (f) => open.filter(f).map((i) => i.number)
   const buckets = { 'under 2d': 0, '2-7d': 0, '7-30d': 0, 'over 30d': 0 }
   for (const i of open) buckets[age(i) < 2 ? 'under 2d' : age(i) < 7 ? '2-7d' : age(i) < 30 ? '7-30d' : 'over 30d']++
-  const mentioned = new Map()
-  for (const p of prs) for (const n of refs(`${p.title} ${p.body ?? ''}`)) {
-    if (n !== p.number && !mentioned.has(n)) mentioned.set(n, p.number)
-  }
+  const mentioned = mentionedBy(prs)
   const refd = new Set(mentioned.keys())
-  const openRef = new Set<number>()
-  for (const p of openPrs) for (const n of refs(`${p.title} ${p.body ?? ''}`)) if (n !== p.number) openRef.add(n)
+  const openRef = new Set(mentionedBy(openPrs).keys())
   const note = (i) => labelNames(i).includes(FOLLOW_THROUGH_LABEL)
   // The autopilot network claims with the label plus an auto/<n>-* branch or an open PR, no comment.
   const inFlight = new Set(openRef)
@@ -269,8 +271,7 @@ export function ledger({ items, openPrs = [] as any[], mergedPrs = [] as any[], 
   }
   waiting.sort((a, b) => Date.parse(a.since) - Date.parse(b.since))
   const order = mergeOrder({ openPrs, comments, checks, owner })
-  const inPr = new Map<number, number>()
-  for (const p of openPrs) for (const n of [...refs(`${p.title} ${p.body ?? ''}`)]) if (n !== p.number && !inPr.has(n)) inPr.set(n, p.number)
+  const inPr = mentionedBy(openPrs)
   const openIssues = new Map<number, any>(live.filter((i) => !i.pull_request).map((i) => [i.number, i]))
   const byIssue = new Map<number, number[]>()
   for (const p of [...mergedPrs].sort((a, b) => Date.parse(a.merged_at) - Date.parse(b.merged_at)))
