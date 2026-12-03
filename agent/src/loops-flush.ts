@@ -110,8 +110,9 @@ export async function flushSession(sessionId: string, cwd: string, deps: FlushDe
     if (cap) {
       const room = cap - filedToday(deps.now)
       if (room <= 0) return { status: 'capped', filed: 0, repo, via }
-      const known = await fetchKnownIssues(frontendUrl, syncToken, repo, deps.fetchFn)
-      if (!known) return { status: 'error', filed: 0, repo, via, detail: 'known issues unreadable' }
+      let knownDetail: string | undefined
+      const known = await fetchKnownIssues(frontendUrl, syncToken, repo, deps.fetchFn, undefined, (d) => { knownDetail = d })
+      if (!known) return { status: 'error', filed: 0, repo, via, detail: knownDetail ? `known issues unreadable: ${knownDetail}` : 'known issues unreadable' }
       const decisions = await (deps.filer ?? runIssueFiler)(payload, known)
       if (!decisions) return { status: 'error', filed: 0, repo, via, detail: 'issue filer gave no usable answer' }
       const keep: FollowThroughItem[] = []

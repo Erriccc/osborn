@@ -96,12 +96,17 @@ export async function fetchKnownIssues(
   repo: string,
   fetchFn: typeof fetch = fetch,
   timeoutMs = FOLLOW_THROUGH_TIMEOUT_MS,
+  onFailure?: (detail: string) => void,
 ): Promise<KnownIssue[] | null> {
   if (!syncToken || !frontendUrl || !repo) return null
   try {
     const r = await postToFrontend(fetchFn, `${frontendUrl}/api/follow-through/known`, syncToken, { repo }, timeoutMs)
     const body: any = await r.json().catch(() => null)
-    if (r.status !== 200 || !Array.isArray(body?.issues)) return null
+    if (r.status !== 200 || !Array.isArray(body?.issues)) {
+      const why = (body as any)?.error
+      onFailure?.(`http ${r.status}${typeof why === 'string' ? `: ${why.slice(0, 80)}` : ''}`)
+      return null
+    }
     const out: KnownIssue[] = []
     for (const i of body.issues) {
       if (!Number.isInteger(i?.number) || typeof i?.title !== 'string' || (i.state !== 'open' && i.state !== 'closed') || typeof i?.url !== 'string' || !GITHUB_URL_RE.test(i.url)) return null
