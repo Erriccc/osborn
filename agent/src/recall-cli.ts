@@ -17,7 +17,7 @@
 
 import { existsSync, statSync, readdirSync } from 'fs'
 import { join } from 'path'
-import { openStore, recall, getStorePath, recallScope, getOsbRoot, rowInScope, pathWithin, type RecallHit } from './session-store.js'
+import { openStore, recall, clipHitText, getStorePath, recallScope, getOsbRoot, rowInScope, pathWithin, type RecallHit } from './session-store.js'
 import { getEmbedder } from './embedder.js'
 
 /** Every session.db under a project's osb dir, newest first. */
@@ -64,8 +64,7 @@ function resolveDbPath(opts: Record<string, string | boolean>, cwd: string): str
 
 function fmtHit(h: RecallHit, maxChars: number): string {
   const head = `[${h.source} L${h.lineNum} · ${h.msgType}${h.toolName ? `:${h.toolName}` : ''} · ${h.matchedBy}${h.model ? ` · ${h.model}` : ''}] ${h.ts || ''}`
-  let body = h.text.replace(/\n{3,}/g, '\n\n').trim()
-  if (maxChars > 0 && body.length > maxChars) body = body.slice(0, maxChars) + ' …[truncated]'
+  const body = clipHitText(h.text, maxChars > 0 ? maxChars : Infinity)
   return `${head}\n${body}`
 }
 

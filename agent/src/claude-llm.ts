@@ -1201,7 +1201,7 @@ export class ClaudeLLM extends llm.LLM {
     this.#storeUpdating = true
     ;(async () => {
       try {
-        const embed = process.env.OSBORN_EMBED === '0' ? undefined : (await getEmbedder()) ?? undefined
+        const embed = (await getEmbedder()) ?? undefined
         const stats = await updateSessionStore(sessionId, workingDir, { embed, mainOnly })
         if (stats.newRows > 0) console.log(`🗄️  [store] +${stats.newRows} rows (${stats.totalRows} total, embedded=${stats.embeddedRows}) across main+subagents`)
       } catch (err: any) {

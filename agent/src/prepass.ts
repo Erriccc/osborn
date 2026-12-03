@@ -38,13 +38,13 @@ function parsePlan(raw: string): string[] {
 }
 
 /** Default planner: the pipeline fast brain's model. Only the user's message leaves; no memory content does. */
-export const fastBrainPlan = async (message: string): Promise<string> => {
+export const fastBrainPlan = async (message: string, signal?: AbortSignal): Promise<string> => {
   const { requestWithFallback } = await import('./pipeline-fastbrain.js')
   const resp = await requestWithFallback({
     messages: [{ role: 'system', content: getPrepassPlanPrompt(PREPASS_MAX_QUERIES) }, { role: 'user', content: message.slice(0, 600) }],
     max_tokens: 120,
     temperature: 0,
-  })
+  }, { signal, isolated: true })
   return String(resp?.choices?.[0]?.message?.content ?? '')
 }
 
@@ -60,16 +60,17 @@ export interface PrepassResult { block: string; queries: string[]; ms: number }
 /** Plan, search, merge. Never throws: any failure or the deadline gives an empty block. */
 export async function runPrepass(
   message: string,
-  deps: { plan: (message: string) => Promise<string>; search: (query: string) => Promise<RecallHit[]>; budgetMs?: number; skipIds?: Promise<Set<number>> },
+  deps: { plan: (message: string, signal?: AbortSignal) => Promise<string>; search: (query: string) => Promise<RecallHit[]>; budgetMs?: number; skipIds?: Promise<Set<number>> },
 ): Promise<PrepassResult> {
   const t0 = Date.now()
   const empty = (queries: string[] = []): PrepassResult => ({ block: '', queries, ms: Date.now() - t0 })
   const text = String(message ?? '').trim()
   if (text.length < 8) return empty()
   let timer: ReturnType<typeof setTimeout> | undefined
-  const deadline = new Promise<'late'>((res) => { timer = setTimeout(() => res('late'), deps.budgetMs ?? PREPASS_BUDGET_MS) })
+  const ac = new AbortController()
+  const deadline = new Promise<'late'>((res) => { timer = setTimeout(() => { ac.abort(); res('late') }, deps.budgetMs ?? PREPASS_BUDGET_MS) })
   const work = (async (): Promise<PrepassResult> => {
-    const queries = parsePlan(await deps.plan(text))
+    const queries = parsePlan(await deps.plan(text, ac.signal))
     if (!queries.length) return empty()
     const results = await Promise.all(queries.map((q) => deps.search(q).catch(() => [] as RecallHit[])))
     const skip = (await deps.skipIds) ?? new Set<number>() // rows the per-turn recall already injected

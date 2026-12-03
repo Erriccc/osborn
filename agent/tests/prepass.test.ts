@@ -61,6 +61,11 @@ const late = await runPrepass(msgs[0], { plan: () => new Promise((r) => setTimeo
 assert.equal(late.block, '')
 assert.ok(Date.now() - t0 < 500, 'deadline holds')
 
+// a late planner request is aborted at the deadline
+let planSignal: AbortSignal | undefined
+await runPrepass(msgs[0], { plan: (_m, s) => { planSignal = s; return new Promise((r) => setTimeout(() => r('[]'), 2000)) }, search, budgetMs: 50 })
+assert.equal(planSignal?.aborted, true, 'planner signal aborted at the deadline')
+
 // rows the per-turn recall already injected are not repeated
 const first = await search('invoices advisory locks')
 const dedup = await runPrepass(msgs[0], { plan: async () => '["invoices advisory locks"]', search, skipIds: Promise.resolve(new Set(first.map((h) => h.id))) })
