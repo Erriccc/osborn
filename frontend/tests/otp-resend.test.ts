@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { EMAIL_RE, INVALID_EMAIL_MESSAGE, OTP_NEWEST_NOTE, cooldownSecondsLeft, isCodeLimitError, otpSendError, otpVerifyError, resendLabel, sentAtForWait } from '../src/lib/otp-resend'
 
-const CODE_LIMIT_MESSAGE = 'Email codes are used up for now. Continue with Google instead, or try again later.'
+const CODE_LIMIT_MESSAGE = 'Email codes are used up for now. Continue with Google or GitHub instead, or try again later.'
 const CODE_REJECTED_MESSAGE = 'That code did not work. Codes expire, and a new request replaces the old one.'
 const NETWORK_MESSAGE = 'Could not reach the server. Check your connection and try again.'
 const VERIFY_FAILED_MESSAGE = 'Could not check the code. Try again.'
