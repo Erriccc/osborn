@@ -10,12 +10,20 @@
  *
  * Self-contained: never throws, always exits.
  */
+// The worker runs with the spawner's env: bin/cli.js (abnormal exit) loads neither agent/.env nor the saved secrets,
+// so load them the way index.ts does, or the issue filer (needs ANTHROPIC_API_KEY and its cap) would be skipped.
+import { config as loadDotenv } from 'dotenv'
 import { statSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import '../boot-secrets.js'
 import { flushSession, sweepable } from '../loops-flush.js'
 import { readPublicSince } from '../config.js'
 import { fileableLoops, listLedgers, readLoopRecordsAt } from '../loops-ledger.js'
 import { readLastSession } from './lens-paths.js'
 import { isFollowThroughEnabled } from './lens-launch.js'
+
+loadDotenv({ path: join(dirname(fileURLToPath(import.meta.url)), '..', '..', '.env') })
 
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(name)

@@ -72,7 +72,7 @@ const fakeGh = (issues: Record<string, any[]>) => async (p: string): Promise<any
   if (p.includes('search/repositories')) {
     return { items: Object.keys(issues).map((r) => ({ full_name: r, name: r.split('/')[1], owner: { login: r.split('/')[0] }, topics: ['rust'], description: 'rust parser', stargazers_count: 100, archived: false })) }
   }
-  for (const r of Object.keys(issues)) if (p.includes(`/repos/${r}/issues`) && p.includes('help%20wanted')) return issues[r]
+  for (const r of Object.keys(issues)) if (p.includes(`/repos/${r}/issues`) && p.includes('labels=' + encodeURIComponent('status: Help Wanted'))) return issues[r]
   for (const r of Object.keys(issues)) if (p === `/repos/${r}/labels?per_page=100`) return [{ name: 'status: Help Wanted' }]
   return null
 }

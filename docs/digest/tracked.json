@@ -1,0 +1,29 @@
+{
+  "_note": "Source of truth for what the digest tracks (#606). Seeded from #607 (GitHub Search API, 2026-11-25). Add a project by editing this file only. Public GitHub data only; no outreach from this list. A repo with no push in 90 days or that declines is removed, not argued with.",
+  "tags": ["depends-on", "serves-same-audience", "build-on", "direct-similar"],
+  "seededFrom": "#607",
+  "seededOn": "2026-11-25",
+  "entries": [
+    { "type": "repo", "repo": "huggingface/speech-to-speech", "tags": ["serves-same-audience", "build-on"], "issue": 606, "note": "Open speech-to-speech pipeline; new issues every 1-2 days incl. memory hooks and realtime prompt bugs." },
+    { "type": "repo", "repo": "TEN-framework/ten-framework", "tags": ["serves-same-audience", "direct-similar"], "issue": 606, "note": "Realtime voice agent framework; bounded recall and checkpoint/resume memory requests." },
+    { "type": "repo", "repo": "GetStream/Agents", "tags": ["serves-same-audience", "direct-similar"], "issue": 606, "note": "Voice and video agents; STT provider requests, expiring default voice id." },
+    { "type": "repo", "repo": "QwenAudio/qwen-audio-agent", "tags": ["serves-same-audience"], "issue": 720, "note": "Barge-in bugs: residual audio after interrupt, transcripts dropped from history." },
+    { "type": "repo", "repo": "xzf-thu/VoiceMem", "tags": ["serves-same-audience"], "issue": 606, "note": "Voice memory; TTS model retirement, memory reproducibility." },
+    { "type": "repo", "repo": "Lynpoint/CyberVerse", "tags": ["serves-same-audience"], "issue": 603, "note": "Gemini Live model expiry, pluggable RAG; relevant to live voice model scope." },
+    { "type": "repo", "repo": "PatterAI/Patter", "tags": ["serves-same-audience", "direct-similar"], "issue": 606, "note": "Voice agent phone stack; slow triage of security issues (watch only, no contact)." },
+    { "type": "repo", "repo": "klarluft/pitupitu", "tags": ["direct-similar"], "issue": 606, "note": "Talk to Claude Code and Codex by voice from a phone; little issue activity." },
+    { "type": "repo", "repo": "jaredrhod/backtalk", "tags": ["direct-similar", "serves-same-audience"], "issue": 581, "note": "Turn desync and interrupt-desync wiping memory: same failure family as our turn-taking issues." },
+    { "type": "repo", "repo": "AgoraIO/skills", "tags": ["build-on"], "issue": 606, "note": "Skills pack for building voice agents with coding agents." },
+    { "type": "repo", "repo": "livekit/agent-skills", "tags": ["depends-on", "build-on"], "issue": 606, "note": "LiveKit skills pack for building voice agents with coding agents." },
+    { "type": "repo", "repo": "Zackriya-Solutions/meetily", "tags": ["serves-same-audience"], "issue": 606, "note": "Privacy-first AI meeting note taker, on-device transcription." },
+    { "type": "repo", "repo": "cjpais/Handy", "tags": ["serves-same-audience"], "issue": 606, "note": "Free, fully offline speech-to-text." },
+    { "type": "repo", "repo": "modelscope/FunASR", "tags": ["build-on"], "issue": 606, "note": "Streaming ASR, VAD and diarization toolkit." },
+    { "type": "repo", "repo": "k2-fsa/sherpa-onnx", "tags": ["build-on"], "issue": 606, "note": "STT, TTS, diarization and VAD on ONNX." },
+    { "type": "repo", "repo": "OpenWhispr/openwhispr", "tags": ["serves-same-audience"], "issue": 606, "note": "Dictation with local models or BYOK cloud." },
+    { "type": "repo", "repo": "QuentinFuxa/WhisperLiveKit", "tags": ["build-on"], "issue": 606, "note": "Real-time local STT with streaming, diarization and translation." },
+    { "type": "repo", "repo": "mbailey/voicemode", "tags": ["direct-similar", "serves-same-audience"], "issue": 606, "note": "Natural voice conversations with Claude Code." },
+    { "type": "repo", "repo": "silverstein/minutes", "tags": ["serves-same-audience", "build-on"], "issue": 606, "note": "Local-first meeting notes that coding agents can query over MCP." },
+    { "type": "repo", "repo": "mutonby/agentring", "tags": ["direct-similar"], "issue": 606, "note": "AI agents call your phone over VoIP, and you call them back." },
+    { "type": "repo", "repo": "streamcoreai/streamcore-server", "tags": ["direct-similar", "build-on"], "issue": 720, "note": "Realtime voice agent server in Go: WebRTC, barge-in, streaming STT/LLM/TTS." }
+  ]
+}

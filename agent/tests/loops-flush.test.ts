@@ -32,7 +32,7 @@ const routeStub = (mode: 'ok' | 'fail' = 'ok') => (async (_url: string, init: an
     : { key: i.key, action: 'held' })
   return new Response(JSON.stringify({ results }), { status: 200 })
 }) as unknown as typeof fetch
-const deps = (extra: any = {}) => ({ publicSince: () => '2000-01-01T00:00:00.000Z', syncToken: 'tok-0123456789abcdef', frontendUrl: 'https://f', repoFor: () => 'o/r', fetchFn: routeStub(), ...extra })
+const deps = (extra: any = {}) => ({ publicSince: () => '2000-01-01T00:00:00.000Z', syncToken: 'tok-0123456789abcdef', frontendUrl: 'https://f', repoFor: () => 'o/r', fetchFn: routeStub(), filerCap: null, ...extra })
 
 function seed(sid: string) {
   L.appendLoopRecord(sid, cwd, { kind: 'prompt', text: 'remind me to ship', origin: 'user_mic', fg: true })
@@ -279,7 +279,7 @@ await t('plan_file: two sessions writing the same file name send distinct keys; 
   for (const sid of ['s-plan-a', 's-plan-b']) L.appendLoopRecord(sid, cwd, { ...rec, fg: true })
   const keysFor = async (sid: string) => {
     sent = []
-    await flushSession(sid, cwd, deps({ repoFor: () => `o/${sid}` }))
+    await flushSession(sid, cwd, deps({ repoFor: () => `o/${sid}`, fetchFn: routeStub('fail') }))
     return sent[0].items.map((i: any) => i.key)
   }
   const a = await keysFor('s-plan-a')

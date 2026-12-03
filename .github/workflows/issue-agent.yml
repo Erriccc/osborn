@@ -237,6 +237,23 @@ jobs:
           permission-contents: write
           permission-issues: write
           permission-pull-requests: write
+      # The live-site check helper (scripts/post-merge-check.ts --serve): started
+      # from the default-branch code before the agent edits anything. It holds the
+      # engine token and the test account email, read from stdin, so the agent never sees them; the agent gets
+      # only POST /check on loopback. A failure here only costs live checks.
+      - name: Start the live-site check helper
+        continue-on-error: true
+        env:
+          OSBORN_ENGINE_TOKEN: ${{ secrets.OSBORN_ENGINE_TOKEN }}
+          OSBORN_TEST_ACCOUNT_EMAIL: ${{ secrets.OSBORN_TEST_ACCOUNT_EMAIL }}
+          TARGET: ${{ needs.target.outputs.issue || needs.target.outputs.pr }}
+        run: |
+          [ -n "$OSBORN_ENGINE_TOKEN" ] && [ -n "$OSBORN_TEST_ACCOUNT_EMAIL" ] || { echo "No engine or test account secret; live checks off."; exit 0; }
+          npx --yes tsx@4.23.15 --version >/dev/null
+          printf '%s\n%s\n' "$OSBORN_ENGINE_TOKEN" "$OSBORN_TEST_ACCOUNT_EMAIL" | env -u OSBORN_ENGINE_TOKEN -u OSBORN_TEST_ACCOUNT_EMAIL nohup npx --yes tsx@4.23.15 \
+            scripts/post-merge-check.ts --serve 8790 --driver "$TARGET" > "$RUNNER_TEMP/live-helper.log" 2>&1 &
+          for _ in $(seq 1 30); do curl -s -o /dev/null http://127.0.0.1:8790/ && break; sleep 1; done
+          cat "$RUNNER_TEMP/live-helper.log"
       - id: claude
         uses: anthropics/claude-code-action@v1
         # Read by .claude/hooks/pre-pr-gate.py and .githooks/pre-push: this PR's branch counts as the agent's own.
@@ -254,7 +271,7 @@ jobs:
             --permission-mode auto --max-turns ${{ inputs.mode == 'wrapup' && '60' || '200' }}
             --disallowedTools "Bash(gh pr merge:*)" "Bash(gh pr close:*)" "Bash(git push origin main:*)"
             "Bash(gh issue close:*)" "Bash(git push origin HEAD:main:*)" "Bash(git push -f:*)" "Bash(git push --force:*)"
-            --allowedTools "Bash(gh issue comment:*)" "Bash(gh issue edit:*)" "Bash(gh pr create:*)" "Bash(gh pr edit:*)" "Bash(gh issue view:*)" "Bash(gh issue list:*)" "Bash(gh issue create:*)" "Bash(gh pr view:*)" "Bash(gh pr diff:*)" "Bash(gh pr list:*)" "Bash(gh pr checks:*)" "Bash(gh run view:*)" "Bash(gh run list:*)" "Bash(date:*)" "Bash(.claude/hooks/record-review.sh comment-id:*)" "Bash(gh pr ready:*)" "Bash(gh api --method PATCH repos/${{ github.repository }}/issues/comments/* -F body=@scratch/*)"
+            --allowedTools "Bash(gh issue comment:*)" "Bash(gh issue edit:*)" "Bash(gh pr create:*)" "Bash(gh pr edit:*)" "Bash(gh issue view:*)" "Bash(gh issue list:*)" "Bash(gh issue create:*)" "Bash(gh pr view:*)" "Bash(gh pr diff:*)" "Bash(gh pr list:*)" "Bash(gh pr checks:*)" "Bash(gh run view:*)" "Bash(gh run list:*)" "Bash(date:*)" "Bash(.claude/hooks/record-review.sh comment-id:*)" "Bash(gh pr ready:*)" "Bash(gh api --method PATCH repos/${{ github.repository }}/issues/comments/* -F body=@scratch/*)" "Bash(curl -sS --max-time 600 -H Content-Type:application/json --data-binary @scratch/live-check.json http://127.0.0.1:8790/check)"
           # Commits authored as the owner (CLAUDE.md), not the default claude[bot].
           bot_id: '97201349'
           bot_name: Erriccc
@@ -280,6 +297,11 @@ jobs:
             ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'wrapup' && 'Wrap-up: agent-review and every other check passed on the PR head; finish as the Wrap-up paragraph says.' || '' }}
             ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'rework' && format('Rework: automatic rework {0}. The PR conflicts with main or could not be updated from it: redo it on fresh main.', inputs.attempt) || '' }}
             Follow .github/issue-agent-prompt.md for this issue.
+      - name: Stop the live-site check helper
+        if: always()
+        run: |
+          pkill -f 'post-merge-check.ts --serve' || true
+          cat "$RUNNER_TEMP/live-helper.log" 2>/dev/null || true
       # The action does not post its final answer in agent mode. Post the
       # final result as one comment so every run leaves a visible outcome:
       # on the PR when /agent was commented on one (with a Refs line to its
