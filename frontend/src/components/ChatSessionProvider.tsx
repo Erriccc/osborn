@@ -12,11 +12,12 @@
  *   - Idle-disconnect timer + user activity tracking
  *   - The `<LiveKitRoom>` component itself
  *
- * Everything here renders from `app/chat/layout.tsx`. Next.js App Router
- * treats layouts as stable across page edits — Fast Refresh swaps the page
- * but keeps the layout (and therefore this provider) mounted. That's what
- * protects the WebRTC connection from being torn down every time a dev
- * edits the chat UI.
+ * Mounted by the app-level <CallShell> (#831, `components/CallShell.tsx`),
+ * once /chat starts a call; it stays mounted while the call is live, so
+ * navigating to /dashboard (or any page) neither ends the call nor tears down
+ * the WebRTC connection, and a page edit under Fast Refresh does not either.
+ * Values read from the URL are the /chat URL's: captured when the call starts
+ * and followed while the user is on /chat (`chatSearch`).
  *
  * Before this lift, the <LiveKitRoom> lived inside <VoiceRoom> which was
  * rendered by <ChatPage>. Any non-Fast-Refresh-safe edit to page.tsx or
@@ -25,10 +26,10 @@
  * gesture), and ended the voice session mid-conversation.
  */
 
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState } from 'react'
+import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { connectWorkingDirectory as pickConnectCwd, liveSessionKey, sessionParamsFromSearch, takeoverSessionUrl } from '@/lib/chat-url'
-import { LiveKitRoom, RoomAudioRenderer } from '@livekit/components-react'
+import { LiveKitRoom, RoomAudioRenderer, useRoomContext, useVoiceAssistant } from '@livekit/components-react'
 import { DisconnectReason, type Room } from 'livekit-client'
 import '@livekit/components-styles'
 import { MIC_DENIED_EVENT, isMicDenied, roomAudioOptions, reconcileMicDenied, type MicPermissionState } from '@/lib/mic-permission'
@@ -36,6 +37,7 @@ import { TAB_LOCK_NAME, TAB_LOCK_RETRY_MS, controlsEnabled, lockOutcomeAfterRest
 import { CONNECT_WATCHDOG_MS, connectProgressText, connectTimeoutMessage, isAwaitingAgent, nextAuthRequired, flushQueue, isAgentIdentity, rejoinMode, roomHasAgent, roomVerdict, sendOrQueue, unsentNotice, type AgentHealthProbe, type ConnectStage, type QueuedText } from '@/lib/connect-gate'
 import { createSupabaseBrowser } from '@/lib/supabase-browser'
 import { isLocalAgentUrl } from '@/lib/agent-read'
+import { callKeepAlive, callTargetChanged, shouldConnectOnRoute } from '@/lib/call-shell'
 
 interface ChatSessionContextValue {
   // ── Connection state ───────────────────────
@@ -98,6 +100,9 @@ interface ChatSessionContextValue {
   // True while THIS tab controls the session (bug 619af155). A second tab
   // stays out of the room until the user takes over.
   isController: boolean
+  // The query string of the /chat URL this call lives on (the live one while
+  // on /chat, the last one seen once the user navigated away).
+  chatSearch: () => string
 }
 
 const HEARTBEAT_MS = 5 * 60 * 1000
@@ -109,8 +114,8 @@ export function useChatSession(): ChatSessionContextValue {
   if (!ctx) {
     throw new Error(
       'useChatSession must be called inside <ChatSessionProvider>. ' +
-      'Make sure the component is rendered from /chat (which has the layout) ' +
-      'and not a sibling route.',
+      'The app-level <CallShell> mounts it on /chat and keeps it while a call ' +
+      'is live; anything else must not assume a call.',
     )
   }
   return ctx
@@ -142,9 +147,58 @@ export interface ChatHandle {
 const agentInRoom = (room: Room): boolean =>
   Array.from(room.remoteParticipants.keys()).some(isAgentIdentity)
 
-export function ChatSessionProvider({ children }: { children: React.ReactNode }) {
+// Off /chat no VoiceRoom is mounted (#831): this keeps the mounted Room for the
+// foreground room check, and, while `reportActivity`, counts the agent's state
+// changes as voice activity for the idle timer, as VoiceRoom does on /chat.
+function CallRoomTracker({ roomRef, reportActivity, onActivity }: {
+  roomRef: React.MutableRefObject<Room | null>
+  reportActivity: boolean
+  onActivity: () => void
+}) {
+  const room = useRoomContext()
+  const { state } = useVoiceAssistant()
+  useEffect(() => {
+    roomRef.current = room
+    return () => { if (roomRef.current === room) roomRef.current = null }
+  }, [room, roomRef])
+  useEffect(() => {
+    if (reportActivity && (state === 'listening' || state === 'thinking' || state === 'speaking')) onActivity()
+  }, [state, reportActivity, onActivity])
+  return null
+}
+
+export function ChatSessionProvider({ children, onChatRoute = true, onKeepAliveChange, onRestart }: {
+  children: React.ReactNode
+  /** The current page is /chat. Off it the call keeps running and nothing navigates for it. */
+  onChatRoute?: boolean
+  /** Reports whether the call must stay mounted off /chat (`callKeepAlive`). */
+  onKeepAliveChange?: (keepAlive: boolean) => void
+  /** Re-entering /chat asked for another call (`callTargetChanged`): the shell remounts this provider. */
+  onRestart?: () => void
+}) {
   const router = useRouter()
   const params = useSearchParams()
+  const onChatRef = useRef(onChatRoute)
+  onChatRef.current = onChatRoute
+  // The /chat query this call lives on. Mounted on /chat, so the first value is
+  // the launch URL; followed while on /chat (VoiceRoom rewrites ?session=).
+  const lastChatSearchRef = useRef(params.toString())
+  useEffect(() => {
+    if (onChatRoute) lastChatSearchRef.current = params.toString()
+  }, [onChatRoute, params])
+  // The address bar while it shows /chat (it changes after a render on a
+  // navigation), else the last /chat query.
+  const chatSearch = useCallback((): string => {
+    if (typeof window !== 'undefined' && shouldConnectOnRoute(window.location.pathname)) return window.location.search
+    return lastChatSearchRef.current
+  }, [])
+  // Re-entering /chat while the call is live: the same call reuses the room;
+  // another ?session= (or a seeded launch) starts a new call, as opening /chat
+  // always did. Decided in render so the old room never paints the new URL.
+  const wasOnChatRef = useRef(onChatRoute)
+  const restartCall = onChatRoute && !wasOnChatRef.current && callTargetChanged(lastChatSearchRef.current, params.toString())
+  useLayoutEffect(() => { wasOnChatRef.current = onChatRoute })
+  useLayoutEffect(() => { if (restartCall) onRestart?.() }, [restartCall, onRestart])
 
   // ── URL-derived, stable for the life of the session ──
   // provider / voiceArch / agent / agentUrl used to ride the /chat URL as query
@@ -158,9 +212,11 @@ export function ChatSessionProvider({ children }: { children: React.ReactNode })
     if (typeof window === 'undefined') return null
     try { return localStorage.getItem(k) } catch { return null }
   }
-  const provider = params.get('provider') || lsGet('osborn-provider') || 'gemini'
-  const voiceArch = params.get('voiceArch') || 'pipeline' // only 'pipeline' is supported now
-  const codingAgent = params.get('agent') || lsGet('osborn-coding-agent') || 'claude'
+  // Off /chat these come from the call's /chat URL, not the page being viewed.
+  const callParams = onChatRoute ? params : new URLSearchParams(lastChatSearchRef.current)
+  const provider = callParams.get('provider') || lsGet('osborn-provider') || 'gemini'
+  const voiceArch = callParams.get('voiceArch') || 'pipeline' // only 'pipeline' is supported now
+  const codingAgent = callParams.get('agent') || lsGet('osborn-coding-agent') || 'claude'
   // Captured ONCE for the page life (#71): VoiceRoom rewrites ?session= with
   // history.replaceState as soon as the live session id is known (new session,
   // or after a switch) so a reload lands back in it. That rewrite must not
@@ -209,10 +265,13 @@ export function ChatSessionProvider({ children }: { children: React.ReactNode })
   const [authInProgress, setAuthInProgress] = useState(false)
   const [idleStopped, setIdleStopped] = useState(false)
   const [rejoining, setRejoining] = useState(false)
+  // The user ended the call (or it ended for good): off /chat the shell unmounts it.
+  const [ended, setEnded] = useState(false)
 
   // The mounted chat (VoiceRoom) and the typed messages waiting for the agent.
   // Both live here so a remount of the room and the chat loses neither.
   const chatRef = useRef<ChatHandle | null>(null)
+  const liveRoomRef = useRef<Room | null>(null)
   const queuedTextRef = useRef<QueuedText[]>([])
   const composerDraft = useRef('')
   const seedSent = useRef(false)
@@ -502,9 +561,9 @@ export function ChatSessionProvider({ children }: { children: React.ReactNode })
   }, [connected, idleStopped, lastActivityAt, activeSandboxId])
 
   const liveSessionId = useCallback((): string | null => {
-    const live = typeof window !== 'undefined' ? sessionParamsFromSearch(window.location.search).sessionId : null
+    const live = sessionParamsFromSearch(chatSearch()).sessionId
     return live || preSelectedSessionId
-  }, [preSelectedSessionId])
+  }, [preSelectedSessionId, chatSearch])
 
   // ── Connection flow ──────────────────────────────────────────────
   const connect = useCallback(async () => {
@@ -517,6 +576,7 @@ export function ChatSessionProvider({ children }: { children: React.ReactNode })
     setAgentReady(false)
     setError(null)
     setSignInRequired(false)
+    setEnded(false)
     // A reconnect after the idle stop: the room only mounts while !idleStopped,
     // and agent_ready can't arrive without the room.
     setIdleStopped(false)
@@ -596,7 +656,7 @@ export function ChatSessionProvider({ children }: { children: React.ReactNode })
       // dashboard launches, so fall back to the localStorage value the dashboard
       // writes — the guest/test lanes still pass ?agentUrl= and win here.
       const urlAgentParam = typeof window !== 'undefined'
-        ? (new URLSearchParams(window.location.search).get('agentUrl')
+        ? (new URLSearchParams(chatSearch()).get('agentUrl')
             || (() => { try { return localStorage.getItem('osborn-agent-url') } catch { return null } })())
         : null
       let effectiveMode: string = connectionMode
@@ -753,9 +813,7 @@ export function ChatSessionProvider({ children }: { children: React.ReactNode })
       // Resume the session the URL pins NOW, not the one the page opened with: a
       // reconnect after a switch (or after a new session got its id) must rejoin
       // the live session (#71). On first connect the two are the same.
-      const live = typeof window !== 'undefined'
-        ? sessionParamsFromSearch(window.location.search)
-        : { sessionId: null, workingDirectory: '' }
+      const live = sessionParamsFromSearch(chatSearch())
       const connectSessionId = liveSessionId()
       // Never send an EMPTY cwd when one is known: an older agent still trusts
       // this hint raw, and an empty one boots it in the workspace ROOT (#112).
@@ -810,6 +868,7 @@ export function ChatSessionProvider({ children }: { children: React.ReactNode })
     codingAgent,
     liveSessionId,
     workingDirectory,
+    chatSearch,
   ])
 
   // Auto-connect when this tab becomes the controller (first mount, or after
@@ -927,7 +986,9 @@ export function ChatSessionProvider({ children }: { children: React.ReactNode })
       fetch(`${agentUrl}/leave-room`, { method: 'POST' }).catch(() => {})
     }
     captureSessionLog()
-    router.push('/dashboard')
+    // Off /chat (the call bar's End) the user stays on the page they are on.
+    setEnded(true)
+    if (onChatRef.current) router.push('/dashboard')
   }, [router, activeSandboxId, agentUrl, captureSessionLog, cancelConnect])
 
   // Reconnect-attempt guard: bound auto-rejoin so a truly-down machine can't
@@ -976,6 +1037,8 @@ export function ChatSessionProvider({ children }: { children: React.ReactNode })
       setStatusMsg('This session is now active on another device.')
       setConnected(false)
       setAgentReady(false)
+      // Off /chat nobody sees the notice: the call ends here.
+      if (!onChatRef.current) setEnded(true)
       return
     }
     const terminal =
@@ -984,7 +1047,8 @@ export function ChatSessionProvider({ children }: { children: React.ReactNode })
       reason === DisconnectReason.PARTICIPANT_REMOVED
     if (terminal) {
       captureSessionLog()
-      router.push('/dashboard')
+      setEnded(true)
+      if (onChatRef.current) router.push('/dashboard')
       return
     }
     // Network-class drop → try to rejoin the same room (bounded), don't bounce.
@@ -994,7 +1058,8 @@ export function ChatSessionProvider({ children }: { children: React.ReactNode })
     }
     console.log('🔁 Auto-rejoin attempts exhausted — returning to dashboard')
     captureSessionLog()
-    router.push('/dashboard')
+    setEnded(true)
+    if (onChatRef.current) router.push('/dashboard')
   }, [router, captureSessionLog, rejoin])
 
   // Retry / Reconnect: start from a clean slate so the pre-token screen shows
@@ -1107,7 +1172,7 @@ export function ChatSessionProvider({ children }: { children: React.ReactNode })
   // LiveKit can surface a zombie or agent-less `connected` room after resume.
   useEffect(() => {
     const onVisible = () => {
-      if (document.visibilityState === 'visible') checkRoom(chatRef.current?.room ?? null, '[foreground] session dropped while backgrounded')
+      if (document.visibilityState === 'visible') checkRoom(chatRef.current?.room ?? liveRoomRef.current, '[foreground] session dropped while backgrounded')
     }
     document.addEventListener('visibilitychange', onVisible)
     return () => document.removeEventListener('visibilitychange', onVisible)
@@ -1196,7 +1261,11 @@ export function ChatSessionProvider({ children }: { children: React.ReactNode })
     seedSent,
     liveSessionId,
     isController: controlsEnabled(tabRole),
+    chatSearch,
   }
+
+  const keepAlive = callKeepAlive({ ended, connecting, hasToken: !!token })
+  useEffect(() => { onKeepAliveChange?.(keepAlive) }, [keepAlive, onKeepAliveChange])
 
   // Bug 7cf00ae6: LiveKitRoom publishes the mic on EVERY signal (re)connect,
   // so after the browser denied it each reconnect re-asked and re-raised the
@@ -1289,7 +1358,9 @@ export function ChatSessionProvider({ children }: { children: React.ReactNode })
   // Why not always render LiveKitRoom with a nullable token: the LiveKit
   // component requires a non-null token at mount time and logs noisy errors
   // if given null. Conditional mount is cleaner.
-  const guardCopy = tabGuardCopy(tabRole)
+  // The tab guard is the /chat page's; off it the shell shows no call.
+  const guardCopy = onChatRoute ? tabGuardCopy(tabRole) : null
+  if (restartCall) return <ChatSessionContext.Provider value={value}>{null}</ChatSessionContext.Provider>
   if (guardCopy) {
     return (
       <ChatSessionContext.Provider value={value}>
@@ -1329,9 +1400,11 @@ export function ChatSessionProvider({ children }: { children: React.ReactNode })
           video={enableVideo}
           options={roomOptions}
           onDisconnected={disconnectFromLiveKitLifecycle}
-          className="w-full flex justify-center"
+          // Off /chat the room holds only the audio and the fixed call bar.
+          className={onChatRoute ? 'w-full flex justify-center' : 'contents'}
         >
           <RoomAudioRenderer />
+          <CallRoomTracker roomRef={liveRoomRef} reportActivity={!onChatRoute} onActivity={markVoiceActivity} />
           {children}
         </LiveKitRoom>
       ) : (
