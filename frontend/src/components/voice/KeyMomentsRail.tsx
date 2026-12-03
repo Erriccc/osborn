@@ -55,9 +55,14 @@ export function KeyMomentsRail({ rows, scrollRef, replayAt, onReplay, promptChec
   const prev = replayAt ? stepMoment(moments, rows, replayAt, -1) : null
   const next = replayAt ? stepMoment(moments, rows, replayAt, 1) : null
   const restorePrompt = restore ? clip(promptCheckpoints?.find(c => c.id === restore.checkpointId)?.text ?? '', 60) : ''
-  const leave = () => { if (restore) onRestoreStep?.('close', restore.checkpointId); onReplay(null) }
+  const leave = () => { if (restore && fileRestore?.phase !== 'restoring') onRestoreStep?.('close', restore.checkpointId); onReplay(null) }
 
   return (<>
+    {!replayAt && onRestoreStep && fileRestore && (fileRestore.phase === 'restoring' || fileRestore.phase === 'done' || fileRestore.phase === 'error') && (
+      <div className="absolute top-2 left-1/2 -translate-x-1/2 z-20">
+        <RestorePanel checkpointId={fileRestore.checkpointId} prompt={clip(promptCheckpoints?.find(c => c.id === fileRestore.checkpointId)?.text ?? '', 60)} state={fileRestore} onStep={onRestoreStep} />
+      </div>
+    )}
     {replayAt && (
       <div className="absolute top-2 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center">
       <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-surface-2 border border-amber-400/50 text-xs text-ink shadow-lg">

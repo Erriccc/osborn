@@ -6272,6 +6272,7 @@ async function main() {
     }
 
     if (!reattached) {
+      clientNotes.dropRestored() // a restore note belongs to the session it was made in
       console.log(`🎯 PIPELINE MODE: Claude SDK + parallel fast brain`)
       // Pipeline mode = direct mode underneath + parallel fast brain
       // Fast brain runs in PipelineDirectLLM.chat() — fires Gemini alongside Claude

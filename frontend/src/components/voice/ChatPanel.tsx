@@ -108,9 +108,9 @@ export function ChatPanel({
     if (lastUserId !== seenUserId.current) { seenUserId.current = lastUserId; setReplayAt(null) }
   }, [lastUserId])
 
-  // A restore panel belongs to the replay: leaving it (a new turn included) closes the panel unless a restore is running.
+  // A restore panel belongs to the replay: leaving it (a new turn included) closes an unfinished preview; a running or finished restore keeps its panel until the user closes it.
   useEffect(() => {
-    if (!replayAt && fileRestore && fileRestore.phase !== 'restoring') onRestoreStep?.('close', fileRestore.checkpointId)
+    if (!replayAt && fileRestore && (fileRestore.phase === 'previewing' || fileRestore.phase === 'confirm')) onRestoreStep?.('close', fileRestore.checkpointId)
   }, [replayAt, fileRestore, onRestoreStep])
 
   // Entering, stepping or leaving a replay lands on the end of what is shown.
