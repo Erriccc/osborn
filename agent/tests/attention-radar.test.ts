@@ -27,7 +27,7 @@ const fakeGh = async (p: string, _raw?: boolean): Promise<any> => {
   const [, repo, rest] = m
   const stale = repo === STALE
   if (rest.startsWith('commits')) return stale ? [] : [{ committer: { login: 'a' }, author: { login: 'a' }, commit: { committer: { date: iso(3 * DAY) } } }]
-  if (rest.startsWith('issues?state=open&labels=')) return [{ number: 11, title: 'Handle nested lists', state: 'open', assignees: [], labels: [{ name: 'help wanted' }], user: { type: 'User' } }]
+  if (rest.startsWith('issues?state=open&labels=')) return [{ number: 11, title: 'Markdown parser drops nested lists', state: 'open', assignees: [], labels: [{ name: 'help wanted' }], user: { type: 'User' } }]
   if (rest.startsWith('labels')) return [{ name: 'help wanted' }]
   if (rest.startsWith('issues') || rest.startsWith('pulls') || rest.startsWith('releases')) return []
   if (rest === 'contents/') return []
