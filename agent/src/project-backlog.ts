@@ -100,7 +100,7 @@ export function orderForDispatch<T extends { source?: 'explicit' | 'inferred'; a
     .map((x) => x.b)
 }
 
-/** Whether the queued item for `instruction` is still open in the project's backlog (not dismissed, done or started since). */
+/** Whether the queued item for `instruction` is still open in the project's backlog: not dismissed, done, started or filed as an issue since. */
 export function isQueuedOpen(cwd: string, project: string, instruction: string): boolean {
   const rec = queuedLoopRecord(instruction, project)
   const key = loopKey(rec.kind, rec.text ?? '')

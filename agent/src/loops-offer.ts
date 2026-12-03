@@ -15,8 +15,9 @@ const MAX_LOOP_TRIES = 2
 
 type Held = { k: string; cwd: string; project: string; instruction: string; offers: number; last: number; source: 'explicit' | 'inferred'; at: string; tries: number }
 
-export function makeOfferer(deps: { hubIdle: () => boolean; now?: () => number }) {
+export function makeOfferer(deps: { hubIdle: () => boolean; now?: () => number; /** False once the user dismissed, closed or filed the item in the backlog: it is then neither offered nor sent. */ stillOpen?: (cwd: string, project: string, instruction: string) => boolean }) {
   const items = new Map<string, Held>()
+  const open = (i: Held) => !i.cwd || !deps.stillOpen || deps.stillOpen(i.cwd, i.project, i.instruction)
   const now = deps.now ?? Date.now
   const key = (project: string, instruction: string) => queuedLoopRecord(instruction, project).id!
   return {
@@ -32,6 +33,7 @@ export function makeOfferer(deps: { hubIdle: () => boolean; now?: () => number }
       if (!deps.hubIdle()) return null
       const t = now()
       for (const i of orderForDispatch([...items.values()])) {
+        if (!open(i)) { items.delete(i.k); continue }
         if (t - i.last < OFFER_REPEAT_MS) continue
         i.last = t
         if (++i.offers >= MAX_OFFERS) items.delete(i.k)
@@ -41,13 +43,13 @@ export function makeOfferer(deps: { hubIdle: () => boolean; now?: () => number }
     },
     /**
      * The opt-in backlog loop's next item (same order), at most 2 tries each; it leaves the list only when `started` is
-     * called. `stillOpen` (folder, project, instruction): an item the user dismissed or closed since is dropped, not sent.
+     * called. An item no longer open (see `deps.stillOpen`) is dropped, not sent.
      */
-    takeForLoop(stillOpen: (cwd: string, project: string, instruction: string) => boolean = () => true): { project: string; instruction: string } | null {
+    takeForLoop(): { project: string; instruction: string } | null {
       if (!deps.hubIdle()) return null
       for (const i of orderForDispatch([...items.values()])) {
+        if (!open(i)) { items.delete(i.k); continue }
         if (i.tries >= MAX_LOOP_TRIES) continue
-        if (i.cwd && !stillOpen(i.cwd, i.project, i.instruction)) { items.delete(i.k); continue }
         i.tries++
         i.last = now()  // in flight: not offered to the hub for an hour meanwhile (a "yes" there would send it twice)
         return { project: i.project, instruction: i.instruction }
