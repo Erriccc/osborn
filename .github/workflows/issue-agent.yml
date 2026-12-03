@@ -162,12 +162,12 @@ jobs:
           github_token: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
           # Never merge or push to main (the Main ruleset is the real guard).
           # Allow the GitHub writes the job exists for: the auto-mode check
-          # blocked `gh issue comment` in the first two runs.
+          # blocked `gh issue comment` in the first two runs. Auto mode is set explicitly: allowed_bots turns off the action's auto default.
           claude_args: >-
-            --max-turns 200
+            --permission-mode auto --max-turns 200
             --disallowedTools "Bash(gh pr merge:*)" "Bash(git push origin main:*)"
             "Bash(git push origin HEAD:main:*)" "Bash(git push -f:*)" "Bash(git push --force:*)"
-            --allowedTools "Bash(gh issue comment:*)" "Bash(gh issue edit:*)" "Bash(gh pr create:*)" "Bash(gh pr edit:*)" "Bash(date:*)" "Bash(.claude/hooks/record-review.sh steward-reviewed)" "Bash(.claude/hooks/record-review.sh pre-pr-reviewed)" "Bash(.claude/hooks/record-review.sh pre-pr-findings-open)" "Bash(.claude/hooks/record-review.sh comment-id:*)" "Bash(gh pr ready --undo:*)" "Bash(gh api --method PATCH repos/${{ github.repository }}/issues/comments/* -F body=@scratch/*)"
+            --allowedTools "Bash(gh issue comment:*)" "Bash(gh issue edit:*)" "Bash(gh pr create:*)" "Bash(gh pr edit:*)" "Bash(gh issue view:*)" "Bash(gh issue list:*)" "Bash(gh pr view:*)" "Bash(gh pr diff:*)" "Bash(gh pr list:*)" "Bash(gh pr checks:*)" "Bash(date:*)" "Bash(.claude/hooks/record-review.sh steward-reviewed)" "Bash(.claude/hooks/record-review.sh pre-pr-reviewed)" "Bash(.claude/hooks/record-review.sh pre-pr-findings-open)" "Bash(.claude/hooks/record-review.sh comment-id:*)" "Bash(gh pr ready --undo:*)" "Bash(gh api --method PATCH repos/${{ github.repository }}/issues/comments/* -F body=@scratch/*)"
           # Commits authored as the owner (CLAUDE.md), not the default claude[bot].
           bot_id: '97201349'
           bot_name: Erriccc

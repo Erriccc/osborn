@@ -129,13 +129,16 @@ try {
   t('the workflow allowlists the comment-id recorder and the exact comment edit', () => {
     const wf = readFileSync(join(ROOT, '.github', 'workflows', 'issue-agent.yml'), 'utf8')
     assert.match(wf, /"Bash\(\.claude\/hooks\/record-review\.sh comment-id:\*\)"/)
-    assert.match(wf, /"Bash\(gh api --method PATCH repos\/\$\{\{ github\.repository \}\}\/issues\/comments\/\* -F body=@scratch\/\*\)"/)
+    // The only gh api allowlisted: the exact comment edit (never a wildcard gh api).
+    assert.deepEqual(wf.match(/"Bash\(gh api[^"]*\)"/g), ['"Bash(gh api --method PATCH repos/${{ github.repository }}/issues/comments/* -F body=@scratch/*)"'])
   })
   t('the claude step lets only the loop App and github-actions[bot] dispatches through', () => {
     const wf = parseYaml(readFileSync(join(ROOT, '.github', 'workflows', 'issue-agent.yml'), 'utf8'))
     const step = Object.values<any>(wf.jobs).flatMap((j) => j.steps ?? []).find((s: any) => s.id === 'claude')
     // BOTS (scripts/issue-sweep.ts) is the one list; the workflows cannot import it, so they are checked against it.
     assert.deepEqual(step.with.allowed_bots.split(',').map((b: string) => `${b}[bot]`).sort(), [...BOTS].sort())
+    // With allowed_bots the action keeps its earlier permission defaults unless auto is set (#784, run 47027091825).
+    assert.match(step.with.claude_args, /(^|\s)--permission-mode auto(\s|$)/)
     const gate = String(wf.jobs.target.if)
     assert.deepEqual([...gate.matchAll(/sender\.login == '([^']+\[bot\])'/g)].map((m) => m[1]).sort(), [...BOTS].sort())
     assert.doesNotMatch(gate, /\*|contains\(|endsWith\(/, 'no wildcard bot match')
