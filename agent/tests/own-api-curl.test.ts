@@ -54,7 +54,7 @@ for (const h of ['Content-Type:\nx application/json', 'Content-Type:\r\napplicat
 assert.equal(isOwnApiCurl(`curl ${base}/canvas -H 'content-type:\tapplication/json' ${J}`), true)
 
 // Every own-route curl the meetings skill shows (joined across line continuations) still passes.
-const skill = readFileSync(new URL('../.claude/skills/meetings/SKILL.md', import.meta.url), 'utf8')
+const skill = readFileSync(new URL('../plugin/skills/meetings/SKILL.md', import.meta.url), 'utf8')
 const own = [...skill.matchAll(/^curl [^\n]*localhost:8741\/(?:canvas|tts|noise-cancel)[^\n\\]*(?:\\\n[^\n]*)?/gm)].map(m => m[0])
 assert.ok(own.length >= 3, 'found the skill curls')
 for (const c of own) assert.equal(isOwnApiCurl(c), true, c)

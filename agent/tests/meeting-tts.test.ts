@@ -111,7 +111,7 @@ it('synth: soniox fails and no OPENAI_API_KEY → null, openai never called', as
   assert.equal(m.calls[0][0], SONIOX_TTS_URL)
 })
 it('synth: all providers fail → null', async () => {
-  const m = mockFetch(() => err(429, 'insufficient_quota'))
+  const m = mockFetch(() => err(500, 'insufficient_quota'))
   assert.equal(await synthMeetingAudio('hi', { env: { SONIOX_API_KEY: 'sk', OPENAI_API_KEY: 'ok' }, fetchImpl: m.f }), null)
   assert.equal(m.calls.length, 2)
 })

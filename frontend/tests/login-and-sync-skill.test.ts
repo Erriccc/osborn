@@ -24,7 +24,7 @@ delete process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
 const bare = await (await GET()).text()
 assert.ok(bare.includes('Not available from this copy') && !bare.includes('/auth/v1/otp'))
 
-const seed = readFileSync(new URL('../../agent/.claude/skills/voice-native-sync/SKILL.md', import.meta.url), 'utf8')
+const seed = readFileSync(new URL('../../agent/plugin/skills/voice-native-sync/SKILL.md', import.meta.url), 'utf8')
 assert.match(seed, /^Version: 5$/m)
 const heads = (t: string) => ['## CREDENTIALS', '### Option A: paste from Settings', '### Option B: sign in with an email code', '## UPLOAD', '## DOWNLOAD']
 for (const h of heads(seed)) assert.ok(seed.includes(h) && served.includes(h), h)
