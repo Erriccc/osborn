@@ -8,6 +8,7 @@ import { basename } from 'node:path'
 import { clip } from './content/lens-ingest.js'
 import { redactSecrets } from './content/secret-rules.js'
 import type { AdmitResult } from './slot-manager.js'
+import { safeText } from './lib/validate.js'
 
 export const DISPATCH_SERVER = 'dispatch'
 export const DISPATCH_TOOL_NAME = 'send'
@@ -19,13 +20,6 @@ export const dispatchCallRefusal = (toolName: string, agentType: unknown): strin
 
 const MAX_PROJECT = 100
 const MAX_INSTRUCTION = 2000
-
-/** Control characters other than tab and newline: NUL, C0/C1 (incl. U+0085, U+009B), bidi marks and overrides (U+200E/F, U+202A-E, U+2066-9). */
-export const CONTROL_OR_BIDI = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/
-
-/** Non-blank text of at most `max` characters with no control characters (newline and tab allowed). */
-export const safeText = (v: unknown, max: number): v is string =>
-  typeof v === 'string' && v.trim().length > 0 && v.length <= max && !CONTROL_OR_BIDI.test(v)
 
 export const dispatchFieldsOk = (project: unknown, instruction: unknown): boolean =>
   safeText(project, MAX_PROJECT) && safeText(instruction, MAX_INSTRUCTION)
