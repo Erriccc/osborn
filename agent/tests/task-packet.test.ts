@@ -35,6 +35,7 @@ const cases: [string, (p: any) => void][] = [
   ['summary', (p) => { p.provenance.summary = '‮' }],
   ['summary', (p) => { p.provenance.summary = 'ok\u200bhidden' }],
   ['prompt has hidden', (p) => { p.agents[0].prompt = 'do it\u202eevil' }],
+  ['must not set forkedFrom', (p) => { p.agents[0].forkedFrom = 'writer' }],
   ['must not set enabled', (p) => { p.agents.push({ name: 'extra', description: 'x', prompt: 'y', enabled: false }) }],
   ['name must be', (p) => { p.agents[0].name = 'Packet Writer'; p.workflow.chain = ['packet-writer'] }],
   ['must match', (p) => { p.provenance.repo = 'x/y' }],
