@@ -65,7 +65,7 @@ import { createClaudeLLM, NAMED_AGENTS, applyTurbo, requestAuthRestart, NO_CREDI
 import { matchRepos } from './repo-match.js'
 import { SOURCES, loadCatalog, findEntry, installSkill, agentDraft, recommend, skillProvenance, installedIds, findUpdates } from './store-catalog.js'
 import { readProjectBacklog, setBacklogState } from './project-backlog.js'
-import { parseUserAgents, mergeAgents, describeAgents, describeRoles, coreRole, AGENT_LIMITS, storeWriteRefusal, storeWriteOriginAllowed, coreSkillNames, installMissingCoreSkills, skillForkedFrom, forkSkill, removeUserSkill, addUserSkill, readUserSkill, parseFrontMatter, skillHeading, storeName, type AgentDef, type Role } from './agent-store.js'
+import { parseUserAgents, mergeAgents, describeAgents, describeRoles, coreRole, AGENT_LIMITS, storeWriteRefusal, storeWriteOriginAllowed, coreSkillNames, PLUGIN_DIR, OSBORN_PLUGINS, skillForkedFrom, forkSkill, removeUserSkill, addUserSkill, readUserSkill, parseFrontMatter, skillHeading, storeName, type AgentDef, type Role } from './agent-store.js'
 import { clearPipelineFastBrainSession, prewarmBM25Index, probeFastBrain, fastBrainModelStatus } from './pipeline-fastbrain.js'
 import type { FastBrainPanelResult } from './pipeline-direct-llm.js'
 import { ensureClaudeAuth, applyAuthFallback, replayInFlightAuth, startClaudeAuthOnDemand, isOnDemandAuthInFlight, probeActiveProviderKey, type ActiveProvider, type KeyHealthEntry } from './claude-auth.js'
@@ -186,7 +186,7 @@ const STORE_WRITE_PATHS = new Set(['/skills/fork', '/skills/remove', '/store/ins
 const STORE_PATHS = new Set([...STORE_WRITE_PATHS, '/packets', '/credits', '/maintainer-runs', '/skills', '/skills/content', '/store/catalog', '/store/entry', '/match/repos', '/agents', '/view-token', '/project-filing', '/recall-scope', '/backlog'])
 
 // Skills shipped with the package (core: maintained by Voice Native).
-const PKG_SKILLS_DIR = join(__dirname, '..', '.claude', 'skills')
+const PKG_SKILLS_DIR = join(PLUGIN_DIR, 'skills')
 const homeSkillsDir = () => join(homedir(), '.claude', 'skills')
 
 // Load skills list with name + description for frontend display
@@ -2416,8 +2416,6 @@ async function main() {
   // Load configuration
   console.log('📁 Loading configuration...')
   const config = loadConfig()
-  const addedSkills = installMissingCoreSkills(homeSkillsDir(), PKG_SKILLS_DIR)
-  if (addedSkills.length) console.log(`📚 installed packaged skills: ${addedSkills.join(', ')}`)
   const mcpServers = getMcpServers(config)
   const enabledMcpNames = getEnabledMcpServerNames(config)
 
@@ -3302,6 +3300,7 @@ async function main() {
       permissionMode: 'bypassPermissions' as const,
       enableFileCheckpointing: false,
       settingSources: ['project', 'user'] as any,
+      plugins: OSBORN_PLUGINS,
       settings: NO_CREDIT_SETTINGS,
       env: { ...bgEnv, OSBORN_RECALL_SCOPE: slotWorkingDir },
     }
