@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { userEchoText, ClientNoteQueue } from '../src/transcript-wiring.js'
 import { confirmGate, dryRunKey, REWIND_PREVIEW_TTL_MS } from '../src/rewind-confirm.js'
 import { CONTROL_MESSAGE_TYPES, READ_ONLY_MESSAGE_TYPES } from '../src/data-sender-auth.js'
+import { cutAttachments } from '../src/content/transcript-sanitizer.js'
 
 const src = (f: string) => readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'src', f), 'utf-8')
 const idx = src('index.ts')
@@ -38,7 +39,8 @@ assert.match(llm, /rewindFiles\(checkpointId, \{ dryRun: true \}\)/, 'preview is
 assert.match(llm, /callbacks\.onCheckpoint\(msg\.uuid, realPromptText\(msg\)\)/, 'the persistent session (direct and pipeline) records prompt restore points')
 assert.match(llm, /unknown restore point/,'only a recorded prompt checkpoint can be previewed')
 assert.match(handler, /Files changed since the preview/, 'a confirm re-checks the file list')
-assert.match(llm, /userEchoText\(previewUserText/, 'restore point text matches the chat row echo')
+assert.match(llm, /cutAttachments\(userEchoText\(previewUserText/, 'restore point text matches the chat row echo, attachments cut')
+assert.equal(cutAttachments('fix this\n\n[File: a.txt]\nhello\n\n[Image: b](u)'), 'fix this', 'the attachment cut ends the prompt at its first attachment')
 assert.equal(userEchoText('[time: 2026-12-03 10:00 local] fix the bug'), 'fix the bug', 'typed turns match their chat row')
 assert.ok(!userEchoText('[NOTIFICATION] spoke report'), 'injected turns are not restore points')
 const notes = new ClientNoteQueue()

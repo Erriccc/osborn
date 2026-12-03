@@ -14,7 +14,7 @@ import { saveSessionMetadata, getSessionWorkspace, previewUserText } from './con
 import { statusManager } from './status-manager.js'
 import { getResearchSystemPrompt, getDirectModeResearchPrompt, getTurnShapeReminder, SPEAK_CADENCE_N, getSpeakCadenceNudge, getStewardPrompt, getChainReminder, getGroundingBlock, getRecalledContextBlock, getFollowThroughRecap, getPointsChecklist, getLongLocalWriteNote, PHONE_TOOLS_DENIED, SCREEN_NO_FRAME_NOTE, getScreenFrameCapNote } from './prompts.js'
 import { dispatchCallRefusal, DISPATCH_TOOL } from './dispatch.js'
-import { steersTurn } from './content/transcript-sanitizer.js'
+import { steersTurn, cutAttachments } from './content/transcript-sanitizer.js'
 import { userEchoText } from './transcript-wiring.js'
 import { phoneToolPolicy } from './data-sender-auth.js'
 import { openStore, recall, storeExists, updateSessionStore, getStorePath, type RecallHit } from './session-store.js'
@@ -1237,10 +1237,9 @@ async function buildMachineNudge(): Promise<string> {
   }
 }
 
-/** The text of a real user prompt (not a tool result, not a sub-agent turn), else ''.
- *  The attachment cut is frontend chat-echo.ts ATTACHMENT_LINE_RE, kept identical so the chat pairs the row. */
+/** The text of a real user prompt (not a tool result, not a sub-agent turn), attachments cut, else ''. */
 function realPromptText(message: any): string {
-  return message.parent_tool_use_id ? '' : (userEchoText(previewUserText(message.message?.content) ?? '') ?? '').replace(/\n*\[(?:Image|File)(?: attached)?:[^\]]*\](?:\([^)]*\))?[\s\S]*$/, '').replace(/\s+/g, ' ').trim()
+  return message.parent_tool_use_id ? '' : cutAttachments(userEchoText(previewUserText(message.message?.content) ?? '') ?? '').replace(/\s+/g, ' ').trim()
 }
 
 export class ClaudeLLM extends llm.LLM {
