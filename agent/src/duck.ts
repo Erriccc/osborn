@@ -7,7 +7,7 @@
 export const DUCK_LEVEL = 0.35
 
 // How long the duck holds after VAD goes quiet (#720 item 4): a pause inside a sentence must not bring the
-// agent back to full volume. The restore also waits while interims are still arriving.
+// agent back to full volume.
 export const DUCK_HOLD_MS = 1300
 
 /** Returns a NEW array with gain ramped linearly from `from` to `to`. Identity (same ref) at 1→1. */

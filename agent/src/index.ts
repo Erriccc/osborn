@@ -6429,20 +6429,16 @@ async function main() {
         console.log(`👤 User state: ${prev} → ${ev.newState} (agent: ${agentState})` + (overAgent ? ` [agentSpeakingForMs ${Date.now() - speakingSince}, aecWarmupRemaining ${(sess as any)._aecWarmupRemaining}]` : ''))
 
         // Native duck: drop agent TTS to DUCK_LEVEL while the user talks over it;
-        // restore DUCK_HOLD_MS after they go quiet and no interim is arriving (cancelled if they speak again).
+        // restore DUCK_HOLD_MS after they go quiet (cancelled if they speak again).
         if (ev.newState === 'speaking') {
           if (duckRestoreTimer) { clearTimeout(duckRestoreTimer); duckRestoreTimer = null }
           if (agentState === 'speaking') currentDuck?.setDuck(DUCK_LEVEL, 'user speaking')
         } else {
           if (duckRestoreTimer) clearTimeout(duckRestoreTimer)
-          const armRestore = () => {
-            duckRestoreTimer = setTimeout(() => {
-              duckRestoreTimer = null
-              if (transcriptRecent(lastUserTranscriptAt, Date.now())) { armRestore(); return }  // words still arriving (#720 item 4)
-              currentDuck?.setDuck(1, 'user quiet')
-            }, DUCK_HOLD_MS)
-          }
-          armRestore()
+          duckRestoreTimer = setTimeout(() => {
+            duckRestoreTimer = null
+            currentDuck?.setDuck(1, 'user quiet')
+          }, DUCK_HOLD_MS)
         }
 
         if (ev.newState === 'speaking' && agentState === 'speaking') {
