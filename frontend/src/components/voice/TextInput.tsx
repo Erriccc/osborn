@@ -1,12 +1,12 @@
 'use client'
 
 import React, { useState, useRef } from 'react'
-import { VIDEO_ACCEPT } from '@/lib/attachments'
+import { VIDEO_ACCEPT, type AttachmentKind } from '@/lib/attachments'
 
 export interface AttachedFile {
   file: File
   preview?: string
-  type: 'image' | 'video' | 'file'
+  type: AttachmentKind
   uploadStatus?: 'pending' | 'uploading' | 'uploaded' | 'error'
   uploadedUrl?: string
   uploadError?: string
