@@ -79,7 +79,7 @@ export function KeyMomentsRail({ rows, scrollRef, replayAt, onReplay, promptChec
     <div className="absolute right-1 top-44 bottom-4 w-5 z-10 hidden lg:flex flex-col items-center pointer-events-none" aria-label="Key moments">
       <CopyButton text={markdown} label="⧉" copiedLabel="✓" title="Copy key moments"
         className="pointer-events-auto mb-1 text-[10px] leading-none text-gray-400 hover:text-ink min-h-5 min-w-5" />
-      {token && <CopyButton text={`${typeof window === 'undefined' ? '' : window.location.origin}/m?d=${token}`} label="🔗" copiedLabel="✓" title="Copy a link to a clip of the key moments (opens without signing in)"
+      {token && <CopyButton text={`${typeof window === 'undefined' ? '' : window.location.origin}/m?d=${token}`} label="🔗" copiedLabel="✓" title="Copy a link to a clip of the key moments (opens without signing in; from a local app it works on this machine only)"
         className="pointer-events-auto mb-1 text-[10px] leading-none text-gray-400 hover:text-ink min-h-5 min-w-5" />}
       <button onClick={() => onReplay(replayAt ? null : rows[rows.length - 1]?.id ?? null)} aria-pressed={!!replayAt}
         title={replayAt ? 'Back to live' : 'Replay: click a mark to see the conversation up to it'} aria-label="Replay key moments"

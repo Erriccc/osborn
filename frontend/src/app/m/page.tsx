@@ -12,12 +12,12 @@ export const metadata: Metadata = { title: 'Key moments', robots: { index: false
 
 export default function MomentsClipPage({ searchParams }: { searchParams: { d?: string | string[] } }) {
   const d = Array.isArray(searchParams.d) ? searchParams.d[0] : searchParams.d
-  const moments = d && d.length <= 8000 ? decodeMoments(d) : []
+  const moments = d ? decodeMoments(d) : []
   return (
     <main className="min-h-screen bg-[var(--surface)] text-[var(--text-primary)]">
       <div className="max-w-2xl mx-auto px-5 py-10">
         <h1 className="text-xl font-semibold mb-1">Key moments</h1>
-        <p className="text-sm text-[var(--text-muted)] mb-6">A short clip of a conversation with Osborn.</p>
+        <p className="text-sm text-[var(--text-muted)] mb-6">Moments from a conversation, shared by link. Anyone can write a link like this.</p>
         {moments.length ? (
           <ol className="space-y-2">
             {moments.map((m, i) => (

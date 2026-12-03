@@ -33,6 +33,7 @@ const MAX_LABEL = 90
 const oneLine = (s: string) => norm(redactSecrets(s))
 // Verdicts and blocks matter most: they win a crowded rail slot and go first into a post.
 const isTop = (k: MomentKind) => k === 'verdict' || k === 'blocked'
+const rank = (k: MomentKind) => (isTop(k) ? 0 : k === 'decision' ? 1 : 2)
 /** One moment as a line: the rail's tooltip and a line of the post. */
 export const momentLine = (m: KeyMoment) => `${KIND_TITLE[m.kind]}: ${m.label}`
 const clip = (s: string) => clipTo(oneLine(s), MAX_LABEL)
@@ -83,7 +84,6 @@ const POST_MAX = 280
 
 /** A post for X: the moments that matter most (verdicts and blocks first), kept in conversation order, within the post limit. Empty when there is nothing to share. */
 export function momentsPost(moments: KeyMoment[]): string {
-  const rank = (k: MomentKind) => (isTop(k) ? 0 : k === 'decision' ? 1 : 2)
   const chosen = new Set<KeyMoment>()
   let used = 0
   for (const m of [...moments].sort((a, b) => rank(a.kind) - rank(b.kind) || a.pos - b.pos)) {
@@ -98,34 +98,33 @@ export function momentsPost(moments: KeyMoment[]): string {
 const KINDS = Object.keys(KIND_TITLE) as MomentKind[]
 const SHARE_MAX = 30
 const SHARE_URL_MAX = 6000
+const MAX_AT = 8.64e15 // the largest time a Date holds
 
 const toB64 = (s: string) => btoa(String.fromCharCode(...new TextEncoder().encode(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 const fromB64 = (s: string) => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)))
 
 /** The moments packed into a URL-safe token, so a shared clip needs no server store or sign-in. Verdicts and blocks win a crowded clip; the rest keep conversation order. Empty when there is nothing to share. */
 export function encodeMoments(moments: KeyMoment[]): string {
-  let keep = moments
-  if (keep.length > SHARE_MAX) {
-    const chosen = new Set([...keep].sort((a, b) => Number(isTop(b.kind)) - Number(isTop(a.kind)) || a.pos - b.pos).slice(0, SHARE_MAX))
-    keep = keep.filter(m => chosen.has(m))
-  }
-  while (keep.length) {
+  const ranked = [...moments].sort((a, b) => rank(a.kind) - rank(b.kind) || a.pos - b.pos).slice(0, SHARE_MAX)
+  while (ranked.length) {
+    const keep = moments.filter(m => ranked.includes(m))
     const token = toB64(JSON.stringify(keep.map(m => [KINDS.indexOf(m.kind), m.label, m.at])))
     if (token.length <= SHARE_URL_MAX) return token
-    keep = keep.slice(0, -1)
+    ranked.pop()
   }
   return ''
 }
 
 /** A token from `encodeMoments`, or from anyone's hand: every field is checked, labels are redacted again and clipped. Empty for a bad token. */
 export function decodeMoments(token: string): { kind: MomentKind; label: string; at: number }[] {
+  if (token.length > SHARE_URL_MAX) return []
   try {
     const raw = JSON.parse(fromB64(token))
     if (!Array.isArray(raw)) return []
     return raw.slice(0, SHARE_MAX).flatMap((r): { kind: MomentKind; label: string; at: number }[] => {
-      if (!Array.isArray(r) || !KINDS[r[0]] || typeof r[1] !== 'string') return []
+      if (!Array.isArray(r) || !Number.isInteger(r[0]) || !KINDS[r[0]] || typeof r[1] !== 'string') return []
       const label = clip(r[1])
-      return label ? [{ kind: KINDS[r[0]], label, at: Number.isFinite(r[2]) ? r[2] : 0 }] : []
+      return label ? [{ kind: KINDS[r[0]], label, at: Number.isFinite(r[2]) && Math.abs(r[2]) <= MAX_AT ? r[2] : 0 }] : []
     })
   } catch { return [] }
 }
