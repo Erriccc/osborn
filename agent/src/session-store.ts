@@ -31,7 +31,7 @@
 import Database from 'better-sqlite3'
 import * as sqliteVec from 'sqlite-vec'
 import { brotliCompressSync, brotliDecompressSync, constants as zlibConstants } from 'zlib'
-import { existsSync, statSync, openSync, readSync, closeSync, mkdirSync } from 'fs'
+import { existsSync, statSync, openSync, readSync, closeSync, mkdirSync, readdirSync } from 'fs'
 import { join, basename, resolve } from 'path'
 import { homedir } from 'os'
 import { envFlagOn } from './env-keys.js'
@@ -95,6 +95,21 @@ interface ExtractedRecord {
 // ============================================================
 // PATHS
 // ============================================================
+
+/** Every session.db under a project's osb dir, newest first. */
+export function listStores(cwd: string): { sessionId: string; path: string; mtime: number; bytes: number }[] {
+  const root = getOsbRoot(cwd)
+  if (!existsSync(root)) return []
+  const out: { sessionId: string; path: string; mtime: number; bytes: number }[] = []
+  for (const sid of readdirSync(root)) {
+    const p = join(root, sid, 'session.db')
+    if (existsSync(p)) {
+      const st = statSync(p)
+      out.push({ sessionId: sid, path: p, mtime: st.mtimeMs, bytes: st.size })
+    }
+  }
+  return out.sort((a, b) => b.mtime - a.mtime)
+}
 
 /** A project's `osb` root, holding one folder per session. */
 export function getOsbRoot(workingDir: string): string {

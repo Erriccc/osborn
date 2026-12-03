@@ -2941,7 +2941,7 @@ function VoiceRoomInner({
         // A named sub-agent finished (#212): persisted by the agent, rebuilt on reload by buildPriorItems.
         const at = typeof data.at === 'string' ? data.at : new Date().toISOString()
         setMessages(prev => [...prev, agentResultRow(`agent-result-${Date.now()}-${Math.random()}`, {
-          agent: String(data.agent), ...(data.role ? { role: String(data.role) } : {}), result: data.result, at,
+          agent: String(data.agent), ...(data.role ? { role: String(data.role) } : {}), result: data.result, at, ...(data.checkedBy ? { checkedBy: String(data.checkedBy) } : {}),
         })])
       } else if (data.type === 'steward_gate') {
         // The steward sign-off gate advised on or refused a commit / push / PR. Persisted by the agent (#254).
