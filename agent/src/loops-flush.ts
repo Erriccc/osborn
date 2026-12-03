@@ -120,11 +120,11 @@ export async function flushSession(sessionId: string, cwd: string, deps: FlushDe
       for (const it of payload) {
         const d = byDecision.get(it.key)!
         const id = byKey.get(d.key)!
-        // The user's own explicit ask is never judged away as noise: a skip of one files it like 'file'.
+        // The user's own explicit ask is never judged away as noise: a skip or merge of one files it like 'file'.
         if (d.action === 'skip' && it.source !== 'explicit') appendLoopRecord(sessionId, cwd, { kind: 'judged', id })
         // Not 'filed': the recap would tell the user it was filed, and the issue may be closed.
         else if (d.action === 'duplicate') appendLoopRecord(sessionId, cwd, { kind: 'judged', id })
-        else if (d.action === 'merge') merged.set(id, d.into)
+        else if (d.action === 'merge' && it.source !== 'explicit') merged.set(id, d.into)
         else if (keep.length < room) keep.push(it)
       }
       payload.splice(0, payload.length, ...keep)
