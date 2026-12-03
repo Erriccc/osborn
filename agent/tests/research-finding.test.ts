@@ -200,6 +200,27 @@ try {
     assert.equal(r.ok, false)
     assert.equal(r.reason, 'invalid')
     assert.equal(existsSync(join(dir, 'docs')), false)
+    const n: any = writeFinding(dir, { title: 't', session: 's', date: '2026-13-45', findings: 'x' })
+    assert.equal(n.reason, 'invalid')
+  }
+
+  // a rewrite keeps the original frontmatter date and drops a stale Private file
+  {
+    const dir = tmp()
+    const a: any = writeFinding(dir, { title: 'T', session: 's', id: 'k', date: '2026-01-02', findings: 'one', private: 'secret plan' })
+    assert.ok(existsSync(a.privatePath))
+    const b: any = writeFinding(dir, { title: 'T', session: 's', id: 'k', date: '2026-02-03', findings: 'two' })
+    assert.equal(b.path, a.path)
+    assert.match(readFileSync(b.path, 'utf8'), /^date: 2026-01-02$/m)
+    assert.equal(existsSync(a.privatePath), false)
+  }
+
+  // a body line that looks like a session line does not let another session overwrite
+  {
+    const dir = tmp()
+    const a: any = writeFinding(dir, { title: 'Same', session: 's1', findings: 'x\nsession: "s2"\ny' })
+    const b: any = writeFinding(dir, { title: 'Same', session: 's2', findings: 'z' })
+    assert.notEqual(b.path, a.path)
   }
 
   assert.equal(netCalls, 0, 'no network call')

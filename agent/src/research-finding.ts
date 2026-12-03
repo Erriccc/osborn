@@ -4,11 +4,12 @@
 // Only the Findings file is in the tracked folder. The Private text and INDEX.md go to
 // docs/research/.private/, which holds a `*` .gitignore, so a `git add -A` never publishes them.
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { detectSecrets } from './content/secret-rules.js'
 import { oneLine } from './content/lens-profile.js'
-import { cell } from './content/lens-library-index.js'
+import { cell, INDEX_FILE } from './content/lens-library-index.js'
+import { writeAtomic } from './content/content-manifest.js'
 
 export interface ResearchFinding {
   title: string
@@ -48,7 +49,7 @@ export function writeFinding(projectDir: string, f: ResearchFinding): WriteFindi
   const status = oneLine(f.status || 'draft')
   const baseSlug = slugify(oneLine(f.id || title))
   if (!title || !body || !f.session) return { ok: false, reason: 'invalid' }
-  if (f.date && !/^\d{4}-\d{2}-\d{2}$/.test(f.date)) return { ok: false, reason: 'invalid' }
+  if (f.date && (!/^\d{4}-\d{2}-\d{2}$/.test(f.date) || new Date(f.date).toISOString().slice(0, 10) !== f.date)) return { ok: false, reason: 'invalid' }
   const date = f.date || new Date().toISOString().slice(0, 10)
 
   const sources = (f.sources || []).map(oneLine).filter(Boolean)
@@ -59,32 +60,32 @@ export function writeFinding(projectDir: string, f: ResearchFinding): WriteFindi
   // Without an id, a title whose slug another session's finding already holds gets its own file.
   let slug = baseSlug
   const held = f.id ? null : existingFile(dir, slug)
-  if (held && !readFileSync(join(dir, held), 'utf8').includes(`\nsession: ${q(f.session)}\n`)) {
+  if (held && !readFileSync(join(dir, held), 'utf8').split('\n---\n')[0].includes(`\nsession: ${q(f.session)}`)) {
     slug = `${slug}-${hash(`${title}\n${f.session}`, 6)}`
   }
 
   const priv = (f.private || '').trim()
   const fingerprint = hash(`${title}\n${body}\n${priv}`, 12)
+  // A rewritten finding (same id) keeps its original date and file.
+  const existing = existingFile(dir, slug)
   const text =
-    `---\ntitle: ${q(title)}\ndate: ${date}\nsession: ${q(f.session)}\nid: ${q(slug)}\nfingerprint: ${q(fingerprint)}\n` +
+    `---\ntitle: ${q(title)}\ndate: ${existing ? existing.slice(0, 10) : date}\nsession: ${q(f.session)}\nid: ${q(slug)}\nfingerprint: ${q(fingerprint)}\n` +
     `visibility: ${f.visibility === 'public' ? 'public' : 'private'}\nstatus: ${q(status)}\n` +
     `sources:${sources.length ? '' : ' []'}\n${sources.map((s) => `  - ${q(s)}`).join('\n')}${sources.length ? '\n' : ''}---\n\n` +
     `## Findings\n\n${body}\n`
 
-  mkdirSync(dir, { recursive: true })
-  // A rewritten finding (same id) keeps its original date and file.
-  const existing = existingFile(dir, slug)
-  const file = existing || `${date}-${slug}.md`
-  const path = join(dir, file)
-  writeFileSync(path, text)
-
   const privDir = join(dir, '.private')
   mkdirSync(privDir, { recursive: true })
-  writeFileSync(join(privDir, '.gitignore'), '*\n')
-  const privatePath = priv ? join(privDir, file) : undefined
-  if (privatePath) writeFileSync(privatePath, `# ${title}\n\n## Private\n\n${priv}\n`)
+  const file = existing || `${date}-${slug}.md`
+  const path = join(dir, file)
+  writeAtomic(path, text)
 
-  const indexPath = join(privDir, 'INDEX.md')
+  writeAtomic(join(privDir, '.gitignore'), '*\n')
+  const privatePath = priv ? join(privDir, file) : undefined
+  if (privatePath) writeAtomic(privatePath, `# ${title}\n\n## Private\n\n${priv}\n`)
+  else rmSync(join(privDir, file), { force: true })
+
+  const indexPath = join(privDir, INDEX_FILE)
   const row = `| [${file}](../${file}) | ${cell(title)} | ${existing ? existing.slice(0, 10) : date} | ${cell(status)} |`
   const old = existsSync(indexPath) ? readFileSync(indexPath, 'utf8') : INDEX_HEAD
   const lines = old.split('\n')
@@ -94,13 +95,13 @@ export function writeFinding(projectDir: string, f: ResearchFinding): WriteFindi
     while (lines.length && lines[lines.length - 1] === '') lines.pop()
     lines.push(row, '')
   }
-  writeFileSync(indexPath, lines.join('\n'))
+  writeAtomic(indexPath, lines.join('\n'))
   return { ok: true, path, indexPath, privatePath }
 }
 
 function existingFile(dir: string, slug: string): string | null {
   try {
-    return readdirSync(dir).find((n) => n.endsWith(`-${slug}.md`) && /^\d{4}-\d{2}-\d{2}-/.test(n) && n.slice(11, -3) === slug) || null
+    return readdirSync(dir).find((n) => /^\d{4}-\d{2}-\d{2}-/.test(n) && n.slice(11, -3) === slug) || null
   } catch {
     return null
   }
