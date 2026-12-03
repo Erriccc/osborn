@@ -469,7 +469,7 @@ function staleFacts(openPrs: any[]) {
     .flatMap((p) => p.workflow_runs ?? [])
   const run = (r) => ({ event: r.event, actor: r.actor?.login, status: r.status, conclusion: r.conclusion, title: r.display_title, created_at: r.created_at, updated_at: r.updated_at })
   return openPrs.map((p) => {
-    const agent = isBot(p.user?.login) && /^auto\/\d+-/.test(p.head?.ref ?? '')
+    const agent = isBot(p.user?.login) && linkedIssue({ head: { ref: p.head?.ref } }) !== null
     const base = { number: p.number, title: p.title, body: p.body, created_at: p.created_at, draft: !!p.draft, state: p.state, agent, headSha: p.head?.sha, headRef: p.head?.ref }
     if (p.draft && !agent) return base
     const st = tryGh(() => checkStates(gh(`repos/${REPO}/commits/${p.head.sha}/check-runs?per_page=100`).flatMap((x) => x.check_runs ?? []),
