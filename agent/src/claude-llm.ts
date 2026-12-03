@@ -3296,7 +3296,9 @@ class ClaudeLLMStream extends llm.LLMStream {
                     const skillPath = join(skillFolder, 'SKILL.md')
                     mkdirSync(skillFolder, { recursive: true })
                     const header = `---\nname: learned-behaviors\ndescription: "User corrections, preferences, domain knowledge, effective patterns, and anti-patterns learned across sessions; apply to align with how this user works."\nmetadata:\n  type: learned\n  source: postcompact\n  updated: ${today}\n---\n\n# Learned Behaviors\n\nAuto-extracted from voice sessions via PostCompact.\nLast updated: ${today} | Session: ${sessionId.substring(0, 8)}...\n\n`
-                    writeSyncFs(skillPath, header + learnings + '\n', 'utf-8')
+                    // CORRECTION lines are kept out of the skill (rewritten) so a later compaction cannot echo them back as new ones (#845).
+                    const skillText = learnings.replace(/^(\s*(?:[-*]\s*)?)CORRECTION:\s*(?:turn=\d+\s*\|\s*)?WRONG:\s*(.+?)\s*\|\s*WANTED:\s*/gm, '$1Earlier correction, avoid: $2; do instead: ')
+                    writeSyncFs(skillPath, header + skillText + '\n', 'utf-8')
                     console.log(`🧠 PostCompact: wrote learned behaviors to ${skillPath} (${learnings.length} chars)`)
                     skillsWritten++
                     skillNames.push('learned-behaviors')
@@ -3305,9 +3307,11 @@ class ClaudeLLMStream extends llm.LLMStream {
                     try {
                       const parsed = parseCorrectionLines(learnings)
                       if (parsed.length) {
-                        recordCorrections(correctionsFile(), sessionId, parsed)
-                        const { filed } = await promoteForProject(this.#opts.workingDirectory || process.cwd())
-                        if (filed) console.log(`🧠 PostCompact: filed ${filed} repeated correction(s)`)
+                        const projectDir = this.#opts.workingDirectory || process.cwd()
+                        recordCorrections(correctionsFile(), sessionId, parsed, Date.now(), projectDir)
+                        void promoteForProject(projectDir)
+                          .then(({ filed }) => { if (filed) console.log(`🧠 PostCompact: filed ${filed} repeated correction(s)`) })
+                          .catch((e) => console.error('⚠️ PostCompact: corrections filing failed:', e instanceof Error ? e.message : e))
                       }
                     } catch (corrErr) {
                       console.error('⚠️ PostCompact: corrections record failed:', corrErr instanceof Error ? corrErr.message : corrErr)

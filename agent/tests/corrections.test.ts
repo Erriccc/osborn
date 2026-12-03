@@ -36,13 +36,33 @@ await t('parser ignores malformed lines', () => {
     'CORRECTION: turn=x | WRONG: a | WANTED: b',
     'CORRECTION: turn=2 | WRONG:  | WANTED: b',
     'CORRECTION: turn=2 | WRONG: a | WANTED:   ',
-    'CORRECTION: WRONG: a | WANTED: b',
     'just some other text',
     '',
     'CORRECTION: turn=5 | WRONG: ok | WANTED: fine',
   ].join('\n'))
   assert.deepEqual(r, [{ turn: 5, wrong: 'ok', wanted: 'fine' }])
   assert.deepEqual(parseCorrectionLines(''), [])
+})
+
+await t('turn is optional', () => {
+  assert.deepEqual(parseCorrectionLines('CORRECTION: WRONG: a | WANTED: b'), [{ turn: null, wrong: 'a', wanted: 'b' }])
+})
+
+await t('counts are per project and ignore rows before `since`', () => {
+  const f = fresh()
+  recordCorrections(f, 's1', [one], 1000, '/a')
+  recordCorrections(f, 's2', [one], 2000, '/b')
+  const k = correctionKey(one.wrong, one.wanted)
+  assert.equal(correctionCounts(f, '/a').get(k)?.count, 1)
+  assert.deepEqual(promotable(f, 2, '/a'), [])
+  recordCorrections(f, 's3', [one], 3000, '/a')
+  assert.deepEqual(promotable(f, 2, '/a'), [k])
+  assert.deepEqual(promotable(f, 2, '/a', 2500), [])
+})
+
+await t('an unknown session is not recorded', () => {
+  const f = fresh()
+  assert.equal(recordCorrections(f, 'unknown', [one]), 0)
 })
 
 await t('key is 12 hex and stable under case, punctuation, whitespace', () => {
