@@ -918,7 +918,7 @@ function startApiServer(workingDir: string, port: number): void {
       const applied = body?.repo !== undefined ? applyProjectFiling(dir, { repo: body.repo })
         : isProjectMode(body?.mode) ? applyProjectFiling(dir, { mode: body.mode }) : null
       if (!applied) return reply(400, { error: 'send {mode} or {repo}' })
-      if (!applied.ok) return reply(applied.status, { error: applied.error })
+      if ('error' in applied) return reply(applied.status, { error: applied.error })
       return reply(200, { ...filingState(dir), dir })
     }
 
@@ -3364,7 +3364,7 @@ async function main() {
       settingSources: ['project', 'user'] as any,
       plugins: OSBORN_PLUGINS,
       settings: NO_CREDIT_SETTINGS,
-      env: { ...bgEnv, OSBORN_RECALL_SCOPE: slotWorkingDir },
+      env: { ...bgEnv, OSBORN_RECALL_SCOPE: slotWorkingDir, OSBORN_RUNTIME: '1' },
     }
 
     // P1: persist the cold-start emitter + sdkOptions on the slot so a later
@@ -8597,7 +8597,7 @@ async function main() {
       if (ans === true) {
         const dir = filingPendingDir
         const res = applyProjectFiling(dir, pending.kind === 'link' ? { repo: pending.repo } : { mode: pending.mode })
-        sendToFrontend({ type: 'project_mode', mode: projectModeOf(dir), ...(res.ok ? {} : { error: res.error }) })
+        sendToFrontend({ type: 'project_mode', mode: projectModeOf(dir), ...('error' in res ? { error: res.error } : {}) })
         say(sayFilingChanged(pending, res.ok, filingState(dir).repo))
         return true
       }
