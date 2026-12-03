@@ -60,8 +60,8 @@ Owner decisions (2026-12-03, `/agent` on #583):
 |---|---|
 | 1. Trigger on opened | **Decided: keep owner-only triggers.** No `pull_request.opened`, no members or collaborators. Nothing to build; the existing guard in `issue-agent.yml` stands. |
 | 2. Roles discovered from the repo | Done (#803, #804). |
-| 3. Cloud memory for grounded roles | **Decided: the existing Supabase project, Postgres + pgvector, decisions, summaries and findings only, no raw transcripts, read-only for workers; the research writer (#896) writes into the same store.** Schema: `frontend/supabase/migrations/028_project_memory.sql` (not applied automatically). Not built: the mirror writer (local index to store, redacted, upsert by `source_key`), the read query for grounded roles, a read-only token for workers, and an embedding call. |
-| 4. Least-privilege log-pull token | **Decided: check the host's token scopes first.** Not checked: it needs the host's token settings, which this run cannot see. Owner step: list the scopes the log-pull token has (Fly: deploy tokens vs. org read-only; Supabase: a read-only DB role) and report. |
+| 3. Cloud memory for grounded roles | **Decided: the existing Supabase project, Postgres + pgvector, decisions, summaries and findings only, no raw transcripts, read-only for workers; the research writer (#896) writes into the same store.** Schema: `frontend/supabase/migrations/029_project_memory.sql` (not applied automatically). Not built: the mirror writer (local index to store, redacted, upsert by `source_key`), the read query for grounded roles, a read-only token for workers, and an embedding call. |
+| 4. Least-privilege log-pull token | **Decided (owner on #583): narrow the log-pull token to the minimum read scopes.** Target scopes: Fly: an app-scoped read-only token (`fly tokens create readonly`, limited to the one app whose logs are pulled), never a deploy or org token; Supabase: a dedicated Postgres role with `SELECT` on `project_memory` only, no service-role key. Owner step on the host: replace any wider token with these and confirm; this run cannot see the host's token settings. |
 
 ## 6. Done-when for #583
 
