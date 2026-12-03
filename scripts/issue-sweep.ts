@@ -1,7 +1,7 @@
 // Issue sweep (docs/issue-flow.md). Reads GitHub; `--ledger --write` edits the single "Backlog ledger" issue body,
 // and `--act` also writes the stale-PR actions the backlog-ledger workflow's stale-act job carries out.
 import { execFileSync } from 'node:child_process'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { terms } from '../agent/src/stopwords.js'
 import { FOLLOW_THROUGH_LABEL, REPO } from '../frontend/src/lib/github-issue-mirror.js'
@@ -156,21 +156,42 @@ export const openQuestion = (comments: any[], owner = OWNER) => {
   return cs.slice(qi + 1).some((c) => c.user?.login === owner && Date.parse(c.created_at) >= asked) ? null : cs[qi]
 }
 
+/** A workflow stop notice (automatic continuing stopped, a CI fix that failed again): a status for the owner, not a question to decide. */
+export const isNotice = (c: any) => isBot(c?.user?.login) && /<!-- agent-(?:continue|ci-retry):stop/.test(String(c?.body ?? ''))
+
+/** Undirected #n links between issues and PRs, from bodies, owner comments and bot questions (text is data: only `#n` is read). */
+export function linkGraph(texts: { number: number; text: string }[]): Map<number, Set<number>> {
+  const g = new Map<number, Set<number>>()
+  const add = (a: number, b: number) => { if (a !== b) { (g.get(a) ?? g.set(a, new Set()).get(a)!).add(b); (g.get(b) ?? g.set(b, new Set()).get(b)!).add(a) } }
+  for (const t of texts) for (const n of refs(t.text)) add(t.number, n)
+  return g
+}
+
+/** Issue numbers a merged design doc names (`#n`) when it marks an option "(chosen)": that question is decided. */
+export const decidedByDocs = (docs: string[]): Set<number> => new Set(docs.filter((d) => /\(chosen\)/i.test(d)).flatMap((d) => refs(d)))
+
 /**
  * items: open issues AND PRs (the issues API shape: number, title, created_at, labels, pull_request?);
  * openPrs: open PRs {number,title,draft,created_at}; mergedPrs: {number,title,body,merged_at};
  * comments: {[number]: [{user:{login},body,created_at}]}. Waiting on you: openQuestion(), plus `needs:founder`.
  */
-export function ledger({ items, openPrs = [] as any[], mergedPrs = [] as any[], comments = {} as Record<number, any[]>, owner = OWNER, skip = [] as number[] }) {
+export function ledger({ items, openPrs = [] as any[], mergedPrs = [] as any[], comments = {} as Record<number, any[]>, owner = OWNER, skip = [] as number[], decided = new Set<number>() }) {
   const own = new Set(skip)
   const live = items.filter((i) => !own.has(i.number))
   const waiting = []
+  const notices = []
+  const graph = linkGraph([...items, ...mergedPrs].map((x) => ({ number: x.number, text: `${x.title ?? ''}\n${x.body ?? ''}` })).concat(
+    Object.entries(comments).flatMap(([n, cs]) => cs.filter((c) => c.user?.login === owner || isBot(c.user?.login)).map((c) => ({ number: +n, text: String(c.body ?? '') })))))
   for (const i of live) {
     const q = openQuestion(comments[i.number] ?? [], owner)
+    // An owner comment on a linked issue or PR after the question was asked is the answer (#946), as is a design doc that chose.
+    const asked = q ? Date.parse(q.updated_at ?? q.created_at) : 0
+    const answered = !!q && (decided.has(i.number) || [...(graph.get(i.number) ?? [])].some((j) => (comments[j] ?? []).some((c) => c.user?.login === owner && Date.parse(c.created_at) >= asked)))
     const founder = labelNames(i).includes('needs:founder')
-    if (!q && !founder) continue
-    const line = q ? String(q.body).split('\n').find((l) => l.includes(QUESTION))!.replace(/^.*?Question for owner:/, '') : ''
-    waiting.push({ number: i.number, title: i.title, pr: !!i.pull_request, since: q?.created_at ?? i.created_at, question: line.trim() ? quote(line) : null, needsFounder: founder })
+    if (!(q && !answered) && !founder) continue
+    if (q && !answered && isNotice(q) && !founder) { notices.push({ number: i.number, title: i.title, pr: !!i.pull_request, since: q.created_at, question: quote(String(q.body).split('\n').find((l) => l.includes(QUESTION))?.replace(/^.*?Question for owner:/, '') ?? ''), needsFounder: false }); continue }
+    const line = q && !answered ? String(q.body).split('\n').find((l) => l.includes(QUESTION))!.replace(/^.*?Question for owner:/, '') : ''
+    waiting.push({ number: i.number, title: i.title, pr: !!i.pull_request, since: q && !answered ? q.created_at : i.created_at, question: line.trim() ? quote(line) : null, needsFounder: founder })
   }
   waiting.sort((a, b) => Date.parse(a.since) - Date.parse(b.since))
   const awaiting = openPrs.map((p) => ({ number: p.number, title: p.title, draft: !!p.draft, created_at: p.created_at }))
@@ -187,13 +208,14 @@ export function ledger({ items, openPrs = [] as any[], mergedPrs = [] as any[], 
     if (lines.length) leftovers.push({ number: n, title: openIssues.get(n).title, prs: prNums, items: lines })
   }
   leftovers.sort((a, b) => a.number - b.number)
-  return { waiting, awaiting, leftovers }
+  return { waiting, notices, awaiting, leftovers }
 }
 
 export function renderLedger(l, duplicates: number[][], url = `https://github.com/${REPO}`, now = new Date()) {
   const link = (n: number, pr = false) => `[#${n}](${url}/${pr ? 'pull' : 'issues'}/${n})`
   const t = (s: string) => quote(s, 200)
   const waiting = l.waiting.map((w) => `- ${link(w.number, w.pr)} ${t(w.title)} (since ${w.since.slice(0, 10)}${w.needsFounder ? ', needs:founder' : ''})${w.question ? `\n  > ${w.question}` : ''}${w.note ? `\n  > ${quote(w.note)}` : ''}`)
+  const notices = (l.notices ?? []).map((w) => `- ${link(w.number, w.pr)} ${t(w.title)} (since ${w.since.slice(0, 10)})${w.question ? `\n  > ${w.question}` : ''}${w.note ? `\n  > ${quote(w.note)}` : ''}`)
   const close = (l.close ?? []).map((c) => `- ${link(c.number)} ${t(c.title)}: ${[...c.prs.map((p) => `${p.how} in ${link(p.pr, true)}`), ...(c.proof ? ['proof posted'] : [])].join(', ')}`)
   const verb = { restart: 'restarted', rework: 'sent to redo on fresh main', update: 'updated from main', supersede: 'closed' }
   const acted = (l.acted ?? []).map((a) => `- ${link(a.number, true)} ${t(a.title)}: ${verb[a.action] ?? a.action} (${quote(a.sig)})`)
@@ -204,6 +226,7 @@ export function renderLedger(l, duplicates: number[][], url = `https://github.co
   return [
     l.staleMarker ? `${LEDGER_MARKER}\n${l.staleMarker}` : LEDGER_MARKER,
     sec('Waiting on you', waiting),
+    sec('Workflow notices', notices),
     sec('PRs awaiting merge', prs),
     sec('Close?', close),
     sec('Stale PRs acted on this run', acted),
@@ -666,13 +689,14 @@ else if (isMain) {
     const self = findLedger(issues)
     const skip = self ? [self.number] : []
     const r = sweep({ issues: issues.filter((i) => !skip.includes(i.number)), prs, openPrs, branches, comments, config })
-    const l: any = ledger({ items, openPrs, mergedPrs: prs, comments, skip })
+    const docs = readdirSync(new URL('../docs/design/', import.meta.url)).filter((f) => f.endsWith('.md')).map((f) => readFileSync(new URL(`../docs/design/${f}`, import.meta.url), 'utf8'))
+    const l: any = ledger({ items, openPrs, mergedPrs: prs, comments, skip, decided: decidedByDocs(docs) })
     const closing = closingRefs()
     l.close = linkedByMergedPrs(items.filter((i) => !skip.includes(i.number)), prs.map((p) => ({ number: p.number, body: p.body, closing: closing.get(p.number) ?? [] })), comments)
     // --act only on the hourly or manual run; a merge-triggered run keeps the marker and dispatches nothing.
     const act = process.argv.includes('--act')
-    const s = planStale({ prs: staleFacts(openPrs), marker: readStaleMarker(self?.body), comments, waiting: new Set(l.waiting.map((w) => w.number)), act })
-    l.waiting = [...l.waiting, ...s.waiting].sort((a, b) => Date.parse(a.since) - Date.parse(b.since))
+    const s = planStale({ prs: staleFacts(openPrs), marker: readStaleMarker(self?.body), comments, waiting: new Set([...l.waiting, ...l.notices].map((w) => w.number)), act })
+    l.notices = [...l.notices, ...s.waiting].sort((a, b) => Date.parse(a.since) - Date.parse(b.since))
     l.acted = s.acted
     l.staleMarker = staleMarker(s.marker)
     let body = renderLedger(l, r.duplicates)

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { sweep, render, refs, parseClaim, ledger, renderLedger, refsOnly, notDone, findLedger, writeLedger, quote, groupComments, openQuestion, continueDecision, ciPending, ownerCommentsToHandle, LEDGER_MARKER, LEDGER_TITLE,
-  linkedByMergedPrs, proofPosted, PROOF_MARKER } from '../../scripts/issue-sweep.js'
+  linkedByMergedPrs, proofPosted, PROOF_MARKER, isNotice, decidedByDocs } from '../../scripts/issue-sweep.js'
 
 const now = Date.parse('2026-11-24T00:00:00Z')
 const d = (n: number) => new Date(now - n * 864e5).toISOString()
@@ -70,6 +70,26 @@ assert.deepEqual(l.waiting.map((w) => w.number), [22, 20, 24], 'oldest first; an
 assert.equal(l.waiting[1].question, 'ping @​someone &lt;b&gt;now&lt;/b&gt;?')
 assert.deepEqual(l.awaiting.map((p) => [p.number, p.draft]), [[26, false], [24, true]])
 assert.deepEqual(l.leftovers, [{ number: 23, title: 'Has leftovers', prs: [30], items: ['add tests', 'Live check'] }], 'newest Not done comment, unticked lines, Refs only')
+// #946: an owner answer on a linked issue or PR retires the question; a "(chosen)" design doc decides; stop notices list apart.
+{
+  const its = [issue(40, 'Asked here', 6), issue(41, 'Answered here', 5), issue(42, 'Unlinked answer', 4), issue(43, 'Asked, doc chose', 5), issue(44, 'Stopped', 3)]
+  const cm = {
+    40: [c('github-actions[bot]', 'Question for owner: which one?', 4)],
+    41: [c('Erriccc', '/agent use the second', 2)],
+    42: [c('github-actions[bot]', 'Question for owner: which?', 4)],
+    43: [c('github-actions[bot]', 'Question for owner: format?', 4)],
+    44: [c('github-actions[bot]', 'Question for owner: automatic continuing stopped (x).\n\n<!-- agent-continue:stop -->', 2)],
+    45: [c('Erriccc', 'wrong place', 1)],
+  }
+  const lk = ledger({ items: its.map((i, k) => (k === 1 ? { ...i, body: 'Answers #40' } : i)), comments: cm, decided: decidedByDocs(['Design pass for #43.\n| (d) Hybrid (chosen) |']) })
+  assert.deepEqual(lk.waiting.map((w) => w.number), [42], 'answered on a linked issue and decided by a doc are retired; an unlinked comment is not an answer')
+  assert.deepEqual(lk.notices.map((w) => w.number), [44], 'a workflow stop notice is its own list')
+  assert.equal(isNotice(cm[44][0]), true)
+  assert.equal(isNotice(cm[40][0]), false)
+  assert.match(renderLedger({ ...lk, awaiting: [], leftovers: [] }, [], 'https://github.com/o/r', new Date(now)), /## Workflow notices \(1\)/)
+  const later = ledger({ items: its.slice(0, 2).map((i, k) => (k === 1 ? { ...i, body: 'Answers #40' } : i)), comments: { 40: [c('Erriccc', 'old answer', 5), ...cm[40]], 41: [c('Erriccc', 'before the question', 5)] } })
+  assert.deepEqual(later.waiting.map((w) => w.number), [40], 'an owner comment older than the question answers nothing')
+}
 assert.deepEqual(refsOnly('Refs #5, fixes #6, refs: #7'), [5, 7])
 assert.deepEqual(notDone('- [ ] before\nNot done\n- [ ] a\n* [ ] b\n- [x] c'), ['a', 'b'])
 // Not done ends at the Verify after deploy list, an owner question or the next heading (the hand-off split).
