@@ -41,6 +41,7 @@ assert.equal(plan([spr(61, { green: false })]).marker['61'].sig, 'no failure, no
 const owned = plan([spr(60, { green: true, behindBy: 3 }), { number: 40, title: 'owner PR', created_at: ago(500), draft: false, state: 'open', agent: false, green: true }])
 assert.deepEqual(acts(owned), [], "an older green PR of the owner's heads the queue; the agent's green PR is not restarted")
 assert.deepEqual(acts(plan([spr(60, { green: false, behindBy: 3 })])), [[60, 'restart']], 'red checks are never the queue head')
+assert.deepEqual(acts(plan([spr(60, { green: null })])), [], 'unreadable checks: nothing is sent')
 assert.deepEqual(acts(plan([spr(60, { green: true, behindBy: 0 })])), [], 'a green PR with nothing failing is never restarted')
 // The sweep's own update-branch changes the head: the next sweep must not pay for a restart of the green PR.
 const upd = plan([spr(60, { green: true, behindBy: 3 })])

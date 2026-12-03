@@ -1,5 +1,5 @@
-// Report-only issue sweep (docs/issue-flow.md). Reads GitHub; the one write is `--ledger --write`,
-// which creates or edits the single "Backlog ledger" issue body (never closes, labels or triggers).
+// Issue sweep (docs/issue-flow.md). Reads GitHub; `--ledger --write` edits the single "Backlog ledger" issue body,
+// and `--act` also writes the stale-PR actions the backlog-ledger workflow's stale-act job carries out.
 import { execFileSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -339,7 +339,7 @@ export function humanTouch({ commits = [] as any[], runs = [] as any[], owner = 
 }
 
 /** New PR -> the PR it replaced: a bot "Superseded by #N" comment on the old one, or "Supersedes #M" in the new body. */
-export function predecessors(prs: any[], comments: Record<number, any[]>) {
+function predecessors(prs: any[], comments: Record<number, any[]>) {
   const m = new Map<number, number>()
   for (const [n, cs] of Object.entries(comments)) for (const c of cs) {
     const x = isBot(c.user?.login) && /^Superseded by #(\d+)/m.exec(String(c.body ?? ''))
@@ -441,7 +441,7 @@ function staleOne(p, { queueHead, pred, marker, own, comments, waiting, now, own
   const since = new Date(last).toISOString()
   const human = humanTouch({ commits: p.commits, runs, owner })
   if (human) return { note: `stale, left alone: ${human}`, since }
-  if (typeof p.conflict !== 'boolean') return null
+  if (typeof p.conflict !== 'boolean' || p.green == null) return null
   const behindHead = !p.conflict && p.behindBy > 0 && p.number === queueHead
   const sig = p.conflict ? 'conflict' : behindHead ? 'behind main' : p.failing?.length ? `failing: ${p.failing.join(', ')}` : 'no failure, no activity'
   // Green with nothing failing is waiting on the owner's merge (listed under PRs awaiting merge): no paid restart.
@@ -474,7 +474,7 @@ function staleFacts(openPrs: any[]) {
     if (p.draft && !agent) return base
     const st = tryGh(() => checkStates(gh(`repos/${REPO}/commits/${p.head.sha}/check-runs?per_page=100`).flatMap((x) => x.check_runs ?? []),
       ghOne(`repos/${REPO}/commits/${p.head.sha}/status`).statuses ?? []), null)
-    const facts = { ...base, green: !!st && checksGreen(st, required), failing: st ? failingChecks(st) : [] }
+    const facts = { ...base, green: st ? checksGreen(st, required) : null, failing: st ? failingChecks(st) : [] }
     if (!agent) return facts
     const full = tryGh(() => ghOne(`repos/${REPO}/pulls/${p.number}`), {} as any)
     const titled = (kind: string) => agentRuns.filter((r) => runFor(r.display_title, p.number, [kind]))
