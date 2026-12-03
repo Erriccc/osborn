@@ -3333,7 +3333,7 @@ async function main() {
       enableFileCheckpointing: false,
       settingSources: ['project', 'user'] as any,
       settings: NO_CREDIT_SETTINGS,
-      env: { ...bgEnv, OSBORN_RECALL_SCOPE: slotWorkingDir },
+      env: { ...bgEnv, OSBORN_RECALL_SCOPE: slotWorkingDir, OSBORN_RUNTIME: '1' },
     }
 
     // P1: persist the cold-start emitter + sdkOptions on the slot so a later
