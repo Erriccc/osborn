@@ -99,7 +99,8 @@ export function render(r) {
 export const LEDGER_TITLE = 'Backlog ledger'
 export const LEDGER_MARKER = '<!-- backlog-ledger -->'
 /** Who the automation posts as: the repo's own token, or the loop's GitHub App (issue-agent.yml). */
-export const BOTS = ['github-actions[bot]', 'osborn-voice-native[bot]']
+export const APP_BOT = 'osborn-voice-native[bot]'
+export const BOTS = ['github-actions[bot]', APP_BOT]
 export const isBot = (login: unknown) => BOTS.includes(String(login))
 const OWNER = (process.env.OWNER || 'Erriccc').trim()
 const QUESTION = 'Question for owner:'
@@ -193,7 +194,7 @@ export function renderLedger(l, duplicates: number[][], url = `https://github.co
   const link = (n: number, pr = false) => `[#${n}](${url}/${pr ? 'pull' : 'issues'}/${n})`
   const t = (s: string) => quote(s, 200)
   const waiting = l.waiting.map((w) => `- ${link(w.number, w.pr)} ${t(w.title)} (since ${w.since.slice(0, 10)}${w.needsFounder ? ', needs:founder' : ''})${w.question ? `\n  > ${w.question}` : ''}${w.note ? `\n  > ${quote(w.note)}` : ''}`)
-  const close = (l.close ?? []).map((c) => `- ${link(c.number)} ${t(c.title)}: ${c.prs.map((p) => `${p.how} in ${link(p.pr, true)}`).join(', ')}`)
+  const close = (l.close ?? []).map((c) => `- ${link(c.number)} ${t(c.title)}: ${[...c.prs.map((p) => `${p.how} in ${link(p.pr, true)}`), ...(c.proof ? ['proof posted'] : [])].join(', ')}`)
   const verb = { restart: 'restarted', rework: 'sent to redo on fresh main', update: 'updated from main', supersede: 'closed' }
   const acted = (l.acted ?? []).map((a) => `- ${link(a.number, true)} ${t(a.title)}: ${verb[a.action] ?? a.action} (${quote(a.sig)})`)
   const prs = l.awaiting.map((p) => `- ${link(p.number, true)} ${t(p.title)}${p.draft ? ' (draft)' : ''}`)
@@ -277,8 +278,21 @@ function continueCli(argv: string[]) {
 
 // ---- Close? and stale agent PRs (hourly ledger run). The sweep decides here; backlog-ledger.yml's stale-act job,
 // which runs no npm code, dispatches, calls update-branch or closes a superseded agent PR with the App token. ----
-/** Open issues a merged PR closes (closingIssuesReferences) or names with `Refs #N` / `Closes on proof: #N`: exact links only, listed, never closed. */
-export function linkedByMergedPrs(openIssues: any[], merged: { number: number; closing?: number[]; body?: string }[]) {
+/** First line of the coordinator's proof comment on an issue it found done (issue-agent-prompt.md, Coordinator). */
+export const PROOF_MARKER = '<!-- agent-proof -->'
+/** The agent's proof comment when it is the newest bot comment (the workflow's own result comments aside) and no owner
+ * comment came after it (any owner reply counts as an objection: the owner closes or answers), else null. */
+export function proofPosted(comments: any[], owner = OWNER) {
+  const cs = [...comments].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
+  const p = cs.filter((c) => isBot(c.user?.login) && !/^Issue agent (result|run ended)/.test(String(c.body ?? ''))).at(-1)
+  if (!p || !String(p.body ?? '').startsWith(PROOF_MARKER)) return null
+  const at = Date.parse(p.updated_at ?? p.created_at)
+  return cs.some((c) => c.user?.login === owner && Date.parse(c.created_at) >= at) ? null : p
+}
+
+/** Open issues a merged PR closes (closingIssuesReferences) or names with `Refs #N` / `Closes on proof: #N`, and those
+ * whose newest bot comment is a standing proof (proofPosted): exact links only, listed, never closed. */
+export function linkedByMergedPrs(openIssues: any[], merged: { number: number; closing?: number[]; body?: string }[], comments: Record<number, any[]> = {}, owner = OWNER) {
   const open = new Map(openIssues.filter((i) => !i.pull_request).map((i) => [i.number, i]))
   const by = new Map<number, { pr: number; how: 'closes' | 'refs' }[]>()
   for (const p of [...merged].sort((a, b) => a.number - b.number)) {
@@ -287,7 +301,9 @@ export function linkedByMergedPrs(openIssues: any[], merged: { number: number; c
     for (const n of p.closing ?? []) how.set(n, 'closes')
     for (const [n, h] of how) if (open.has(n)) by.set(n, [...(by.get(n) ?? []), { pr: p.number, how: h }])
   }
-  return [...by].sort((a, b) => a[0] - b[0]).map(([n, prs]) => ({ number: n, title: open.get(n).title, prs }))
+  const proof = new Set([...open.keys()].filter((n) => proofPosted(comments[n] ?? [], owner)))
+  return [...new Set([...by.keys(), ...proof])].sort((a, b) => a - b)
+    .map((n) => ({ number: n, title: open.get(n).title, prs: by.get(n) ?? [], ...(proof.has(n) ? { proof: true } : {}) }))
 }
 
 const STALE_MARK = /<!-- stale-sweep (.*?) -->/
@@ -543,7 +559,7 @@ else if (isMain) {
     const r = sweep({ issues: issues.filter((i) => !skip.includes(i.number)), prs, openPrs, branches, comments, config })
     const l: any = ledger({ items, openPrs, mergedPrs: prs, comments, skip })
     const closing = closingRefs()
-    l.close = linkedByMergedPrs(items.filter((i) => !skip.includes(i.number)), prs.map((p) => ({ number: p.number, body: p.body, closing: closing.get(p.number) ?? [] })))
+    l.close = linkedByMergedPrs(items.filter((i) => !skip.includes(i.number)), prs.map((p) => ({ number: p.number, body: p.body, closing: closing.get(p.number) ?? [] })), comments)
     // --act only on the hourly or manual run; a merge-triggered run keeps the marker and dispatches nothing.
     const act = process.argv.includes('--act')
     const s = planStale({ prs: staleFacts(openPrs), marker: readStaleMarker(self?.body), comments, waiting: new Set(l.waiting.map((w) => w.number)), act })
