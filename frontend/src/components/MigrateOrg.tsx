@@ -43,7 +43,7 @@ export default function MigrateOrg() {
   const [backup, setBackup] = useState<Backup | null>(null)
   const [cutoverAt, setCutoverAt] = useState<string | null>(null)
 
-  // The rollback backup and the cutover time survive a reload (the 7-day delete gate depends on them).
+  // The rollback backup and the cutover time survive a reload; step states do not, so run the steps again after one.
   useEffect(() => {
     try {
       const kept = JSON.parse(localStorage.getItem(KEEP) || 'null')
@@ -77,13 +77,21 @@ export default function MigrateOrg() {
         const plan = await post('/api/admin/migrate/cutover', { action: 'plan', backup: kept, namemap })
         if (!plan.ok) throw new Error(plan.data?.error || `Plan failed (HTTP ${plan.status})`)
         const n = plan.data.items?.length ?? 0
+        const pools = plan.data.pool?.length ?? 0
         const skipped = plan.data.skipped?.length ?? 0
-        if (!window.confirm(`Backed up ${kept.rows.length} rows. Flip ${n} users${skipped ? ` (${skipped} skipped)` : ''} to the new org?`)) {
+        if (!window.confirm(`Backed up ${kept.rows.length} rows. Flip ${n} users and ${pools} pool rows${skipped ? ` (${skipped} skipped: no new name)` : ''} to the new org?`)) {
           set(id, { phase: 'idle', msg: 'Backup kept, nothing flipped' })
           return
         }
         const c = await post('/api/admin/migrate/cutover', { action: 'commit', backup: kept, namemap, expectOrg })
-        if (!c.ok) throw new Error(c.data?.error || `Cutover failed (HTTP ${c.status})`)
+        if (!c.ok) {
+          // A backup that no longer covers the table would fail the same way forever: drop it so the next run takes a new one.
+          if (c.data?.code === 'backup-mismatch') {
+            setBackup(null)
+            localStorage.removeItem(KEEP)
+          }
+          throw new Error(c.data?.error || `Cutover failed (HTTP ${c.status})`)
+        }
         setCutoverAt(c.data.cutoverAt)
         set(id, { phase: 'done', msg: `${c.data.applied.length} flipped, ${c.data.repaired.length} repaired` })
       } else {
@@ -93,6 +101,17 @@ export default function MigrateOrg() {
           if (!window.confirm(`${step.title} has no route on this build. Did you already run it with migrate.py? Mark it done?`)) {
             set(id, { phase: 'idle', msg: 'Not available on this build yet' })
             return
+          }
+          if (Object.keys(namemap).length === 0) {
+            // The cutover skips every pool app without this map.
+            const raw = window.prompt('Paste the namemap JSON migrate.py wrote (old app -> new app), or leave empty if there is none.') || ''
+            try {
+              const parsed = raw.trim() ? JSON.parse(raw) : {}
+              if (parsed && typeof parsed === 'object') setNamemap(parsed)
+            } catch {
+              set(id, { phase: 'idle', msg: 'That was not valid JSON' })
+              return
+            }
           }
           set(id, { phase: 'done', msg: 'Marked done (run outside the app)' })
           return

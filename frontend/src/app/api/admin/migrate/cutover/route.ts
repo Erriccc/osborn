@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { getOrgSlug } from '@/lib/machines'
 import { serviceClient } from '@/lib/sandbox-claims'
 import { requireAdmin, AdminAuthError } from '@/lib/admin'
 import {
@@ -20,7 +21,8 @@ import {
  * Body: { action: 'backup' | 'plan' | 'commit' | 'restore', backup?, namemap?, expectOrg? }.
  * backup returns the instances and machine_pool rows (the admin keeps them, HMAC-signed); plan is a dry run; commit
  * refuses without a valid backup or while the running deploy still serves the old org
- * (FLY_ORG_SLUG of this deploy must equal expectOrg); restore re-applies the backup. Admin only.
+ * (the deploy's org, FLY_ORG_SLUG else 'personal', must equal expectOrg); restore re-applies the backup. Admin only.
+ * The backup hash is keyed with SUPABASE_SERVICE_ROLE_KEY: rotating it invalidates a kept backup.
  */
 export async function POST(req: Request) {
   try {
@@ -74,7 +76,7 @@ export async function POST(req: Request) {
           secret,
           namemap,
           store,
-          deployLive: async () => !!expect && (process.env.FLY_ORG_SLUG ?? '').trim() === expect,
+          deployLive: async () => !!expect && getOrgSlug() === expect,
         })
         return NextResponse.json({ ...result, cutoverAt: new Date().toISOString() })
       }

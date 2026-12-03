@@ -90,6 +90,10 @@ export function backupIsValid(b: Backup | null | undefined, secret: string): b i
 export type CutoverPlanItem = { userId: string; from: string; to: string; patch: RowPatch }
 export type PoolPlanItem = { id: PoolRow['id']; from: string; to: string }
 
+function rowDefaults(r: InstanceRow) {
+  return { instance_type: r.instance_type || 'cloud', sandbox_status: r.sandbox_status || 'stopped', status: r.status || 'stopped' }
+}
+
 /** What the flip would write, from the backup alone (never from live rows, which may be cleared). */
 export function planCutover(backup: Backup, namemap: NameMap): { items: CutoverPlanItem[]; pool: PoolPlanItem[]; skipped: { userId: string; reason: string }[] } {
   const items: CutoverPlanItem[] = []
@@ -108,9 +112,8 @@ export function planCutover(backup: Backup, namemap: NameMap): { items: CutoverP
         sandbox_id: to,
         server_url: swap(r.server_url),
         sandbox_url: swap(r.sandbox_url),
+        ...rowDefaults(r),
         instance_type: 'cloud',
-        sandbox_status: r.sandbox_status || 'stopped',
-        status: r.status || 'stopped',
       },
     })
   }
@@ -150,7 +153,9 @@ export async function commitCutover(o: CommitOptions): Promise<CommitResult> {
   const { items, pool: poolItems, skipped } = planCutover(backup, o.namemap)
   // The backup must cover what is in the table now: a row it lacks cannot be repaired if a 404 clears it.
   const uncovered = [...liveIds].filter((id) => live.find((r) => r.user_id === id)?.sandbox_id && !backup.rows.some((b) => b.user_id === id))
-  if (uncovered.length) throw new CutoverRefusal('backup-mismatch', `Backup is missing ${uncovered.length} row(s); take a new one`)
+  const poolKept = new Set(backup.pool.map((p) => String(p.id)))
+  const uncoveredPool = (await o.store.listPool()).filter((p) => !poolKept.has(String(p.id)))
+  if (uncovered.length || uncoveredPool.length) throw new CutoverRefusal('backup-mismatch', `Backup is missing ${uncovered.length + uncoveredPool.length} row(s); take a new one`)
   if (!(await o.deployLive())) throw new CutoverRefusal('not-live', 'The new deploy is not serving yet; flipping rows now would wipe them')
 
   const sleep = o.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)))
@@ -190,14 +195,7 @@ export async function restoreBackup(backup: Backup, secret: string, store: Cutov
   let n = 0
   for (const r of backup.rows) {
     if (!r.sandbox_id) continue
-    await store.updateInstance(r.user_id, {
-      sandbox_id: r.sandbox_id,
-      server_url: r.server_url,
-      sandbox_url: r.sandbox_url,
-      instance_type: r.instance_type || 'cloud',
-      sandbox_status: r.sandbox_status || 'stopped',
-      status: r.status || 'stopped',
-    })
+    await store.updateInstance(r.user_id, { sandbox_id: r.sandbox_id, server_url: r.server_url, sandbox_url: r.sandbox_url, ...rowDefaults(r) })
     n++
   }
   for (const p of backup.pool) await store.updatePool(p.id, p.app_name)
