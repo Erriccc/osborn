@@ -49,7 +49,7 @@ export function writeFinding(projectDir: string, f: ResearchFinding): WriteFindi
   const status = oneLine(f.status || 'draft')
   const baseSlug = slugify(oneLine(f.id || title))
   if (!title || !body || !f.session) return { ok: false, reason: 'invalid' }
-  if (f.date && (!/^\d{4}-\d{2}-\d{2}$/.test(f.date) || new Date(f.date).toISOString().slice(0, 10) !== f.date)) return { ok: false, reason: 'invalid' }
+  if (f.date && (!/^\d{4}-\d{2}-\d{2}$/.test(f.date) || isNaN(Date.parse(f.date)) || new Date(f.date).toISOString().slice(0, 10) !== f.date)) return { ok: false, reason: 'invalid' }
   const date = f.date || new Date().toISOString().slice(0, 10)
 
   const sources = (f.sources || []).map(oneLine).filter(Boolean)
