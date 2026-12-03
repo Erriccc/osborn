@@ -4,8 +4,8 @@
  * Runs only at a follow-through flush point (flushSession), never per delegation: it reads one batch of open
  * ledger items plus the repo's recent issues (open and closed) and decides per item: file, duplicate of an
  * existing issue, merge into another item of the batch, or skip. Capture stays code-only. The daily cap is a
- * product choice: 30 a day, overridable with OSBORN_ISSUE_FILER_DAILY_CAP; only `0`/`off` turns the filer off
- * (the flush then files as before). There is no fallback to unfiltered filing when it cannot run (#457).
+ * product choice: 30 a day, overridable with OSBORN_ISSUE_FILER_DAILY_CAP; `0`, `off` or any value that is not
+ * a whole number turns the filer off (the flush then files as before). There is no fallback to unfiltered filing when it cannot run (#457).
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'

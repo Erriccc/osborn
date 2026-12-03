@@ -101,7 +101,7 @@ export async function flushSession(sessionId: string, cwd: string, deps: FlushDe
     }
     if (!payload.length) return { status: 'nothing', filed: 0 }
 
-    // The issue filer (#457) runs here, at the flush point, unless filerDailyCap() is null (`0`/`off`): it merges duplicates against the
+    // The issue filer (#457) runs here, at the flush point, unless filerDailyCap() is null (`0`, `off`, not a whole number): it merges duplicates against the
     // repo's open and closed issues and drops what is finished or noise. Capped or unreadable: nothing is filed, items stay open.
     const cap = deps.filerCap !== undefined ? deps.filerCap : filerDailyCap()
     const frontendUrl = deps.frontendUrl ?? osbornFrontendUrl()
