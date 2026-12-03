@@ -110,8 +110,8 @@ export async function flushSession(sessionId: string, cwd: string, deps: FlushDe
     if (cap) {
       const room = cap - filedToday(deps.now)
       if (room <= 0) return { status: 'capped', filed: 0, repo, via }
-      // No usable key: say so before the known-issues fetch, which could not help.
-      if (!deps.filer && !filerApiKey()) { console.warn('[issue-filer] no ANTHROPIC_API_KEY for api.anthropic.com; nothing filed, items stay open'); return { status: 'error', filed: 0, repo, via, detail: 'issue filer has no usable ANTHROPIC_API_KEY' } }
+      // No usable key: say so (the flush log line prints `detail`) before the known-issues fetch, which could not help.
+      if (!deps.filer && !filerApiKey()) return { status: 'error', filed: 0, repo, via, detail: 'issue filer has no usable ANTHROPIC_API_KEY' }
       let knownDetail: string | undefined
       const known = await fetchKnownIssues(frontendUrl, syncToken, repo, deps.fetchFn, undefined, (d) => { knownDetail = d })
       if (!known) return { status: 'error', filed: 0, repo, via, detail: knownDetail ? `known issues unreadable: ${knownDetail}` : 'known issues unreadable' }
