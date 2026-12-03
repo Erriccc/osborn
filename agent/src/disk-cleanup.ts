@@ -116,15 +116,13 @@ export async function runDiskCleanup(opts: { apply: boolean; now?: number; git?:
 }
 
 /** Called from the housekeeping timer in index.ts: Fly only; logs what it did or would do. */
-export async function runDiskCleanupLogged(opts: { sessionActive: boolean }): Promise<void> {
+export async function runDiskCleanupLogged(): Promise<void> {
   if (!process.env.FLY_APP_NAME) return
   try {
-    // Like housekeeping's boot run: with no live session the running-process check has nothing to see, so only log.
-    const on = envFlagOn(process.env.OSBORN_DISK_CLEANUP)
-    const apply = on && opts.sessionActive
+    const apply = envFlagOn(process.env.OSBORN_DISK_CLEANUP)
     const r = await runDiskCleanup({ apply })
     if (r.deleted.length || r.wouldDelete.length) {
-      console.log(`[disk-cleanup] ${apply ? 'deleted' : `would delete (${on ? 'no active session' : 'OSBORN_DISK_CLEANUP unset'})`}: ${[...r.deleted, ...r.wouldDelete].join(', ')}`)
+      console.log(`[disk-cleanup] ${apply ? 'deleted' : 'would delete (set OSBORN_DISK_CLEANUP=on; OSBORN_HOUSEKEEPING_DRYRUN does not control this)'}:${[...r.deleted, ...r.wouldDelete].join(', ')}`)
     }
     if (r.kept.length) console.log(`[disk-cleanup] kept: ${r.kept.map((k) => `${k.path} (${k.reason})`).join(', ')}`)
   } catch (e: any) { console.warn('[disk-cleanup] failed:', e?.message || e) }
