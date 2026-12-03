@@ -2615,7 +2615,7 @@ export class ClaudeLLM extends llm.LLM {
 
         // Checkpoint capture
         if (msg.type === 'user' && msg.uuid) {
-          callbacks.onCheckpoint(msg.uuid)
+          callbacks.onCheckpoint(msg.uuid, realPromptText(msg))
         }
 
         // SDK request ID
