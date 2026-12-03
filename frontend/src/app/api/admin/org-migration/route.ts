@@ -8,7 +8,7 @@ import {
   parityReport,
   pullData,
   replicateApp,
-} from '@/lib/org-migration'
+} from '@/lib/org-migration-fleet'
 
 /**
  * POST /api/admin/org-migration — one step of the Fly cross-org fleet move (#862, #507).
