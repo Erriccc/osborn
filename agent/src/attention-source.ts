@@ -79,10 +79,13 @@ export function toCandidate(repo: string, topics: string[], it: any): AttentionC
  * (`matchRepos`: maintained, not opted out by the repo itself); the issue state is read here, at the
  * moment of the call. A repo whose read fails is skipped, a rate limit ends the list early.
  */
-export async function liveCandidates(topic: string, opts: { gh?: GhGet; optedOut?: Iterable<string> } = {}): Promise<{ candidates: AttentionCandidate[]; notes: string[] }> {
+export async function liveCandidates(topic: string, opts: { gh?: GhGet; optedOut?: Iterable<string>; repos?: string[] } = {}): Promise<{ candidates: AttentionCandidate[]; notes: string[] }> {
   const gh = opts.gh ?? makeGh()
   const out = new Set([...(opts.optedOut ?? readOptOut())].map((r) => r.toLowerCase()))
-  const { matches, notes } = await matchRepos(topic, { gh, limit: CANDIDATE_REPOS + out.size })
+  // `repos` (owner/name) skips the repo search: the streamer named them.
+  const { matches, notes } = opts.repos
+    ? { matches: opts.repos.map((repo) => ({ repo, language: '' })), notes: [] as string[] }
+    : await matchRepos(topic, { gh, limit: CANDIDATE_REPOS + out.size })
   const candidates: AttentionCandidate[] = []
   const stop = notes.slice()
   for (const m of matches.filter((x) => !out.has(x.repo.toLowerCase())).slice(0, CANDIDATE_REPOS)) {
@@ -118,7 +121,7 @@ export function cardText(r: AttentionResult): string {
 }
 
 /** One request: what was said, matched against live candidates for the topic. */
-export async function suggestFromTalk(talk: string, topic: string, opts: { gh?: GhGet; optedOut?: Iterable<string> } = {}): Promise<{ result: AttentionResult; text: string; notes: string[] }> {
+export async function suggestFromTalk(talk: string, topic: string, opts: { gh?: GhGet; optedOut?: Iterable<string>; repos?: string[] } = {}): Promise<{ result: AttentionResult; text: string; notes: string[] }> {
   const optedOut = [...(opts.optedOut ?? readOptOut())]
   const { candidates, notes } = await liveCandidates(topic, { ...opts, optedOut })
   const result = matchTranscript(talk, candidates, { optedOut })

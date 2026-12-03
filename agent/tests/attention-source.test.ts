@@ -88,7 +88,7 @@ const flat = (r: any): any[] => Array.isArray(r) ? r : [...(r?.review ?? []), ..
 
 test('liveCandidates reads help wanted issues and skips opted-out repos', async () => {
   const gh = fakeGh({ 'ok/repo': [issue(7, 'Rust parser crash')], 'no/thanks': [issue(8, 'Rust parser bug')] })
-  const r = (await liveCandidates('rust parser', { gh, optedOut: ['no/thanks'] })).candidates
+  const r = (await liveCandidates('rust parser', { gh, optedOut: ['no/thanks'], repos: ['ok/repo', 'no/thanks'] })).candidates
   assert.ok(r.some((c: any) => c.repo === 'ok/repo' && c.number === 7))
   assert.ok(!r.some((c: any) => c.repo === 'no/thanks'))
 })
@@ -102,7 +102,8 @@ test('suggestFromTalk never returns closed, assigned or opted-out items', async 
     ],
     'no/thanks': [issue(4, 'Rust parser opted out')],
   })
-  const r = flat(await suggestFromTalk('the rust parser crash on empty input is annoying', 'rust parser', { gh, optedOut: ['no/thanks'] }))
+  const r = flat((await suggestFromTalk('the rust parser crash on empty input is annoying', 'rust parser', { gh, optedOut: ['no/thanks'], repos: ['ok/repo', 'no/thanks'] })).result)
+  assert.ok(r.some((m) => m.number === 1))
   assert.ok(!r.some((m) => m.repo === 'no/thanks'))
   assert.ok(!r.some((m) => m.number === 2 || m.number === 3))
 })
