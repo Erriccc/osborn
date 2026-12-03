@@ -32,6 +32,10 @@ assert.deepEqual(conflict.marker['50'], { sha: H('a'), sig: 'conflict', at: new 
 assert.deepEqual(conflict.acted, [{ number: 50, title: 'PR 50', action: 'rework', sig: 'conflict' }])
 assert.equal(staleActionLines(conflict.actions), `rework 50 ${H('a')} 2`)
 
+// The merge-order note is rewritten as the queue moves: it never counts as PR activity.
+const note = { user: { login: 'github-actions[bot]' }, body: '<!-- merge-order -->\n\n**Merge order: 1 of 3**', created_at: ago(90), updated_at: ago(1) }
+assert.deepEqual(acts(plan([spr(70, { conflict: false, green: false, failing: ['tests'], headRef: 'auto/1070-x' })], { comments: { 70: [note], 1070: [] } })), [[70, 'restart']], 'a freshly edited merge note does not hide a 24h-idle PR')
+
 // Head of the owner's queue (oldest non-draft, green) and behind main -> update-branch; a green PR behind but not the head waits on the merge.
 const q = plan([spr(61, { green: true, behindBy: 3 }), spr(60, { green: true, behindBy: 3, created_at: ago(200) }), spr(59, { draft: true, green: true, created_at: ago(300) })])
 assert.deepEqual(acts(q).sort(), [[60, 'update']], 'a green PR with nothing failing waits on the merge, only the queue head is updated')

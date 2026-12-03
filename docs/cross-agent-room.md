@@ -97,7 +97,7 @@ Depends on the choice above; the recommended one makes it mostly composition of 
 | Subscribe to issues on one or more repos | `issue-agent.yml` (label starts a run), `projectModes` repo link (#685), feed of issues (#568) | A per-repo subscription list and a dispatcher that is not a workflow in each repo (workflows are per repo; a central poller or a small installable workflow template is needed) |
 | Own staging per repo, reproduce, debug, fix as PR | Worker pilot (#619), per-user sandboxes (`sprites.ts`), task packets (#571), Browser Screen Recorder | A per-repo environment definition (setup script, secrets from one store, no shared volume); isolation test that two repos share nothing |
 | Reviewer agents review before the founder | `agent-review.yml` (steward plus pre-PR reviewer), role chain `tester -> steward -> reviewer` | Run it on subscribed repos' PRs, from that repo's own rules |
-| Founder reviews and merges from the main conversation | Backlog ledger "PRs awaiting merge", work ledger, `[NOTIFICATION]` surfacing | A spoken "what PRs are waiting?" that reads the ledger; merging stays the founder's click or an explicit, approved `gh pr merge` |
+| Founder reviews and merges from the main conversation | Backlog ledger "Merge next", work ledger, `[NOTIFICATION]` surfacing | A spoken "what PRs are waiting?" that reads the ledger; merging stays the founder's click or an explicit, approved `gh pr merge` |
 | Scales to many repos without a shared environment | One environment per run, claim by branch or PR | Concurrency cap and cost budget (`credit-ledger.ts` is the record, no runner yet) |
 
 Recommended order: finish the #619 pilot on this repo, then add a second repo as a config entry, then generalise.

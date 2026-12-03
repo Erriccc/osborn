@@ -134,8 +134,7 @@ export function linkedIssue(pr: { head?: { ref?: string }; body?: string }): num
 const ownerAgents = (cs: any[], owner: string) => cs.filter((c) => c.user?.login === owner && String(c.body ?? '').startsWith('/agent'))
 
 /** `Refs #N` and `Closes on proof: #N` targets in a PR body (not Fixes/Closes/Resolves): merging leaves the issue open. */
-export const refsOnly = (body: string): number[] =>
-  [...String(body ?? '').matchAll(/\b(?:Refs:?|Closes on proof:)\s+#(\d+)\b/gi)].map((m) => +m[1])
+export const refsOnly = (body: string): number[] => targets(body, 'refs|closes on proof')
 
 /** Unticked `- [ ]` lines after the first "Not done" in a comment, up to its "Verify after deploy" list or an owner question (either may be bold or a heading) or the next `## ` heading. */
 export const notDone = (body: string): string[] => {
@@ -181,11 +180,11 @@ const dependsOn = (body: string) => targets(body, 'depends on|blocked by|based o
 export const signedOff = (body: string): boolean => /\b(CLEAN|REFACTORED|BLOCK-resolved)\b/.test(bodySection(body, 'Steward'))
 /** The backlog-ledger workflow's own jobs: a newer ledger run cancels an older one, so a cancelled one of these is not a failure. */
 const LEDGER_JOBS = ['proof', 'ledger', 'stale-act', 'live-check']
-/** red | pending | green | none, from the head commit's check runs (a cancelled check, other than a superseded ledger job, is red). */
-export const ciState = (runs: any[] = []): 'red' | 'pending' | 'green' | 'none' => {
-  if (!runs.length) return 'none'
-  if (runs.some((r) => ['failure', 'timed_out', 'action_required'].includes(r.conclusion) || (r.conclusion === 'cancelled' && !LEDGER_JOBS.includes(r.name)))) return 'red'
-  return runs.some((r) => r.status !== 'completed') ? 'pending' : 'green'
+/** red | pending | green | none, from a head's check states (checkStates: runs and commit statuses, agent-review included). Unreadable (null) is pending, never green; a cancelled check, other than a superseded ledger job, is red. */
+export const ciState = (st: Record<string, string> | null | undefined): 'red' | 'pending' | 'green' | 'none' => {
+  if (st === null) return 'pending'
+  const v = Object.entries(st ?? {}).filter(([k]) => !LEDGER_JOBS.includes(k)).map(([, x]) => x)
+  return !v.length ? 'none' : v.includes('fail') ? 'red' : v.includes('pending') ? 'pending' : 'green'
 }
 /** What the PR does, in one plain line: its "What changed" first line, else the title. */
 const plainLine = (p: { title: string; body?: string }, max = 140) => {
@@ -194,11 +193,11 @@ const plainLine = (p: { title: string; body?: string }, max = 140) => {
 }
 
 /**
- * openPrs: open PRs {number,title,body,draft,created_at,head:{ref,sha},base:{ref}}; checks: {[sha]: check runs}.
+ * openPrs: open PRs {number,title,body,draft,created_at,head:{ref,sha},base:{ref}}; checks: {[sha]: checkStates, null when unreadable}.
  * Order: ready (not draft, CI green, steward signed off) before still-checking before the rest; inside a group, the PR that
  * unblocks more (PRs built on it, issues it closes) first, then the oldest; a PR never precedes an open PR it depends on.
  */
-export function mergeOrder({ openPrs, items = [] as any[], comments = {} as Record<number, any[]>, checks = {} as Record<string, any[]>, owner = OWNER }: { openPrs: any[]; items?: any[]; comments?: Record<number, any[]>; checks?: Record<string, any[]>; owner?: string }) {
+export function mergeOrder({ openPrs, items = [] as any[], comments = {} as Record<number, any[]>, checks = {} as Record<string, Record<string, string> | null>, owner = OWNER }: { openPrs: any[]; items?: any[]; comments?: Record<number, any[]>; checks?: Record<string, Record<string, string> | null>; owner?: string }) {
   const open = new Set(openPrs.map((p) => p.number))
   // A fork's branch names (its `main` too) are not this repo's: only a same-repo head can be stacked on or get a note.
   const same = (p) => p.head?.repo?.full_name === p.base?.repo?.full_name
@@ -208,13 +207,14 @@ export function mergeOrder({ openPrs, items = [] as any[], comments = {} as Reco
     const stacked = headOf.get(p.base?.ref)
     if (stacked) deps.add(stacked)
     const blockedBy = [...deps].filter((n) => n !== p.number && open.has(n)).sort((a, b) => a - b)
-    const ci = ciState(checks[p.head?.sha])
+    const agent = same(p) && String(p.head?.ref ?? '').startsWith('auto/')
+    // No checks at all on a non-agent PR means no CI workflow covers its paths; on an agent PR the head was just pushed and CI has not started.
+    const ci = ((s) => s === 'none' && agent ? 'pending' : s)(ciState(checks[p.head?.sha]))
     const signed = signedOff(p.body)
     const issue = linkedIssue(p)
     // The agent asks on the issue (comment and needs:founder label), not on its PR.
     const asked = [p.number, issue].some((n) => n && (openQuestion(comments[n] ?? [], owner) || [...items, ...openPrs].some((i) => i.number === n && labelNames(i).includes('needs:founder'))))
     // CI and sign-off are judged first: the issue agent opens every PR as a draft, and a draft with green CI is one click from ready.
-    // No check runs at all means no CI workflow covers the PR's paths (docs, scripts), so there is nothing to wait for.
     const why = ci === 'red' ? 'CI red' : ci === 'pending' ? 'CI running' : !signed ? 'no steward sign-off' : notDone(p.body).length ? 'open findings in Not done' : ''
     const mark = blockedBy.length ? `blocked by ${blockedBy.map((n) => `#${n}`).join(', ')}`
       : asked ? 'waiting on you'
@@ -222,7 +222,7 @@ export function mergeOrder({ openPrs, items = [] as any[], comments = {} as Reco
       : p.draft ? 'draft: CI green and steward signed off, mark it ready' : 'ready'
     const group = mark === 'ready' ? 0 : /CI red|blocked|waiting|findings/.test(mark) ? 2 : 1
     const closing = [...new Set(closes(p.body))]
-    return { number: p.number, title: p.title, line: plainLine(p), draft: !!p.draft, agent: same(p) && String(p.head?.ref ?? '').startsWith('auto/'),
+    return { number: p.number, title: p.title, line: plainLine(p), draft: !!p.draft, agent,
       created_at: p.created_at, mark, ready: mark === 'ready', group, blockedBy, closes: closing, worksOn: issue && !closing.includes(issue) ? [issue] : [], unblocks: [] as number[] }
   })
   const byNum = new Map(entries.map((e) => [e.number, e]))
@@ -280,10 +280,10 @@ export function writeNotes(plan: ReturnType<typeof planNotes>, send = ghSend) {
 /**
  * items: open issues AND PRs (the issues API shape: number, title, created_at, labels, pull_request?);
  * openPrs: open PRs {number,title,body,draft,created_at,head,base}; mergedPrs: {number,title,body,merged_at};
- * comments: {[number]: [{user:{login},body,created_at}]}; checks: {[head sha]: check runs}.
+ * comments: {[number]: [{user:{login},body,created_at}]}; checks: {[head sha]: checkStates}.
  * Waiting on you: openQuestion(), plus `needs:founder`.
  */
-export function ledger({ items, openPrs = [] as any[], mergedPrs = [] as any[], comments = {} as Record<number, any[]>, checks = {} as Record<string, any[]>, owner = OWNER, skip = [] as number[] }) {
+export function ledger({ items, openPrs = [] as any[], mergedPrs = [] as any[], comments = {} as Record<number, any[]>, checks = {} as Record<string, Record<string, string> | null>, owner = OWNER, skip = [] as number[] }) {
   const own = new Set(skip)
   const live = items.filter((i) => !own.has(i.number))
   const waiting = []
@@ -355,7 +355,7 @@ export function writeLedger(self: { number: number } | undefined, body: string, 
 // ---- Auto-continue (issue-agent.yml `continue` job): start the next run from this run's hand-off. ----
 const isHandoff = (c) => {
   const b = String(c.body ?? '')
-  return isBot(c.user?.login) && b.includes('Not done') && !b.startsWith('Issue agent result') && !/<!-- agent-(ci-retry|continue)/.test(b)
+  return isBot(c.user?.login) && b.includes('Not done') && !b.includes(MERGE_MARKER) && !b.startsWith('Issue agent result') && !/<!-- agent-(ci-retry|continue)/.test(b)
 }
 /** A Not done item that only waits on CI ("checks pending on <sha>", "agent-review pending on <sha>"): agent-ci-retry.yml
  * follows the checks (a fix run when one goes red, a wrap-up when all are green), so it starts no continuation. */
@@ -683,7 +683,7 @@ function staleOne(p, { queueHead, pred, marker, own, comments, waiting, now, own
   const runs = p.runs ?? []
   if (runs.some((r) => r.status && r.status !== 'completed')) return null
   const last = Math.max(ms(p.created_at), ...(p.commits ?? []).map((c) => ms(c.commit?.committer?.date ?? c.commit?.author?.date)),
-    ...cs.map((c) => ms(c.updated_at ?? c.created_at)), ...runs.map((r) => ms(r.updated_at ?? r.created_at)))
+    ...cs.filter((c) => !String(c.body ?? '').includes(MERGE_MARKER)).map((c) => ms(c.updated_at ?? c.created_at)), ...runs.map((r) => ms(r.updated_at ?? r.created_at)))
   if (now - last < DAY) return null
   const since = new Date(last).toISOString()
   const human = humanTouch({ commits: p.commits, runs, owner })
@@ -691,7 +691,7 @@ function staleOne(p, { queueHead, pred, marker, own, comments, waiting, now, own
   if (typeof p.conflict !== 'boolean' || p.green == null) return null
   const behindHead = !p.conflict && p.behindBy > 0 && p.number === queueHead
   const sig = p.conflict ? 'conflict' : behindHead ? 'behind main' : p.failing?.length ? `failing: ${p.failing.join(', ')}` : 'no failure, no activity'
-  // Green with nothing failing is waiting on the owner's merge (listed under PRs awaiting merge): no paid restart.
+  // Green with nothing failing is waiting on the owner's merge (listed under Merge next): no paid restart.
   if (sig === 'no failure, no activity' && p.green) return null
   const agentSince = Math.max(0, ...ownerAgents(cs, owner).map((c) => ms(c.created_at)))
   const same = !!own && own.sha === p.headSha && own.sig === sig && agentSince <= ms(own.at)
@@ -717,7 +717,7 @@ export const liveAgentRuns = () => ['queued', 'in_progress', 'waiting', 'pending
   gh(`repos/${REPO}/actions/workflows/issue-agent.yml/runs?status=${st}&per_page=100`).flatMap((p) => p.workflow_runs ?? []))
 
 /** Facts planStale needs for every open PR; full detail (commits, runs, mergeability) only for agent PRs. */
-function staleFacts(openPrs: any[]) {
+function staleFacts(openPrs: any[], states: Record<string, Record<string, string> | null>) {
   const required = tryGh(() => gh(`repos/${REPO}/rules/branches/main`), [])
     .filter((r) => r.type === 'required_status_checks').flatMap((r) => (r.parameters?.required_status_checks ?? []).map((c) => c.context))
   const day3 = new Date(Date.now() - 3 * DAY).toISOString().slice(0, 10)
@@ -728,7 +728,7 @@ function staleFacts(openPrs: any[]) {
     const agent = isBot(p.user?.login) && linkedIssue({ head: { ref: p.head?.ref } }) !== null
     const base = { number: p.number, title: p.title, body: p.body, created_at: p.created_at, draft: !!p.draft, state: p.state, agent, headSha: p.head?.sha, headRef: p.head?.ref }
     if (p.draft && !agent) return base
-    const st = headStates(p.head.sha)
+    const st = states[p.head.sha]
     const facts = { ...base, green: st ? checksGreen(st, required) : null, failing: st ? failingChecks(st) : [] }
     if (!agent) return facts
     const full = tryGh(() => ghOne(`repos/${REPO}/pulls/${p.number}`), {} as any)
@@ -794,14 +794,15 @@ else if (isMain) {
     const self = findLedger(issues)
     const skip = self ? [self.number] : []
     const r = sweep({ issues: issues.filter((i) => !skip.includes(i.number)), prs, openPrs, branches, comments, config })
-    const checks = {}
-    for (const p of openPrs) checks[p.head?.sha] = (() => { try { return gh(`repos/${REPO}/commits/${p.head?.sha}/check-runs?per_page=100`).flatMap((x) => x.check_runs ?? []) } catch { return [{ status: 'unread' }] } })() // unreadable is not green: show it as running
+    // One read of each head's checks feeds the merge order and the stale sweep; unreadable (null) is not green.
+    const checks: Record<string, Record<string, string> | null> = {}
+    for (const p of openPrs) checks[p.head?.sha] = headStates(p.head?.sha)
     const l: any = ledger({ items, openPrs, mergedPrs: prs, comments, checks, skip })
     const closing = closingRefs()
     l.close = linkedByMergedPrs(items.filter((i) => !skip.includes(i.number)), prs.map((p) => ({ number: p.number, body: p.body, closing: closing.get(p.number) ?? [] })), comments)
     // --act only on the hourly or manual run; a merge-triggered run keeps the marker and dispatches nothing.
     const act = process.argv.includes('--act')
-    const s = planStale({ prs: staleFacts(openPrs), marker: readStaleMarker(self?.body), comments, waiting: new Set(l.waiting.map((w) => w.number)), act })
+    const s = planStale({ prs: staleFacts(openPrs, checks), marker: readStaleMarker(self?.body), comments, waiting: new Set(l.waiting.map((w) => w.number)), act })
     l.waiting = [...l.waiting, ...s.waiting].sort((a, b) => Date.parse(a.since) - Date.parse(b.since))
     l.acted = s.acted
     l.staleMarker = staleMarker(s.marker)
