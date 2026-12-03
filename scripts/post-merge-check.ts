@@ -5,7 +5,7 @@
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { REPO } from '../frontend/src/lib/github-issue-mirror.js'
-import { BOT, gh, ghSend, quote } from './issue-sweep.js'
+import { isBot, gh, ghSend, quote } from './issue-sweep.js'
 
 export const SITE = 'https://www.voice-native.com'
 export const ENGINE = (process.env.OSBORN_ENGINE_URL || 'https://osborn-voice-e2e-k.fly.dev/control').replace(/\/+$/, '')
@@ -42,7 +42,7 @@ export const liveEligible = (p: any, since: number) =>
 
 /** Our own marker comment: the bot's, since anyone can paste a marker into a comment. */
 const hasMarker = (n: number, marker: string) =>
-  gh(`repos/${REPO}/issues/${n}/comments?per_page=100`).some((c) => c.user?.login === BOT && String(c.body ?? '').includes(marker))
+  gh(`repos/${REPO}/issues/${n}/comments?per_page=100`).some((c) => isBot(c.user?.login) && String(c.body ?? '').includes(marker))
 
 /** The issue a PR works on: its auto/<n>-* branch, else the first Fixes|Closes|Resolves|Refs #n (as agent-ci-retry and the prompt). */
 export function linkedIssue(pr: { head?: { ref?: string }; body?: string }): number | null {

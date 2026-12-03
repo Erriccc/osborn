@@ -124,6 +124,9 @@ assert.equal(continueDecision({ ...base, comments: [...base.comments, cc('Erricc
 assert.equal(continueDecision({ ...base, runStartedAt: undefined as any }).action, 'skip', 'no run start never dispatches')
 assert.equal(continueDecision({ ...base, comments: [...base.comments, cc(BOTL, 'Question for owner: CI is still red after 2 automatic tries.', 0.5)] }).action, 'skip', "agent-ci-retry's stop counts as a question")
 assert.equal(continueDecision({ ...base, comments: [cc(BOTL, 'Question for owner: old?', 7), ...base.comments] }).action, 'dispatch', 'a question the owner answered with /agent does not stop it')
+const APP = 'osborn-voice-native[bot]'
+assert.equal(continueDecision({ ...base, comments: [...base.comments, cc(APP, 'Question for owner: which?', 0.5)] }).action, 'skip', "the loop App's question counts as the agent's")
+assert.equal(continueDecision({ ...base, comments: [...base.comments, cc('stranger[bot]', 'Question for owner: which?', 0.5)] }).action, 'dispatch', "another bot's question does not")
 // Stop on no progress: head did not move and the same Not done set (either alone is progress).
 assert.deepEqual(continueDecision({ ...base, moved: false, comments: [base.comments[0], prevHand, curHand('Not done:\n- [ ] tests\n- [ ] wire the API\nLeft off at: API')] }).action, 'stop')
 assert.equal(continueDecision({ ...base, moved: false }).action, 'dispatch', 'Not done changed without a push')

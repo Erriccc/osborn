@@ -7,6 +7,8 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync,
 import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
+import { parse as parseYaml } from 'yaml'
+import { BOTS } from '../../scripts/issue-sweep.js'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const HOOK = join(ROOT, '.claude', 'hooks', 'pre-pr-gate.py')
@@ -128,6 +130,42 @@ try {
     const wf = readFileSync(join(ROOT, '.github', 'workflows', 'issue-agent.yml'), 'utf8')
     assert.match(wf, /"Bash\(\.claude\/hooks\/record-review\.sh comment-id:\*\)"/)
     assert.match(wf, /"Bash\(gh api --method PATCH repos\/\$\{\{ github\.repository \}\}\/issues\/comments\/\* -F body=@scratch\/\*\)"/)
+  })
+  t('the claude step lets only the loop App and github-actions[bot] dispatches through', () => {
+    const wf = parseYaml(readFileSync(join(ROOT, '.github', 'workflows', 'issue-agent.yml'), 'utf8'))
+    const step = Object.values<any>(wf.jobs).flatMap((j) => j.steps ?? []).find((s: any) => s.id === 'claude')
+    // BOTS (scripts/issue-sweep.ts) is the one list; the workflows cannot import it, so they are checked against it.
+    assert.deepEqual(step.with.allowed_bots.split(',').map((b: string) => `${b}[bot]`).sort(), [...BOTS].sort())
+    const gate = String(wf.jobs.target.if)
+    assert.deepEqual([...gate.matchAll(/sender\.login == '([^']+\[bot\])'/g)].map((m) => m[1]).sort(), [...BOTS].sort())
+    assert.doesNotMatch(gate, /\*|contains\(|endsWith\(/, 'no wildcard bot match')
+    const retry = readFileSync(join(ROOT, '.github', 'workflows', 'agent-ci-retry.yml'), 'utf8')
+    assert.deepEqual([...(retry.match(/r\["user"\] in \(([^)]*)\)/)?.[1] ?? '').matchAll(/"([^"]+)"/g)].map((m) => m[1]).sort(), [...BOTS].sort())
+  })
+  t('App tokens are minted only for GitHub writes, with a GITHUB_TOKEN fallback, and never reach other steps', () => {
+    for (const f of ['issue-agent.yml', 'agent-ci-retry.yml']) {
+      const wf = parseYaml(readFileSync(join(ROOT, '.github', 'workflows', f), 'utf8'))
+      for (const [name, job] of Object.entries<any>(wf.jobs)) {
+        const steps: any[] = job.steps ?? []
+        for (const s of steps) {
+          const text = JSON.stringify(s)
+          if (String(s.uses ?? '').startsWith('actions/create-github-app-token@')) {
+            assert.match(s.uses, /@[0-9a-f]{40}$/, `${f} ${name}: pinned by sha`)
+            assert.match(String(s.if), /vars\.LOOP_APP_CLIENT_ID != ''/, `${f} ${name}: skipped until the variable is set`)
+            assert.equal(s.with['client-id'], '${{ vars.LOOP_APP_CLIENT_ID }}')
+            assert.equal(s.with['private-key'], '${{ secrets.LOOP_APP_PRIVATE_KEY }}')
+            assert.ok(Object.keys(s.with).some((k) => k.startsWith('permission-')), `${f} ${name}: scoped down`)
+            assert.ok(!('permission-workflows' in s.with) && !('permission-administration' in s.with), `${f} ${name}: no workflows/admin`)
+            continue
+          }
+          assert.doesNotMatch(text, /LOOP_APP_PRIVATE_KEY/, `${f} ${name}: private key only in the mint step`)
+          for (const m of text.matchAll(/steps\.([\w-]+)\.outputs\.token/g)) {
+            assert.match(text, new RegExp(`steps\\.${m[1]}\\.outputs\\.token \\|\\| secrets\\.GITHUB_TOKEN`), `${f} ${name}: falls back to GITHUB_TOKEN`)
+            assert.ok(!/npx|npm /.test(String(s.run ?? '')), `${f} ${name}: no npm code holds the App token`)
+          }
+        }
+      }
+    }
   })
 } finally { rmSync(repo, { recursive: true, force: true }) }
 
