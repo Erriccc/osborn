@@ -267,7 +267,7 @@ function continueCli(argv: string[]) {
   const comments = nums.flatMap((n) => gh(`repos/${REPO}/issues/${n}/comments?per_page=100`))
   const runStartedAt = gh(`repos/${REPO}/actions/runs/${runId}`)[0]?.run_started_at
   const continueRuns = gh(`repos/${REPO}/actions/workflows/issue-agent.yml/runs?event=workflow_dispatch&per_page=100`)
-    .flatMap((p) => p.workflow_runs ?? []).filter((r) => String(r.display_title ?? '').startsWith(`Continue pr-${pr} `)).map((r) => r.created_at)
+    .flatMap((p) => p.workflow_runs ?? []).filter((r) => runFor(r.display_title, +pr, ['Continue'])).map((r) => r.created_at)
   const d = continueDecision({ comments, trigger: arg('--trigger'), moved: arg('--moved') === 'true', runStartedAt, continueRuns })
   return d.action === 'dispatch' ? `dispatch ${d.attempt}` : `${d.action} ${d.reason}`
 }
