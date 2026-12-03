@@ -4,7 +4,7 @@ import { useState, useEffect, useRef, useCallback, useMemo, type ReactNode } fro
 import { MessageBubble } from './MessageBubble'
 import { ApprovalCard, type PermissionRequest } from './PermissionModal'
 import { KeyMomentsRail } from './KeyMomentsRail'
-import { replayRows } from '@/lib/key-moments'
+import { replayRows, type FileRestoreState, type PromptCheckpoint } from '@/lib/key-moments'
 import type { ChatMessage, SpeakingChunk } from './shared'
 
 // Suggestion prompts (AI SDK style)
@@ -28,6 +28,9 @@ export function ChatPanel({
   pendingPermission,
   onPermissionRespond,
   reviewMode,
+  promptCheckpoints,
+  fileRestore,
+  onRestoreStep,
   corner,
 }: {
   messages: ChatMessage[]
@@ -44,6 +47,9 @@ export function ChatPanel({
   pendingPermission?: PermissionRequest | null
   onPermissionRespond?: (response: 'allow' | 'deny' | 'always_allow') => void
   reviewMode?: boolean
+  promptCheckpoints?: PromptCheckpoint[]
+  fileRestore?: FileRestoreState | null
+  onRestoreStep?: (step: 'preview' | 'confirm' | 'close', checkpointId: string) => void
   // The call controls over the transcript: bottom-right below lg (the transcript
   // keeps bottom room for it), top-right on lg+ (the transcript keeps a right gutter).
   corner?: ReactNode
@@ -157,7 +163,7 @@ export function ChatPanel({
           </svg>
         </button>
       )}
-      <KeyMomentsRail rows={allRows} scrollRef={scrollRef} replayAt={replayAt} onReplay={setReplayAt} />
+      <KeyMomentsRail rows={allRows} scrollRef={scrollRef} replayAt={replayAt} onReplay={setReplayAt} promptCheckpoints={promptCheckpoints} fileRestore={fileRestore} onRestoreStep={onRestoreStep} />
       {corner && <div className="absolute bottom-3 right-3 lg:bottom-auto lg:top-2 lg:right-2 z-20">{corner}</div>}
       <div
         ref={scrollRef}

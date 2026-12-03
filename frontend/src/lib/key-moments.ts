@@ -109,3 +109,25 @@ export function stepMoment(moments: KeyMoment[], rows: { id: string }[], rowId: 
   const ok = moments.filter(m => (dir > 0 ? idx(m) > at : idx(m) < at))
   return (dir > 0 ? ok[0] : ok[ok.length - 1]) ?? null
 }
+
+export interface PromptCheckpoint { id: string; text: string }
+
+const norm = (s: string) => s.replace(/\s+/g, ' ').trim()
+
+/** The restore point at or before `rowId`: the newest user row up to it whose text matches exactly one agent checkpoint. A prompt that matches two (say "yes" twice) has no safe restore point, so it is skipped. */
+export function checkpointAt(rows: { id: string; role: string; content: string }[], rowId: string, checkpoints: PromptCheckpoint[]): { rowId: string; checkpointId: string } | null {
+  const i = rows.findIndex(r => r.id === rowId)
+  const upto = i < 0 ? rows : rows.slice(0, i + 1)
+  const cn = checkpoints.map(c => norm(c.text))
+  for (let k = upto.length - 1; k >= 0; k--) {
+    const r = upto[k]
+    if (r.role !== 'user') continue
+    const text = norm(r.content)
+    if (!text) continue
+    const hits = cn.flatMap((c, n) => (c && (c.startsWith(text.slice(0, 300)) || text.startsWith(c)) ? [n] : []))
+    if (hits.length === 1) return { rowId: r.id, checkpointId: checkpoints[hits[0]].id }
+  }
+  return null
+}
+
+export interface FileRestoreState { checkpointId: string; phase: 'previewing' | 'confirm' | 'restoring' | 'done' | 'error'; files?: string[]; insertions?: number; deletions?: number; error?: string }

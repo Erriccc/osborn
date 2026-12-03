@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { replayRows, stepMoment, deriveMoments, momentsMarkdown, momentsPost, postIntentUrl, thinForRail } from '../src/lib/key-moments'
+import { replayRows, stepMoment, deriveMoments, momentsMarkdown, momentsPost, postIntentUrl, thinForRail, checkpointAt } from '../src/lib/key-moments'
 import type { ChatMessage } from '../src/components/voice/shared'
 
 const row = (id: string, extra: Partial<ChatMessage>, t = 0): ChatMessage =>
@@ -46,4 +46,12 @@ assert.equal(stepMoment(m, msgs, 'c', 1)?.rowId, 'd')
 assert.equal(stepMoment(m, msgs, 'a', -1), null)
 assert.equal(stepMoment(m, msgs, 'h', 1), null)
 assert.equal(stepMoment(m, msgs, 'e', -1)?.rowId, 'd')
+const ur = (id: string, content: string) => ({ id, role: 'user', content })
+const rs = [ur('u1', 'fix the bug'), { id: 'a1', role: 'assistant', content: 'done' }, ur('u2', 'now add a test'), { id: 'a2', role: 'assistant', content: 'ok' }]
+const cps = [{ id: 'c1', text: 'fix the bug' }, { id: 'c2', text: 'now add  a test' }]
+assert.deepEqual(checkpointAt(rs, 'a2', cps), { rowId: 'u2', checkpointId: 'c2' })
+assert.deepEqual(checkpointAt(rs, 'a1', cps), { rowId: 'u1', checkpointId: 'c1' })
+assert.equal(checkpointAt(rs, 'a2', []), null)
+assert.equal(checkpointAt(rs, 'a2', [{ id: 'x', text: 'unrelated' }]), null)
+assert.equal(checkpointAt([ur('y1', 'yes')], 'y1', [{ id: 'p', text: 'yes' }, { id: 'q', text: 'yes' }]), null)
 console.log('key-moments replay: ok')

@@ -2832,9 +2832,12 @@ async function main() {
   const DIRECT_SESSION_WIRED_EVENTS = [
     'session_id', 'mcp_servers_changed', 'tool_use', 'tool_result',
     'assistant_text', 'assistant_result', 'tts_chunks', 'permission_request',
-    'tts_say', 'session_resume_failed', 'checkpoint_captured',
+    'tts_say', 'session_resume_failed', 'checkpoint_captured', 'prompt_checkpoint',
     'dispatch_rejected', 'task_completed', 'agent_started', 'steward_verdict', 'steward_gate', 'agent_result', 'tool_blocked',
   ] as const
+
+  // The restore point a dry run last approved, for the confirm step (#779).
+  let rewindPreviewed: { id: string; at: number } | null = null
 
   // ── KEEP WORKING AFTER HANG-UP ──
   // When the user ends the call while the agent is mid-task and chooses "Keep
@@ -5596,6 +5599,11 @@ async function main() {
       })
     })
 
+    // A restore point for a real user prompt: the chat pairs it with that prompt's row by text (#779).
+    directLLM.events.on('prompt_checkpoint', (data: { checkpointId: string; text: string }) => {
+      sendToFrontend({ type: 'prompt_checkpoint', checkpointId: data.checkpointId, text: data.text })
+    })
+
     // Dispatcher v1 — writer reviewer rejected verdict → frontend
     directLLM.events.on('dispatch_rejected', (data: { tuid: string; verdict: string; review: string }) => {
       console.log(`[DISPATCH] dispatch_rejected tuid=${(data.tuid ?? '').slice(0, 8)} sending to frontend`)
@@ -7546,6 +7554,28 @@ async function main() {
       else if (data.type === 'keep_working') {
         keepWorkingRequested = true
         console.log('🏃 [KEEP-WORKING] requested — the next hang-up keeps the agent working')
+      }
+      else if (data.type === 'rewind_files_preview' || data.type === 'rewind_files_confirm') {
+        // File restore to a chat moment (#779): a dry run shows what would change; only a
+        // confirm for the same restore point, soon after, on an idle session, rewinds.
+        const id = typeof data.checkpointId === 'string' ? data.checkpointId : ''
+        const llm: any = currentLLM
+        const reply = (r: Record<string, unknown>) => sendToFrontend({ ...r, checkpointId: id }, opts.sender)
+        if (!id || typeof llm?.previewRewind !== 'function') await reply({ type: 'rewind_files_result', ok: false, error: 'No live session to restore.' })
+        else if (data.type === 'rewind_files_preview') {
+          const p = await llm.previewRewind(id)
+          if (p.canRewind) rewindPreviewed = { id, at: Date.now() }
+          await reply({ type: 'rewind_files_preview_result', ...p })
+        } else if (!rewindPreviewed || rewindPreviewed.id !== id || Date.now() - rewindPreviewed.at > 120_000) {
+          await reply({ type: 'rewind_files_result', ok: false, error: 'Preview the restore first; it expires after 2 minutes.' })
+        } else if (!(llm.busyState?.()?.idle ?? false)) {
+          await reply({ type: 'rewind_files_result', ok: false, error: 'The agent is working. Wait for it to finish, then preview again.' })
+        } else {
+          rewindPreviewed = null
+          const ok = await llm.rewindAgent?.(id)
+          console.log(`🔄 [REWIND] files restored to ${id.substring(0, 8)}: ${ok}`)
+          await reply({ type: 'rewind_files_result', ok: !!ok, error: ok ? undefined : 'The restore failed.' })
+        }
       }
       else if (data.type === 'cancel_session_switch') {
         if (pendingSwitch) cancelPendingSwitch('user_cancelled')

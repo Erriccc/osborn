@@ -52,6 +52,7 @@ import { useSkillStore, type SkillTransport } from '../lib/skill-store'
 import { useUserAgents } from '../lib/user-agents'
 import { SkillsPopover } from './voice/SkillsPanel'
 import { ChatPanel } from './voice/ChatPanel'
+import type { FileRestoreState, PromptCheckpoint } from '@/lib/key-moments'
 import { CallPill } from './voice/CallPill'
 import { MeetingMuteControl, type MeetingMuteState } from './voice/MeetingMuteControl'
 import { RightPanel, PanelToggleButton, PANEL_ANCHOR_ATTR } from './panel/RightPanel'
@@ -2960,6 +2961,12 @@ function VoiceRoomInner({
             return reconcileReplay(priorItems, sameSession ? prev : prev.filter(m => !m.fromCache))
           })
         }
+      } else if (data.type === 'prompt_checkpoint' && typeof data.checkpointId === 'string') {
+        setPromptCheckpoints(prev => [...prev.filter(c => c.id !== data.checkpointId), { id: data.checkpointId, text: String(data.text || '') }].slice(-200))
+      } else if (data.type === 'rewind_files_preview_result') {
+        setFileRestore(prev => (prev && prev.checkpointId === data.checkpointId ? { ...prev, phase: data.canRewind ? 'confirm' : 'error', files: data.filesChanged || [], insertions: data.insertions, deletions: data.deletions, error: data.canRewind ? undefined : (data.error || 'Nothing can be restored to this moment.') } : prev))
+      } else if (data.type === 'rewind_files_result') {
+        setFileRestore(prev => (prev && prev.checkpointId === data.checkpointId ? { ...prev, phase: data.ok ? 'done' : 'error', error: data.ok ? undefined : (data.error || 'The restore failed.') } : prev))
       } else if (data.type === 'checkpoint_captured' || data.type === 'tts_chunks') {
         // Informational only — no UI action needed
       } else {
@@ -3057,6 +3064,14 @@ function VoiceRoomInner({
     }))
     sendToAgent(payload, { reliable: true })
     dispatchResumeChip({ type: 'start', label: resumeChipLabel(sessionId), now: Date.now() })
+  }, [sendToAgent])
+  // File restore to a chat moment (#779): preview first, restore only on an explicit confirm.
+  const [promptCheckpoints, setPromptCheckpoints] = useState<PromptCheckpoint[]>([])
+  const [fileRestore, setFileRestore] = useState<FileRestoreState | null>(null)
+  const handleRestoreStep = useCallback((step: 'preview' | 'confirm' | 'close', checkpointId: string) => {
+    if (step === 'close') { setFileRestore(null); return }
+    setFileRestore({ checkpointId, phase: step === 'preview' ? 'previewing' : 'restoring' })
+    sendToAgent(new TextEncoder().encode(JSON.stringify({ type: step === 'preview' ? 'rewind_files_preview' : 'rewind_files_confirm', checkpointId })), { reliable: true })
   }, [sendToAgent])
   const handleCancelSwitch = useCallback(() => {
     sendToAgent(new TextEncoder().encode(JSON.stringify({ type: 'cancel_session_switch' })), { reliable: true })
@@ -4660,6 +4675,9 @@ function VoiceRoomInner({
           pendingPermission={pendingPermission}
           onPermissionRespond={handlePermissionResponse}
           reviewMode={approvalMode === 'auto-review'}
+          promptCheckpoints={promptCheckpoints}
+          fileRestore={fileRestore}
+          onRestoreStep={handleRestoreStep}
           corner={<CallPill muted={shownMuted} onToggleMute={toggleMute} onEnd={onDisconnect ? handleEnd : undefined} sharing={screenSharing} onToggleShare={canShareScreen ? toggleScreenShare : undefined} shareUnsupported={canShareScreen === false} />}
         />
 

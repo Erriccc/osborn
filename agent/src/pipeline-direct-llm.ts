@@ -302,6 +302,8 @@ export class PipelineDirectLLM extends llm.LLM {
   async interruptAgent() { return this.#claudeLLM.interruptQuery() }
   abortAgent() { this.#claudeLLM.abortQuery() }
   async rewindAgent(checkpointId?: string) { return this.#claudeLLM.rewindToCheckpoint(checkpointId) }
+  previewRewind(checkpointId: string) { return this.#claudeLLM.previewRewind(checkpointId) }
+  get promptCheckpoints() { return this.#claudeLLM.promptCheckpoints }
   hasActiveAgent() { return this.#claudeLLM.hasActiveQuery() }
   stopAgent(agentId: string): Promise<boolean> { return this.#claudeLLM.stopAgent(agentId) }
   getRunningTasks() { return this.#claudeLLM.getRunningTasks() }
