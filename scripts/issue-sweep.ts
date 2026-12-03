@@ -4,24 +4,15 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { terms } from '../agent/src/stopwords.js'
+import { CLAIMED_LABEL, claimState, refs, branchIssue, labelNames, openPrRefs, liveBranchIssues } from '../agent/src/claim.js'
 import { FOLLOW_THROUGH_LABEL, REPO } from '../frontend/src/lib/github-issue-mirror.js'
 
 export const DAY = 864e5
 /** docs/issue-sweep-config.json, and the issues it parks or leaves for a founder decision (no sweep entry, no fan-out run). */
 export const readConfig = () => JSON.parse(readFileSync(new URL('../docs/issue-sweep-config.json', import.meta.url), 'utf8'))
 export const skipSet = (config: { parked?: number[]; founderDecision?: number[] } = {}) => new Set<number>([...(config.parked ?? []), ...(config.founderDecision ?? [])])
-const CLAIM = /^claim:\s+(\S+)\s+(\S+)\s+(\S+?)[.,;]*[ \t]*$/m
-const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/
 
-/** Issue numbers a text refers to: `#N` only, not hex colours (`#1e293b`) or other-repo refs (`owner/repo#10`). */
-export const refs = (text: string): number[] => [...text.matchAll(/(?<![\w/])#(\d+)\b/g)].map((m) => +m[1])
-
-/** Latest-claim line parser. ms is NaN when the expiry is not a full ISO time with Z or an offset. */
-export function parseClaim(body: string) {
-  const m = CLAIM.exec(body ?? '')
-  if (!m) return null
-  return { agent: m[1], expiry: m[3], ms: ISO.test(m[3]) ? Date.parse(m[3]) : NaN }
-}
+export { refs }
 
 export const shared = (a: Set<string>, b: Set<string>): number => {
   let n = 0
@@ -32,11 +23,10 @@ const jaccard = (a, b) => {
   const n = shared(a, b)
   return a.size + b.size - n ? n / (a.size + b.size - n) : 0
 }
-const labelNames = (i) => (i.labels ?? []).map((l) => (typeof l === 'string' ? l : l.name))
-const claimed = (i) => labelNames(i).includes('q:claimed')
+const claimed = (i) => labelNames(i).includes(CLAIMED_LABEL)
 
 /** issues: open issues (no PRs); prs: merged PRs {number,title,body}; comments: {[issue#]: [{body,created_at}]}; branches: branch names */
-export function sweep({ issues, prs, openPrs = [] as any[], branches = [] as string[], comments = {}, config = {} as { parked?: number[]; founderDecision?: number[] }, now = Date.now(), dupThreshold = 0.5 }) {
+export function sweep({ issues, prs, openPrs = [] as any[], branches = [] as string[], closedRefs = [] as (string | undefined)[], comments = {}, config = {} as { parked?: number[]; founderDecision?: number[] }, now = Date.now(), dupThreshold = 0.5 }) {
   const skip = skipSet(config)
   const open = issues.filter((i) => !skip.has(i.number))
   const age = (i) => (now - Date.parse(i.created_at)) / DAY
@@ -49,18 +39,14 @@ export function sweep({ issues, prs, openPrs = [] as any[], branches = [] as str
     if (n !== p.number && !mentioned.has(n)) mentioned.set(n, p.number)
   }
   const refd = new Set(mentioned.keys())
-  const openRef = new Set<number>()
-  for (const p of openPrs) for (const n of refs(`${p.title} ${p.body ?? ''}`)) if (n !== p.number) openRef.add(n)
+  const openRef = openPrRefs(openPrs)
   const note = (i) => labelNames(i).includes(FOLLOW_THROUGH_LABEL)
   // The autopilot network claims with the label plus an auto/<n>-* branch or an open PR, no comment.
-  const inFlight = new Set(openRef)
-  for (const b of branches) { const n = linkedIssue({ head: { ref: b } }); if (n) inFlight.add(n) }
+  const onBranch = liveBranchIssues(branches, closedRefs)
   const expiredClaims = []
   for (const i of open.filter(claimed)) {
-    const last = [...(comments[i.number] ?? [])].reverse().map((c) => parseClaim(c.body)).find(Boolean)
-    if (!last) { if (!inFlight.has(i.number)) expiredClaims.push({ number: i.number, reason: 'no claim comment' }) }
-    else if (Number.isNaN(last.ms)) expiredClaims.push({ number: i.number, agent: last.agent, reason: 'bad expiry' })
-    else if (last.ms < now && !inFlight.has(i.number)) expiredClaims.push({ number: i.number, agent: last.agent, expiry: last.expiry })
+    const { expired } = claimState({ bodies: (comments[i.number] ?? []).map((c) => c.body), labelled: true, openPr: openRef.has(i.number), branch: onBranch.has(i.number), now })
+    if (expired) expiredClaims.push({ number: i.number, ...expired })
   }
   const tt = open.map((i) => ({ n: i.number, t: terms(i.title) }))
   const duplicates = []
@@ -87,7 +73,7 @@ export function render(r) {
     `## Expired claims\n${r.expiredClaims.length ? r.expiredClaims.map((c) => `- #${c.number} ${c.agent ?? ''} ${c.expiry ?? c.reason}`).join('\n') : 'none'}`,
     `## Open but mentioned by a merged PR (candidates to close, not closed)\n${r.closeCandidates.length ? r.closeCandidates.map((c) => `- #${c.number} (PR #${c.pr})`).join('\n') : 'none'}`,
     `## Likely duplicates\n${r.duplicates.length ? r.duplicates.map((g) => `- ${list(g)}`).join('\n') : 'none'}`,
-    `## Unclaimed (no q:claimed label, no open PR mentions it)\n${list(r.unclaimed)}`,
+    `## Unclaimed (no q:claimed label, no open PR mentions it or branches from it)\n${list(r.unclaimed)}`,
     `## Claimable by the hourly loop and Muse (no q:claimed label, open over 24h)\n${list(r.claimable)}`,
     `## Stale 7d+\n${list(r.stale7d)}`,
     `## No label\n${list(r.unlabelled)}`,
@@ -122,8 +108,8 @@ export const groupComments = (all: any[]): Record<number, any[]> => {
 
 /** The issue a PR works on: its auto/<n>-* branch, else the first Fixes|Closes|Resolves|Refs|Closes on proof: #n (as agent-ci-retry, the prompt and issue-agent.yml's target job). */
 export function linkedIssue(pr: { head?: { ref?: string }; body?: string }): number | null {
-  const b = /^auto\/(\d+)-/.exec(pr.head?.ref ?? '')
-  if (b) return +b[1]
+  const b = branchIssue(pr.head?.ref ?? '')
+  if (b) return b
   const m = /\b(?:Fixes|Closes(?: on proof)?|Resolves|Refs):?\s+#(\d+)\b/i.exec(pr.body ?? '')
   return m ? +m[1] : null
 }
@@ -647,9 +633,9 @@ else if (isMain) {
   const closedPrs = gh(`repos/${REPO}/pulls?state=closed&per_page=100`)
   const prs = closedPrs.filter((p) => p.merged_at)
   const openPrs = gh(`repos/${REPO}/pulls?state=open&per_page=100`)
-  // A branch whose PR is closed or merged is no longer a claim (the repo does not delete branches on merge).
-  const done = new Set(closedPrs.map((p) => p.head?.ref))
-  const branches = gh(`repos/${REPO}/branches?per_page=100`).map((b) => b.name).filter((n) => !done.has(n))
+  // A branch whose PR is closed or merged is no longer a claim (the repo does not delete branches on merge); sweep() applies it.
+  const closedRefs = closedPrs.map((p) => p.head?.ref)
+  const branches = gh(`repos/${REPO}/branches?per_page=100`).map((b) => b.name)
   const ledgerMode = process.argv.includes('--ledger')
   let comments = {}
   // The ledger reads every open issue's and PR's comments (questions, Not done lists) in one paginated call since the
@@ -660,12 +646,12 @@ else if (isMain) {
   } else for (const i of issues.filter((x) => x.comments && claimed(x)))
     comments[i.number] = gh(`repos/${REPO}/issues/${i.number}/comments?per_page=100`)
   if (!ledgerMode) {
-    const r = sweep({ issues, prs, openPrs, branches, comments, config })
+    const r = sweep({ issues, prs, openPrs, branches, closedRefs, comments, config })
     console.log(process.argv.includes('--json') ? JSON.stringify(r, null, 2) : render(r))
   } else {
     const self = findLedger(issues)
     const skip = self ? [self.number] : []
-    const r = sweep({ issues: issues.filter((i) => !skip.includes(i.number)), prs, openPrs, branches, comments, config })
+    const r = sweep({ issues: issues.filter((i) => !skip.includes(i.number)), prs, openPrs, branches, closedRefs, comments, config })
     const l: any = ledger({ items, openPrs, mergedPrs: prs, comments, skip })
     const closing = closingRefs()
     l.close = linkedByMergedPrs(items.filter((i) => !skip.includes(i.number)), prs.map((p) => ({ number: p.number, body: p.body, closing: closing.get(p.number) ?? [] })), comments)
