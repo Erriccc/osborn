@@ -1,5 +1,6 @@
 {
   "name": "osborn",
-  "version": "0.9.327",
-  "description": "Osborn's packaged skills, loaded by the agent runtime and by issue-agent runs."
+  "description": "Osborn's core agents (researcher, reasoner, planner, writer, tester, steward, reviewer), one source for the voice runtime, the issue agent and Claude Code.",
+  "version": "0.11.0",
+  "author": { "name": "Osborn Ojure" }
 }

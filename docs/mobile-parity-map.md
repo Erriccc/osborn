@@ -102,7 +102,7 @@ Wrapper states (`chat/page.tsx`): (1) pre-token orb spinner + **Cancel**; (2) er
 | Instances panel (per-instance stop) | 3803+ | — | — | DC | 🟡 | More → Instances |
 | Skills panel (list/install/create/remove; catalog fetch) | 3624–3640, 4480–4496 | clipboard | — | DC + same-origin fetch | 🟡 | More → Skills |
 | Agents panel (editor: name/desc/prompt/tools/when; edit/delete) | 3628 | — | — | DC `agents_status` | 🟡 | More → Agents |
-| Session browser (list 10/pg, tools tab, switch-confirm modal) | 3394+, SessionBrowser.tsx | — | sessions cache | `${agent}/sessions` + DC `resume_session`/`continue_session`/`list_sessions` | 🟡 | More → Sessions |
+| Session browser (list 10/pg) | 3394+, SessionBrowser.tsx | — | sessions cache | `${agent}/sessions` + DC `resume_session`/`list_sessions` | 🟡 | More → Sessions |
 | Resume prompt gate (Resume recent / Start fresh) | 4497–4530 | — | — | DC `session_selected` | ✅ | modal (event-driven) |
 | Files panel + explorer modal (favorites, copy) | 2312–2424, FilesExplorerModal.tsx | clipboard | `osborn-favorite-files` | `/api/favorites`, `/api/session-files`, Storage URLs | 🟡 | More → Files |
 | Diff viewer (show full diff toggle) | 3312+ | — | — | DC `permission_request.diff` | 🟡 | in permission modal |
@@ -119,7 +119,7 @@ Wrapper states (`chat/page.tsx`): (1) pre-token orb spinner + **Cancel**; (2) er
   never ambient
 - **Overflow destination:** the mobile **burger sheet** (nav chrome — counting-exempt,
   §0.2): Auto-approve, Noise filter (with send-anyway count chip), Agents, Skills, Files
-  Explorer, Copy all, Meeting join/leave, Session History = 8 rows. Agents/Skills rows
+  Explorer, Copy all, Meeting join/leave. Agents/Skills rows
   bridge to the header-less popover panels (`requestOpen`/`hideTrigger`). The sheet's old
   Disconnect row was removed — End is a permanent primary, never cut.
 - Desktop header (status/clock/popovers/More) is untouched by the restructure.
@@ -232,7 +232,7 @@ APNs (Phase 2).
 ### 3.3 Data-channel protocol (`user-input` → / `osborn-updates` ←)
 **Send (~25):** noise_cancel, list_slots, permission_response, plan, get_plan_file,
 get_research_artifact, list_processes, list_sessions, resume_session,
-continue_session, user_text, replay_message,
+user_text, replay_message,
 spawn_background_session, dispatch_background, stop_background_session, join_meeting,
 leave_meeting, start_ide, stop_ide, session_selected, skill_get, skill_add, skill_fork,
 skill_remove, get_agent_prompt.

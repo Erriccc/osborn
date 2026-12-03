@@ -3,9 +3,8 @@
  * newest user turn was committed and whether the user started talking again
  * after it (a mid-thought pause: the first chunk became a turn, the rest is
  * still coming). It only records; holding reply blocks and the prompt note act
- * on it only unless OSBORN_SPEECH_TIMELINE_HOLD is off (default on). The timeline
- * itself waits for nothing and no endpointing value changes; `interimRecent` is
- * what makes queued speech wait USER_QUIET_MS after the user's last words (#720).
+ * on it only unless OSBORN_SPEECH_TIMELINE_HOLD is off (default on). The hold waits for
+ * nothing; the one wait it changes is the end-of-turn gap of a long ramble (`rambleDelayMs`).
  */
 import { envFlagUnlessOff } from './env-keys.js'
 
@@ -19,7 +18,26 @@ const countsAsSpeech = (words: number, agentSpeaking: boolean): boolean => words
 /** On unless OSBORN_SPEECH_TIMELINE_HOLD=off|0|false|no (kill switch): hold reply blocks while the user continues, and note it in the next turn. */
 export const speechTimelineHold = (env: NodeJS.ProcessEnv = process.env): boolean => envFlagUnlessOff(env.OSBORN_SPEECH_TIMELINE_HOLD)
 
+/** A gap in the user's speech longer than this ends the ramble: the next talk is a new one. */
+const RAMBLE_GAP_MS = 4_000
+/** A user talking for less than this keeps the plain end-of-turn gap (a 5 s question is unchanged). */
+const RAMBLE_START_MS = 10_000
+/** The end-of-turn gap grows by 1 ms for every RAMBLE_SLOPE ms of talk past RAMBLE_START_MS, up to RAMBLE_MAX_EXTRA_MS. */
+const RAMBLE_SLOPE = 25
+const RAMBLE_MAX_EXTRA_MS = 1_800
+
+/**
+ * End-of-turn gap for a user who has been talking `talkMs` (#581): `baseMs` up to 10 s, then growing
+ * to `baseMs + 1800` at 55 s, so a long explanation with 1-2 s breaths is one turn, not several.
+ */
+export function rambleDelayMs(baseMs: number, talkMs: number): number {
+  if (!(talkMs > RAMBLE_START_MS)) return baseMs
+  return baseMs + Math.min(RAMBLE_MAX_EXTRA_MS, Math.round((talkMs - RAMBLE_START_MS) / RAMBLE_SLOPE))
+}
+
 export class SpeechTimeline {
+  #talkStartAt: number | null = null
+  #talkEndAt: number | null = null
   #agentSpeaking = false
   #answered = false
   #lastTurnCommitAt: number | null = null
@@ -56,8 +74,22 @@ export class SpeechTimeline {
     return prev
   }
 
+  /** The user's speech state changed. Returns how long this ramble has lasted (breaths under 4 s do not end it). */
+  onUserSpeech(speaking: boolean, now = Date.now()): number {
+    if (speaking) {
+      if (this.#talkStartAt === null || this.#talkEndAt === null || now - this.#talkEndAt > RAMBLE_GAP_MS) this.#talkStartAt = now
+      this.#talkEndAt = null
+      return now - this.#talkStartAt
+    }
+    if (this.#talkStartAt === null) return 0
+    this.#talkEndAt = now
+    return now - this.#talkStartAt
+  }
+
   /** Forget everything (session switch, hang-up, re-attach): nothing pending carries over. */
   reset(): void {
+    this.#talkStartAt = null
+    this.#talkEndAt = null
     this.#answered = false
     this.#lastTurnCommitAt = null
     this.#spokeAfterAt = null

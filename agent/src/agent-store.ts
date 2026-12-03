@@ -64,7 +64,7 @@ interface RoleSpec {
   historyFirst?: boolean
   /** Its final message is parsed into a steward verdict card. */
   verdict?: boolean
-  /** Its final message shows in chat as a result entry (roles whose findings the orchestrator does not relay). */
+  /** Its final message shows in chat as a result entry with the full text (#837): every role except the steward, whose verdict has its own card. */
   resultCard?: boolean
   /** Verifier chain: who runs after it. The text pushed to the orchestrator when it
    *  finishes is a prompt: prompts/chain-after-<role>.md (getChainReminder). */
@@ -72,13 +72,15 @@ interface RoleSpec {
 }
 
 export const ROLES: Record<Role, RoleSpec> = {
-  reader: { summary: 'Reads and reports. Writes notes in the session workspace only.', icon: 'robot', write: 'workspace' },
+  reader: { resultCard: true, summary: 'Reads and reports. Writes notes in the session workspace only.', icon: 'robot', write: 'workspace' },
   researcher: {
+    resultCard: true,
     summary: 'Digs through your code and the web to gather facts; a reasoner checks them before they are used.',
     icon: 'search', write: 'workspace', chain: ['reasoner'],
   },
-  reasoner: { summary: 'Thinks through hard problems, writes plans and gates research. Writes notes in the session workspace only.', icon: 'brain', write: 'workspace' },
+  reasoner: { resultCard: true, summary: 'Thinks through hard problems, writes plans and gates research. Writes notes in the session workspace only.', icon: 'brain', write: 'workspace' },
   planner: {
+    resultCard: true,
     summary: 'Breaks a task into ordered steps; the steward checks the plan for things that already exist.',
     icon: 'list', write: 'workspace', chain: ['steward', 'writer'],
   },
@@ -93,7 +95,7 @@ export const ROLES: Record<Role, RoleSpec> = {
     icon: 'shield', write: 'anywhere',  // refactors the writer's diff in place
     verdict: true,
   },
-  reviewer: { summary: 'Reviews the final diff for problems before it ships. May write documentation files only.', icon: 'eye', write: { extensions: /\.(md|markdown|mdx|txt|rst|adoc)$/i, label: 'documentation' } },
+  reviewer: { resultCard: true, summary: 'Reviews the final diff for problems before it ships. May write documentation files only.', icon: 'eye', write: { extensions: /\.(md|markdown|mdx|txt|rst|adoc)$/i, label: 'documentation' } },
 }
 
 /** Tools that edit files: the write gate covers each of them, and a catalog draft with one is a writer. */
@@ -104,9 +106,15 @@ export const EDIT_TOOLS: ReadonlySet<string> = new Set(['Edit', 'Write', 'MultiE
 export const draftRole = (tools?: string[] | null): Role =>
   (tools || []).some((t) => EDIT_TOOLS.has(String(t).trim())) ? 'writer' : 'reader'
 
-/** The role of a built-in agent (null for any other name). Own keys only. */
-export const coreRole = (name: unknown, core: CoreAgents): Role | null =>
-  typeof name === 'string' && Object.hasOwn(core, name) && isRole(name) ? name : null
+/** Namespace of the Osborn plugin's agents (agent/plugin): the Task subagent_type is `osborn:<name>`. */
+export const PLUGIN_PREFIX = 'osborn:'
+
+/** The role of a built-in agent, bare or `osborn:<name>` (null for any other name). Own keys only. */
+export const coreRole = (name: unknown, core: CoreAgents): Role | null => {
+  if (typeof name !== 'string') return null
+  const n = name.startsWith(PLUGIN_PREFIX) ? name.slice(PLUGIN_PREFIX.length) : name  // plugin agents are namespaced osborn:<name>
+  return Object.hasOwn(core, n) && isRole(n) ? n : null
+}
 
 /** Role of a saved user agent: the one set on it, else its built-in parent's, else reader (never inferred). */
 const resolveRole = (a: { role?: unknown; forkedFrom?: string }, core: CoreAgents): Role =>
