@@ -57,6 +57,9 @@ export const workLedgerEnabled = (env: NodeJS.ProcessEnv = process.env): boolean
 export type LoopOrigin = 'user_mic' | 'meeting' | 'phone' | 'tool' | 'system'
 export type LoopSource = 'explicit' | 'inferred'
 
+/** Who handles a backlog item (project-backlog.ts). */
+export type BacklogHandler = 'session' | 'loop' | 'issue'
+
 export type LoopKind =
   | 'session' | 'prompt' | 'ask' | 'point' | 'point_addressed'
   | 'todo' | 'todo_status' | 'task' | 'task_status'
@@ -65,7 +68,7 @@ export type LoopKind =
   | 'question' | 'question_answered'
   | 'permission_pending' | 'permission_settled'
   | 'slot_refused' | 'budget_denied' | 'open_loop' | 'queued' | 'started'
-  | 'filed' | 'recapped' | 'held' | 'judged'
+  | 'filed' | 'recapped' | 'held' | 'judged' | 'backlog_state'
   | 'work_opened' | 'work_result' | 'work_surfaced' | 'work_delivered' | 'work_dropped'
 
 export interface LoopRecord {
@@ -86,6 +89,8 @@ export interface LoopRecord {
   cwd?: string
   /** `queued`: the instruction itself, kept to start it later (`text` is a short title). */
   instruction?: string
+  /** `backlog_state`: who moved the item (project-backlog.ts); `status` holds the new state. */
+  handler?: BacklogHandler
   /** `held`: the repo that held the item back (public or unknown visibility). */
   repo?: string
   truncated?: boolean
@@ -247,6 +252,11 @@ export function foldLoops(records: LoopRecord[]): Map<string, LoopItem> {
       if (it) it.judged = true
       continue
     }
+    if (r.kind === 'backlog_state') {
+      const it = items.get(r.id)
+      if (it) it.open = r.status === 'open' || r.status === 'in_progress'
+      continue
+    }
     if (r.kind === 'recapped') {
       const it = items.get(r.id)
       if (it) it.recapped = true
@@ -354,7 +364,7 @@ export function appendQueuedLoop(sessionId: string, cwd: string, instruction: st
 export function markQueuedStarted(cwd: string, project: string, instruction: string): boolean {
   const id = queuedLoopRecord(instruction, project).id!
   let hit = false
-  for (const l of ledgersIn(projectOsbDir(cwd))) {
+  for (const l of projectLedgers(cwd)) {
     if (foldLoops(readLoopRecordsAt(l.path)).get(id)?.open && appendLoopRecord(l.sessionId, cwd, { kind: 'started', id })) hit = true
   }
   return hit
@@ -445,10 +455,10 @@ export function pendingDeliveries(records: LoopRecord[], now: number, opts: { ma
 }
 
 /** True while a new notice would break the limit: one per 5 minutes, three per hour, per process and per session (this session's `work_surfaced` records plus `extraAt`, the times this process sent). */
-export function noticeThrottled(records: LoopRecord[], now: number, extraAt: number[] = []): boolean {
+export function noticeThrottled(records: LoopRecord[], now: number, extraAt: number[] = [], limits: { gapMs?: number; perHour?: number } = {}): boolean {
   const at = [...records.filter((r) => r.kind === 'work_surfaced' || (r.kind === 'work_dropped' && r.reason === 'interrupted')).map((r) => Date.parse(r.at)), ...extraAt].filter((t) => t <= now)
-  if (at.some((t) => now - t < WORK_NOTICE_GAP_MS)) return true
-  return at.filter((t) => now - t < 3_600_000).length >= WORK_NOTICE_PER_HOUR
+  if (at.some((t) => now - t < (limits.gapMs ?? WORK_NOTICE_GAP_MS))) return true
+  return at.filter((t) => now - t < 3_600_000).length >= (limits.perHour ?? WORK_NOTICE_PER_HOUR)
 }
 
 /** Ids of open work rows past the TTL (from the result, else from opening), to close with `work_dropped`. */
@@ -467,6 +477,11 @@ function ledgersIn(osbDir: string): Array<{ sessionId: string; path: string }> {
   let sessions: string[] = []
   try { sessions = readdirSync(osbDir) } catch { return [] }
   return sessions.map((sessionId) => ({ sessionId, path: join(osbDir, sessionId, LOOPS_FILE) })).filter((l) => existsSync(l.path))
+}
+
+/** The session ledgers of one project folder. */
+export function projectLedgers(cwd: string): Array<{ sessionId: string; path: string }> {
+  return ledgersIn(projectOsbDir(cwd))
 }
 
 export function getLoopsPath(sessionId: string, workingDir: string): string {
