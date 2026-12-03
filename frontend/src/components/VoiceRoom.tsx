@@ -15,6 +15,7 @@ import ModelBadge from './ModelBadge'
 import AgentHealthNotice from './AgentHealthNotice'
 import type { KeyHealthEntry } from '@/lib/agent-health'
 import { fastBrainLabel } from '@/lib/modelBadge'
+import { heldReplay } from '@/lib/call-shell'
 import { LogsDrawer, MachineChipBadge, IDE_DOT_CLASS, IDE_STATE_LABEL, CODE_ICON_PATH, type MachineData } from './LogsDrawer'
 import { ApprovalPicker } from './voice/ApprovalPicker'
 import { PrivacyPicker, type ProjectMode } from './voice/PrivacyPicker'
@@ -60,7 +61,6 @@ import { RightPanel, PanelToggleButton, PANEL_ANCHOR_ATTR } from './panel/RightP
 import { usePaneSize } from '@/lib/use-pane-size'
 import { PanelDataProvider, usePanelState, type PanelData } from './panel/PanelDataContext'
 import { resolveTabId } from './panel/registry'
-import type { GithubConnectState } from './voice/GithubConnectCard'
 import { isOAuthInProgress, shouldAutoOpenAuthModal } from '@/lib/connect-gate'
 import { AUTO_OPEN_OUTPUTS_ON_WRITE, CONTENT_REPLY_TIMEOUT_MS, LOAD_ERROR_NO_REPLY, LEGACY_FAVORITES_KEY, contentRequestFor, favoriteRepairAction, favoritesStorageKey, isSensitivePath, favoriteSaveOutcome, regeneratePrompt, fileFromToolEvent, fileIdentity, isImageName, markUnread, replaceArtifacts, timeUnderDay, toMs, upsertAgentFile } from '@/lib/outputs-model'
 import { FLOOR_MAX, afterAnalyserBuild, bargeInTiming, duckOnset, planAgentTrack, type AgentTrackState, learnEchoFloor, liftEchoFloor, duckRestoreHoldMs, shouldLiftOnRestore } from '@/lib/echo-floor'
@@ -311,7 +311,6 @@ function VoiceRoomInner({
   // Captured once: the project the page was launched into (mount hydration).
   const [launchCwd] = useState(urlCwd)
   const [pendingPermission, setPendingPermission] = useState<PermissionRequest | null>(null)
-  const [githubConnect, setGithubConnect] = useState<GithubConnectState | null>(null)
   // iOS recovery surfaces (2026-10-24 mobile branch, P1.6/P1.7). audioBlocked →
   // "tap to enable sound" bar when the room's AudioContext started suspended
   // (connect flow begins without a user gesture; the first TTS would play into
@@ -1674,6 +1673,7 @@ function VoiceRoomInner({
   }, [agentState, state, micEnabled, isMuted])
 
   const { send: sendToAgent } = useDataChannel('user-input')
+  const { held } = useChatSession()
   const onRoomCheckRef = useRef(onRoomCheck)
   onRoomCheckRef.current = onRoomCheck
 
@@ -2354,10 +2354,6 @@ function VoiceRoomInner({
         console.log(`🔍 [perm] received permission_request: diff=${data.diff ? `✅ ${data.diff.length} chars` : '❌ NONE'} toolName=${data.toolName}`)
       } else if (data.type === 'permission_response') {
         setPendingPermission(null)
-      } else if (data.type === 'github_connect') {
-        // The user's own GitHub login (#463): the agent drives the card; 'cancelled' removes it, 'connected' stays as a status line.
-        if (data.state === 'cancelled') setGithubConnect(null)
-        else if (data.state === 'connected' || data.state === 'code' || typeof data.message === 'string') setGithubConnect(data as GithubConnectState)
       } else if (data.type === 'status_update') {
         // Status updates from background tasks
         if (data.summary && data.summary.trim()) {
@@ -2996,6 +2992,11 @@ function VoiceRoomInner({
 
   // Subscribe to data channel with callback - this fires for EVERY message
   useDataChannel('osborn-updates', handleDataMessage)
+  // The call outlived the chat page (#831): what the agent sent once while it was away (modes, an unanswered approval).
+  useEffect(() => {
+    for (const m of heldReplay(held.current)) handleDataMessage({ payload: new TextEncoder().encode(JSON.stringify(m)) })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   // Poll process list via data channel every 4s when the Machine tab is active.
   // Sends list_processes; agent replies with process_list on osborn-updates.
@@ -3450,6 +3451,7 @@ function VoiceRoomInner({
   const handlePermissionResponse = useCallback((response: 'allow' | 'deny' | 'always_allow') => {
     const toolName = pendingPermission?.toolName || 'tool'
     setPendingPermission(null)
+    held.current.permission = null
     addMessageRef.current?.('system', `Permission ${response}: ${toolName}`)
 
     // The agent settles only the request this card showed (requestId), never a newer one.
@@ -4698,9 +4700,6 @@ function VoiceRoomInner({
           likedIds={likedMessageIds}
           pendingPermission={pendingPermission}
           onPermissionRespond={handlePermissionResponse}
-          githubConnect={githubConnect}
-          onGithubCancel={() => { setGithubConnect(null); sendJson({ type: 'github_connect_cancel' }) }}
-          onGithubRetry={() => sendJson({ type: 'github_connect_start' })}
           reviewMode={approvalMode === 'auto-review'}
           promptCheckpoints={promptCheckpoints}
           fileRestore={fileRestore}

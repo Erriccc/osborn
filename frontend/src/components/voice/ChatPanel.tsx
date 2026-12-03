@@ -3,7 +3,6 @@
 import { useState, useEffect, useRef, useCallback, useMemo, type ReactNode } from 'react'
 import { MessageBubble } from './MessageBubble'
 import { ApprovalCard, type PermissionRequest } from './PermissionModal'
-import { GithubConnectCard, type GithubConnectState } from './GithubConnectCard'
 import { KeyMomentsRail } from './KeyMomentsRail'
 import { replayRows, type FileRestoreState, type PromptCheckpoint } from '@/lib/key-moments'
 import type { ChatMessage, SpeakingChunk } from './shared'
@@ -29,9 +28,6 @@ export function ChatPanel({
   likedIds,
   pendingPermission,
   onPermissionRespond,
-  githubConnect,
-  onGithubCancel,
-  onGithubRetry,
   reviewMode,
   promptCheckpoints,
   fileRestore,
@@ -54,9 +50,6 @@ export function ChatPanel({
   // of the transcript (replaces the old blocking full-screen modal).
   pendingPermission?: PermissionRequest | null
   onPermissionRespond?: (response: 'allow' | 'deny' | 'always_allow') => void
-  githubConnect?: GithubConnectState | null
-  onGithubCancel?: () => void
-  onGithubRetry?: () => void
   reviewMode?: boolean
   promptCheckpoints?: PromptCheckpoint[]
   fileRestore?: FileRestoreState | null
@@ -110,7 +103,7 @@ export function ChatPanel({
     // pendingPermission in deps: scroll the inline approval card into view when
     // it appears so a request never surfaces off-screen below the fold.
     // liveUserText: the live bubble grows below the last message (#711).
-  }, [messages, activeResearch, pendingPermission, githubConnect, liveUserText])
+  }, [messages, activeResearch, pendingPermission, liveUserText])
 
   // A new user turn while replaying ends the replay, so the live answer is never hidden.
   const lastUserId = useMemo(() => [...allRows].reverse().find(r => r.role === 'user')?.id ?? null, [allRows])
@@ -295,11 +288,6 @@ export function ChatPanel({
             onRespond={onPermissionRespond}
             reviewMode={reviewMode}
           />
-        </div>
-      )}
-      {githubConnect && onGithubCancel && onGithubRetry && (
-        <div className="w-full lg:max-w-3xl lg:mx-auto px-1">
-          <GithubConnectCard connect={githubConnect} onCancel={onGithubCancel} onRetry={onGithubRetry} />
         </div>
       )}
     </div>

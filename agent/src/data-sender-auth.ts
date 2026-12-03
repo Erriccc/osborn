@@ -85,9 +85,6 @@ export const CONTROL_MESSAGE_TYPES: ReadonlySet<string> = new Set([
   'set_approval_mode',
   // Changes whether this project files to GitHub (#688).
   'set_project_mode',
-  // Starts or cancels the user's own GitHub login (#463).
-  'github_connect_start',
-  'github_connect_cancel',
 ])
 
 /** Read-only queries any participant may send. Everything else is gated. */

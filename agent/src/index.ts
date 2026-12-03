@@ -70,7 +70,6 @@ import { parseUserAgents, mergeAgents, describeAgents, describeRoles, coreRole, 
 import { clearPipelineFastBrainSession, prewarmBM25Index, probeFastBrain, fastBrainModelStatus } from './pipeline-fastbrain.js'
 import type { FastBrainPanelResult } from './pipeline-direct-llm.js'
 import { ensureClaudeAuth, applyAuthFallback, replayInFlightAuth, startClaudeAuthOnDemand, isOnDemandAuthInFlight, probeActiveProviderKey, type ActiveProvider, type KeyHealthEntry } from './claude-auth.js'
-import { validToken, whoAmI, startConnect, spokenConnectLine, type ConnectHandle, type GithubConnectEvent } from './github-connect.js'
 import { statusManager } from './status-manager.js'
 import { outboundText } from './follow-through-client.js'
 import { loopIds, noticeThrottled, pendingPoints, appendLoopRecord, appendQueuedLoop, markQueuedStarted, pendingDeliveries, staleWork, expiredWork, interruptedWork, readLoopRecords, workLedgerEnabled } from './loops-ledger.js'
@@ -4127,7 +4126,6 @@ async function main() {
 
   // Claude auth code submission handler (set during OAuth flow, cleared after)
   let pendingAuthSubmitCode: ((code: string) => void) | null = null
-  let githubConnect: { handle: ConnectHandle; last: GithubConnectEvent } | null = null
 
   // Task deduplication guard - prevents Gemini re-execution loops
   let lastTaskRequest = ''
@@ -7500,30 +7498,6 @@ async function main() {
               startKeyHealthProbe()
               requestAuthRestart()
             })
-          }
-        }
-      } else if (data.type === 'github_connect_start' || data.type === 'github_connect_cancel') {
-        // The user's own GitHub login (#463): device-flow card. One flow at a time; a second start replays the code.
-        if (data.type === 'github_connect_cancel') {
-          githubConnect?.handle.cancel(); githubConnect = null
-          sendToFrontend({ type: 'github_connect', state: 'cancelled' })
-        } else if (githubConnect) {
-          sendToFrontend({ type: 'github_connect', ...githubConnect.last })
-        } else {
-          const token = await validToken()
-          if (token) {
-            sendToFrontend({ type: 'github_connect', state: 'connected', login: (await whoAmI(token)) || 'you' })
-          } else {
-            const slot: { handle: ConnectHandle; last: GithubConnectEvent } = { handle: null as any, last: { state: 'error', message: '' } }
-            let toldCode = false
-            const repoName = typeof data.repo === 'string' ? data.repo.slice(0, 140) : undefined
-            slot.handle = startConnect({ emit: (e) => {
-              slot.last = e
-              sendToFrontend({ type: 'github_connect', ...e })
-              if (e.state === 'code' && !toldCode) { toldCode = true; void (currentSession as any)?.say?.(spokenConnectLine(repoName)) }
-            } },{ reason: data.reason, repo: typeof data.repo === 'string' ? data.repo.slice(0, 140) : undefined })
-            githubConnect = slot
-            void slot.handle.done.finally(() => { if (githubConnect === slot) githubConnect = null })
           }
         }
       } else if (data.type === 'permission_response') {
