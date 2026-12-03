@@ -1,4 +1,5 @@
 // Load environment variables FIRST before any other imports
+import { foldMaintainer, readMaintainer, sponsorView } from './maintainer-optin.js'
 import 'dotenv/config'
 // Then hydrate volume-persisted user secrets into process.env, BEFORE any
 // module that reads its keys at load time (recall-client's RECALL_REGION const,
@@ -182,7 +183,7 @@ const STORE_REPLY_TYPES: Record<string, string> = {
 // core prompts, the user's skills and the catalog. Neither answers every site's CORS. The
 // room view's token route (#383) is guarded the same way: its token hears every broadcast.
 const STORE_WRITE_PATHS = new Set(['/skills/fork', '/skills/remove', '/store/install'])
-const STORE_PATHS = new Set([...STORE_WRITE_PATHS, '/packets', '/credits', '/skills', '/skills/content', '/store/catalog', '/store/entry', '/match/repos', '/agents', '/view-token', '/project-filing', '/recall-scope', '/backlog'])
+const STORE_PATHS = new Set([...STORE_WRITE_PATHS, '/packets', '/credits', '/maintainer-runs', '/skills', '/skills/content', '/store/catalog', '/store/entry', '/match/repos', '/agents', '/view-token', '/project-filing', '/recall-scope', '/backlog'])
 
 // Skills shipped with the package (core: maintained by Voice Native).
 const PKG_SKILLS_DIR = join(__dirname, '..', '.claude', 'skills')
@@ -1050,6 +1051,14 @@ function startApiServer(workingDir: string, port: number): void {
       const { entries, refused } = readCredits(projectDirHook?.() ?? workingDir)
       const state = foldCredits(entries)
       return reply(200, refused ? { ...state, errors: [`credit log ${refused}`] } : state)
+    }
+
+    if (req.method === 'GET' && url.pathname === '/maintainer-runs') {
+      // Maintainer top-up (#567): opt-ins, declines and funded runs folded from the focused project's log (maintainerFile, under $OSBORN_HOME). Read-only; nothing writes the log yet.
+      if (unauthorized() || storeRefused(true)) return
+      const { entries, refused } = readMaintainer(projectDirHook?.() ?? workingDir)
+      const state = foldMaintainer(entries)
+      return reply(200, { ...state, runs: sponsorView(state), errors: refused ? [`maintainer log ${refused}`] : state.errors })
     }
 
     if (req.method === 'GET' && url.pathname === '/agents') {
