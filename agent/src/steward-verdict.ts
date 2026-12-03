@@ -1,4 +1,4 @@
-// Steward verdict card (#221, #224): the steward's return text (agent/src/prompts/steward.md,
+// Steward verdict card (#221, #224): the steward's return text (agent/plugin/agents/steward.md,
 // "What to return") parsed into the fields the chat card shows, and kept in a sidecar next to
 // compactions.jsonl so a reload rebuilds the card where it happened.
 import { execFileSync } from 'child_process'

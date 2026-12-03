@@ -57,7 +57,7 @@ A live call is tied to one project's chat page (`/chat?session=...`). To see the
 
 ## Suggested order
 
-1. Shell provider plus call bar (frontend only, no agent change).
+1. Shell provider plus call bar (frontend only, no agent change). Built (#831): `CallShell` in the root layout mounts `ChatSessionProvider` when /chat starts a call and keeps it while the call is live; `CallBar` (mute, End, Return to call) shows off /chat. Not yet: the level meter (#579) and a chip that follows a hop.
 2. Demote-on-leave in the agent.
 3. Hop command by voice and chip.
 4. Retitle and cross-project listing.
