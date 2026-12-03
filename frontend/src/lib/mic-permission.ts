@@ -168,3 +168,8 @@ export function micHelp(kind: MicErrorKind, env: { ua: string; maxTouchPoints?: 
   }
   return { title: 'Microphone blocked', body: `${how} ${KEEP_TYPING}` }
 }
+
+/** Room option so the agent's volume duck works on iOS/iPadOS (#720 item 5): WebKit ignores `el.volume`, which livekit-client's `setVolume` falls back to without the Web Audio mix. Other platforms keep the plain element path. */
+export function roomAudioOptions(env: { ua: string; maxTouchPoints?: number }): { webAudioMix?: boolean } {
+  return micPlatform(env) === 'ios' ? { webAudioMix: true } : {}
+}
