@@ -1,21 +1,24 @@
 name: agent-review
-# agent-ci-retry.yml reads the PR and head from this title (a pull_request_target
-# run's head_branch and head_sha are the base branch's).
+# agent-ci-retry.yml reads the PR and head from this title.
 run-name: agent-review pr-${{ github.event.pull_request.number || inputs.pr }} ${{ github.event.pull_request.head.sha || inputs.sha }}
 
 # Reviews the issue agent's PRs (same-repo auto/* branches, and same-repo PRs the
 # owner has commented /agent on) in CI, so the agent
 # never records its own review: the steward, then the pre-PR reviewer, run fresh
 # on origin/main...<head> with read-only tools, and a job with no model posts the
-# `agent-review` commit status and one PR comment. The agents, prompt and this
-# workflow always come from main: pull_request_target runs main's copy, and the
-# PR's files are only read from a detached checkout outside the working folder.
-# The agent's App token has no statuses or workflows permission, so it cannot
-# write this status or change this file. .claude/hooks/pre-pr-gate.py lets the
-# agent mark its PR ready only when this status is green on the PR's head.
-# Any other PR gets a "not an agent PR" success, so the check can be required.
+# `agent-review` commit status and one PR comment. The agents and prompt come from
+# main (the review job checks out the default branch), and the PR's files are only
+# read from a detached checkout outside the working folder. The agent's App token
+# has no statuses or workflows permission, so it cannot write this status or change
+# this file: the PR merge commit's copy that pull_request runs is main's.
+# pull_request, not pull_request_target: GitHub's default Actions policy blocks
+# pull_request_target on public repositories (every run was a startup_failure).
+# .claude/hooks/pre-pr-gate.py lets the agent mark its PR ready only when this
+# status is green on the PR's head.
+# Any other same-repo PR gets a "not an agent PR" success, so the check can be
+# required; a fork PR's token is read-only, so the owner passes it by hand.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, ready_for_review]
   workflow_dispatch:
     inputs:
@@ -121,8 +124,9 @@ jobs:
             1. Run the `steward` agent (.claude/agents/steward.md) as a fresh sub-agent, in the foreground, on origin/main...<Head>. Tell it this is the agent-review job: no edits and no sign-off; what it would refactor or block on are findings.
             2. Then run the `pre-pr-reviewer` agent (.claude/agents/pre-pr-reviewer.md) the same way on the same range.
             3. Your final message is exactly one JSON object and nothing else:
-            {"verdict": "pass" or "fail", "findings": ["<file:line> <the confirmed finding and its smallest fix>", ...], "security": true or false}
-            "pass" only when the steward returned CLEAN and the reviewer confirmed no finding. Every steward BLOCK or refactor and every confirmed reviewer finding is one findings item. "security" is true when any finding is a vulnerability or exposes a secret; list those findings too: they are filed privately, never posted.
+            {"verdict": "pass" or "fail", "findings": ["[BLOCKER|MAJOR|MINOR] <file:line> <the confirmed finding and its smallest fix>", ...], "security": true or false}
+            "pass" only when the steward returned CLEAN and the reviewer confirmed no finding. Every steward BLOCK or refactor and every confirmed reviewer finding is one findings item.
+            Each findings item starts with its tag, as .claude/agents/pre-pr-reviewer.md defines them: [BLOCKER], [MAJOR] or [MINOR]. A steward BLOCK is [BLOCKER] or [MAJOR]. An untagged item counts as [MAJOR]. "security" is true when any finding is a vulnerability or exposes a secret; list those findings too: they are filed privately, never posted.
       # The verdict is the final message (as issue-agent.yml's result step). Security findings stay in a
       # file in this job: a job output or step env is printed in the public run log.
       - id: verdict
@@ -217,7 +221,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           python3 -I - <<'PY'
-          import json, os
+          import json, os, re
           env = os.environ
           try:
               v = json.load(open(os.path.join(env["RUNNER_TEMP"], "verdict", "verdict.json")))
@@ -233,8 +237,16 @@ jobs:
           elif v["verdict"] == "pass":
               state, desc, text = "success", "steward and pre-PR review passed", f"agent-review passed on {short} ({url})."
           elif v["verdict"] == "fail":
-              state, desc = "failure", f"{len(v['findings'])} finding(s)"
-              text = f"agent-review found {len(v['findings'])} finding(s) on {short} ({url}). Copy each open one into Not done:\n\n" + \
+              # Only BLOCKER or MAJOR fails the check; a finding not starting with a bracketed tag counts as MAJOR.
+              # MINOR-only passes with the findings listed, so no fix run is spent on polish (CLAUDE.md: keep the PR a
+              # draft listing them; pre-pr-gate.py refuses `gh pr ready` on a "minor finding(s)" status).
+              tag = lambda f: (lambda m: m.group(1).upper() if m else "MAJOR")(re.match(r"\s*\[(BLOCKER|MAJOR|MINOR)\]", str(f), re.I))
+              n = len(v["findings"])
+              if not n or any(tag(f) in ("BLOCKER", "MAJOR") for f in v["findings"]):
+                  state, desc = "failure", f"{n} finding(s)"
+              else:
+                  state, desc = "success", f"{n} minor finding(s)"
+              text = f"agent-review found {n} finding(s) on {short} ({url}). Copy each open one into Not done:\n\n" + \
                   "\n".join(f"- [ ] {clean(f)}" for f in v["findings"])
           else:
               state, desc, text = "error", "review did not finish", f"agent-review did not finish on {short} ({url}); re-run it."

@@ -134,7 +134,8 @@ try {
         assert.match(bash(bad, ci()), /Open the PR as a draft/, bad)
       assert.equal(bash('', ci(), 'mcp__github__create_pull_request', { head: 'auto/1-x', draft: true, body: '' }), '')
       assert.match(bash('', ci(), 'mcp__github__create_pull_request', { head: 'auto/1-x', body: '' }), /Open the PR as a draft/)
-      assert.equal(bash('gh pr ready 12', ci('success')), '')
+      assert.equal(bash('gh pr ready 12', ci('success steward and pre-PR review passed')), '')
+      assert.match(bash('gh pr ready 12', ci('success 3 minor finding(s)')), /only MINOR agent-review findings open/)
       for (const st of ['pending', 'failure', 'error', ''])
         assert.match(bash('gh pr ready 12', ci(st)), /agent-review check is not green/, st)
       for (const bad of ['gh pr ready', 'gh pr ready 12 --undo=false', 'gh pr ready 12; true'])
@@ -152,7 +153,7 @@ try {
     assert.doesNotMatch(wf, /record-review\.sh (steward-reviewed|pre-pr-reviewed|pre-pr-findings-open)/)
     for (const tool of ['gh pr ready:*', 'gh pr checks:*']) assert.ok(wf.includes(`"Bash(${tool})"`), tool)
     const review = parseYaml(readFileSync(join(ROOT, '.github', 'workflows', 'agent-review.yml'), 'utf8'))
-    assert.deepEqual(Object.keys(review.on).sort(), ['pull_request_target', 'workflow_dispatch'])
+    assert.deepEqual(Object.keys(review.on).sort(), ['pull_request', 'workflow_dispatch'], 'pull_request_target is blocked on public repos by default')
     assert.deepEqual(review.permissions, {})
     const job = review.jobs.review
     assert.deepEqual(job.permissions, { contents: 'read', 'pull-requests': 'read' })
@@ -167,6 +168,30 @@ try {
       if (name !== 'review') assert.ok(!JSON.stringify(j).includes('create-github-app-token'), `${name}: no App token`)
     // Job outputs and step env are printed in the public run log: finding text never travels through them.
     assert.deepEqual(Object.keys(job.outputs), ['filed'])
+  })
+  t('agent-review fails only on BLOCKER, MAJOR or untagged findings; MINOR-only passes with no retry', () => {
+    const review = parseYaml(readFileSync(join(ROOT, '.github', 'workflows', 'agent-review.yml'), 'utf8'))
+    assert.match(review.jobs.review.steps.find((s: any) => s.id === 'claude').with.prompt, /starts with its tag.*\[BLOCKER\], \[MAJOR\] or \[MINOR\]/)
+    const run = String(review.jobs.post.steps.find((s: any) => String(s.run ?? '').includes("<<'PY'")).run)
+    const py = run.split("<<'PY'\n")[1].split('\nPY\n')[0]
+    const status = (findings: string[]) => {
+      const tmp = mkdtempSync(join(tmpdir(), 'agent-review-post-'))
+      try {
+        mkdirSync(join(tmp, 'verdict'))
+        writeFileSync(join(tmp, 'verdict', 'verdict.json'), JSON.stringify({ verdict: 'fail', findings, security: false }))
+        const r = spawnSync('python3', ['-I', '-'], { input: py, env: { ...process.env, RUNNER_TEMP: tmp, SHA: 'a'.repeat(40), RUN_URL: 'u', FILED: '' } })
+        assert.equal(r.status, 0, String(r.stderr))
+        const [state, desc, retry] = readFileSync(join(tmp, 'status'), 'utf8').split('\n')
+        assert.match(readFileSync(join(tmp, 'comment.md'), 'utf8'), /^<!-- agent-review -->\n/)
+        return { state, desc, retry }
+      } finally { rmSync(tmp, { recursive: true, force: true }) }
+    }
+    assert.deepEqual(status(['[MINOR] a.ts:1 x', ' [minor] b.ts:2 y', '[MINOR] c.ts:3 z']), { state: 'success', desc: '3 minor finding(s)', retry: 'false' })
+    // Only a leading bracketed tag counts: a bare word or a tag later in the text is untagged, so MAJOR.
+    for (const f of ['Minor regression in a.ts:1', 'a.ts:1 breaks auth [MINOR]', '[MAJOR] a.ts:1 not [MINOR]', '[MINORITY] a.ts:1'])
+      assert.equal(status(['[MINOR] b.ts:2 y', f]).state, 'failure', f)
+    assert.deepEqual(status(['[MINOR] a.ts:1 x', '[MAJOR] b.ts:2 y']), { state: 'failure', desc: '2 finding(s)', retry: 'true' })
+    assert.deepEqual(status(['[MINOR] a.ts:1 x', 'b.ts:2 untagged']), { state: 'failure', desc: '2 finding(s)', retry: 'true' })
   })
   t('locally, a command may not set GITHUB_ACTIONS (pre-push trusts it for auto/* pushes)', () => {
     for (const c of ['GITHUB_ACTIONS=true git push origin auto/1-x', 'env GITHUB_ACTIONS=true git push', 'export GITHUB_ACTIONS=true; git push'])

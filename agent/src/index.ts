@@ -9,7 +9,7 @@ import { voice, initializeLogger, type Agent } from '@livekit/agents'
 import { CloudTurnDetector } from './turn-detector-shim.js'
 import { SayPacer } from './say-pacer.js'
 import { speechRecord, appendSpeechRecord, type SpeechOutcome, type SpeechParts } from './speech-record.js'
-import { staleIdOnConsume, isStaleBlock, heardSlice, expiredChars, isExpired, ReplayScheduler, takePending, putBack, settleAfterSay, expireDecision, appendBlock, partitionForReplay, liveBlocks, joinBlocks, totalChars, type SuppressedBlock } from './stale-turn.js'
+import { staleIdOnConsume, isStaleBlock, heardSlice, playedSeconds, expiredChars, isExpired, ReplayScheduler, takePending, putBack, settleAfterSay, expireDecision, appendBlock, partitionForReplay, liveBlocks, joinBlocks, totalChars, type SuppressedBlock } from './stale-turn.js'
 import {
   Room, RoomEvent, RemoteParticipant, LocalParticipant, DisconnectReason, ParticipantKind,
 } from '@livekit/rtc-node'
@@ -56,11 +56,13 @@ import { createPatch } from 'diff'
 import { loadConfig, getMcpServers, getEnabledMcpServerNames, getVoiceMode, getDirectConfig, listSessions, listAllClaudeSessions, extractCwd, slugToPath, getClaudeProjectsDir, getSessionDir, invalidateSessionListCache, getMostRecentSessionId, sessionExists, cleanupOrphanedMetadata, getSessionSummary, getConversationHistory, ensureSessionWorkspace, getSessionWorkspace, getMcpServerStatusList, buildMcpServersForKeys, listWorkspaceArtifacts, listLibraryFiles, type VoiceMode, type SessionInfo, type SessionSummary } from './config.js'
 import { isSafeArtifactPath } from './lib/safe-artifact-path.js'
 import { cleanupHousekeeping } from './housekeeping.js'
-import { createSTT, createTTS } from './voice-io.js'
+import { createSTT, createTTS, voiceProviderFault } from './voice-io.js'
 import { listPackets } from './task-packet.js'
 import { foldCredits, readCredits } from './credit-ledger.js'
 import { createClaudeLLM, NAMED_AGENTS, applyTurbo, requestAuthRestart, NO_CREDIT_SETTINGS } from './claude-llm.js'
+import { matchRepos } from './repo-match.js'
 import { SOURCES, loadCatalog, findEntry, installSkill, agentDraft, recommend, skillProvenance, installedIds, findUpdates } from './store-catalog.js'
+import { readProjectBacklog, setBacklogState } from './project-backlog.js'
 import { parseUserAgents, mergeAgents, describeAgents, describeRoles, coreRole, AGENT_LIMITS, storeWriteRefusal, storeWriteOriginAllowed, coreSkillNames, installMissingCoreSkills, skillForkedFrom, forkSkill, removeUserSkill, addUserSkill, readUserSkill, parseFrontMatter, skillHeading, storeName, type AgentDef, type Role } from './agent-store.js'
 import { clearPipelineFastBrainSession, prewarmBM25Index, probeFastBrain, fastBrainModelStatus } from './pipeline-fastbrain.js'
 import type { FastBrainPanelResult } from './pipeline-direct-llm.js'
@@ -81,6 +83,7 @@ import { resolveIngestConfig } from './content/lens-ingest.js'
 import { storeExists, openStore, recentRows, crossProjectRecallState, setCrossProjectRecall } from './session-store.js'
 import { readCompactionMarkers } from './compaction-log.js'
 import { readStewardRecords, stewardPushRecords, stewardServedRecords } from './steward-verdict.js'
+import { createInterimRelay, wordCount } from './interim-relay.js'
 import { sessionListEntry, cleanHistoryRows, userEchoText, TypedEchoTracker, ClientNoteQueue, parseFavoriteChanged, parseLegacyFavoriteNotice } from './transcript-wiring.js'
 import { getRecallClient } from './recall-client.js'
 import { synthMeetingAudio, selectMeetingTtsProviders, isSonioxLimit } from './meeting-tts.js'
@@ -178,7 +181,7 @@ const STORE_REPLY_TYPES: Record<string, string> = {
 // core prompts, the user's skills and the catalog. Neither answers every site's CORS. The
 // room view's token route (#383) is guarded the same way: its token hears every broadcast.
 const STORE_WRITE_PATHS = new Set(['/skills/fork', '/skills/remove', '/store/install'])
-const STORE_PATHS = new Set([...STORE_WRITE_PATHS, '/packets', '/credits', '/skills', '/skills/content', '/store/catalog', '/store/entry', '/agents', '/view-token', '/project-filing', '/recall-scope'])
+const STORE_PATHS = new Set([...STORE_WRITE_PATHS, '/packets', '/credits', '/skills', '/skills/content', '/store/catalog', '/store/entry', '/match/repos', '/agents', '/view-token', '/project-filing', '/recall-scope', '/backlog'])
 
 // Skills shipped with the package (core: maintained by Voice Native).
 const PKG_SKILLS_DIR = join(__dirname, '..', '.claude', 'skills')
@@ -898,6 +901,23 @@ function startApiServer(workingDir: string, port: number): void {
       return reply(200, { ...filingState(dir), dir })
     }
 
+    if (url.pathname === '/backlog') {
+      // The focused project's backlog (#462): every session's follow-through ledger merged (GET), or one item closed (POST {key, state: done|dismissed}).
+      if (unauthorized()) return
+      const dir = projectDirHook?.() ?? workingDir
+      if (req.method === 'GET') {
+        if (storeRefused(true)) return
+        return reply(200, { dir, items: readProjectBacklog(dir) })
+      }
+      if (req.method !== 'POST') return reply(405, { error: 'method not allowed' })
+      if (storeRefused()) return
+      let body: any
+      try { body = JSON.parse((await readBodyCapped(req.iterator({ destroyOnReturn: false }), 2048)) ?? '') } catch { return reply(400, { error: 'bad request' }) }
+      if (typeof body?.key !== 'string' || (body?.state !== 'done' && body?.state !== 'dismissed')) return reply(400, { error: 'send {key, state: done|dismissed}' })
+      if (!setBacklogState(dir, body.key, body.state, 'session')) return reply(409, { error: 'unknown item or no change' })
+      return reply(200, { dir, items: readProjectBacklog(dir) })
+    }
+
     if (url.pathname === '/recall-scope') {
       // Settings' cross-project recall switch (#657): {on, locked} (GET), or {on} to save (POST). Off by default;
       // OSBORN_CROSS_PROJECT_RECALL, when set, pins it and the save is refused.
@@ -943,6 +963,14 @@ function startApiServer(workingDir: string, port: number): void {
       if (storeRefused()) return
       const out = changeSkill(url.pathname === '/skills/fork' ? 'fork' : 'remove', name, url.searchParams.get('to'))
       return reply('ok' in out ? 200 : 400, { ...out, skills: loadSkillsList(homedir()) })
+    }
+
+    if (req.method === 'GET' && url.pathname === '/match/repos') {
+      // Maintained open-source repos for a topic (#564): public GitHub reads, scored with evidence. Same gate as /store/catalog.
+      if (unauthorized() || storeRefused(true)) return
+      const topic = (url.searchParams.get('topic') || '').slice(0, 200)
+      if (!topic.trim()) return reply(400, { error: 'topic is required' })
+      try { return reply(200, await matchRepos(topic, { stack: (url.searchParams.get('stack') || '').slice(0, 200) })) } catch (e) { return reply(502, { error: e instanceof Error ? e.message : String(e) }) }
     }
 
     if (url.pathname.startsWith('/store/')) {
@@ -4362,6 +4390,7 @@ async function main() {
         // Wall-clock timer: capture when audio actually starts playing (first frame)
         // Used as fallback if LiveKit's playbackPosition is 0 (race condition)
         let playbackStartedAt: number | null = null
+        const CHARS_PER_SEC = 14  // spoken-rate estimate: the heard cut below and the chat's word reveal (tts_chunk_playing)
         const audioOutputRef = (currentSession as any)?.output?.audio
         if (audioOutputRef && typeof audioOutputRef.on === 'function') {
           const onPlaybackStarted = () => {
@@ -4378,6 +4407,7 @@ async function main() {
                 messageId: data.messageId,
                 chunkIndex: data.chunkIndex,
                 text: data.text,
+                charsPerSec: CHARS_PER_SEC,
               })
             }
           }
@@ -4396,21 +4426,15 @@ async function main() {
 
             let spokenText: string
             let method: string
-            const CHARS_PER_SEC = 14  // spoken-rate estimate for the two position-based branches
 
             if (sdkTranscript) {
               // Best case: LiveKit gave us word-accurate transcript (requires alignedTranscript TTS)
               spokenText = sdkTranscript
               method = 'sdk-transcript'
-            } else if (sdkPlaybackSec > 0) {
-              // Second: LiveKit gave us playback duration — estimate chars from it
-              spokenText = heardSlice(data.text, sdkPlaybackSec * CHARS_PER_SEC)
-              method = 'sdk-position'
             } else if (playbackStartedAt !== null) {
-              // Third: use our wall-clock timer from first audio frame
-              const elapsedSec = (Date.now() - playbackStartedAt) / 1000
-              spokenText = heardSlice(data.text, elapsedSec * CHARS_PER_SEC)
-              method = 'wall-clock'
+              // Second: the SDK's playback position (it may be an earlier chunk's) capped by the wall clock since this chunk's first frame
+              spokenText = heardSlice(data.text, (playedSeconds(sdkPlaybackSec, playbackStartedAt, Date.now()) ?? 0) * CHARS_PER_SEC)
+              method = sdkPlaybackSec > 0 ? 'sdk-position' : 'wall-clock'
             } else {
               // Fallback: interrupt fired before first frame — nothing played yet: the opening word at most (#675)
               spokenText = heardSlice(data.text, 0)
@@ -6394,13 +6418,20 @@ async function main() {
     // ============================================================
     let lastRecoveryTime = 0
     const MIN_RECOVERY_INTERVAL = 3000  // 3 seconds between recovery attempts
+    const lastVoiceFaultAt: Record<string, number> = {} // outlives recovery, so a fault is shown once a minute (#773)
 
     function wireSessionEvents(sess: voice.AgentSession, agt: voice.Agent) {
       // Transcript dedup state (reset per wiring)
       let lastSentUserTranscript = ''
       let lastSentAgentTranscript = ''
+      const interimRelay = createInterimRelay({
+        send: (m) => sendToFrontend(m),
+        clean: (raw) => userEchoText(raw),
+        agentSpeaking: () => agentState === 'speaking',
+      })
 
       function sendUserTranscript(transcript: string, source: string) {
+        interimRelay.commit()
         if (!transcript) return
         // A typed message (user_text) echoes back here with its frontend
         // clientMsgId so the UI can dedupe its optimistic bubble (L2b).
@@ -6588,10 +6619,11 @@ async function main() {
       sess.on('user_input_transcribed' as any, (ev: any) => {
         const t = ev.transcript ?? ''
         const isFinal = !!ev.isFinal
-        const words = t.trim().split(/\s+/).filter(Boolean).length
+        const words = wordCount(t)
         const tag = isFinal ? '📝 FINAL' : '✏️  interim'
         markTranscript(isFinal)
         speechTimeline.onTranscript(words)
+        interimRelay.onTranscript(t, isFinal)
         console.log(`${tag} transcript (${words}w, ${t.length}c) [${new Date().toISOString()}]: "${t.slice(0, 120)}${t.length > 120 ? '…' : ''}"`)
       })
 
@@ -6735,6 +6767,12 @@ async function main() {
         console.log(`📊 [ERROR-COUNTER] type=${errType} recoverable=${recoverable} ttsErrorCount=${__ttsErrorCounter}/${__maxUnrecov} llmErrorCount=${__llmErrorCounter}/${__maxUnrecov} willCloseNext=${willCloseNext} t=${new Date().toISOString()}`)
         const inner = ev.error?.error  // the session wraps the plugin's TTSError/STTError {label, error}
         if (isSonioxLimit(String(ev.error?.label ?? ''), inner?.statusCode, inner?.message)) console.warn(`⚠️ ${ev.error.label} RATE/STREAM LIMIT: ${String(inner?.message ?? '').slice(0, 160)}`)
+        // Say why the voice stopped (#773), once a minute per cause, so it is not only a log line.
+        const fault = voiceProviderFault(ev.error)
+        if (fault && Date.now() - (lastVoiceFaultAt[fault] ?? 0) > 60_000) {
+          lastVoiceFaultAt[fault] = Date.now()
+          sendToFrontend({ type: 'system', text: fault }).catch(() => {})
+        }
 
         // OpenAI race: voice queue collided with server-side VAD auto-response
         if (msg.includes('conversation_already_has_active_response') || msg.includes('active_response')) {

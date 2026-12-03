@@ -14,12 +14,13 @@ import { saveSessionMetadata, getSessionWorkspace, previewUserText } from './con
 import { statusManager } from './status-manager.js'
 import { getResearchSystemPrompt, getDirectModeResearchPrompt, getTurnShapeReminder, SPEAK_CADENCE_N, getSpeakCadenceNudge, getStewardPrompt, loadAgentDef, getChainReminder, getGroundingBlock, getRecalledContextBlock, getFollowThroughRecap, getPointsChecklist, getLongLocalWriteNote, PHONE_TOOLS_DENIED, SCREEN_NO_FRAME_NOTE, getScreenFrameCapNote } from './prompts.js'
 import { dispatchCallRefusal, DISPATCH_TOOL } from './dispatch.js'
-import { steersTurn, cutAttachments } from './content/transcript-sanitizer.js'
+import { steersTurn, cleanTurnText, cutAttachments } from './content/transcript-sanitizer.js'
 import { userEchoText } from './transcript-wiring.js'
 import { phoneToolPolicy } from './data-sender-auth.js'
-import { openStore, recall, storeExists, updateSessionStore, getStorePath, type RecallHit } from './session-store.js'
+import { openStore, recall, clipHitText, storeExists, updateSessionStore, getStorePath, type RecallHit } from './session-store.js'
 import { appendCompactionRecord, countTranscriptRows } from './compaction-log.js'
 import { getEmbedder } from './embedder.js'
+import { prepassEnabled, runPrepass, fastBrainPlan, type PrepassResult } from './prepass.js'
 import { launchCompactionLensWithRetry, isContentLensEnabled } from './content/lens-launch.js'
 import { isSafeArtifactPath } from './lib/safe-artifact-path.js'
 import { existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync, statSync } from 'node:fs'
@@ -68,6 +69,8 @@ const RECALL_ENABLED = () => process.env.OSBORN_RECALL_INJECT !== '0'
 const QUERY_EMBED_TIMEOUT_MS = envWholeNumber(process.env.OSBORN_QUERY_EMBED_TIMEOUT_MS) ?? 1200
 /** Catastrophic-hang backstop for the whole recall step; above the embed budget so a slow embed degrades to keyword first. */
 const RECALL_BACKSTOP_MS = QUERY_EMBED_TIMEOUT_MS + 800
+/** The query-side embedder under QUERY_EMBED_TIMEOUT_MS; undefined (keyword only) when there is none. */
+const queryEmbedder = async () => (await getEmbedder(QUERY_EMBED_TIMEOUT_MS)) ?? undefined
 
 /** embedMs: the query embed fetch inside recall() (unset when none ran); sqlMs: store open + recall() without that fetch. */
 type RecallTiming = { embedMs?: number; sqlMs?: number }
@@ -76,7 +79,7 @@ type RecallTiming = { embedMs?: number; sqlMs?: number }
 let hookLoopDelay: ReturnType<typeof monitorEventLoopDelay> | null = null
 
 /** Build the recalled-context block to inject alongside the turn-shape reminder. '' on any miss. */
-async function buildRecallInjection(sessionId: string | null, workingDir: string | undefined, prompt: string, timing?: RecallTiming): Promise<string> {
+async function buildRecallInjection(sessionId: string | null, workingDir: string | undefined, prompt: string, timing?: RecallTiming, usedIds?: Set<number>): Promise<string> {
   try {
     if (!RECALL_ENABLED() || !sessionId || !workingDir) return ''
     // CAP the recall query length (defense-in-depth). A pasted or echoed giant prompt — e.g. a
@@ -91,13 +94,12 @@ async function buildRecallInjection(sessionId: string | null, workingDir: string
     // embedder is unavailable or the query embed exceeds its short budget. Acquire the
     // embedder every turn with a tight query timeout — no warm-up needed (it's a cloud
     // fetch, not a local model load). If embed is null, recall() runs keyword-only.
-    const embedder = process.env.OSBORN_EMBED !== '0' ? (await getEmbedder(QUERY_EMBED_TIMEOUT_MS)) ?? undefined : undefined
+    const embedder = await queryEmbedder()
     // getEmbedder makes no request; the fetch runs inside recall(), so time it there.
     const embed: typeof embedder = embedder && timing
       ? async (texts) => { const t0 = Date.now(); try { return await embedder(texts) } finally { timing.embedMs = Date.now() - t0 } }
       : embedder
 
-    const { getStorePath } = await import('./session-store.js')
     // READ-ONLY open (regression fix): the writable branch runs synchronous
     // migration/DDL + meta writes every turn AND lock-contends with the concurrent
     // ingest writer (triggerStoreUpdate) — under WAL those serialize, stacking the
@@ -114,6 +116,7 @@ async function buildRecallInjection(sessionId: string | null, workingDir: string
       if (timing) timing.sqlMs = Date.now() - sqlT0 - (timing.embedMs ?? 0)
     }
     if (!hits.length) return ''
+    hits.forEach((h) => usedIds?.add(h.id))
 
     // PREFIX-STABILITY: this block rides AFTER the whole stable conversation prefix
     // (tools → system → history), so it never invalidates the cached head. Keep the
@@ -125,8 +128,7 @@ async function buildRecallInjection(sessionId: string | null, workingDir: string
     // placed LAST in additionalContext by the UserPromptSubmit hook below.
 
     const lines = hits.map((h, i) => {
-      let body = h.text.replace(/\n{3,}/g, '\n\n').trim()
-      if (body.length > RECALL_PER_HIT_CHARS) body = body.slice(0, RECALL_PER_HIT_CHARS) + ' …'
+      const body = clipHitText(h.text, RECALL_PER_HIT_CHARS)
       const src = `${h.source} L${h.lineNum} · ${h.msgType}${h.toolName ? `:${h.toolName}` : ''}`
       return `[${i + 1}] (${src})\n${body}`
     })
@@ -135,6 +137,25 @@ async function buildRecallInjection(sessionId: string | null, workingDir: string
   } catch {
     return '' // recall is best-effort — never break the turn
   }
+}
+
+/** Pre-pass (#492): fast-model lookup plan, then a wider recall, under its own deadline; null when it did not run. Runs beside buildRecallInjection.
+ *  Only the user's own words (cleanTurnText: no injected blocks or session tail, secrets redacted) reach the planner; control turns get none. */
+async function buildPrepassInjection(sessionId: string | null, workingDir: string | undefined, prompt: string, skipIds?: Promise<Set<number>>): Promise<PrepassResult | null> {
+  try {
+    if (!prepassEnabled() || !RECALL_ENABLED() || !sessionId || !workingDir) return null
+    const said = cleanTurnText(prompt, 'user')
+    if (!said || !storeExists(sessionId, workingDir)) return null
+    const embed = await queryEmbedder()
+    const db = openStore(getStorePath(sessionId, workingDir), { readonly: true })
+    try {
+      return await runPrepass(said, {
+        plan: fastBrainPlan,
+        skipIds,
+        search: (q) => recall(db, q, { mode: embed ? 'hybrid' : 'keyword', topK: 4, embed, scopeCwd: workingDir, msgTypes: ['user', 'assistant'] }),
+      })
+    } finally { db.close() }
+  } catch { return null }
 }
 
 /** Per-turn cache observability: log Anthropic prompt-cache reads/writes from an SDK result's usage. */
@@ -1181,7 +1202,7 @@ export class ClaudeLLM extends llm.LLM {
     this.#storeUpdating = true
     ;(async () => {
       try {
-        const embed = process.env.OSBORN_EMBED === '0' ? undefined : (await getEmbedder()) ?? undefined
+        const embed = (await getEmbedder()) ?? undefined
         const stats = await updateSessionStore(sessionId, workingDir, { embed, mainOnly })
         if (stats.newRows > 0) console.log(`🗄️  [store] +${stats.newRows} rows (${stats.totalRows} total, embedded=${stats.embeddedRows}) across main+subagents`)
       } catch (err: any) {
@@ -2988,15 +3009,22 @@ class ClaudeLLMStream extends llm.LLMStream {
                 if (loopDelay) { loopDelay.enable(); loopDelay.reset() }
                 const recallTiming: RecallTiming = {}
                 let backstopFired = false
-                const recalled = fromSubagent
-                  ? ''
-                  : await Promise.race([
-                      buildRecallInjection(sid, this.#opts.workingDirectory, String(input?.prompt || ''), this.#opts.turnTiming ? recallTiming : undefined),
+                const recalledIds = new Set<number>()
+                const recallP = fromSubagent
+                  ? Promise.resolve('')
+                  : Promise.race([
+                      buildRecallInjection(sid, this.#opts.workingDirectory, String(input?.prompt || ''), this.#opts.turnTiming ? recallTiming : undefined, recalledIds),
                       new Promise<string>((res) => setTimeout(() => { backstopFired = true; res('') }, RECALL_BACKSTOP_MS)),
                     ])
+                // Pre-pass (#492) starts now beside recall, so its cost overlaps recall's; it waits for recall's ids only to drop repeats.
+                const prepassP = fromSubagent ? null : buildPrepassInjection(sid, this.#opts.workingDirectory, String(input?.prompt || ''), recallP.then(() => recalledIds))
+                const recalled = await recallP
                 const recallMs = Date.now() - hookT0
+                const recallTimedOut = backstopFired // read now: the timer still fires after recall wins, during the pre-pass and nudge waits
+                const prepass = prepassP ? await prepassP : null
+                const prepassBlock = prepass?.block ?? ''
+                if (prepass) console.log(`[prepass] queries=${prepass.queries.length} hit=${prepassBlock ? 'yes' : 'no'} ms=${prepass.ms} addedMs=${Math.max(0, Date.now() - hookT0 - recallMs)}`)
                 sweepStore()
-                const recallTimedOut = backstopFired // read now: the timer still fires after recall wins, during the nudge's wait
                 // Lightweight machine-load nudge (main agent only). Cheap synchronous
                 // snapshot, prepended so it's present even when recall degrades under load.
                 // Advisory only — never caps/refuses a dispatch.
@@ -3010,7 +3038,7 @@ class ClaudeLLMStream extends llm.LLMStream {
                 // prefix, but ordering volatile content last keeps any future
                 // cache_control breakpoint inside this block useful too.
                 const longWork = fromSubagent || !steersTurn(String(input?.prompt || '')) ? null : getLongLocalWriteNote(this.#llmRef.getRunningTasks().filter((t) => roleOf(t.subagentType, this.#opts.agentRoles, NAMED_AGENTS) === 'writer'), Date.now(), longWriteNoted)
-                const additionalContext = [reminder, recalled, loopRecap, machineNudge, longWork].filter(Boolean).join('\n\n')
+                const additionalContext = [reminder, recalled, loopRecap, machineNudge, longWork, prepassBlock].filter(Boolean).join('\n\n')
                 if (!fromSubagent && this.#opts.turnTiming) {
                   const hookMs = Date.now() - hookT0
                   markHookDone(hookMs, { recallMs, nudgeMs, recallTimedOut })

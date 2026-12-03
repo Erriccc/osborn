@@ -8,7 +8,7 @@
  * rules are mirrored here; keep the two in step. It strips the pipeline wrapper
  * text that must never be rendered:
  *   - the `[time: YYYY-MM-DD HH:MM local]` tag the composer prepends to typed turns
- *   - `<session_tail>`, `<recalled_context>`, `<system-reminder>`,
+ *   - `<session_tail>`, `<recalled_context>`, `<prepass_context>`, `<system-reminder>`,
  *     `<task-notification>`, `<user-prompt-submit-hook>` blocks
  *   - the `[INTERRUPTED]` / `[CONTEXT]` templates (keeps only the user's words)
  *   - client/system notices: `[SYSTEM…]`, `[favorited]`, `[welcome-back]`,
@@ -21,7 +21,7 @@
 
 const TIME_PREFIX_RE = /^\[time:[^\]]*\]\s*/
 
-const BLOCK_TAGS = ['session_tail', 'recalled_context', 'system-reminder', 'task-notification', 'user-prompt-submit-hook']
+const BLOCK_TAGS = ['session_tail', 'recalled_context', 'prepass_context', 'system-reminder', 'task-notification', 'user-prompt-submit-hook']
 
 const DROP_PREFIXES: RegExp[] = [
   /^<task-notification>/,

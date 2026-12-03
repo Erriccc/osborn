@@ -92,7 +92,7 @@ export function cleanHistoryRows(
 // ── user_transcript echo ───────────────────────────────────────────────────
 
 /** Injected-block tags whose UNCLOSED open tag must not reach the echo. */
-const ECHO_INJECTED_TAGS = ['system-reminder', 'session_tail', 'task-notification', 'recalled_context', 'user-prompt-submit-hook']
+const ECHO_INJECTED_TAGS = ['system-reminder', 'session_tail', 'task-notification', 'recalled_context', 'prepass_context', 'user-prompt-submit-hook']
 
 /**
  * Echo-only guard: an injected open tag with no matching close after it is cut,
