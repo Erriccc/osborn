@@ -59,6 +59,8 @@ jobs:
       issues: write
       contents: read
       pull-requests: read
+      # Each open PR's check runs, for its place in the merge order.
+      checks: read
     steps:
       - uses: actions/checkout@v7
         with:

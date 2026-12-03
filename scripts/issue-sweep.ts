@@ -138,11 +138,17 @@ export const openQuestion = (comments: any[], owner = OWNER) => {
 
 // ---- Merge order (#783): derived each run from PR links, CI and sign-off, never stored. ----
 export const MERGE_MARKER = '<!-- merge-order -->'
-const stripComments = (s: string) => String(s ?? '').replace(/<!--[\s\S]*?-->/g, '')
+export const stripComments = (s: string) => String(s ?? '').replace(/<!--[\s\S]*?-->/g, '')
 /** Text under a `## <name>` heading of a PR body, template comments removed. */
 export const bodySection = (body: string, name: string): string => {
-  const m = new RegExp(`^## ${name}[ \\t]*$([\\s\\S]*?)(?=^## |(?![\\s\\S]))`, 'im').exec(stripComments(body))
+  const m = new RegExp(`^##[ \\t]*${name}[ \\t]*$([\\s\\S]*?)(?=^##[ \\t]|(?![\\s\\S]))`, 'im').exec(stripComments(body))
   return m ? m[1].trim() : ''
+}
+/** What the PR says it did: the bullets (else the lines) of its "## What changed" section. */
+export function claimedItems(body: string): string[] {
+  const lines = bodySection(body, 'What changed').split('\n').map((l) => l.trim()).filter((l) => l && !/^Live check:/i.test(l) && !/^[-*][ \t]+\[[ xX]\]/.test(l))
+  const bullets = lines.filter((l) => /^([-*]|\d+\.)[ \t]+/.test(l)).map((l) => l.replace(/^([-*]|\d+\.)[ \t]+/, ''))
+  return bullets.length ? bullets : lines
 }
 /** `Fixes|Closes|Resolves #N` targets. */
 export const closes = (body: string): number[] => [...String(body ?? '').matchAll(/\b(?:fix(?:es|ed)?|close[sd]?|resolve[sd]?):?\s+#(\d+)\b/gi)].map((m) => +m[1])
@@ -158,8 +164,7 @@ export const ciState = (runs: any[] = []): 'red' | 'pending' | 'green' | 'none' 
 }
 /** What the PR does, in one plain line: its "What changed" first line, else the title. */
 export const plainLine = (p: { title: string; body?: string }, max = 140) => {
-  const first = bodySection(p.body ?? '', 'What changed').split('\n').map((l) => l.replace(/^\s*(?:[-*]|\d+\.)\s+/, '').trim()).find(Boolean)
-  const sentence = (first || p.title).replace(/`/g, '').split(/(?<=[.!?])\s/)[0].replace(/[.:]+$/, '')
+  const sentence = (claimedItems(p.body ?? '')[0] || p.title).replace(/`/g, '').split(/(?<=[.!?])\s/)[0].replace(/[.:]+$/, '')
   return quote(sentence.length > max ? `${sentence.slice(0, max).replace(/\s+\S*$/, '')}…` : sentence, max + 1)
 }
 
@@ -170,7 +175,9 @@ export const plainLine = (p: { title: string; body?: string }, max = 140) => {
  */
 export function mergeOrder({ openPrs, comments = {} as Record<number, any[]>, checks = {} as Record<string, any[]>, owner = OWNER }: { openPrs: any[]; comments?: Record<number, any[]>; checks?: Record<string, any[]>; owner?: string }) {
   const open = new Set(openPrs.map((p) => p.number))
-  const headOf = new Map<string, number>(openPrs.filter((p) => p.head?.ref).map((p) => [p.head.ref, p.number]))
+  // A fork's branch names (its `main` too) are not this repo's: only a same-repo head can be stacked on or get a note.
+  const same = (p) => p.head?.repo?.full_name === p.base?.repo?.full_name
+  const headOf = new Map<string, number>(openPrs.filter((p) => p.head?.ref && same(p)).map((p) => [p.head.ref, p.number]))
   const entries = openPrs.map((p) => {
     const deps = new Set(dependsOn(p.body))
     const stacked = headOf.get(p.base?.ref)
@@ -188,7 +195,7 @@ export function mergeOrder({ openPrs, comments = {} as Record<number, any[]>, ch
       : !signed ? 'not ready: no steward sign-off'
       : 'ready'
     const group = mark === 'ready' ? 0 : /CI running|no CI result|no steward/.test(mark) ? 1 : 2
-    return { number: p.number, title: p.title, line: plainLine(p), draft: !!p.draft, agent: String(p.head?.ref ?? '').startsWith('auto/'),
+    return { number: p.number, title: p.title, line: plainLine(p), draft: !!p.draft, agent: same(p) && String(p.head?.ref ?? '').startsWith('auto/'),
       created_at: p.created_at, mark, ready: mark === 'ready', group, blockedBy, closes: [...new Set(closes(p.body))], unblocks: [] as number[] }
   })
   const byNum = new Map(entries.map((e) => [e.number, e]))

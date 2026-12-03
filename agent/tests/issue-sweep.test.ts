@@ -174,6 +174,8 @@ assert.equal(mergeOrder({ openPrs: [pr(8)], checks: {} })[0].mark, 'not ready: n
 assert.equal(mergeOrder({ openPrs: [pr(8)], checks: { s8: green }, comments: { 8: [c('github-actions[bot]', 'Question for owner: ok?', 1)] } })[0].mark, 'waiting on you')
 assert.equal(mergeOrder({ openPrs: [pr(9, { body: 'Depends on #99\n## Steward\nCLEAN' })], checks: { s9: green } })[0].mark, 'ready', 'a dependency that is not an open PR does not block')
 assert.deepEqual(mergeOrder({ openPrs: [pr(10, { body: 'Depends on #11' }), pr(11, { body: 'Depends on #10' })] }).map((e) => e.number), [10, 11], 'a cycle still terminates')
+const fork = pr(13, { head: { ref: 'main', sha: 'f', repo: { full_name: 'x/fork' } }, base: { ref: 'main', repo: { full_name: 'o/r' } } })
+assert.equal(mergeOrder({ openPrs: [fork, pr(14, { base: { ref: 'main', repo: { full_name: 'o/r' } }, head: { ref: 'auto/14-x', sha: 's14', repo: { full_name: 'o/r' } } })], checks: { s14: green } }).find((e) => e.number === 14)!.mark, 'ready', "a fork's main branch is not a base anything stacks on")
 assert.equal(ciState([]), 'none')
 assert.equal(ciState([run('success'), run(null, 'queued')]), 'pending')
 assert.equal(ciState([run('success'), run('failure')]), 'red')

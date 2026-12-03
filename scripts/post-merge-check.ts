@@ -5,7 +5,9 @@
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { REPO } from '../frontend/src/lib/github-issue-mirror.js'
-import { BOT, gh, ghSend, quote } from './issue-sweep.js'
+import { BOT, claimedItems, gh, ghSend, quote, stripComments } from './issue-sweep.js'
+
+export { claimedItems }
 
 export const SITE = 'https://www.voice-native.com'
 export const ENGINE = (process.env.OSBORN_ENGINE_URL || 'https://osborn-voice-e2e-k.fly.dev/control').replace(/\/+$/, '')
@@ -13,12 +15,11 @@ export const PROOF_MARKER = '<!-- post-merge-proof -->'
 export const LIVE_MARKER = '<!-- live-check-result -->'
 const DENY = ['/settings', '/admin', '/api', '/auth', '/dev', '/browser', '/test-skill']
 
-const noComments = (s: string) => String(s ?? '').replace(/<!--[\s\S]*?-->/g, '')
 const bare = (s: string) => s.trim().replace(/^`+|`+$/g, '').trim()
 
 /** `Live check: <path> | <instruction> | <expected text>` lines (HTML comments ignored, so the template's example never counts). */
 export function parseLiveChecks(body: string) {
-  return [...noComments(body).matchAll(/^[ \t]*(?:[-*][ \t]+)?Live check:[ \t]*([^|\n]+)\|([^|\n]*)\|([^\n]+)$/gim)]
+  return [...stripComments(body).matchAll(/^[ \t]*(?:[-*][ \t]+)?Live check:[ \t]*([^|\n]+)\|([^|\n]*)\|([^\n]+)$/gim)]
     .map((m) => ({ path: bare(m[1]), instruction: bare(m[2]), expected: bare(m[3]) }))
     .filter((c) => c.path && c.expected)
 }
@@ -50,16 +51,6 @@ export function linkedIssue(pr: { head?: { ref?: string }; body?: string }): num
   if (b) return +b[1]
   const m = /\b(?:Fixes|Closes|Resolves|Refs):?\s+#(\d+)\b/i.exec(pr.body ?? '')
   return m ? +m[1] : null
-}
-
-/** What the PR says it did: the bullets (else the lines) of its "## What changed" section. */
-export function claimedItems(body: string): string[] {
-  const s = noComments(body)
-  const m = /^##[ \t]*What changed[ \t]*$([\s\S]*?)(?=^##[ \t]|(?![\s\S]))/im.exec(s)
-  if (!m) return []
-  const lines = m[1].split('\n').map((l) => l.trim()).filter((l) => l && !/^Live check:/i.test(l) && !/^[-*][ \t]+\[[ xX]\]/.test(l))
-  const bullets = lines.filter((l) => /^([-*]|\d+\.)[ \t]+/.test(l)).map((l) => l.replace(/^([-*]|\d+\.)[ \t]+/, ''))
-  return bullets.length ? bullets : lines
 }
 
 export function proofComment(pr: { number: number; head?: { ref?: string }; body?: string }, files: string[]) {
