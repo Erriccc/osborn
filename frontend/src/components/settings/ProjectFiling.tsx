@@ -19,8 +19,10 @@ export default function ProjectFiling({ request, ready = true }: { request: Agen
   if (!state) return error ? <SettingsRow label="GitHub filing" sublabel={error} /> : null
   const name = projectName(state.dir)
   const confirm = () => void apply({ repo: repoInput.trim() || state.offer || '' })
-  // issue-gate.ts: public allows a push to any remote; a pull request only on the folder's own github.com origin.
-  const ships = state.via === 'origin' || state.offer ? 'On also lets the agent push and open pull requests, each through your approval mode.' : 'On also lets the agent push, through your approval mode.'
+  // issue-gate.ts: public allows a push to any remote; a pull request only on the folder's own github.com origin. A saved link
+  // does not show whether the folder has one, so the wording never promises a pull request.
+  const ships = "On also lets the agent push, through your approval mode; a pull request also needs the folder's own GitHub origin."
+
   return (
     <>
       <SettingsRow

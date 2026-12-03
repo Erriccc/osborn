@@ -66,7 +66,7 @@ function inGitCheckout(cwd: string): boolean {
 /**
  * Where a project's follow-through goes: the project's linked repo (#685) wins, then the cwd's own origin (public projects only, #841); a folder
  * with neither falls back to the configured default (validated by the route, whose refusal the worker logs). The
- * default applies only outside a git checkout; an explicit link applies to any folder with no github.com origin.
+ * default applies only outside a git checkout.
  */
 export function filingRepo(cwd: string, deps: FlushDeps = {}): { repo?: string; via?: 'origin' | 'link' | 'default' } {
   const origin = (deps.repoFor ?? repoFromCwd)(cwd)
@@ -82,7 +82,7 @@ export function filingRepo(cwd: string, deps: FlushDeps = {}): { repo?: string; 
 /**
  * The one-time "file this project's items to <repo>?" offer (#841): the cwd's github.com origin when the project has
  * no stored link and is not yet public; a linked project is never offered another repo. Served by `filingState` as `offer`.
- * An origin files only after a link is saved or the project is public (`filingRepo`), so the yes is `POST /project-filing {repo}`; no yes, no filing.
+ * An origin files only after a link is saved or the project is public (`filingRepo`), so the yes (`POST /project-filing {repo}` or `{mode: 'public'}`, the spoken yes) saves the link; no yes, no filing.
  */
 export function filingOffer(cwd: string, deps: FlushDeps = {}): string | undefined {
   if ((deps.linkedRepo ?? readProjectLink)(cwd) || (deps.publicSince ?? readPublicSince)(cwd)) return undefined
