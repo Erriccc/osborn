@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { MIGRATION_STEPS, deleteOldGate, type StepId } from '@/lib/org-migration-steps'
 import type { Backup, NameMap } from '@/lib/org-migration'
 
@@ -24,9 +24,11 @@ async function post(path: string, body: unknown): Promise<{ ok: boolean; status:
   return { ok: res.ok, status: res.status, data: await res.json().catch(() => null) }
 }
 
+const KEEP = 'osborn-migrate-org'
+
 function dot(phase: Phase): string {
-  if (phase === 'done') return '#6faf8f'
-  if (phase === 'error') return '#c4756b'
+  if (phase === 'done') return 'var(--voice-speaking)'
+  if (phase === 'error') return 'var(--voice-error)'
   if (phase === 'running') return 'var(--accent)'
   return 'var(--text-muted)'
 }
@@ -35,11 +37,23 @@ export default function MigrateOrg() {
   const [open, setOpen] = useState(false)
   const [srcToken, setSrcToken] = useState('')
   const [dstToken, setDstToken] = useState('')
-  const [expectApp, setExpectApp] = useState('')
+  const [expectOrg, setExpectOrg] = useState('')
   const [states, setStates] = useState<Record<string, StepState>>({})
   const [namemap, setNamemap] = useState<NameMap>({})
   const [backup, setBackup] = useState<Backup | null>(null)
   const [cutoverAt, setCutoverAt] = useState<string | null>(null)
+
+  // The rollback backup and the cutover time survive a reload (the 7-day delete gate depends on them).
+  useEffect(() => {
+    try {
+      const kept = JSON.parse(localStorage.getItem(KEEP) || 'null')
+      if (kept?.backup) setBackup(kept.backup)
+      if (kept?.cutoverAt) setCutoverAt(kept.cutoverAt)
+    } catch {}
+  }, [])
+  useEffect(() => {
+    if (backup || cutoverAt) localStorage.setItem(KEEP, JSON.stringify({ backup, cutoverAt }))
+  }, [backup, cutoverAt])
 
   const set = (id: StepId, s: StepState) => setStates((m) => ({ ...m, [id]: s }))
   const phaseOf = (id: StepId): Phase => states[id]?.phase ?? 'idle'
@@ -52,24 +66,37 @@ export default function MigrateOrg() {
       if (id === 'confirm') {
         set(id, { phase: 'done', msg: 'Confirmed' })
       } else if (id === 'cutover') {
-        const b = await post('/api/admin/migrate/cutover', { action: 'backup' })
-        if (!b.ok) throw new Error(b.data?.error || `Backup failed (HTTP ${b.status})`)
-        setBackup(b.data.backup)
-        const plan = await post('/api/admin/migrate/cutover', { action: 'plan', backup: b.data.backup, namemap })
+        // A retry keeps the first backup: a new one would capture half-switched rows.
+        let kept: Backup | null = backup
+        if (!kept) {
+          const b = await post('/api/admin/migrate/cutover', { action: 'backup' })
+          if (!b.ok) throw new Error(b.data?.error || `Backup failed (HTTP ${b.status})`)
+          kept = b.data.backup as Backup
+          setBackup(kept)
+        }
+        const plan = await post('/api/admin/migrate/cutover', { action: 'plan', backup: kept, namemap })
         if (!plan.ok) throw new Error(plan.data?.error || `Plan failed (HTTP ${plan.status})`)
         const n = plan.data.items?.length ?? 0
         const skipped = plan.data.skipped?.length ?? 0
-        if (!window.confirm(`Backed up ${b.data.backup.rows.length} rows. Flip ${n} users${skipped ? ` (${skipped} skipped)` : ''} to the new org?`)) {
+        if (!window.confirm(`Backed up ${kept.rows.length} rows. Flip ${n} users${skipped ? ` (${skipped} skipped)` : ''} to the new org?`)) {
           set(id, { phase: 'idle', msg: 'Backup kept, nothing flipped' })
           return
         }
-        const c = await post('/api/admin/migrate/cutover', { action: 'commit', backup: b.data.backup, namemap, expectApp })
+        const c = await post('/api/admin/migrate/cutover', { action: 'commit', backup: kept, namemap, expectOrg })
         if (!c.ok) throw new Error(c.data?.error || `Cutover failed (HTTP ${c.status})`)
         setCutoverAt(c.data.cutoverAt)
         set(id, { phase: 'done', msg: `${c.data.applied.length} flipped, ${c.data.repaired.length} repaired` })
       } else {
         const r = await post(`/api/admin/migrate/${id}`, { srcToken, dstToken, namemap })
-        if (r.status === 404) throw new Error('This step is not available on this build yet')
+        if (r.status === 404) {
+          // No route on this build (#862): let the admin record that migrate.py did the step, so the later gates can open.
+          if (!window.confirm(`${step.title} has no route on this build. Did you already run it with migrate.py? Mark it done?`)) {
+            set(id, { phase: 'idle', msg: 'Not available on this build yet' })
+            return
+          }
+          set(id, { phase: 'done', msg: 'Marked done (run outside the app)' })
+          return
+        }
         if (!r.ok) throw new Error(r.data?.error || `HTTP ${r.status}`)
         if (r.data?.namemap && typeof r.data.namemap === 'object') setNamemap(r.data.namemap)
         set(id, { phase: 'done', msg: typeof r.data?.summary === 'string' ? r.data.summary : 'Done' })
@@ -108,7 +135,7 @@ export default function MigrateOrg() {
             {[
               { label: 'Source org token', value: srcToken, on: setSrcToken, type: 'password' },
               { label: 'Destination org token', value: dstToken, on: setDstToken, type: 'password' },
-              { label: 'New sandbox app (live on this deploy)', value: expectApp, on: setExpectApp, type: 'text' },
+              { label: 'New org slug (live on this deploy)', value: expectOrg, on: setExpectOrg, type: 'text' },
             ].map((f) => (
               <label key={f.label} className="flex flex-col gap-1 min-w-0">
                 <span className="text-[var(--text-muted)] text-[10px] uppercase tracking-wider">{f.label}</span>
@@ -132,7 +159,7 @@ export default function MigrateOrg() {
                 prev !== 'done' ||
                 phase === 'running' ||
                 (fleet && !tokensReady) ||
-                (step.id === 'cutover' && !expectApp.trim()) ||
+                (step.id === 'cutover' && !expectOrg.trim()) ||
                 (step.id === 'delete' && !gate.open)
               const msg =
                 step.id === 'delete' && !gate.open
@@ -149,7 +176,7 @@ export default function MigrateOrg() {
                     </div>
                     <div className="text-[var(--text-secondary)] text-[12px]">{step.detail}</div>
                     {msg && (
-                      <div className="text-[12px] mt-0.5 break-words" style={{ color: phase === 'error' ? '#c4756b' : 'var(--text-muted)' }}>
+                      <div className="text-[12px] mt-0.5 break-words" style={{ color: phase === 'error' ? 'var(--voice-error)' : 'var(--text-muted)' }}>
                         {msg}
                       </div>
                     )}
@@ -169,7 +196,7 @@ export default function MigrateOrg() {
           {backup && (
             <div className="flex flex-wrap items-center gap-3 text-[12px] text-[var(--text-secondary)]">
               <span>Row backup taken {new Date(backup.takenAt).toLocaleString()} ({backup.rows.length} rows)</span>
-              <button onClick={restore} className="h-11 px-4 rounded-lg text-[#c4756b] font-medium hover:bg-[var(--surface-raised)] transition-colors">
+              <button onClick={restore} className="h-11 px-4 rounded-lg text-[var(--voice-error)] font-medium hover:bg-[var(--surface-raised)] transition-colors">
                 Restore backup
               </button>
             </div>
