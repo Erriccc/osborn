@@ -5,7 +5,7 @@
 import { SPEECH_STOPWORDS, countWords, terms } from './stopwords.js'
 import { clip } from './content/lens-ingest.js'
 import { MAX_ITEM_CHARS } from './loops-ledger.js'
-import { cleanTurnText } from './content/transcript-sanitizer.js'
+import { cleanTurnText, cutAttachments } from './content/transcript-sanitizer.js'
 
 /** A turn must be at least this many words and yield at least this many points. */
 const POINTS_MIN_WORDS = 60
@@ -37,8 +37,7 @@ function contentWords(text: string): Set<string> {
  * keeps the LAST restatement of a repeated point.
  */
 export function splitPoints(text: string): string[] {
-  // Only the person's own words: an attached file or image is appended after a blank line and a [File:/[Image header.
-  const own = (cleanTurnText(String(text || '')) ?? '').split(/\n\n\[(?:File|Image)/)[0]
+  const own = cutAttachments(cleanTurnText(String(text || '')) ?? '')
   const clean = own.replace(/\s+/g, ' ').trim()
   if (countWords(clean) < POINTS_MIN_WORDS) return []
   const segs: string[] = []

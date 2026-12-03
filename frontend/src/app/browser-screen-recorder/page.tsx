@@ -1,6 +1,6 @@
 import type { Metadata } from 'next'
 import MarketingShell from '@/components/marketing/MarketingShell'
-import CopyButton from '@/components/marketing/CopyButton'
+import CopyButton from '@/components/CopyButton'
 
 export const metadata: Metadata = { title: { absolute: 'Browser Screen Recorder' } }
 

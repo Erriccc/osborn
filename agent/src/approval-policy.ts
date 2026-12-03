@@ -9,6 +9,7 @@
  * - the session's always-allow list ("Always" in the browser, keypad 3) and what it covers.
  */
 import { classifyRisk, type RiskTier } from './risk-tier.js'
+import { stableJson } from './lib/validate.js'
 import { DISPATCH_TOOL, describeDispatch, speakableDispatch } from './dispatch.js'
 
 /** An answer to a pending permission, from any surface. */
@@ -120,15 +121,6 @@ export function speakablePermission(toolName: string, input: ToolInput): string 
 /** What a phone caller hears for a pending request (keypad approvals, #363). */
 export function phoneApprovalPrompt(toolName: string, input: ToolInput): string {
   return `Osborn wants to ${speakablePermission(toolName, input)}. Press 1 to allow, 2 to deny, or 3 to always allow ${alwaysScope(toolName, input).label} for this call.`
-}
-
-/** JSON with sorted keys, so the same input always gives the same key. */
-function stableJson(v: unknown): string {
-  if (Array.isArray(v)) return `[${v.map(stableJson).join(',')}]`
-  if (v && typeof v === 'object') {
-    return `{${Object.keys(v as object).sort().map((k) => `${JSON.stringify(k)}:${stableJson((v as Record<string, unknown>)[k])}`).join(',')}}`
-  }
-  return JSON.stringify(v) ?? 'null'
 }
 
 /**

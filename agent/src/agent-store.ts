@@ -44,7 +44,7 @@ export type WriteRule =
 
 export const ROLE_NAMES = ['reader', 'researcher', 'reasoner', 'planner', 'writer', 'tester', 'steward', 'reviewer'] as const
 export type Role = typeof ROLE_NAMES[number]
-const isRole = (r: unknown): r is Role => typeof r === 'string' && (ROLE_NAMES as readonly string[]).includes(r)
+export const isRole = (r: unknown): r is Role => typeof r === 'string' && (ROLE_NAMES as readonly string[]).includes(r)
 
 interface RoleSpec {
   /** One line for people: the card text of the built-in agent of this role, and the role picker's hint. */

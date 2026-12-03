@@ -33,6 +33,39 @@ def marker(name):
 RUNS = r"(^|[;&|(]\s*|\n\s*)"  # only when the command RUNS it, not when the text appears in it
 # The one `gh pr create` shape allowed with findings open: a draft and nothing that could undo it.
 DRAFT_PR = r"""gh pr create --draft --title ("[^"$`\\\n]*"|'[^'\n]*'|[\w.-]+) --body-file scratch/[\w.-]+( --base [\w./-]+)?"""
+def ci_gate():
+    """The issue agent in GitHub Actions on its branch (auto/*, or the PR branch an owner /agent started it on, which
+    issue-agent.yml passes as OSBORN_AGENT_BRANCH) records no review: agent-review.yml reviews each pushed head from
+    main and posts the `agent-review` status. Pushes pass (.githooks/pre-push skips only those refs there),
+    PRs open only as drafts, and `gh pr ready <n>` only once that status is green on the PR's current head."""
+    if tool == "push":
+        sys.exit(0)
+    if tool != "ready":
+        if draft:
+            sys.exit(0)
+        deny("Open the PR as a draft, exactly `gh pr create --draft --title \"<title>\" --body-file scratch/<file>` "
+             "(optionally ` --base <branch>`), as its own command. agent-review.yml reviews it in CI.")
+    m = re.fullmatch(r"gh pr ready (\d+)", cmd.strip())
+    if not m:
+        deny("Mark a PR ready only as `gh pr ready <number>`, as its own command.")
+    def gh(*a):
+        return subprocess.run(["gh", *a], capture_output=True, text=True, timeout=30).stdout.strip()
+    try:
+        head = gh("pr", "view", m.group(1), "--json", "headRefOid", "--jq", ".headRefOid")
+        state = gh("api", f"repos/{os.environ.get('GITHUB_REPOSITORY', '')}/commits/{head}/status", "--jq",
+                   '[.statuses[] | select(.context == "agent-review") | .state][0] // ""') if re.fullmatch(r"[0-9a-f]{40}", head) else ""
+    except Exception:
+        state = ""
+    if state != "success":
+        deny(f"Refused: the agent-review check is not green on PR #{m.group(1)}'s head ({state or 'not found'}). "
+             "Wait for it with `gh pr checks <pr> --watch`, fix its findings and push; the PR stays a draft until then.")
+    sys.exit(0)
+CI = os.environ.get("GITHUB_ACTIONS") == "true"
+if not CI and tool == "Bash" and re.search(r"\bGITHUB_ACTIONS\s*=", cmd):
+    deny("Refused: GITHUB_ACTIONS is set only by GitHub Actions (.githooks/pre-push trusts it for auto/* pushes).")
+if tool == "Bash" and re.search(r"\bOSBORN_AGENT_BRANCH\s*=", cmd):
+    deny("Refused: OSBORN_AGENT_BRANCH is set only by issue-agent.yml (.githooks/pre-push trusts it).")
+AGENT_BRANCH = os.environ.get("OSBORN_AGENT_BRANCH", "")
 if tool == "mcp__github__create_pull_request":
     ref, draft = str(inp.get("head") or "HEAD").split(":")[-1], inp.get("draft") is True
 elif tool == "Bash" and re.search(RUNS + r"gh\s+pr\s+create\b", cmd):
@@ -60,6 +93,8 @@ elif tool == "Bash" and re.search(r"gh\s+api\s+(-X|--method)[\s=]*PATCH\b.*/issu
     sys.exit(0)
 else:
     sys.exit(0)
+if CI and ((h := git("rev-parse", "--abbrev-ref", "HEAD")).startswith("auto/") or (AGENT_BRANCH and h == AGENT_BRANCH)):
+    ci_gate()
 
 if tool == "push":
     # Which repo does it push? The agent's own command parser (steward-gate.ts gitActions)

@@ -42,6 +42,8 @@ import { createRequire } from 'node:module'
 // 0.9.71: createRequire for resolving package.json versions inside ESM
 const __sdkVersionRequire = createRequire(import.meta.url)
 import { homedir, tmpdir, totalmem, freemem } from 'node:os'
+import { readDiskHealth } from './disk-health.js'
+import { runDiskCleanupLogged } from './disk-cleanup.js'
 import { PassThrough } from 'node:stream'
 import { createGunzip } from 'node:zlib'
 
@@ -55,7 +57,9 @@ import { loadConfig, getMcpServers, getEnabledMcpServerNames, getVoiceMode, getD
 import { isSafeArtifactPath } from './lib/safe-artifact-path.js'
 import { cleanupHousekeeping } from './housekeeping.js'
 import { createSTT, createTTS } from './voice-io.js'
-import { createClaudeLLM, NAMED_AGENTS, applyTurbo, requestAuthRestart } from './claude-llm.js'
+import { listPackets } from './task-packet.js'
+import { foldCredits, readCredits } from './credit-ledger.js'
+import { createClaudeLLM, NAMED_AGENTS, applyTurbo, requestAuthRestart, NO_CREDIT_SETTINGS } from './claude-llm.js'
 import { SOURCES, loadCatalog, findEntry, installSkill, agentDraft, recommend, skillProvenance, installedIds, findUpdates } from './store-catalog.js'
 import { parseUserAgents, mergeAgents, describeAgents, describeRoles, coreRole, AGENT_LIMITS, storeWriteRefusal, storeWriteOriginAllowed, coreSkillNames, installMissingCoreSkills, skillForkedFrom, forkSkill, removeUserSkill, addUserSkill, readUserSkill, parseFrontMatter, skillHeading, storeName, type AgentDef, type Role } from './agent-store.js'
 import { clearPipelineFastBrainSession, prewarmBM25Index, probeFastBrain, fastBrainModelStatus } from './pipeline-fastbrain.js'
@@ -66,6 +70,7 @@ import { outboundText } from './follow-through-client.js'
 import { loopIds, noticeThrottled, appendLoopRecord, appendQueuedLoop, markQueuedStarted, pendingDeliveries, staleWork, expiredWork, interruptedWork, readLoopRecords, workLedgerEnabled } from './loops-ledger.js'
 import { makeOfferer } from './loops-offer.js'
 import { decideNextSession, planSwitch, resolveSessionCwd, keepNonConversationItems, recoverySessionId as pickRecoverySessionId, warmParkKey, sessionMessagesDir, createSwitchGuard, scanSlugCwd, connectWorkingDir } from './session-switch.js'
+import { confirmGate, dryRunKey, REWIND_PREVIEW_TTL_MS, type RewindPreviewed } from './rewind-confirm.js'
 import { createSmitheryProxy, destroySmitheryProxy, parseSmitheryUrl, isSmitheryUrl, SmitheryAuthorizationError } from './smithery-proxy.js'
 import { DIRECT_MODE_PROMPT, PHONE_PERMISSION_DENIED, getSpokeReport, getUndeliveredNote, getInterruptedWorkNote, getNoiseCancelNote, getDroppedUnspokenNote } from './prompts.js'
 import { MCP_CATALOG, readApprovalMode, isProjectMode, projectModeOf, writeApprovalMode, writeProjectMode, writeCrossProjectRecall, isRepoSlug } from './config.js'
@@ -172,7 +177,7 @@ const STORE_REPLY_TYPES: Record<string, string> = {
 // core prompts, the user's skills and the catalog. Neither answers every site's CORS. The
 // room view's token route (#383) is guarded the same way: its token hears every broadcast.
 const STORE_WRITE_PATHS = new Set(['/skills/fork', '/skills/remove', '/store/install'])
-const STORE_PATHS = new Set([...STORE_WRITE_PATHS, '/skills', '/skills/content', '/store/catalog', '/store/entry', '/agents', '/view-token', '/project-filing', '/recall-scope'])
+const STORE_PATHS = new Set([...STORE_WRITE_PATHS, '/packets', '/credits', '/skills', '/skills/content', '/store/catalog', '/store/entry', '/agents', '/view-token', '/project-filing', '/recall-scope'])
 
 // Skills shipped with the package (core: maintained by Voice Native).
 const PKG_SKILLS_DIR = join(__dirname, '..', '.claude', 'skills')
@@ -1002,6 +1007,20 @@ function startApiServer(workingDir: string, port: number): void {
       }
     }
 
+    if (req.method === 'GET' && url.pathname === '/packets') {
+      // Task packets (#571) in the focused project's .osborn/packets: each with its refusals, a valid one with the hash an approval will bind to (not enforced yet; no client reads this).
+      if (unauthorized() || storeRefused(true)) return
+      return reply(200, { packets: listPackets(projectDirHook?.() ?? workingDir, NAMED_AGENTS) })
+    }
+
+    if (req.method === 'GET' && url.pathname === '/credits') {
+      // Donation credits (#570): the balance and per-donation ledger folded from the focused project's log (creditsFile, under $OSBORN_HOME). Read-only; nothing writes the log yet (no payment webhook).
+      if (unauthorized() || storeRefused(true)) return
+      const { entries, refused } = readCredits(projectDirHook?.() ?? workingDir)
+      const state = foldCredits(entries)
+      return reply(200, refused ? { ...state, errors: [`credit log ${refused}`] } : state)
+    }
+
     if (req.method === 'GET' && url.pathname === '/agents') {
       // Core sub-agents from claude-llm.ts NAMED_AGENTS (the same object the SDK
       // query uses), with prompts so the store can show and fork them — so gated
@@ -1072,6 +1091,8 @@ function startApiServer(workingDir: string, port: number): void {
         },
         // Whole-machine memory — what the OOM killer watches. All values in MB.
         memory: { totalMb, usedMb, availableMb, usedPct, processRssMb },
+        // The volume holding user data (#429); null when unreadable.
+        disk: readDiskHealth(workingDir),
         // The entrypoint's boot-time volume sync to the image's osborn (null off a sandbox):
         // a failed update reads why here (disk_full / npm_failed, free vs needed MB).
         volumeSync: readVolumeSyncStatus(),
@@ -2836,6 +2857,9 @@ async function main() {
     'dispatch_rejected', 'task_completed', 'agent_started', 'steward_verdict', 'steward_gate', 'agent_result', 'tool_blocked',
   ] as const
 
+  // The restore point a dry run last approved, for the confirm step (#779).
+  let rewindPreviewed: RewindPreviewed | null = null
+
   // ── KEEP WORKING AFTER HANG-UP ──
   // When the user ends the call while the agent is mid-task and chooses "Keep
   // working" (data message keep_working), the keep-warm park below drops its
@@ -3238,6 +3262,7 @@ async function main() {
       permissionMode: 'bypassPermissions' as const,
       enableFileCheckpointing: false,
       settingSources: ['project', 'user'] as any,
+      settings: NO_CREDIT_SETTINGS,
       env: { ...bgEnv, OSBORN_RECALL_SCOPE: slotWorkingDir },
     }
 
@@ -3931,9 +3956,8 @@ async function main() {
     try {
       const envDryRun = process.env.OSBORN_HOUSEKEEPING_DRYRUN !== '0'
       const activeSessionId = currentLLM?.sessionId ?? currentResumeSessionId ?? null
-      // Force dry-run whenever NO session is active (e.g. the boot run): with activeSessionId
-      // null the in-use-session guards are inert, so only LOG then — real deletion waits until
-      // a session is established (the periodic 6h runs), when the guards are meaningful.
+      // cleanupHousekeeping only: force dry-run whenever NO session is active (e.g. the boot run),
+      // since its in-use-session guards are inert then. Disk cleanup below follows its own switch.
       const dryRun = envDryRun || !activeSessionId
       const res = cleanupHousekeeping({ dryRun, activeSessionId })
       if (!dryRun && (res.subagentsRemoved.length > 0 || res.corruptSlugsRemoved.length > 0)) {
@@ -3942,8 +3966,9 @@ async function main() {
     } catch (e) {
       console.warn('🧹 housekeeping failed:', e)
     }
+    void runDiskCleanupLogged() // idle checkouts; its own switch is OSBORN_DISK_CLEANUP=on, not the dry-run flag above
   }
-  // PERF (sub-second-connect initiative): the BOOT run is always forced dry-run
+  // PERF (sub-second-connect initiative): the BOOT run of cleanupHousekeeping is forced dry-run
   // (no active session yet) — it scans thousands of artifacts purely to LOG them,
   // which blocked the listen port on every cold start. Defer it off the critical
   // path so boot reaches "ready" first; the periodic 6h runs (when a session
@@ -4872,6 +4897,7 @@ async function main() {
     // resolves must not wedge every later switch).
     const outcome = await switchGuard.run(async (): Promise<string | null> => {
       if (pendingSwitch) { clearInterval(pendingSwitch.timer); pendingSwitch = null }
+      clientNotes.dropRestored()
       const llmAny = currentLLM as any
 
       // 1. Target runs as an idle background slot → stop it (one process per JSONL).
@@ -5588,11 +5614,15 @@ async function main() {
     })
 
     // Wire up file checkpoint capture - track restore points for file rewind
-    directLLM.events.on('checkpoint_captured', (data) => {
+    // `text` marks a real user prompt: the chat pairs it with that prompt's row by text (#779).
+    directLLM.events.on('checkpoint_captured', (data: { checkpointId: string; text?: string; clipped?: boolean; evicted?: string }) => {
       console.log(`📍 Checkpoint: ${data.checkpointId.substring(0, 8)}...`)
       sendToFrontend({
         type: 'checkpoint_captured',
         checkpointId: data.checkpointId,
+        text: data.text,
+        clipped: data.clipped,
+        evicted: data.evicted,
       })
     })
 
@@ -6263,6 +6293,7 @@ async function main() {
     }
 
     if (!reattached) {
+      clientNotes.dropRestored() // a restore note belongs to the session it was made in
       console.log(`🎯 PIPELINE MODE: Claude SDK + parallel fast brain`)
       // Pipeline mode = direct mode underneath + parallel fast brain
       // Fast brain runs in PipelineDirectLLM.chat() — fires Gemini alongside Claude
@@ -6665,9 +6696,9 @@ async function main() {
 
       // Error handler
       sess.on('error' as any, (ev: any) => {
-        const msg = ev.error?.message || String(ev.error)
-        const errType = ev.type || 'unknown'
-        const recoverable = ev.recoverable
+        const msg = ev.error?.error?.message || String(ev.error?.label ?? ev.error)
+        const errType = ev.error?.type || 'unknown'  // ev.type is always 'error'; ev.error is the TTS/STT/LLM/realtime error {type, label, error, recoverable}
+        const recoverable = ev.error?.recoverable
 
         // 0.9.68: counter mirror — increment for recoverable:false same as SDK does
         if (recoverable === false) {
@@ -6686,8 +6717,8 @@ async function main() {
         }
         // TTS abort from user interruption is normal — not an error
         if (msg.includes('Request was aborted') || msg.includes('APIUserAbortError') || msg.includes('aborted')) {
-          console.log('⚠️ LLM request aborted (user interrupted)')
-          return
+          console.log(`⚠️ ${errType} aborted: ${msg.slice(0, 160)}`)
+          if (recoverable !== false) return  // an unrecoverable one counts toward closing the session: show it in full below
         }
         console.error('❌ Session error:', ev.error)
       })
@@ -7546,6 +7577,39 @@ async function main() {
       else if (data.type === 'keep_working') {
         keepWorkingRequested = true
         console.log('🏃 [KEEP-WORKING] requested — the next hang-up keeps the agent working')
+      }
+      else if (data.type === 'rewind_files_preview' || data.type === 'rewind_files_confirm') {
+        // File restore to a chat moment (#779): a dry run shows what would change; only a
+        // confirm for the same restore point, soon after, on an idle session, rewinds.
+        const id = typeof data.checkpointId === 'string' ? data.checkpointId : ''
+        const llm: any = currentLLM
+        const reply = (r: Record<string, unknown>) => sendToFrontend({ ...r, checkpointId: id }, opts.sender)
+        if (!id || typeof llm?.previewRewind !== 'function') await reply({ type: 'rewind_files_result', ok: false, error: 'No live session to restore.' })
+        else if (data.type === 'rewind_files_preview') {
+          const idle = llm.busyState?.()?.idle ?? false
+          const p = idle ? await llm.previewRewind(id) : { canRewind: false, error: 'The agent is working. Wait for it to finish, then preview.' }
+          if (p.canRewind) rewindPreviewed = { id, at: Date.now(), files: dryRunKey(p) }
+          await reply({ type: 'rewind_files_preview_result', ...p })
+        } else {
+          const idle = () => llm.busyState?.()?.idle ?? false
+          const idleBefore = idle()
+          const fresh = rewindPreviewed && idleBefore ? await llm.previewRewind(id) : null
+          const step = confirmGate(rewindPreviewed, id, Date.now(), idleBefore, fresh, idle())
+          if (step === 'go') {
+            rewindPreviewed = null
+            const ok = await llm.rewindToPrompt?.(id)
+            if (ok) clientNotes.filesRestored(ok.filesChanged ?? [])
+            console.log(`🔄 [REWIND] files restored to ${id.substring(0, 8)}: ${ok ? `${ok.filesChanged?.length ?? 0} changed, ${ok.skippedLinks ?? 0} links skipped` : false}`)
+            await reply({ type: 'rewind_files_result', ok: !!ok, skippedLinks: ok ? ok.skippedLinks : undefined, error: ok ? undefined : 'The restore failed.' })
+          } else {
+            if (step === 'files_changed') rewindPreviewed = null
+            await reply({ type: 'rewind_files_result', ok: false, error: {
+              preview_first: `Preview the restore first; it expires after ${REWIND_PREVIEW_TTL_MS / 60_000} minutes.`,
+              busy: 'The agent is working. Wait for it to finish, then preview again.',
+              files_changed: 'Files changed since the preview. Preview again.',
+            }[step] })
+          }
+        }
       }
       else if (data.type === 'cancel_session_switch') {
         if (pendingSwitch) cancelPendingSwitch('user_cancelled')

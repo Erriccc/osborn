@@ -38,12 +38,12 @@
  */
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { ZAI_CODING_BASE, cleanEnvKey, zaiApiKey, zaiModel } from '../env-key.js'
 import { envFlagUnlessOff } from '../env-keys.js'
 import { isContentLensEnabled } from './lens-launch.js'
 import { withFileLock } from './lens-paths.js'
+import { osbornHomeDir } from '../lib/safe-artifact-path.js'
 
 const OPENROUTER = 'https://openrouter.ai/api/v1'
 export const LEDGER_FILE = 'content-spend-ledger.json'
@@ -103,10 +103,7 @@ export const genModel = (): string => (process.env.OSBORN_CONTENT_MODEL || '').t
 export const today = (now = Date.now()) => new Date(now).toISOString().slice(0, 10)
 
 /** Machine-scoped ledger dir: $OSBORN_HOME, else ~/.osborn. The DAY cap is per machine, not per project. */
-export function ledgerDir(): string {
-  return (process.env.OSBORN_HOME || '').trim() || join(homedir(), '.osborn')
-}
-export const ledgerPath = (): string => join(ledgerDir(), LEDGER_FILE)
+export const ledgerPath = (): string => join(osbornHomeDir(), LEDGER_FILE)
 
 interface Ledger {
   days: Record<string, number>
@@ -144,7 +141,7 @@ const LOCK_TRIES = 40
  * Returns false when the lock could not be taken (callers decide fail-closed vs best-effort).
  */
 function withLedger(fn: (l: Ledger) => Ledger | null, tries = LOCK_TRIES): boolean {
-  const dir = ledgerDir()
+  const dir = osbornHomeDir()
   mkdirSync(dir, { recursive: true })
   const path = join(dir, LEDGER_FILE)
   return withFileLock(`${path}.lock`, () => {
