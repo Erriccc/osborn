@@ -65,7 +65,7 @@ export type LoopKind =
   | 'question' | 'question_answered'
   | 'permission_pending' | 'permission_settled'
   | 'slot_refused' | 'budget_denied' | 'open_loop' | 'queued' | 'started'
-  | 'filed' | 'recapped' | 'held' | 'judged'
+  | 'filed' | 'recapped' | 'held' | 'judged' | 'backlog_state'
   | 'work_opened' | 'work_result' | 'work_surfaced' | 'work_delivered' | 'work_dropped'
 
 export interface LoopRecord {
@@ -86,6 +86,8 @@ export interface LoopRecord {
   cwd?: string
   /** `queued`: the instruction itself, kept to start it later (`text` is a short title). */
   instruction?: string
+  /** `backlog_state`: who moved the item (project-backlog.ts); `status` holds the new state. */
+  handler?: 'session' | 'loop' | 'issue'
   /** `held`: the repo that held the item back (public or unknown visibility). */
   repo?: string
   truncated?: boolean

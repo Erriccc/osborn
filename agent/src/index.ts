@@ -61,6 +61,7 @@ import { listPackets } from './task-packet.js'
 import { foldCredits, readCredits } from './credit-ledger.js'
 import { createClaudeLLM, NAMED_AGENTS, applyTurbo, requestAuthRestart, NO_CREDIT_SETTINGS } from './claude-llm.js'
 import { SOURCES, loadCatalog, findEntry, installSkill, agentDraft, recommend, skillProvenance, installedIds, findUpdates } from './store-catalog.js'
+import { BACKLOG_HANDLERS, BACKLOG_STATES, readProjectBacklog, setBacklogState } from './project-backlog.js'
 import { parseUserAgents, mergeAgents, describeAgents, describeRoles, coreRole, AGENT_LIMITS, storeWriteRefusal, storeWriteOriginAllowed, coreSkillNames, installMissingCoreSkills, skillForkedFrom, forkSkill, removeUserSkill, addUserSkill, readUserSkill, parseFrontMatter, skillHeading, storeName, type AgentDef, type Role } from './agent-store.js'
 import { clearPipelineFastBrainSession, prewarmBM25Index, probeFastBrain, fastBrainModelStatus } from './pipeline-fastbrain.js'
 import type { FastBrainPanelResult } from './pipeline-direct-llm.js'
@@ -177,7 +178,7 @@ const STORE_REPLY_TYPES: Record<string, string> = {
 // core prompts, the user's skills and the catalog. Neither answers every site's CORS. The
 // room view's token route (#383) is guarded the same way: its token hears every broadcast.
 const STORE_WRITE_PATHS = new Set(['/skills/fork', '/skills/remove', '/store/install'])
-const STORE_PATHS = new Set([...STORE_WRITE_PATHS, '/packets', '/credits', '/skills', '/skills/content', '/store/catalog', '/store/entry', '/agents', '/view-token', '/project-filing', '/recall-scope'])
+const STORE_PATHS = new Set([...STORE_WRITE_PATHS, '/packets', '/credits', '/skills', '/skills/content', '/store/catalog', '/store/entry', '/agents', '/view-token', '/project-filing', '/recall-scope', '/backlog'])
 
 // Skills shipped with the package (core: maintained by Voice Native).
 const PKG_SKILLS_DIR = join(__dirname, '..', '.claude', 'skills')
@@ -895,6 +896,24 @@ function startApiServer(workingDir: string, port: number): void {
       } else return reply(400, { error: 'send {mode} or {repo}' })
       console.log(`🕶️ Project filing: ${JSON.stringify(filingState(dir))}`)
       return reply(200, { ...filingState(dir), dir })
+    }
+
+    if (url.pathname === '/backlog') {
+      // The focused project's backlog (#462): every session's follow-through ledger merged (GET), or one item moved (POST {key, state, handler?}).
+      if (unauthorized()) return
+      const dir = projectDirHook?.() ?? workingDir
+      if (req.method === 'GET') {
+        if (storeRefused(true)) return
+        return reply(200, { dir, items: readProjectBacklog(dir) })
+      }
+      if (req.method !== 'POST') return reply(405, { error: 'method not allowed' })
+      if (storeRefused()) return
+      let body: any
+      try { body = JSON.parse((await readBodyCapped(req.iterator({ destroyOnReturn: false }), 2048)) ?? '') } catch { return reply(400, { error: 'bad request' }) }
+      if (typeof body?.key !== 'string' || !BACKLOG_STATES.includes(body?.state)) return reply(400, { error: 'send {key, state}' })
+      const handler = BACKLOG_HANDLERS.includes(body?.handler) ? body.handler : undefined
+      if (!setBacklogState(dir, body.key, body.state, handler)) return reply(409, { error: 'unknown item or no change' })
+      return reply(200, { dir, items: readProjectBacklog(dir) })
     }
 
     if (url.pathname === '/recall-scope') {

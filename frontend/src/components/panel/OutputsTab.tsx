@@ -11,6 +11,7 @@ import { JustMade } from './outputs/JustMade'
 import { OutputRow } from './outputs/OutputRow'
 import { FilePreview } from './outputs/FilePreview'
 import { FavoriteRecovery } from './outputs/FavoriteRecovery'
+import { Backlog } from './outputs/Backlog'
 import {
   groupOutputs, groupByProject, searchOutputs, summarize, isNew, fmtSynced, projectOf, DAY_LABEL,
   type OutputFile,
@@ -158,6 +159,7 @@ export function OutputsTab({ active }: PanelTabProps) {
     <div className="flex flex-col h-full min-h-0">
       {header}
       <div className="flex-1 overflow-y-auto min-h-0" data-testid="outputs-list">
+        {!search && <Backlog active={active} />}
         {search ? (
           search.byName.length === 0 && search.byContent.length === 0 ? (
             <div className="flex flex-col items-center gap-2 p-6 text-center text-xs text-gray-500">
