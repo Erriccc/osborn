@@ -211,9 +211,6 @@ t('work_* rows fold beside the old kinds without changing them, and never file',
   assert.equal(L.foldLoops([...rs, rec({ kind: 'work_delivered', id: w, by: 'phone' })]).get(w)!.open, false)
 })
 
-rmSync(root, { recursive: true, force: true })
-console.log(`\n${pass} passed`)
-
 t('plan file write (#451): title and first line, keyed by file name, fileable once', () => {
   const r = L.planFileRecord('/h/.claude/projects/x/osb/s1/plan.md', '# Move auth to sessions\n\nStep one: add the table.\n')!
   assert.equal(r.kind, 'plan_file')
@@ -230,6 +227,12 @@ t('plan file write (#451): title and first line, keyed by file name, fileable on
 t('plan file write: spec.md, other files and non-text content are not recorded', () => {
   assert.equal(L.planFileRecord('/x/osb/s/spec.md', '# Spec'), null)
   assert.equal(L.planFileRecord('/x/osb/s/notes.md', '# Notes'), null)
+  assert.equal(L.planFileRecord('/x/osb/s/explanation.md', '# E'), null)
+  assert.equal(L.planFileRecord('/x/osb/s/perspective.md', '# P'), null)
+  assert.ok(L.planFileRecord('/x/osb/s/migration-plan.md', '# M'))
   assert.equal(L.planFileRecord('/x/osb/s/plan.md', undefined), null)
   assert.equal(L.planFileRecord('/x/osb/s/findings.md', '  \n'), null)
 })
+
+rmSync(root, { recursive: true, force: true })
+console.log(`\n${pass} passed`)

@@ -2685,9 +2685,6 @@ class ClaudeLLMStream extends llm.LLMStream {
                 return { behavior: 'deny', message: 'spec.md is managed by the fast brain. Do NOT write to it. Return your findings in your response text — the fast brain will organize them into spec.md automatically.' }
               }
               console.log(`✅ Auto-approved ${toolName} to workspace: ${filePath}`)
-              // A plan, spec or findings file becomes a follow-through item, filed as an issue at the next flush (#451).
-              const planRec = toolName === 'Write' ? planFileRecord(filePath, input?.content) : null
-              if (planRec) this.#llmRef.recordLoop(planRec)
               return { behavior: 'allow', updatedInput: input }
             }
             // Auto-approve skill-installing roles' (writer) writes to skill installation directories.
@@ -2911,6 +2908,10 @@ class ClaudeLLMStream extends llm.LLMStream {
                   if (taskId && typeof status === 'string') this.#llmRef.recordLoop({ kind: 'task_status', id: loopIds.task(String(taskId)), status, ...((toolInput as any)?.subject ? { text: String((toolInput as any).subject) } : {}), source: 'inferred', origin: 'tool' }, sid)
                 } else if (toolName === 'AskUserQuestion' && input?.tool_use_id) {
                   this.#llmRef.recordLoop({ kind: 'question_answered', id: loopIds.question(String(input.tool_use_id)) }, sid)
+                } else if (toolName === 'Write' && isSafeArtifactPath(String((toolInput as any)?.file_path ?? ''))) {
+                  // A plan or findings file written to the session workspace becomes a follow-through item, filed as an issue at the next flush (#451).
+                  const planRec = planFileRecord(String((toolInput as any).file_path), (toolInput as any).content)
+                  if (planRec) this.#llmRef.recordLoop(planRec, sid)
                 }
               } catch { /* ledger must never break a tool call */ }
               // Pattern #1 verifier chaining has MOVED to the SubagentStop hook below. Reason:

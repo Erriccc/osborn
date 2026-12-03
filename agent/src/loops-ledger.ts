@@ -326,7 +326,8 @@ export const loopIds = {
   steward: () => 'steward',
 }
 
-const PLAN_FILE_RE = /^(?!spec\.md$)[\w.-]*(plan|spec|finding|research|decision|design)[\w.-]*\.md$/i
+// spec.md is the fast brain's file; the lookahead keeps this pure helper from recording it even if a caller skips the write deny.
+const PLAN_FILE_RE = /^(?!spec\.md$)(?:.*[-_.])?(plans?|specs?|findings?|decisions?|design)(?:[-_.].*)?\.md$/i
 
 /**
  * The follow-through record for a plan, spec or findings file written to the session workspace (#451), or null for any
@@ -541,7 +542,7 @@ export function listLedgers(): Array<{ sessionId: string; path: string; cwd?: st
 // ── Recap (tier b): at most RECAP_MAX lines, each item once ─────────────────
 
 /** Unfiled open items come back in this order: refused-at-capacity work, unanswered questions, the rest, then inferred points. */
-const UNFILED_RANK: Partial<Record<LoopKind, number>> = { queued: 0, question: 1, point: 3, work_opened: 3, work_result: 3, work_surfaced: 3 }
+const UNFILED_RANK: Partial<Record<LoopKind, number>> = { queued: 0, question: 1, plan_file: 3, point: 3, work_opened: 3, work_result: 3, work_surfaced: 3 }
 
 /** `filed` marks an item the ledger says was filed; `url` is set only when it points into this project's own repo. */
 export interface RecapItem { text: string; url?: string; filed?: true }
