@@ -12,6 +12,7 @@ import { stableJson } from './approval-policy.js'
 import { parseUserAgents, isRole, type CoreAgents } from './agent-store.js'
 import { COMMIT_SHA } from './store-catalog.js'
 import { storeName } from './store-name.js'
+import { posInt } from './credit-ledger.js'
 
 const PACKET_VERSION = 1
 const HASH = /^[0-9a-f]{64}$/
@@ -25,7 +26,7 @@ export function validatePacket(p: any, core: CoreAgents): string[] {
   const t = p.task
   if (!isRepoSlug(t?.repo)) bad.push('task.repo must look like owner/name')
   if (!COMMIT_SHA.test(t?.commit ?? '')) bad.push('task.commit must be a full commit sha')
-  if (!Array.isArray(t?.issues) || !t.issues.length || !t.issues.every((n: unknown) => Number.isInteger(n) && (n as number) > 0)) bad.push('task.issues must list issue numbers')
+  if (!Array.isArray(t?.issues) || !t.issues.length || !t.issues.every(posInt)) bad.push('task.issues must list issue numbers')
   if (!text(t?.acceptance, 2000)) bad.push('task.acceptance (a failing test or repro) is required')
   if (!['pr', 'report', 'review'].includes(t?.output)) bad.push('task.output must be pr, report or review')
   for (const s of Array.isArray(p.skills) ? p.skills : []) if (!s?.name || storeName(s.name) !== s.name || !HASH.test(s?.sha256 ?? '')) bad.push(`skill ${JSON.stringify(s?.name)} needs a skill folder name (a-z, 0-9, -) and a sha256`)

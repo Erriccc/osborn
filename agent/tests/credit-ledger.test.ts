@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { foldCredits, canSpend, readCredits, type CreditEntry } from '../src/credit-ledger.js'
+import { foldCredits, readCredits, type CreditEntry } from '../src/credit-ledger.js'
 
 const d = (id: string, cents: number, ref = id): CreditEntry => ({ kind: 'donate', id, at: '', donor: 'ann', cents, ref })
 const s = (id: string, cents: number, issue?: number): CreditEntry => ({ kind: 'spend', id, at: '', cents, run: 'r-' + id, issue })
@@ -21,8 +21,7 @@ assert.equal(st.errors.length, 4)  // overspend, duplicate id, replayed payment 
 
 // per-issue cap
 assert.equal(foldCredits([d('a', 900), s('s1', 400, 1), s('s2', 200, 1)], { perIssueCapCents: 500 }).balance, 500)
-assert.equal(canSpend([d('a', 900), s('s1', 400, 1)], 200, 1, 500), false)
-assert.equal(canSpend([d('a', 900), s('s1', 400, 1)], 100, 1, 500), true)
+assert.equal(foldCredits([d('a', 900), s('s1', 400, 1), s('s2', 100, 1)], { perIssueCapCents: 500 }).balance, 400)
 
 // refund only unspent credit; expiry removes the rest from the balance
 st = foldCredits([d('a', 500), s('s1', 300), { kind: 'refund', id: 'r', at: '', donation: 'a', cents: 300 }, { kind: 'refund', id: 'r2', at: '', donation: 'a', cents: 200 }])
