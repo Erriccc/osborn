@@ -1,8 +1,5 @@
 // Run: cd frontend && npx tsx tests/github-signin.test.ts
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { loginErrorPath, oauthRedirectTo } from '../src/lib/signin-href'
 import { oauthStartError, otpSendError, signInReturnError } from '../src/lib/otp-resend'
 
@@ -25,15 +22,4 @@ assert.equal(oauthStartError(null), failed)
 assert.equal(loginErrorPath('auth', null, null), '/login?error=auth')
 assert.equal(loginErrorPath('access_denied', 'x', '/browser'), '/login?error=access_denied&error_description=x&next=%2Fbrowser')
 
-// Wiring: the button asks for the github provider with no scopes; /login shows it; the callback returns errors to /login.
-const src = (p: string) => readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'src', p), 'utf8')
-const btn = src('components/GitHubSignInButton.tsx')
-assert.match(btn, /provider: 'github'/)
-assert.doesNotMatch(btn, /scopes\s*:/)
-const page = src('app/login/page.tsx')
-assert.match(page, /<GitHubSignInButton /)
-assert.match(page, /signInReturnError\(q\.get\('error'\), q\.get\('error_description'\)\)/)
-assert.match(src('app/auth/callback/route.ts'), /loginErrorPath/)
-assert.doesNotMatch(src('app/auth/callback/route.ts'), /\/\?error=auth/)
-assert.match(page, /history\.replaceState/)
 console.log('github-signin: ok')

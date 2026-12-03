@@ -269,7 +269,7 @@ export default function Home() {
                 </button>
 
                 {connectError && (
-                  <p className="text-red-400 text-xs text-center">{connectError}</p>
+                  <p role="alert" className="text-red-400 text-xs text-center">{connectError}</p>
                 )}
 
                 <div className="flex items-center justify-between pt-1">
@@ -299,7 +299,7 @@ export default function Home() {
                     <GitHubSignInButton supabase={supabase} />
 
                     {connectError && (
-                      <p className="text-red-400 text-xs text-center">{connectError}</p>
+                      <p role="alert" className="text-red-400 text-xs text-center">{connectError}</p>
                     )}
 
                     <p className="text-[var(--text-muted)] text-[11px] text-center leading-relaxed pt-1">
