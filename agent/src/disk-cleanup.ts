@@ -68,6 +68,7 @@ export async function keepReason(dir: string, now: number, git: Git = realGit, c
   if (!existsSync(join(dir, '.git'))) return 'not a git checkout'
   if (now - lastTouched(dir, claudeDir) < CHECKOUT_IDLE_MS) return 'used recently'
   if (existsSync(join(dir, '.gitmodules'))) return 'has submodules'
+  const lg = linkedGit(dir); if (lg && existsSync(join(lg.gitdir, 'locked'))) return 'locked worktree'
   try {
     if ((await git(dir, ['status', '--porcelain', '--untracked-files=normal'])).trim()) return 'uncommitted or untracked files'
     if ((await git(dir, ['stash', 'list'])).trim()) return 'has a stash'
