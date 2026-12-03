@@ -19,7 +19,7 @@ import { LogsDrawer, MachineChipBadge, IDE_DOT_CLASS, IDE_STATE_LABEL, CODE_ICON
 import { ApprovalPicker } from './voice/ApprovalPicker'
 import { PrivacyPicker, type ProjectMode } from './voice/PrivacyPicker'
 import { FilesExplorerModal } from './FilesExplorerModal'
-import { uploadFile, isSupabaseConfigured, MAX_UPLOAD_BYTES, type UploadResult } from '../lib/supabase'
+import { uploadFile, isSupabaseConfigured, type UploadResult } from '../lib/supabase'
 import { createSupabaseBrowser } from '../lib/supabase-browser'
 import { submitBugReport } from '../lib/bug-report'
 import { chatDocumentTitle, groupSessionsByDate, deriveSessionTitle, sessionActivityTime, sortSessionsByActivity } from '@/lib/sessions'
@@ -1102,7 +1102,8 @@ function VoiceRoomInner({
         file,
         type,
         preview: type === 'file' ? undefined : URL.createObjectURL(file),
-        uploadStatus: 'pending' as const,
+        // Without Supabase nothing uploads; 'uploaded' (no URL) lets Send proceed on the local fallback.
+        uploadStatus: isSupabaseConfigured() ? 'pending' as const : 'uploaded' as const,
       }
     })
 
@@ -1126,7 +1127,7 @@ function VoiceRoomInner({
 
           if (!result.success) {
             console.error('Upload failed:', result.error)
-            addMessageRef.current?.('system', `Upload failed: ${result.error || 'Unknown error'}.${fileToUpload.file.size > MAX_UPLOAD_BYTES ? '' : ' Check Supabase Dashboard → Storage → osborn-storage bucket policies.'}`)
+            addMessageRef.current?.('system', `Upload failed: ${result.error || 'Unknown error'}.${result.errorCode === 'too_large' ? '' : ' Check Supabase Dashboard → Storage → osborn-storage bucket policies.'}`)
           }
 
           setAttachedFiles((prev) => prev.map((f) =>
@@ -3232,6 +3233,7 @@ function VoiceRoomInner({
           console.log(`📷 Compressed image to ${base64.length} bytes`)
         }
       }
+      for (const af of files) if (af.preview) URL.revokeObjectURL(af.preview)
       setAttachedFiles([])
     }
 
