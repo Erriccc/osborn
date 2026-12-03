@@ -13,7 +13,8 @@ run-name: >-
 # or when agent-ci-retry.yml dispatches a fix run after a red check on a PR,
 # or when the continue job below starts the next run from a hand-off, or when
 # backlog-ledger.yml's stale-act job restarts (continue) or reworks a stale PR.
-# No labels start or gate a run.
+# Only the user-report label gates a run (owner-filed in-app reports do not
+# start one, #683); no label starts one.
 on:
   issues:
     types: [opened]
@@ -59,7 +60,8 @@ jobs:
     if: >-
       (github.event.sender.login == 'Erriccc' && (
         (github.event_name == 'issues' && github.event.action == 'opened' &&
-         github.event.issue.user.login == 'Erriccc') ||
+         github.event.issue.user.login == 'Erriccc' &&
+         !contains(github.event.issue.labels.*.name, 'user-report')) ||
         (github.event_name == 'issue_comment' && startsWith(github.event.comment.body, '/agent')))) ||
       (github.event_name == 'workflow_dispatch' && (github.event.sender.login == 'github-actions[bot]' ||
         github.event.sender.login == 'osborn-voice-native[bot]'))
@@ -125,24 +127,67 @@ jobs:
           fetch-depth: 0
       # Head of the agent's open PR before this run ("none" if there is none),
       # so ci-dispatch starts checks only when this run pushed something new.
+      # A rework's PR is the new one on its auto/<issue>- branch, never the old PR.
       - id: before
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           ISSUE_NUMBER: ${{ needs.target.outputs.issue }}
           PR_NUMBER: ${{ needs.target.outputs.pr }}
+          MODE: ${{ inputs.mode }}
         run: |
           sha=$(gh pr list --state open --limit 200 --json number,headRefName,headRefOid,isCrossRepository \
-            --jq "map(select((.isCrossRepository | not) and (if ${PR_NUMBER:-0} > 0 then .number == ${PR_NUMBER:-0} else (.headRefName | startswith(\"auto/${ISSUE_NUMBER}-\")) end))) | first | .headRefOid // empty")
+            --jq "map(select((.isCrossRepository | not) and (if ${PR_NUMBER:-0} > 0 and \"$MODE\" != \"rework\" then .number == ${PR_NUMBER:-0} else (.headRefName | startswith(\"auto/${ISSUE_NUMBER}-\")) and .number != ${PR_NUMBER:-0} end))) | first | .headRefOid // empty")
           echo "sha=${sha:-none}" >> "$GITHUB_OUTPUT"
       # A browser for UI screenshots (scripts/ui-shots.mjs): Playwright from
       # tests/voice-e2e plus its pinned Chromium. On #480 the agent assumed
       # there was none (run 45947089086). A failure here only costs screenshots.
-      - name: Install Playwright Chromium
+      # The browser download (~/.cache/ms-playwright) is cached, keyed on the
+      # Playwright version; only that download is kept, nothing else carries
+      # between runs. It is saved right after a successful install, before the
+      # agent runs, so neither a failed download nor anything the agent writes
+      # there is cached. A hit still runs install-deps (apt libraries are not in
+      # the cache; a no-op when the runner image already has them).
+      - name: Install Playwright dependencies
         continue-on-error: true
+        id: pw-deps
         run: |
           npm ci --prefix tests/voice-e2e --include=dev --ignore-scripts --no-audit --no-fund
-          npx --prefix tests/voice-e2e playwright install --with-deps chromium
+          echo "version=$(node -p "require('./tests/voice-e2e/node_modules/playwright/package.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright Chromium
+        id: pw-cache
+        continue-on-error: true
+        if: steps.pw-deps.outputs.version != ''
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ steps.pw-deps.outputs.version }}
+      - name: Install Playwright Chromium
+        id: pw-install
+        if: steps.pw-deps.outcome == 'success'
+        continue-on-error: true
+        run: |
+          if [ "${{ steps.pw-cache.outputs.cache-hit }}" = "true" ]; then
+            npx --prefix tests/voice-e2e playwright install-deps chromium
+          else
+            npx --prefix tests/voice-e2e playwright install --with-deps chromium
+          fi
+      - name: Save Playwright Chromium
+        if: steps.pw-install.outcome == 'success' && steps.pw-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ steps.pw-cache.outputs.cache-primary-key }}
+      # The owner's /agent answers the question the agent marked needs:founder.
+      - name: Clear needs:founder
+        if: github.event_name == 'issue_comment'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          NUM: ${{ needs.target.outputs.issue || needs.target.outputs.pr }}
+        run: gh issue edit "$NUM" --remove-label needs:founder
       # The agent pushes its branch and opens its PR, so its token is the App's:
       # contents/issues/pull-requests only (no actions, workflows or admin).
       - id: app-token
@@ -168,15 +213,14 @@ jobs:
             --permission-mode auto --max-turns 200
             --disallowedTools "Bash(gh pr merge:*)" "Bash(gh pr close:*)" "Bash(git push origin main:*)"
             "Bash(git push origin HEAD:main:*)" "Bash(git push -f:*)" "Bash(git push --force:*)"
-            --allowedTools "Bash(gh issue comment:*)" "Bash(gh issue edit:*)" "Bash(gh pr create:*)" "Bash(gh pr edit:*)" "Bash(gh issue view:*)" "Bash(gh issue list:*)" "Bash(gh pr view:*)" "Bash(gh pr diff:*)" "Bash(gh pr list:*)" "Bash(gh pr checks:*)" "Bash(date:*)" "Bash(.claude/hooks/record-review.sh steward-reviewed)" "Bash(.claude/hooks/record-review.sh pre-pr-reviewed)" "Bash(.claude/hooks/record-review.sh pre-pr-findings-open)" "Bash(.claude/hooks/record-review.sh comment-id:*)" "Bash(gh pr ready --undo:*)" "Bash(gh api --method PATCH repos/${{ github.repository }}/issues/comments/* -F body=@scratch/*)"
+            --allowedTools "Bash(gh issue comment:*)" "Bash(gh issue edit:*)" "Bash(gh pr create:*)" "Bash(gh pr edit:*)" "Bash(gh issue view:*)" "Bash(gh issue list:*)" "Bash(gh issue create:*)" "Bash(gh pr view:*)" "Bash(gh pr diff:*)" "Bash(gh pr list:*)" "Bash(gh pr checks:*)" "Bash(date:*)" "Bash(.claude/hooks/record-review.sh steward-reviewed)" "Bash(.claude/hooks/record-review.sh pre-pr-reviewed)" "Bash(.claude/hooks/record-review.sh pre-pr-findings-open)" "Bash(.claude/hooks/record-review.sh comment-id:*)" "Bash(gh pr ready --undo:*)" "Bash(gh api --method PATCH repos/${{ github.repository }}/issues/comments/* -F body=@scratch/*)"
           # Commits authored as the owner (CLAUDE.md), not the default claude[bot].
           bot_id: '97201349'
           bot_name: Erriccc
           # Dispatches (continue job, agent-ci-retry.yml) run as the loop App, or
           # github-actions[bot] before it is set up; the target job's gate is the real filter.
           allowed_bots: 'osborn-voice-native,github-actions'
-          # On during the testing phase (founder decision): logs are public. Turn off once runs are stable.
-          show_full_output: true
+          show_full_output: false
           # Claude waits for sub-agents instead of backgrounding them: a
           # backgrounded steward died when the run ended (#480, run 45943983205).
           settings: '{"env":{"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS":"1"}}'
@@ -295,9 +339,10 @@ jobs:
           ISSUE_NUMBER: ${{ needs.target.outputs.issue }}
           PR_NUMBER: ${{ needs.target.outputs.pr }}
           BEFORE_SHA: ${{ needs.agent.outputs.before_sha }}
+          MODE: ${{ inputs.mode }}
         run: |
           pr=$(gh pr list --state open --limit 200 --json number,headRefName,headRefOid,isCrossRepository \
-            --jq "map(select((.isCrossRepository | not) and (if ${PR_NUMBER:-0} > 0 then .number == ${PR_NUMBER:-0} else (.headRefName | startswith(\"auto/${ISSUE_NUMBER}-\")) end))) | first // empty |\"\(.number) \(.headRefOid) \(.headRefName)\"")
+            --jq "map(select((.isCrossRepository | not) and (if ${PR_NUMBER:-0} > 0 and \"$MODE\" != \"rework\" then .number == ${PR_NUMBER:-0} else (.headRefName | startswith(\"auto/${ISSUE_NUMBER}-\")) and .number != ${PR_NUMBER:-0} end))) | first // empty |\"\(.number) \(.headRefOid) \(.headRefName)\"")
           if [ -z "$pr" ]; then
             echo "No open PR on an auto/${ISSUE_NUMBER}- branch, so no checks to start."
             exit 0
@@ -338,11 +383,11 @@ jobs:
           done
           exit "$failed"
 
-  # Decides whether to start the next run on the same PR from this run's hand-off
-  # (scripts/issue-sweep.ts --continue): Not done items, no open owner question,
-  # progress (a push or a changed Not done list), at most MAX_CONTINUES per owner
-  # /agent, never after a CI fix run. It runs only when target passed (owner-started
-  # run or a continuation). Any output but dispatch or skip (done, CI fix run, newer
+  # Decides whether to start the next run on the same PR (a rework's new PR) from
+  # this run's hand-off (scripts/issue-sweep.ts --continue): Not done items, no open
+  # owner question, progress (a push or a changed Not done list), at most
+  # MAX_CONTINUES per owner /agent, never after a CI fix run. It runs only when target
+  # passed (owner-started run, continuation or rework). Any output but dispatch or skip (done, CI fix run, newer
   # /agent) posts a "Question for owner:" so the Backlog ledger lists it.
   continue:
     needs: [target, agent, ci-dispatch]

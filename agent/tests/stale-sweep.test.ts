@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import {
   planStale, staleActionLines, humanTouch, staleMarker, readStaleMarker, checkStates, failingChecks, checksGreen,
-  linkedIssue, closeCandidates, renderLedger, LEDGER_MARKER,
+  linkedIssue, linkedByMergedPrs, renderLedger, LEDGER_MARKER,
 } from '../../scripts/issue-sweep.js'
 
 const now = Date.parse('2026-12-03T00:00:00Z')
@@ -187,7 +187,7 @@ assert.equal(supOf(supPair, { comments: { 1050: [{ user: { login: 'Erriccc' }, b
 
 // Close?: exact links only (closingIssuesReferences or Refs), listed with the PR, never closed.
 const issue = (number: number, title: string, extra: any = {}) => ({ number, title, created_at: ago(10), labels: [], ...extra })
-const close = closeCandidates([issue(5, 'Five'), issue(6, 'Six'), issue(7, 'Seven'), issue(8, 'a PR', { pull_request: {} })],
+const close = linkedByMergedPrs([issue(5, 'Five'), issue(6, 'Six'), issue(7, 'Seven'), issue(8, 'a PR', { pull_request: {} })],
   [{ number: 30, body: 'Refs #5, mentions #6 and Fixes the #7 thing', closing: [] }, { number: 31, body: '', closing: [5, 9] }, { number: 32, body: 'Refs #8' }])
 assert.deepEqual(close, [{ number: 5, title: 'Five', prs: [{ pr: 30, how: 'refs' }, { pr: 31, how: 'closes' }] }], 'a bare mention, a closed issue and a PR are not candidates')
 const md = renderLedger({ waiting: stuck.waiting, awaiting: [], leftovers: [], close, acted: conflict.acted, staleMarker: staleMarker(m50) }, [], 'https://github.com/o/r', new Date(now))
@@ -244,4 +244,13 @@ assert.match(agentYml, /inputs\.mode == 'rework' && 'Rework'/)
 assert.match(agentYml, /continue\|rework\) tries=/)
 assert.deepEqual(agentYml.match(/^.*gh pr close.*$/gm), ['            --disallowedTools "Bash(gh pr merge:*)" "Bash(gh pr close:*)" "Bash(git push origin main:*)"'],
   'the agent cannot close PRs, even under auto mode; the sweep closes a superseded one')
+// A rework opens a new PR: the before-head and ci-dispatch pick the auto/<issue>- PR other than the old one, so its
+// checks start and the continue job decides on (and dispatches to) the new PR.
+const selects = agentYml.match(/--jq "map\(select\(.*$/gm) ?? []
+assert.equal(selects.length, 2, 'the before step and ci-dispatch select the PR')
+for (const s of selects) {
+  assert.ok(s.includes('if ${PR_NUMBER:-0} > 0 and \\"$MODE\\" != \\"rework\\" then .number == ${PR_NUMBER:-0}'), 'a rework does not pin the old PR')
+  assert.ok(s.includes('(.headRefName | startswith(\\"auto/${ISSUE_NUMBER}-\\")) and .number != ${PR_NUMBER:-0} end'), 'a rework picks the new auto/<issue>- PR, never the old one')
+}
+assert.equal(agentYml.match(/^ {10}MODE: \$\{\{ inputs\.mode \}\}$/gm)?.length, 3, 'target, before and ci-dispatch read the dispatch mode')
 console.log('stale-sweep ok')

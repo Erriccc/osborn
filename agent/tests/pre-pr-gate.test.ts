@@ -141,7 +141,8 @@ try {
     assert.match(step.with.claude_args, /(^|\s)--permission-mode auto(\s|$)/)
     const gate = String(wf.jobs.target.if)
     assert.deepEqual([...gate.matchAll(/sender\.login == '([^']+\[bot\])'/g)].map((m) => m[1]).sort(), [...BOTS].sort())
-    assert.doesNotMatch(gate, /\*|contains\(|endsWith\(/, 'no wildcard bot match')
+    // Wildcards on the sender only: the user-report label guard (#683) uses contains() on labels.
+    assert.doesNotMatch(gate, /(contains|startsWith|endsWith)\((?:[^()]|\([^()]*\))*sender\.login|sender\.login\s*==\s*'[^']*\*/, 'no wildcard bot match')
     const retry = readFileSync(join(ROOT, '.github', 'workflows', 'agent-ci-retry.yml'), 'utf8')
     assert.deepEqual([...(retry.match(/r\["user"\] in \(([^)]*)\)/)?.[1] ?? '').matchAll(/"([^"]+)"/g)].map((m) => m[1]).sort(), [...BOTS].sort())
   })

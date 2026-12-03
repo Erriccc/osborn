@@ -547,13 +547,8 @@ export async function createSandboxRaw(
       const vol = await api<{ id: string }>('POST', `/v1/apps/${appName}/volumes`, {
         name: 'workspace',
         region: process.env.FLY_REGION || 'iad',
-        // 20GB (was 10GB). Volume holds the user's HOME (sessions, skills,
-        // npm cache, user global installs via NPM_CONFIG_PREFIX) which grows
-        // over time. Bumped alongside the 4GB machine memory on 2026-06-02
-        // after a real session thrashed a 2GB/1-vCPU machine (memory→41MiB
-        // available, disk I/O 100% throttled) running osborn + concurrent
-        // Claude Code sub-agents. Existing machines were extended to 20GB too.
-        size_gb: 20,
+        // 30GB (#429): HOME, npm prefix and caches live here and only grow; an existing 30GB volume filled and broke an update.
+        size_gb: 30,
         encrypted: true,
         // Optional: provision from a "golden snapshot" so first boot is fast
         // (~15-20s vs ~60-90s for empty volume). Build pipeline produces this

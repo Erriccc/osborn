@@ -4,9 +4,10 @@ import { readFileSync } from 'fs'
 import { fileURLToPath } from 'url'
 import { getSessionWorkspace } from './config.js'
 import { SIGNOFF_COMMAND } from './steward-gate.js'
-import { CONTROL_OR_BIDI, DISPATCH_TOOL } from './dispatch.js'
+import { DISPATCH_TOOL } from './dispatch.js'
 import { redactSecrets } from './content/secret-rules.js'
 import type { RecapItem } from './loops-ledger.js'
+import { HIDDEN_CHARS } from './lib/validate.js'
 
 // Directory of this module — used to locate co-located prompt markdown files.
 // Prompts that we iterate frequently (currently just direct-mode-research) live as
@@ -1802,6 +1803,11 @@ export function getScreenFrameCapNote(cap: 'share' | 'session'): string {
   return `<system-reminder>\nThe user's screen share is live but the limit of screen frames is reached, so no frame is attached to this turn. Tell the user once, in one short sentence, that you cannot see the screen any more and that ${fresh}. Do not describe the screen from an earlier frame.\n</system-reminder>`
 }
 
+/** A client-notice line: the user restored project files to an earlier prompt (#779). `names`: the files, already made safe. */
+export function getFilesRestoredNote(names: string): string {
+  return `[files-restored] The user restored project files to an earlier prompt, so edits made after it are gone${names ? ` (files changed back: ${names})` : ''}. Re-read a file before relying on what you wrote earlier.`
+}
+
 /** The next turn after buffered unspoken reply text expired: the user never heard it. */
 export function getDroppedUnspokenNote(chars: number): string {
   return `<system-reminder>
@@ -1923,7 +1929,6 @@ export function getInterruptedWorkNote(rows: Array<{ text: string; owner?: strin
 
 const workTask = (r: { text: string; owner?: string }): string => `${recapText(r.text, 120)}${r.owner ? ` (${recapText(r.owner, 40)})` : ''}`
 
-const HIDDEN_CHARS = new RegExp(`(?:${CONTROL_OR_BIDI.source})|[\\u00ad\\u061c\\u180e\\u200b-\\u200d\\u2060\\ufe00-\\ufe0f\\ufeff\\ufff9-\\ufffb\\u{E0000}-\\u{E007F}\\u{E0100}-\\u{E01EF}]`, 'gu')
 /** Ledger text is agent-writable: no control, bidi, zero-width or tag characters, one line, secrets redacted, short, quoted. */
 const recapText = (t: unknown, max = 120): string =>
   JSON.stringify(redactSecrets(String(t || '').replace(HIDDEN_CHARS, '').replace(/\s+/g, ' ').trim()).slice(0, max))

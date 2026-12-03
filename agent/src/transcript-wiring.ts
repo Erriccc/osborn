@@ -15,6 +15,7 @@
  *                         instead of becoming a user turn themselves.
  */
 import { cleanTurnText } from './content/transcript-sanitizer.js'
+import { getFilesRestoredNote } from './prompts.js'
 
 // ── /sessions + sessions_list ──────────────────────────────────────────────
 
@@ -239,6 +240,8 @@ function noteSafe(s: unknown): string {
  */
 export class ClientNoteQueue {
   #favorites = new Map<string, FavoriteChange>()
+  #restored = ''
+  #restoredFiles: string[] = []
   constructor(private max = 20) {}
 
   favoriteChanged(raw: FavoriteChange): void {
@@ -259,15 +262,25 @@ export class ClientNoteQueue {
     }
   }
 
-  get size(): number { return this.#favorites.size }
-  clear(): void { this.#favorites.clear() }
+  /** The user restored project files to an earlier prompt (#779): the agent's view of them is stale. */
+  filesRestored(files: string[]): void {
+    this.#restoredFiles = [...new Set([...this.#restoredFiles, ...files.slice(0, 20).map(noteSafe).filter(Boolean)])].slice(0, 20)
+    this.#restored = getFilesRestoredNote(this.#restoredFiles.join(', '))
+  }
+
+  /** A restore note belongs to the session it was made in. */
+  dropRestored(): void { this.#restored = ''; this.#restoredFiles = [] }
+
+  get size(): number { return this.#favorites.size + (this.#restored ? 1 : 0) }
+  clear(): void { this.#favorites.clear(); this.dropRestored() }
 
   /** Return the pending notes as one hidden-context block and clear them; '' when none. */
   drain(): string {
-    if (this.#favorites.size === 0) return ''
+    if (this.size === 0) return ''
     const lines = [...this.#favorites.values()].map((f) =>
       `[favorited] The user favorited the file ${f.fileName}${f.filePath !== f.fileName ? ` (${f.filePath})` : ''}.`)
-    this.#favorites.clear()
+    if (this.#restored) lines.push(this.#restored)
+    this.clear()
     return [
       '<system-reminder>',
       'Client notices since the last turn (UI actions, not something the user said; no reply needed unless relevant):',

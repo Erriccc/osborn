@@ -1,12 +1,12 @@
 'use client'
 
 import React, { useState, useRef } from 'react'
-import { VIDEO_ACCEPT, VIDEO_EXTS } from '@/lib/attachments'
+import { VIDEO_ACCEPT, type AttachmentKind } from '@/lib/attachments'
 
 export interface AttachedFile {
   file: File
   preview?: string
-  type: 'image' | 'video' | 'file'
+  type: AttachmentKind
   uploadStatus?: 'pending' | 'uploading' | 'uploaded' | 'error'
   uploadedUrl?: string
   uploadError?: string
@@ -21,13 +21,6 @@ const statusBorder = (af: AttachedFile) =>
 const ACCEPT = `image/*,video/*,${VIDEO_ACCEPT},.pdf,.txt,.md,.json,.ts,.tsx,.js,.jsx,.py,.go,.rs,.java,.c,.cpp,.h`
 const accepts = (f: File) => ACCEPT.split(',').some((a) =>
   a.endsWith('/*') ? f.type.startsWith(a.slice(0, -1)) : f.name.toLowerCase().endsWith(a))
-
-// Browsers type a .ts file as video (video/mp2t, video/vnd.dlna.mpeg-tts); here it is TypeScript.
-export const isVideoFile = (f: File) => f.type.startsWith('video/') && !/\.tsx?$/i.test(f.name)
-
-// Only what the chat can play counts as video (mkv/avi/3gp do not play inline); anything else is a file card.
-export const attachmentKind = (f: File): AttachedFile['type'] =>
-  f.type.startsWith('image/') ? 'image' : isVideoFile(f) && VIDEO_EXTS.test(f.name) ? 'video' : 'file'
 
 export function TextInput({
   draft,

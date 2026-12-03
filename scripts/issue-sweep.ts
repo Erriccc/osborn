@@ -231,14 +231,14 @@ const sameSet = (a: string[], b: string[]) => {
 
 /**
  * comments: the issue's and its PR's comments {user:{login},body,created_at,updated_at};
- * trigger: 'owner' (owner opened the issue or commented /agent), 'continue' or 'ci-retry'; moved: the PR head moved in
+ * trigger: 'owner' (owner opened the issue or commented /agent), 'continue', 'rework' (the sweep's redo, in its new PR) or 'ci-retry'; moved: the PR head moved in
  * this run; runStartedAt: this run's start; continueRuns: created_at of issue-agent runs titled "Continue pr-<pr> ".
  * No `needs:founder` check: nothing removes that label after an owner /agent (#719 unapplied), so it would stop every
  * later chain on the issue; openQuestion() is the stop. 'skip' posts nothing: only when Not done is empty or the chain is
  * not this run's (CI fix run, newer /agent: a stop note would be an open question that stops that chain); else 'stop'.
  */
 export function continueDecision({ comments, trigger, moved, runStartedAt, continueRuns = [] as string[], owner = OWNER, max = MAX_CONTINUES }: { comments: any[]; trigger: string; moved: boolean; runStartedAt: string; continueRuns?: string[]; owner?: string; max?: number }): { action: 'dispatch'; attempt: number } | { action: 'stop' | 'skip'; reason: string } {
-  if (trigger !== 'owner' && trigger !== 'continue') return { action: 'skip', reason: 'only an owner-started run or a continuation continues, never a CI fix run' }
+  if (!['owner', 'continue', 'rework'].includes(trigger)) return { action: 'skip', reason: 'only an owner-started run, a continuation or a rework continues, never a CI fix run' }
   if (!Date.parse(runStartedAt)) return { action: 'stop', reason: "could not read this run's start time" }
   const cs = [...comments].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
   const since = ownerAgents(cs, owner).at(-1)?.created_at
@@ -275,7 +275,7 @@ function continueCli(argv: string[]) {
 // ---- Close? and stale agent PRs (hourly ledger run). The sweep decides here; backlog-ledger.yml's stale-act job,
 // which runs no npm code, dispatches, calls update-branch or closes a superseded agent PR with the App token. ----
 /** Open issues a merged PR closes (closingIssuesReferences) or names with `Refs #N`: exact links only, listed, never closed. */
-export function closeCandidates(openIssues: any[], merged: { number: number; closing?: number[]; body?: string }[]) {
+export function linkedByMergedPrs(openIssues: any[], merged: { number: number; closing?: number[]; body?: string }[]) {
   const open = new Map(openIssues.filter((i) => !i.pull_request).map((i) => [i.number, i]))
   const by = new Map<number, { pr: number; how: 'closes' | 'refs' }[]>()
   for (const p of [...merged].sort((a, b) => a.number - b.number)) {
@@ -540,7 +540,7 @@ else if (isMain) {
     const r = sweep({ issues: issues.filter((i) => !skip.includes(i.number)), prs, openPrs, branches, comments, config })
     const l: any = ledger({ items, openPrs, mergedPrs: prs, comments, skip })
     const closing = closingRefs()
-    l.close = closeCandidates(items.filter((i) => !skip.includes(i.number)), prs.map((p) => ({ number: p.number, body: p.body, closing: closing.get(p.number) ?? [] })))
+    l.close = linkedByMergedPrs(items.filter((i) => !skip.includes(i.number)), prs.map((p) => ({ number: p.number, body: p.body, closing: closing.get(p.number) ?? [] })))
     // --act only on the hourly or manual run; a merge-triggered run keeps the marker and dispatches nothing.
     const act = process.argv.includes('--act')
     const s = planStale({ prs: staleFacts(openPrs), marker: readStaleMarker(self?.body), comments, waiting: new Set(l.waiting.map((w) => w.number)), act })
