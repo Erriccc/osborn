@@ -1832,6 +1832,13 @@ export function getDroppedUnspokenNote(chars: number): string {
 </system-reminder>`
 }
 
+/** A quiet gap after reply text aged out unspoken (#612): the quoted text is the agent's own, never played. */
+export function getUnheardGapNote(text: string): string {
+  return getNotificationInjection(
+    `The user did not hear this reply text you wrote while they were talking; it aged out unspoken (your own words, quoted):\n"${text}"\n` +
+    `If it still matters, restate it briefly now; otherwise say nothing. Do not call tools.`)
+}
+
 /** The user's turn after they cut a reply off mid-speech (pipeline mode). The "User's message … CONTEXT PRESERVATION" shape is parsed back by transcript-sanitizer.ts. */
 export function getInterruptedNote(c: { spokenText: string; heardIsEstimate?: boolean; suppressedText?: string; recentMessages?: string; fullBlockText?: string; userText: string; liveSubagents: string[] }): string {
   const suppressedBlock = c.suppressedText

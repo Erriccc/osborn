@@ -72,7 +72,8 @@ import { makeOfferer } from './loops-offer.js'
 import { decideNextSession, planSwitch, resolveSessionCwd, keepNonConversationItems, recoverySessionId as pickRecoverySessionId, warmParkKey, sessionMessagesDir, createSwitchGuard, scanSlugCwd, connectWorkingDir } from './session-switch.js'
 import { confirmGate, dryRunKey, REWIND_PREVIEW_TTL_MS, type RewindPreviewed } from './rewind-confirm.js'
 import { createSmitheryProxy, destroySmitheryProxy, parseSmitheryUrl, isSmitheryUrl, SmitheryAuthorizationError } from './smithery-proxy.js'
-import { DIRECT_MODE_PROMPT, PHONE_PERMISSION_DENIED, getSpokeReport, getUndeliveredNote, getInterruptedWorkNote, getNoiseCancelNote, getDroppedUnspokenNote } from './prompts.js'
+import { DIRECT_MODE_PROMPT, PHONE_PERMISSION_DENIED, getSpokeReport, getUndeliveredNote, getInterruptedWorkNote, getNoiseCancelNote, getDroppedUnspokenNote, getUnheardGapNote } from './prompts.js'
+import { UnheardGap } from './unheard-gap.js'
 import { MCP_CATALOG, readApprovalMode, isProjectMode, projectModeOf, writeApprovalMode, writeProjectMode, writeCrossProjectRecall, isRepoSlug } from './config.js'
 import { launchLibraryOnSessionEnd, launchLibrarySweep, librarySweepHealth, setLibraryLiveSessions, isContentLensEnabled, launchLoopsFlush, flushLastSessionThenExit } from './content/lens-launch.js'
 import { hasContentModelKey } from './content/content-llm.js'
@@ -3439,7 +3440,21 @@ async function main() {
       currentLLM.chat({ chatCtx: ctx })
     } catch (err) { console.warn(`⚠️ Undelivered work surfacing failed: ${(err as Error).message}`) }
   }
-  setInterval(surfaceUndelivered, 15_000).unref()
+  // Reply text that aged out unspoken (#612) is restated once in a quiet gap, never over the user, at most one per 2 minutes.
+  function surfaceUnheard(): void {
+    try {
+      if (!workLedgerEnabled() || !currentLLM || !activeRoom || peopleIn(activeRoom) === 0 || activeMeetingBotId) return
+      if (agentState !== 'listening' || userState === 'speaking' || haikuInFlight || isProcessingQueue || voiceQueue.length > 0) return
+      if (!((currentLLM as any).busyState?.()?.idle ?? false)) return
+      if (noticeTimes.length && Date.now() - noticeTimes[noticeTimes.length - 1] < 20_000) return
+      const text = unheardGap.take(Date.now())
+      if (!text) return
+      const ctx = new llm.ChatContext()
+      ctx.addMessage({ role: 'user', content: getUnheardGapNote(text) })
+      currentLLM.chat({ chatCtx: ctx })
+    } catch (err) { console.warn(`⚠️ Unheard-text surfacing failed: ${(err as Error).message}`) }
+  }
+  setInterval(() => { surfaceUndelivered(); surfaceUnheard() }, 15_000).unref()
 
   // The hub's `dispatch` tool (dispatch.ts, dispatch-tool.ts): an in-process MCP tool, so a call is structured
   // input that the permission dialog describes as it will run. Not in allowedTools, so canUseTool and the
@@ -4160,7 +4175,8 @@ async function main() {
   // Turns the user cut off: their later tts_say blocks are dropped (#456)
   let staleTurnId: string | null = null
   let bargeInPausedAt: number | null = null  // diagnostic (#483): an overlap paused the agent's audio; set until it resumes or the turn hard-interrupts
-  let droppedUnspokenChars = 0  // chars of buffered reply text that expired unspoken; the next turn is told once
+  const unheardGap = new UnheardGap()
+  let droppedUnspokenChars = 0 // chars of buffered reply text that expired unspoken; the next turn is told once
 
   // Last interruption context — gathered at interrupt time, consumed when user's message arrives
   let lastInterruption: {
@@ -4279,7 +4295,7 @@ async function main() {
   /** Buffered blocks past the max age will never be spoken: counted for the next turn's note and recorded as stale. */
   function dropExpired(blocks: SuppressedBlock[], now: number) {
     droppedUnspokenChars += expiredChars(blocks, now)
-    for (const b of blocks) if (isExpired(b.at, now)) recordSpeech('stale', { messageId: b.turnId, unheard: b.text })
+    for (const b of blocks) if (isExpired(b.at, now)) { recordSpeech('stale', { messageId: b.turnId, unheard: b.text }); unheardGap.add(b.text, now) }
   }
   /** A late block from a turn the user already cut off (#456): dropped, never buffered, or the 1.2s replay could still speak it. */
   function staleSay(d: SayItem): boolean {
@@ -4530,6 +4546,7 @@ async function main() {
   const getAndConsumeClientNotes = () => {
     const dropped = droppedUnspokenChars
     droppedUnspokenChars = 0
+    unheardGap.clear()  // this turn's note covers it
     return [clientNotes.drain(), dropped ? getDroppedUnspokenNote(dropped) : ''].filter(Boolean).join('\n')
   }
 
@@ -4557,6 +4574,7 @@ async function main() {
       fullBlockText: heard ? lastInterruption.fullBlockText : undefined,
       heardIsEstimate: heard && !!lastInterruption.heardIsEstimate,
     }
+    unheardGap.clear()  // the user's turn carries it now
     staleTurnId = staleIdOnConsume(heard ? lastInterruption : null, staleTurnId)
     if (ctx.suppressedText) console.log(`🤐 [suppressed] CONSUMED ${ctx.suppressedText.length} chars by chat() (may not reach the prompt if the turn text was empty)`)
     lastInterruption = null
