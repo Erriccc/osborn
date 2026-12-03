@@ -65,6 +65,7 @@ export type LoopKind =
   | 'question' | 'question_answered'
   | 'permission_pending' | 'permission_settled'
   | 'slot_refused' | 'budget_denied' | 'open_loop' | 'queued' | 'started'
+  | 'plan_file'
   | 'filed' | 'recapped' | 'held' | 'judged'
   | 'work_opened' | 'work_result' | 'work_surfaced' | 'work_delivered' | 'work_dropped'
 
@@ -203,6 +204,8 @@ const OPENS: Partial<Record<LoopKind, (r: LoopRecord) => boolean>> = {
   slot_refused: () => true,
   budget_denied: () => true,
   open_loop: () => true,
+  // A plan, spec or findings file written to the session workspace (#451): open until filed as an issue.
+  plan_file: () => true,
   // An instruction that found no free background slot: startable later, open until filed.
   queued: () => true,
   // The queued item was sent (the hub's dispatch matched it): closed, so it is neither offered nor filed.
@@ -316,9 +319,28 @@ export const loopIds = {
   permission: (requestId: string) => `perm:${requestId}`,
   slot: (text: string) => `slot:${loopKey('slot', text)}`,
   budget: (turn: number, at: string) => `budget:${turn}:${at}`,
+  /** Keyed by file name, so a rewrite of the same file never opens a second issue. */
+  plan: (fileName: string) => `plan:${loopKey('plan_file', fileName)}`,
   openLoop: (text: string) => `open_loop:${loopKey('open_loop', text)}`,
   queued: (project: string, instruction: string) => `queued:${loopKey('queued', `${project} ${instruction}`)}`,
   steward: () => 'steward',
+}
+
+const PLAN_FILE_RE = /^(?!spec\.md$)[\w.-]*(plan|spec|finding|research|decision|design)[\w.-]*\.md$/i
+
+/**
+ * The follow-through record for a plan, spec or findings file written to the session workspace (#451), or null for any
+ * other file. The text is the file's title and first line (the flush redacts and clips it); the id is the file name, so
+ * the issue is opened once. `spec.md` itself is managed elsewhere and never recorded.
+ */
+export function planFileRecord(filePath: string, content: unknown): LoopRecordInput | null {
+  const name = String(filePath || '').split('/').pop() || ''
+  if (!PLAN_FILE_RE.test(name) || typeof content !== 'string') return null
+  const lines = content.split('\n').map((l) => l.replace(/^\s*(#+|[-*>])\s*/, '').trim()).filter(Boolean)
+  const title = lines[0]
+  if (!title) return null
+  const rest = lines[1]
+  return { kind: 'plan_file', id: loopIds.plan(name), text: clip(`Plan file ${name}: ${title}${rest ? ` — ${rest}` : ''}`, MAX_ITEM_CHARS), source: 'inferred', origin: 'tool' }
 }
 
 // Keeps the record, title included, under MAX_LINE_BYTES (one O_APPEND write) for most text.

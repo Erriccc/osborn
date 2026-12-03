@@ -30,7 +30,7 @@ import { monitorEventLoopDelay } from 'node:perf_hooks'
 import { stewardGate } from './steward-gate.js'
 import { issueGate } from './issue-gate.js'
 import { addressedPoints, turnPoints } from './points.js'
-import { appendLoopRecord, classifyPromptOrigin, diffTodos, extractAsks, loopIds, MAX_PROMPT_BYTES, takeLoopsRecap, workLedgerEnabled, type LoopRecordInput, type SpokenLine } from './loops-ledger.js'
+import { appendLoopRecord, classifyPromptOrigin, diffTodos, extractAsks, loopIds, MAX_PROMPT_BYTES, planFileRecord, takeLoopsRecap, workLedgerEnabled, type LoopRecordInput, type SpokenLine } from './loops-ledger.js'
 import { outboundText } from './follow-through-client.js'
 import { writeLastSession } from './content/lens-paths.js'
 import { parseStewardVerdict, appendStewardRecord, agentResultRecord, githubIssueBase, type StewardRecord } from './steward-verdict.js'
@@ -2685,6 +2685,9 @@ class ClaudeLLMStream extends llm.LLMStream {
                 return { behavior: 'deny', message: 'spec.md is managed by the fast brain. Do NOT write to it. Return your findings in your response text — the fast brain will organize them into spec.md automatically.' }
               }
               console.log(`✅ Auto-approved ${toolName} to workspace: ${filePath}`)
+              // A plan, spec or findings file becomes a follow-through item, filed as an issue at the next flush (#451).
+              const planRec = toolName === 'Write' ? planFileRecord(filePath, input?.content) : null
+              if (planRec) this.#llmRef.recordLoop(planRec)
               return { behavior: 'allow', updatedInput: input }
             }
             // Auto-approve skill-installing roles' (writer) writes to skill installation directories.
