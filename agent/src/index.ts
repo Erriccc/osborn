@@ -83,7 +83,7 @@ import { envWholeNumber, missingRequiredEnv, parseAecWarmupMs, parseInterruption
 import { armPermissionPush, handleWatchAck, setWatchResultHandler, osbornFrontendUrl, notifyPhone, isWatchBridgeEnabled, phonePushPending, settlePermissionPush } from './pushover.js'
 import { startWatchGateway } from './watch-gateway.js'
 import { noiseGate, isShhCue } from './noise-gate.js'
-import { installDuck, DUCK_LEVEL } from './duck.js'
+import { installDuck, DUCK_LEVEL, DUCK_RESTORE_MS } from './duck.js'
 import { meetingAddressing, isRoutableTarget } from './meeting-addressing.js'
 import { listSecretStatus, setSecrets, deleteSecret } from './secrets-store.js'
 import { AGENT_SELF_IDENTITY, CONNECT_ROOM_MAX_BODY, PHONE_ACTION_TYPES, PHONE_KEYPAD_APPROVALS_ENABLED, PHONE_TOOLS_ENABLED, checkControlSender, handlePhoneKeypad, isPhoneCallLive, isViewerIdentity, MEETING_CANVAS_IDENTITY, roomOccupants, VIEWER_IDENTITY_PREFIX, isPhoneRoomName, phoneAnswerAllowed, phoneRequestRoute, planConnectRoom, readBodyCapped, resolveJoin, userIdFromMetadata } from './data-sender-auth.js'
@@ -6429,7 +6429,7 @@ async function main() {
         console.log(`👤 User state: ${prev} → ${ev.newState} (agent: ${agentState})` + (overAgent ? ` [agentSpeakingForMs ${Date.now() - speakingSince}, aecWarmupRemaining ${(sess as any)._aecWarmupRemaining}]` : ''))
 
         // Native duck: drop agent TTS to DUCK_LEVEL while the user talks over it;
-        // restore 250ms after they go quiet (cancelled if they speak again).
+        // restore DUCK_RESTORE_MS after they go quiet (cancelled if they speak again).
         if (ev.newState === 'speaking') {
           if (duckRestoreTimer) { clearTimeout(duckRestoreTimer); duckRestoreTimer = null }
           if (agentState === 'speaking') currentDuck?.setDuck(DUCK_LEVEL, 'user speaking')
@@ -6438,7 +6438,7 @@ async function main() {
           duckRestoreTimer = setTimeout(() => {
             duckRestoreTimer = null
             currentDuck?.setDuck(1, 'user quiet')
-          }, 250)
+          }, DUCK_RESTORE_MS)
         }
 
         if (ev.newState === 'speaking' && agentState === 'speaking') {

@@ -6,6 +6,9 @@
 // Gain while ducked: 0.35 = 35% of original volume (65% quieter).
 export const DUCK_LEVEL = 0.35
 
+/** The duck lifts only after this long with no VAD speech: a pause inside a sentence must not bring the agent's voice back up (#720 item 4). A new onset cancels the wait. */
+export const DUCK_RESTORE_MS = 1200
+
 /** Returns a NEW array with gain ramped linearly from `from` to `to`. Identity (same ref) at 1→1. */
 export function applyGain(src: Int16Array, from: number, to: number): Int16Array {
   if (from === 1 && to === 1) return src

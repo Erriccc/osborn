@@ -1213,7 +1213,7 @@ function VoiceRoomInner({
     // Onset adapts to the leftover echo of the agent's voice in YOUR mic: a fixed
     // 0.04 made people raise their voice before the duck engaged.
     const ONSET_HOLD_MS = 50  // sustained over onset before ducking (ignore single clicks/pops)
-    const QUIET_HOLD_MS = 250 // quiet this long while ducked ⇒ false trigger ⇒ restore
+    const QUIET_HOLD_MS = 1200 // quiet this long while ducked ⇒ restore; a pause mid-sentence keeps the duck (#720 item 4, same as the agent's DUCK_RESTORE_MS)
     const RAMP = 0.18         // per-frame lerp toward target → click-free ramp (~tens of ms)
     const AUDIBLE = 0.01, AUDIBLE_HOLD_MS = 300 // agent audio counts as playing for 300ms after it was heard
 
@@ -1321,7 +1321,7 @@ function VoiceRoomInner({
             echoFloorRef.current = liftEchoFloor(echoFloorRef.current, duckVol)
             duckOnsetAt = 0; duckedAt = 0
             setBargeIn(false)
-            console.log(`🦆 [duck] restore: false trigger (mic=${vol.toFixed(3)} quiet ${Math.round(now - belowSince)}ms)`)
+            console.log(`🦆 [duck] restore: quiet (mic=${vol.toFixed(3)} quiet ${Math.round(now - belowSince)}ms)`)
           }
         }
       }

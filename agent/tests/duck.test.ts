@@ -2,7 +2,7 @@
 // Run: npx tsx agent/tests/duck.test.ts
 import assert from 'node:assert/strict'
 
-const { applyGain, installDuck, DUCK_LEVEL } = await import('../src/duck.js')
+const { applyGain, installDuck, DUCK_LEVEL, DUCK_RESTORE_MS } = await import('../src/duck.js')
 
 let pass = 0
 const t = async (name: string, fn: () => unknown) => {
@@ -20,6 +20,8 @@ const mkSession = () => ({ output: { audio: new FakeOutput() } })
 const frame = (vals: number[]) => new FakeFrame(Int16Array.from(vals), 24000, 1, vals.length)
 
 await t('DUCK_LEVEL is 0.35 (35% of original)', () => assert.equal(DUCK_LEVEL, 0.35))
+
+await t('duck restore waits 1.2 s of quiet, not 250 ms (#720 item 4)', () => assert.equal(DUCK_RESTORE_MS, 1200))
 
 await t('applyGain identity at 1→1 returns same reference', () => {
   const a = Int16Array.from([1, 2, 3])
