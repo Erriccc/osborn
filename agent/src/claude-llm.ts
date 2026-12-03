@@ -8,13 +8,14 @@
  */
 
 import { llm, shortuuid, DEFAULT_API_CONNECT_OPTIONS, type APIConnectOptions, type ToolContextLike } from '@livekit/agents'
-import { query, type Options, type McpServerConfig, type SDKMessage, type SDKUserMessage, type Query as SDKQuery } from '@anthropic-ai/claude-agent-sdk'
+import { query, type Options, type McpServerConfig, type SDKMessage, type SDKUserMessage, type Query as SDKQuery, type RewindFilesResult } from '@anthropic-ai/claude-agent-sdk'
 import { EventEmitter } from 'events'
-import { saveSessionMetadata, getSessionWorkspace } from './config.js'
+import { saveSessionMetadata, getSessionWorkspace, previewUserText } from './config.js'
 import { statusManager } from './status-manager.js'
 import { getResearchSystemPrompt, getDirectModeResearchPrompt, getTurnShapeReminder, SPEAK_CADENCE_N, getSpeakCadenceNudge, getStewardPrompt, getChainReminder, getGroundingBlock, getRecalledContextBlock, getFollowThroughRecap, getPointsChecklist, getLongLocalWriteNote, PHONE_TOOLS_DENIED, SCREEN_NO_FRAME_NOTE, getScreenFrameCapNote } from './prompts.js'
 import { dispatchCallRefusal, DISPATCH_TOOL } from './dispatch.js'
-import { steersTurn } from './content/transcript-sanitizer.js'
+import { steersTurn, cutAttachments } from './content/transcript-sanitizer.js'
+import { userEchoText } from './transcript-wiring.js'
 import { phoneToolPolicy } from './data-sender-auth.js'
 import { openStore, recall, storeExists, updateSessionStore, getStorePath, type RecallHit } from './session-store.js'
 import { appendCompactionRecord, countTranscriptRows } from './compaction-log.js'
@@ -1240,6 +1241,11 @@ async function buildMachineNudge(): Promise<string> {
   }
 }
 
+/** The text of a real user prompt (not a tool result, not a sub-agent turn), attachments cut, else ''. */
+function realPromptText(message: any): string {
+  return message.parent_tool_use_id ? '' : cutAttachments(userEchoText(previewUserText(message.message?.content) ?? '') ?? '').replace(/\s+/g, ' ').trim()
+}
+
 export class ClaudeLLM extends llm.LLM {
   #opts: ClaudeLLMOptions
   #sessionId: string | null = null
@@ -1250,6 +1256,7 @@ export class ClaudeLLM extends llm.LLM {
 
   // File checkpointing - stores checkpoint UUIDs for rewinding file changes
   #checkpoints: string[] = []
+  #promptCheckpoints: string[] = []
   #latestCheckpoint: string | null = null
 
   // Pending permission request (for voice approval flow)
@@ -1810,6 +1817,7 @@ export class ClaudeLLM extends llm.LLM {
 
     // Clear checkpoints from previous session
     this.#checkpoints = []
+    this.#promptCheckpoints = []
     this.#latestCheckpoint = null
 
     // Emit event for listeners
@@ -1848,7 +1856,10 @@ export class ClaudeLLM extends llm.LLM {
    * Capture a checkpoint UUID for potential file rewind
    * Called internally when receiving user message UUIDs from the SDK
    */
-  captureCheckpoint(checkpointId: string): void {
+  captureCheckpoint(checkpointId: string, promptText?: string): void {
+    // Only a real prompt is a restore point the chat can show (#779).
+    if (promptText) this.#promptCheckpoints.push(checkpointId)
+    const evicted = promptText && this.#promptCheckpoints.length > 200 ? this.#promptCheckpoints.shift() : undefined
     this.#checkpoints.push(checkpointId)
     this.#latestCheckpoint = checkpointId
     // Bounded-leak fix (0.9.264): a checkpoint lands on EVERY user-type SDK
@@ -1860,7 +1871,8 @@ export class ClaudeLLM extends llm.LLM {
       this.#checkpoints.splice(1, this.#checkpoints.length - 501)
     }
     console.log(`📍 Checkpoint captured: ${checkpointId.substring(0, 8)}...`)
-    this.#eventEmitter.emit('checkpoint_captured', { checkpointId })
+    // The chat gets the first 300 characters; `clipped` tells it to match the prompt by that prefix.
+    this.#eventEmitter.emit('checkpoint_captured', { checkpointId, text: promptText ? promptText.slice(0, 300) : undefined, clipped: (promptText?.length ?? 0) > 300 || undefined, evicted })
   }
 
   /**
@@ -1893,6 +1905,7 @@ export class ClaudeLLM extends llm.LLM {
    */
   clearCheckpoints(): void {
     this.#checkpoints = []
+    this.#promptCheckpoints = []
     this.#latestCheckpoint = null
     console.log('🧹 Checkpoints cleared')
   }
@@ -2008,6 +2021,23 @@ export class ClaudeLLM extends llm.LLM {
     console.log('🛑 All queries aborted (Ctrl+C equivalent)')
   }
 
+  /** What a rewind to this prompt would change, without changing anything (#779). */
+  async previewRewind(checkpointId: string): Promise<RewindFilesResult> {
+    if (!this.#promptCheckpoints.includes(checkpointId)) return { canRewind: false, error: 'unknown restore point' }
+    const q: any = this.#persistentQuery
+    if (!q || typeof q.rewindFiles !== 'function') return { canRewind: false, error: 'no live session to rewind' }
+    try {
+      return await q.rewindFiles(checkpointId, { dryRun: true })
+    } catch (err: any) {
+      return { canRewind: false, error: String(err?.message || err) }
+    }
+  }
+
+  /** Restore files to a recorded prompt checkpoint, on the persistent query the preview checked and no other (#779). */
+  async rewindToPrompt(checkpointId: string): Promise<RewindFilesResult | false> {
+    return this.#promptCheckpoints.includes(checkpointId) && this.#rewindOn([this.#persistentQuery], checkpointId)
+  }
+
   /**
    * Rewind file changes to a specific checkpoint.
    * Uses the most recently added query (most likely to have the rewind capability).
@@ -2018,24 +2048,20 @@ export class ClaudeLLM extends llm.LLM {
       console.log('⚠️ No checkpoint available for rewind')
       return false
     }
-    // Prefer persistent query (has the full session context)
-    if (this.#persistentQuery && typeof this.#persistentQuery.rewindFiles === 'function') {
+    // Prefer persistent query (has the full session context), then the latest
+    // query (#activeQueries holds the persistent one too, so it is tried once).
+    return !!(await this.#rewindOn([this.#persistentQuery, [...this.#activeQueries].pop()], id))
+  }
+
+  /** Rewind files on the first of `queries` that can; a refused rewind (`canRewind: false`) is a failure. Returns what the SDK actually restored. */
+  async #rewindOn(queries: (SDKQuery | null | undefined)[], id: string): Promise<RewindFilesResult | false> {
+    for (const q of new Set(queries)) {
+      if (!q || typeof q.rewindFiles !== 'function') continue
       try {
-        await this.#persistentQuery.rewindFiles(id)
+        const r = await q.rewindFiles(id)
+        if (r?.canRewind === false) throw new Error(r.error || 'cannot rewind')
         console.log(`🔄 Files rewound to checkpoint: ${id.substring(0, 8)}...`)
-        return true
-      } catch (err: any) {
-        console.error('⚠️ Rewind failed:', err?.message)
-      }
-    }
-    // Fallback: try latest one-shot query
-    const queries = [...this.#activeQueries]
-    const latest = queries[queries.length - 1]
-    if (latest && typeof latest.rewindFiles === 'function') {
-      try {
-        await latest.rewindFiles(id)
-        console.log(`🔄 Files rewound to checkpoint: ${id.substring(0, 8)}...`)
-        return true
+        return r
       } catch (err: any) {
         console.error('⚠️ Rewind failed:', err?.message)
       }
@@ -2292,7 +2318,7 @@ export class ClaudeLLM extends llm.LLM {
     sdkOptions: Options,
     callbacks: {
       onSessionId: (id: string) => void
-      onCheckpoint: (checkpointId: string) => void
+      onCheckpoint: (checkpointId: string, promptText?: string) => void
       eventEmitter: EventEmitter
     },
   ): void {
@@ -2379,7 +2405,7 @@ export class ClaudeLLM extends llm.LLM {
     sdkOptions: Options,
     callbacks: {
       onSessionId: (id: string) => void
-      onCheckpoint: (checkpointId: string) => void
+      onCheckpoint: (checkpointId: string, promptText?: string) => void
       eventEmitter: EventEmitter
     },
     // Progressive-interrupt ladder: the SDK's own queue delivers mid-turn
@@ -2499,7 +2525,7 @@ export class ClaudeLLM extends llm.LLM {
    */
   async #startBackgroundConsumer(callbacks: {
     onSessionId: (id: string) => void
-    onCheckpoint: (checkpointId: string) => void
+    onCheckpoint: (checkpointId: string, promptText?: string) => void
     eventEmitter: EventEmitter
   }): Promise<void> {
     if (this.#backgroundConsumerRunning) return
@@ -2587,7 +2613,7 @@ export class ClaudeLLM extends llm.LLM {
 
         // Checkpoint capture
         if (msg.type === 'user' && msg.uuid) {
-          callbacks.onCheckpoint(msg.uuid)
+          callbacks.onCheckpoint(msg.uuid, realPromptText(msg))
         }
 
         // SDK request ID
@@ -2738,8 +2764,8 @@ export class ClaudeLLM extends llm.LLM {
       },
       eventEmitter: this.#eventEmitter,
       // Pass checkpoint capture handler
-      onCheckpoint: (checkpointId: string) => {
-        this.captureCheckpoint(checkpointId)
+      onCheckpoint: (checkpointId: string, promptText?: string) => {
+        this.captureCheckpoint(checkpointId, promptText)
       },
       // Pass permission handler for canUseTool callback
       onPermissionRequest: (toolName: string, input: Record<string, unknown>) => {
@@ -2772,7 +2798,7 @@ class ClaudeLLMStream extends llm.LLMStream {
   #onSessionId: (id: string) => void
   #eventEmitter: EventEmitter
   #onPermissionRequest: (toolName: string, input: Record<string, unknown>) => Promise<PermissionResult>
-  #onCheckpoint: (checkpointId: string) => void
+  #onCheckpoint: (checkpointId: string, promptText?: string) => void
   #abortController?: AbortController
   #llmRef: ClaudeLLM
   // CLICK-TIME OVERLAP (0.9.258): when true, run() builds the exact turn
@@ -2815,7 +2841,7 @@ class ClaudeLLMStream extends llm.LLMStream {
       sessionId: string | null
       onSessionId: (id: string) => void
       eventEmitter: EventEmitter
-      onCheckpoint: (checkpointId: string) => void
+      onCheckpoint: (checkpointId: string, promptText?: string) => void
       onPermissionRequest: (toolName: string, input: Record<string, unknown>) => Promise<PermissionResult>
       abortController?: AbortController
       primeOnly?: boolean
@@ -3857,7 +3883,7 @@ class ClaudeLLMStream extends llm.LLMStream {
         // Per SDK docs: user messages include a UUID that can be used as a restore point
         if ((message as any).type === 'user' && (message as any).uuid) {
           const checkpointId = (message as any).uuid
-          this.#onCheckpoint(checkpointId)
+          this.#onCheckpoint(checkpointId, realPromptText(message))
         }
 
         // Stream text chunks — send each assistant text block to TTS

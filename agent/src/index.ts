@@ -68,6 +68,7 @@ import { outboundText } from './follow-through-client.js'
 import { loopIds, noticeThrottled, appendLoopRecord, appendQueuedLoop, markQueuedStarted, pendingDeliveries, staleWork, expiredWork, interruptedWork, readLoopRecords, workLedgerEnabled } from './loops-ledger.js'
 import { makeOfferer } from './loops-offer.js'
 import { decideNextSession, planSwitch, resolveSessionCwd, keepNonConversationItems, recoverySessionId as pickRecoverySessionId, warmParkKey, sessionMessagesDir, createSwitchGuard, scanSlugCwd, connectWorkingDir } from './session-switch.js'
+import { confirmGate, dryRunKey, REWIND_PREVIEW_TTL_MS, type RewindPreviewed } from './rewind-confirm.js'
 import { createSmitheryProxy, destroySmitheryProxy, parseSmitheryUrl, isSmitheryUrl, SmitheryAuthorizationError } from './smithery-proxy.js'
 import { DIRECT_MODE_PROMPT, PHONE_PERMISSION_DENIED, getSpokeReport, getUndeliveredNote, getInterruptedWorkNote, getNoiseCancelNote, getDroppedUnspokenNote } from './prompts.js'
 import { MCP_CATALOG, readApprovalMode, isProjectMode, projectModeOf, writeApprovalMode, writeProjectMode, writeCrossProjectRecall, isRepoSlug } from './config.js'
@@ -2840,6 +2841,9 @@ async function main() {
     'dispatch_rejected', 'task_completed', 'agent_started', 'steward_verdict', 'steward_gate', 'agent_result', 'tool_blocked',
   ] as const
 
+  // The restore point a dry run last approved, for the confirm step (#779).
+  let rewindPreviewed: RewindPreviewed | null = null
+
   // ── KEEP WORKING AFTER HANG-UP ──
   // When the user ends the call while the agent is mid-task and chooses "Keep
   // working" (data message keep_working), the keep-warm park below drops its
@@ -4877,6 +4881,7 @@ async function main() {
     // resolves must not wedge every later switch).
     const outcome = await switchGuard.run(async (): Promise<string | null> => {
       if (pendingSwitch) { clearInterval(pendingSwitch.timer); pendingSwitch = null }
+      clientNotes.dropRestored()
       const llmAny = currentLLM as any
 
       // 1. Target runs as an idle background slot → stop it (one process per JSONL).
@@ -5593,11 +5598,15 @@ async function main() {
     })
 
     // Wire up file checkpoint capture - track restore points for file rewind
-    directLLM.events.on('checkpoint_captured', (data) => {
+    // `text` marks a real user prompt: the chat pairs it with that prompt's row by text (#779).
+    directLLM.events.on('checkpoint_captured', (data: { checkpointId: string; text?: string; clipped?: boolean; evicted?: string }) => {
       console.log(`📍 Checkpoint: ${data.checkpointId.substring(0, 8)}...`)
       sendToFrontend({
         type: 'checkpoint_captured',
         checkpointId: data.checkpointId,
+        text: data.text,
+        clipped: data.clipped,
+        evicted: data.evicted,
       })
     })
 
@@ -6268,6 +6277,7 @@ async function main() {
     }
 
     if (!reattached) {
+      clientNotes.dropRestored() // a restore note belongs to the session it was made in
       console.log(`🎯 PIPELINE MODE: Claude SDK + parallel fast brain`)
       // Pipeline mode = direct mode underneath + parallel fast brain
       // Fast brain runs in PipelineDirectLLM.chat() — fires Gemini alongside Claude
@@ -7551,6 +7561,39 @@ async function main() {
       else if (data.type === 'keep_working') {
         keepWorkingRequested = true
         console.log('🏃 [KEEP-WORKING] requested — the next hang-up keeps the agent working')
+      }
+      else if (data.type === 'rewind_files_preview' || data.type === 'rewind_files_confirm') {
+        // File restore to a chat moment (#779): a dry run shows what would change; only a
+        // confirm for the same restore point, soon after, on an idle session, rewinds.
+        const id = typeof data.checkpointId === 'string' ? data.checkpointId : ''
+        const llm: any = currentLLM
+        const reply = (r: Record<string, unknown>) => sendToFrontend({ ...r, checkpointId: id }, opts.sender)
+        if (!id || typeof llm?.previewRewind !== 'function') await reply({ type: 'rewind_files_result', ok: false, error: 'No live session to restore.' })
+        else if (data.type === 'rewind_files_preview') {
+          const idle = llm.busyState?.()?.idle ?? false
+          const p = idle ? await llm.previewRewind(id) : { canRewind: false, error: 'The agent is working. Wait for it to finish, then preview.' }
+          if (p.canRewind) rewindPreviewed = { id, at: Date.now(), files: dryRunKey(p) }
+          await reply({ type: 'rewind_files_preview_result', ...p })
+        } else {
+          const idle = () => llm.busyState?.()?.idle ?? false
+          const idleBefore = idle()
+          const fresh = rewindPreviewed && idleBefore ? await llm.previewRewind(id) : null
+          const step = confirmGate(rewindPreviewed, id, Date.now(), idleBefore, fresh, idle())
+          if (step === 'go') {
+            rewindPreviewed = null
+            const ok = await llm.rewindToPrompt?.(id)
+            if (ok) clientNotes.filesRestored(ok.filesChanged ?? [])
+            console.log(`🔄 [REWIND] files restored to ${id.substring(0, 8)}: ${ok ? `${ok.filesChanged?.length ?? 0} changed, ${ok.skippedLinks ?? 0} links skipped` : false}`)
+            await reply({ type: 'rewind_files_result', ok: !!ok, skippedLinks: ok ? ok.skippedLinks : undefined, error: ok ? undefined : 'The restore failed.' })
+          } else {
+            if (step === 'files_changed') rewindPreviewed = null
+            await reply({ type: 'rewind_files_result', ok: false, error: {
+              preview_first: `Preview the restore first; it expires after ${REWIND_PREVIEW_TTL_MS / 60_000} minutes.`,
+              busy: 'The agent is working. Wait for it to finish, then preview again.',
+              files_changed: 'Files changed since the preview. Preview again.',
+            }[step] })
+          }
+        }
       }
       else if (data.type === 'cancel_session_switch') {
         if (pendingSwitch) cancelPendingSwitch('user_cancelled')

@@ -16,7 +16,7 @@ export interface ClaudeOutputLike {
   messageId?: string | null
 }
 
-const norm = (t: string) => t.replace(/\s+/g, ' ').trim()
+export const norm = (t: string) => t.replace(/\s+/g, ' ').trim()
 
 export function isRedundantFinal(
   data: ClaudeOutputLike,
