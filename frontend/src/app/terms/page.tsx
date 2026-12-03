@@ -63,7 +63,7 @@ export default function TermsPage() {
               Accounts
             </h2>
             <p className="mt-3">
-              You sign in with your email address and a one-time code we send you, with GitHub, or, in the mobile app, with Google. You are
+              You sign in with your email address and a one-time code we send you, with Google (or GitHub where we offer it). You are
               responsible for the activity that happens under your account and for keeping
               access to your email secure.
             </p>

@@ -23,5 +23,4 @@ assert.equal(oauthStartError(null), failed)
 assert.equal(loginErrorPath('auth', null, null), '/login?error=auth')
 assert.equal(loginErrorPath('access_denied', 'x', '/browser'), '/login?error=access_denied&error_description=x&next=%2Fbrowser')
 
-
 console.log('github-signin: ok')
