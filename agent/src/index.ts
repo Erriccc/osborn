@@ -3321,7 +3321,7 @@ async function main() {
   // At the slot cap the instruction is kept in the TARGET project's own ledger (#378), so it files to that project's repo, never the hub's.
   const keepQueued = (sessionId: string, cwd: string, instruction: string, project: string, typed = false): string =>
     appendQueuedLoop(sessionId, cwd, instruction, project, { typed }) && (queuedOfferer.add(project, instruction, typed), true) ? ` It is saved as a queued item for ${project}; it has not started.` : ''
-  // A freed slot offers ONE item this process queued to the hub (#378), never a ledger's; it never starts one on its own.
+  // A freed slot offers ONE item this process queued to the hub (#378), never a ledger's; it starts one on its own only through the opt-in backlog loop below.
   const queuedOfferer = makeOfferer({
     hubIdle: () => (currentLLM as any)?.busyState?.()?.idle ?? true,
   })
@@ -3435,11 +3435,13 @@ async function main() {
   // gates anything (busyState does not read the ledger), expired rows are dropped.
   const ledgerStartedAt = Date.now()  // a result from before this agent process started is never surfaced
   const noticeTimes: number[] = []  // notices sent by this process, across session switches
+  // A person is in the room, the agent is listening, the user is quiet, nothing is queued to speak, no meeting.
+  const hubQuiet = (): boolean =>
+    !!currentLLM && !!activeRoom && peopleIn(activeRoom) > 0 && !activeMeetingBotId
+    && agentState === 'listening' && userState !== 'speaking' && !haikuInFlight && !isProcessingQueue && voiceQueue.length === 0
   function surfaceUndelivered(): void {
     try {
-      if (!workLedgerEnabled() || !currentLLM || !activeRoom || peopleIn(activeRoom) === 0) return
-      if (agentState !== 'listening' || userState === 'speaking' || haikuInFlight || isProcessingQueue || voiceQueue.length > 0) return
-      if (activeMeetingBotId) return
+      if (!workLedgerEnabled() || !hubQuiet()) return
       if (!((currentLLM as any).busyState?.()?.idle ?? false)) return
       // An id handed over that was never followed by speech stays open (and may be surfaced again, twice at most);
       // aged out only here, once the agent is idle, so a long silent tool run does not lose it.
@@ -3490,20 +3492,27 @@ async function main() {
   // Backlog loop (#462), opt-in: OSBORN_BACKLOG_LOOP=on AND approval mode allow-all (the user already let tools run
   // without asking; a dispatch is an MCP call, so ask / auto-review never get here). Sends the next item this process
   // itself queued at the cap (never a ledger's: any agent can write those), user's own first (orderForDispatch), when
-  // the hub is idle and the user quiet; one per 10 minutes, 3 per hour. The result comes back as the usual spoke report.
+  // the hub is idle and the user quiet; one per 10 minutes, 3 per hour. Never during a phone call or on a brain parked
+  // after one. The result comes back as the usual spoke report.
   const loopSentAt: number[] = []
   function runBacklogLoop(): void {
     try {
-      if (!envFlagOn(process.env.OSBORN_BACKLOG_LOOP) || approvalMode !== 'allow-all') return
-      if (!currentLLM || !activeRoom || peopleIn(activeRoom) === 0 || activeMeetingBotId) return
-      if (agentState !== 'listening' || userState === 'speaking' || haikuInFlight || isProcessingQueue || voiceQueue.length > 0) return
+      if (!envFlagOn(process.env.OSBORN_BACKLOG_LOOP) || !hubQuiet()) return
+      if (inPhoneRoom() || (phoneParkedBrain && currentLLM === phoneParkedBrain)) return
       const now = Date.now()
-      while (loopSentAt.length && now - loopSentAt[0] > 60 * 60 * 1000) loopSentAt.shift()
-      if (loopSentAt.length >= 3 || (loopSentAt.length && now - loopSentAt[loopSentAt.length - 1] < 10 * 60 * 1000)) return
+      if (noticeThrottled([], now, loopSentAt, { gapMs: 10 * 60 * 1000, perHour: 3 })) return
+      // The approval mode decides, as for any tool call (an MCP call is a high tier: only allow-all approves it).
+      const auto = autoApproval(approvalMode, 'mcp__dispatch__send', {}, (currentLLM as any)?.workingDirectory)
+      if (!auto.approve) return
       const next = queuedOfferer.takeForLoop()
       if (!next) return
+      const input = { project: next.project, instruction: next.instruction }
       loopSentAt.push(now)
-      void dispatchByName(next.project, next.instruction).then((r) => console.log(`🔁 [BACKLOG-LOOP] ${next.project}: ${r}`))
+      void sendToFrontend({ type: 'permission_auto_approved', requestId: `backlog-loop-${now}`, toolName: 'mcp__dispatch__send', input, description: `Backlog loop sent a queued item to ${next.project}`, diff: '', mode: approvalMode, tier: auto.tier })
+      void dispatchByName(next.project, next.instruction).then((r) => {
+        console.log(`🔁 [BACKLOG-LOOP] ${next.project}: ${r}`)
+        if (r.startsWith('Not sent')) void sendToFrontend({ type: 'system', text: `Backlog loop: ${r}` })
+      })
     } catch (err) { console.warn(`⚠️ Backlog loop failed: ${(err as Error).message}`) }
   }
   setInterval(runBacklogLoop, 30_000).unref()

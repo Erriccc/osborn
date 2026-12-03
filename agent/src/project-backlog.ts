@@ -87,16 +87,14 @@ export function mergeBacklog(ledgers: LoopRecord[][]): BacklogItem[] {
 }
 
 /**
- * Order a batch handed out at once (#462): work that stays on this machine first (session, then loop), what goes
- * out as an issue last; inside that, the user's own asks, then the oldest. Stable and pure.
+ * Order a batch handed out at once (#462): the user's own asks first, then the oldest. Stable and pure. (Every caller
+ * hands out one kind of work, so there is no local-before-outbound rank.)
  */
-export function orderForDispatch<T extends { handler?: BacklogHandler; source?: 'explicit' | 'inferred'; at?: string }>(batch: T[]): T[] {
-  const rank = (h?: BacklogHandler) => (h === 'issue' ? 2 : h === 'loop' ? 1 : 0)
+export function orderForDispatch<T extends { source?: 'explicit' | 'inferred'; at?: string }>(batch: T[]): T[] {
   return batch
     .map((b, i) => ({ b, i }))
     .sort((x, y) =>
-      rank(x.b.handler) - rank(y.b.handler)
-      || (x.b.source === 'explicit' ? 0 : 1) - (y.b.source === 'explicit' ? 0 : 1)
+      (x.b.source === 'explicit' ? 0 : 1) - (y.b.source === 'explicit' ? 0 : 1)
       || (x.b.at ?? '').localeCompare(y.b.at ?? '')
       || x.i - y.i)
     .map((x) => x.b)

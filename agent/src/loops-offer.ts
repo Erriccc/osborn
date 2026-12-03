@@ -2,7 +2,8 @@
  * loops-offer.ts — follow-through (#378) slice 2: when a background slot frees, offer the hub ONE item this
  * process itself refused at the cap (never one read from a ledger file, which any agent can write). It never
  * starts one: the hub asks the user and calls mcp__dispatch__send only on a yes (approval mode applies).
- * The opt-in backlog loop (#462, `takeForLoop`) draws from the same in-memory items, never a ledger's.
+ * The one exception is the opt-in backlog loop (#462, OSBORN_BACKLOG_LOOP, allow-all only; `takeForLoop`): it draws
+ * from the same in-memory items, never a ledger's.
  */
 import { dispatchFieldsOk } from './dispatch.js'
 import { queuedLoopRecord } from './loops-ledger.js'
@@ -44,6 +45,7 @@ export function makeOfferer(deps: { hubIdle: () => boolean; now?: () => number }
       for (const i of orderForDispatch([...items.values()])) {
         if (i.tries >= MAX_LOOP_TRIES) continue
         i.tries++
+        i.last = now()  // in flight: not offered to the hub for an hour meanwhile (a "yes" there would send it twice)
         return { project: i.project, instruction: i.instruction }
       }
       return null
