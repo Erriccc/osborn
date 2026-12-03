@@ -181,7 +181,8 @@ export function ledger({ items, openPrs = [] as any[], mergedPrs = [] as any[], 
     const q = openQuestion(comments[i.number] ?? [], owner)
     // Answered (#946): a design doc chose, or the owner commented on another item, after the question was asked, naming this issue.
     const asked = q ? askedAt(q) : 0
-    const answered = !!q && !isNotice(q) && (decided.has(i.number) || Object.entries(comments).some(([j, cs]) => +j !== i.number && !own.has(+j) && cs.some((c) => mine(c) && Date.parse(c.created_at) >= asked && new RegExp(`\\b(?:answers?|answered|decided|resolves?)\\b[^\\n]*#${i.number}\\b`, 'i').test(String(c.body ?? '')))))
+    const names = new RegExp(`(?<!\\bnot\\s)(?<!n't\\s)\\b(?:answers?|answered|decided|resolves?)\\b[^\\n.;]*#${i.number}\\b`, 'i')
+    const answered = !!q && !isNotice(q) && (decided.has(i.number) || Object.entries(comments).some(([j, cs]) => +j !== i.number && !own.has(+j) && cs.some((c) => mine(c) && Date.parse(c.created_at) >= asked && names.test(String(c.body ?? '')))))
     if (answered) retired.push(i.number)
     const founder = labelNames(i).includes('needs:founder')
     const open = q && !answered
@@ -696,7 +697,7 @@ else if (isMain) {
     l.close = linkedByMergedPrs(items.filter((i) => !skip.includes(i.number)), prs.map((p) => ({ number: p.number, body: p.body, closing: closing.get(p.number) ?? [] })), comments)
     // --act only on the hourly or manual run; a merge-triggered run keeps the marker and dispatches nothing.
     const act = process.argv.includes('--act')
-    const s = planStale({ prs: staleFacts(openPrs), marker: readStaleMarker(self?.body), comments, waiting: new Set([...l.waiting, ...l.notices].map((w) => w.number)), act })
+    const s = planStale({ prs: staleFacts(openPrs), marker: readStaleMarker(self?.body), comments, waiting: new Set([...l.waiting, ...l.notices].map((w) => w.number).concat(l.retired)), act })
     l.waiting = [...l.waiting, ...s.waiting].sort((a, b) => Date.parse(a.since) - Date.parse(b.since))
     l.acted = s.acted
     l.staleMarker = staleMarker(s.marker)

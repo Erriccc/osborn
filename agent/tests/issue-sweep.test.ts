@@ -94,6 +94,8 @@ assert.deepEqual(l.leftovers, [{ number: 23, title: 'Has leftovers', prs: [30], 
   // A child saying "Part of #40" and a bot-written body naming #40 do not answer it; the answering item must name the question's issue.
   const kids = ledger({ items: [issue(40, 'Asked', 6), { ...issue(41, 'Child', 5), user: { login: 'Erriccc' }, body: 'Part of #40' }, { ...issue(46, 'Bot body', 5), user: { login: 'github-actions[bot]' }, body: 'Answers #40' }], comments: { 40: [cm[40][0]], 41: [c('Erriccc', 'ok', 1)], 46: [c('Erriccc', 'ok', 1)] } })
   assert.deepEqual(kids.waiting.map((w) => w.number), [40], 'Part of and bot-written bodies are not links')
+  const neg = ledger({ items: [issue(40, 'Asked', 6), issue(41, 'A', 5), issue(42, 'B', 5)], comments: { 40: [cm[40][0]], 41: [c('Erriccc', 'not decided yet on #40', 1)], 42: [c('Erriccc', 'this resolves the crash; #40 is separate', 1)] } })
+  assert.deepEqual(neg.waiting.map((w) => w.number), [40], 'a negated or split sentence is not an answer')
   const later = ledger({ items: its.slice(0, 2).map((i, k) => (k === 1 ? { ...i, user: { login: 'Erriccc' }, body: 'Answers #40' } : i)), comments: { 40: [c('Erriccc', 'old answer', 5), ...cm[40]], 41: [c('Erriccc', 'before the question', 5)] } })
   assert.deepEqual(later.waiting.map((w) => w.number), [40], 'an owner comment older than the question answers nothing')
 }
