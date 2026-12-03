@@ -38,12 +38,12 @@
  */
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { ZAI_CODING_BASE, cleanEnvKey, zaiApiKey, zaiModel } from '../env-key.js'
 import { envFlagUnlessOff } from '../env-keys.js'
 import { isContentLensEnabled } from './lens-launch.js'
 import { withFileLock } from './lens-paths.js'
+import { osbornHomeDir } from '../lib/safe-artifact-path.js'
 
 const OPENROUTER = 'https://openrouter.ai/api/v1'
 export const LEDGER_FILE = 'content-spend-ledger.json'
@@ -103,9 +103,7 @@ export const genModel = (): string => (process.env.OSBORN_CONTENT_MODEL || '').t
 export const today = (now = Date.now()) => new Date(now).toISOString().slice(0, 10)
 
 /** Machine-scoped ledger dir: $OSBORN_HOME, else ~/.osborn. The DAY cap is per machine, not per project. */
-export function ledgerDir(): string {
-  return (process.env.OSBORN_HOME || '').trim() || join(homedir(), '.osborn')
-}
+export const ledgerDir = osbornHomeDir
 export const ledgerPath = (): string => join(ledgerDir(), LEDGER_FILE)
 
 interface Ledger {

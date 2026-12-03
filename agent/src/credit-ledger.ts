@@ -7,7 +7,7 @@
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { readJsonlLines, readRefusal } from './jsonl-sidecar.js'
-import { ledgerDir } from './content/content-llm.js'
+import { osbornHomeDir } from './lib/safe-artifact-path.js'
 import { posInt } from './lib/validate.js'
 
 export type CreditEntry =
@@ -68,7 +68,7 @@ export function foldCredits(entries: CreditEntry[], opts: { perIssueCapCents?: n
 
 /** Where a project's log lives: machine-side, keyed by the project dir. */
 export const creditsFile = (dir: string): string =>
-  join(ledgerDir(), 'credits', createHash('sha256').update(dir).digest('hex').slice(0, 16) + '.jsonl')
+  join(osbornHomeDir(), 'credits', createHash('sha256').update(dir).digest('hex').slice(0, 16) + '.jsonl')
 
 /** The project's log; a torn or blank line is skipped. A non-regular file (a FIFO, /dev/zero) or one over 1 MB is refused, and says why. */
 export function readCredits(dir: string): { entries: CreditEntry[]; refused?: string } {
