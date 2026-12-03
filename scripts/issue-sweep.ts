@@ -218,21 +218,23 @@ const sameSet = (a: string[], b: string[]) => {
  * trigger: 'owner' (owner opened the issue or commented /agent), 'continue' or 'ci-retry'; moved: the PR head moved in
  * this run; runStartedAt: this run's start; continueRuns: created_at of issue-agent runs titled "Continue pr-<pr> ".
  * No `needs:founder` check: nothing removes that label after an owner /agent (#719 unapplied), so it would stop every
- * later chain on the issue; openQuestion() is the stop.
+ * later chain on the issue; openQuestion() is the stop. 'skip' posts nothing: only when Not done is empty or the chain is
+ * not this run's (CI fix run, newer /agent: a stop note would be an open question that stops that chain); else 'stop'.
  */
 export function continueDecision({ comments, trigger, moved, runStartedAt, continueRuns = [] as string[], owner = OWNER, max = MAX_CONTINUES }: { comments: any[]; trigger: string; moved: boolean; runStartedAt: string; continueRuns?: string[]; owner?: string; max?: number }): { action: 'dispatch'; attempt: number } | { action: 'stop' | 'skip'; reason: string } {
   if (trigger !== 'owner' && trigger !== 'continue') return { action: 'skip', reason: 'only an owner-started run or a continuation continues, never a CI fix run' }
+  if (!Date.parse(runStartedAt)) return { action: 'stop', reason: "could not read this run's start time" }
   const cs = [...comments].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
   const since = cs.filter((c) => c.user?.login === owner && String(c.body ?? '').startsWith('/agent')).at(-1)?.created_at
   // That /agent started its own run, queued behind this one, and its continue job carries the chain.
   if (since && !(Date.parse(since) < Date.parse(runStartedAt))) return { action: 'skip', reason: 'a newer owner /agent started its own run' }
   const hand = cs.filter(isHandoff)
   const cur = hand.at(-1)
-  if (!cur || !(Date.parse(cur.updated_at ?? cur.created_at) >= Date.parse(runStartedAt))) return { action: 'skip', reason: 'this run left no hand-off' }
+  if (!cur || !(Date.parse(cur.updated_at ?? cur.created_at) >= Date.parse(runStartedAt))) return { action: 'stop', reason: 'this run left no hand-off' }
   const left = notDone(cur.body)
   if (!left.length) return { action: 'skip', reason: 'Not done is empty' }
-  if (!String(cur.body).includes('Left off at:')) return { action: 'skip', reason: 'no "Left off at:" line' }
-  if (openQuestion(cs, owner)) return { action: 'skip', reason: 'a question for the owner is open' }
+  // No "Left off at:" line is fine: the next run resumes from the Not done list (issue-agent-prompt.md).
+  if (openQuestion(cs, owner)) return { action: 'stop', reason: 'a question for the owner is open' }
   const prev = hand.at(-2)
   if (!moved && prev && sameSet(notDone(prev.body), left)) return { action: 'stop', reason: 'no progress: the branch did not move and Not done is unchanged' }
   const used = continueRuns.filter((t) => !since || Date.parse(t) > Date.parse(since)).length
@@ -244,7 +246,7 @@ export function continueDecision({ comments, trigger, moved, runStartedAt, conti
 function continueCli(argv: string[]) {
   const arg = (k: string) => { const i = argv.indexOf(k); return i >= 0 ? String(argv[i + 1] ?? '') : '' }
   const pr = arg('--pr'), issue = arg('--issue'), runId = arg('--run-id')
-  if (!/^\d+$/.test(pr) || !/^\d+$/.test(runId) || (issue && !/^\d+$/.test(issue))) return 'skip bad arguments'
+  if (!/^\d+$/.test(pr) || !/^\d+$/.test(runId) || (issue && !/^\d+$/.test(issue))) return 'stop bad arguments to the continue decision'
   const nums = [...new Set([pr, issue].filter(Boolean))]
   const comments = nums.flatMap((n) => gh(`repos/${REPO}/issues/${n}/comments?per_page=100`))
   const runStartedAt = gh(`repos/${REPO}/actions/runs/${runId}`)[0]?.run_started_at
