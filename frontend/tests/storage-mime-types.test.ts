@@ -31,7 +31,7 @@ t('the agent artifact types are admitted', () => {
 })
 
 t('favorites, logs and untyped files are admitted', () => {
-  for (const m of ['application/json', 'text/plain', 'application/octet-stream', 'video/mp2t']) ok(admits(m), `${m} missing`)
+  for (const m of ['application/json', 'text/plain', 'application/octet-stream', 'video/mp2t', 'application/rls-services+xml']) ok(admits(m), `${m} missing`)
 })
 
 let failed = 0

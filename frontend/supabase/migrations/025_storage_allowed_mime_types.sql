@@ -4,7 +4,8 @@
 -- older browsers give them, e.g. application/x-zip-compressed for .zip), agent session artifacts (text,
 -- markdown, html, json), favorites (json) and bug-report logs (text/plain).
 -- application/octet-stream stays because browsers send no type for many code files
--- (.go, .rs, .tsx ...), and video/* covers .ts files that browsers type as video.
+-- (.go, .tsx ...), video/* covers .ts files that browsers type as video, and
+-- application/rls-services+xml is what /etc/mime.types (Firefox on Linux) gives .rs.
 -- The client sets the type, so this guards against accidents, not abuse.
 -- session-shares is a separate bucket.
 update storage.buckets
@@ -40,6 +41,7 @@ update storage.buckets
      'application/x-yaml',
      'application/yaml',
      'application/x-sh',
+     'application/rls-services+xml',
      'application/octet-stream'
    ]
  where id = 'osborn-storage';
