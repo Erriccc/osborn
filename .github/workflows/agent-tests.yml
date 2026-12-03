@@ -5,9 +5,9 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['agent/**', 'frontend/supabase/migrations/**', 'frontend/scripts/run-tests.mjs', 'frontend/src/lib/echo-floor.ts', '.github/workflows/agent-tests.yml', 'scripts/worker-sync.mjs']
+    paths: ['agent/**', 'frontend/supabase/migrations/**', 'frontend/scripts/run-tests.mjs', 'frontend/src/lib/echo-floor.ts', '.github/workflows/agent-tests.yml']
   pull_request:
-    paths: ['agent/**', 'frontend/supabase/migrations/**', 'frontend/scripts/run-tests.mjs', 'frontend/src/lib/echo-floor.ts', '.github/workflows/agent-tests.yml', 'scripts/worker-sync.mjs']
+    paths: ['agent/**', 'frontend/supabase/migrations/**', 'frontend/scripts/run-tests.mjs', 'frontend/src/lib/echo-floor.ts', '.github/workflows/agent-tests.yml']
 
 concurrency:
   group: agent-tests-${{ github.ref }}
