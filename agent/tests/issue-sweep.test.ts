@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { sweep, render, refs, parseClaim, ledger, renderLedger, refsOnly, notDone, findLedger, writeLedger, quote, groupComments, openQuestion, continueDecision, LEDGER_MARKER, LEDGER_TITLE,
+import { sweep, render, refs, parseClaim, ledger, renderLedger, refsOnly, notDone, findLedger, writeLedger, quote, groupComments, openQuestion, continueDecision, ownerCommentsToHandle, LEDGER_MARKER, LEDGER_TITLE,
   linkedByMergedPrs, proofPosted, PROOF_MARKER } from '../../scripts/issue-sweep.js'
 
 const now = Date.parse('2026-11-24T00:00:00Z')
@@ -192,6 +192,17 @@ const five = [5.5, 5, 4.5, 4, 3.5].map(at)
 assert.deepEqual(continueDecision({ ...base, trigger: 'continue', continueRuns: five }), { action: 'dispatch', attempt: 6 }, 'no hard cap on continuations')
 assert.deepEqual(continueDecision({ ...base, continueRuns: [...five.map(() => at(8))] }), { action: 'dispatch', attempt: 1 }, 'runs before the /agent do not count')
 assert.deepEqual(continueDecision({ ...base, comments: [...base.comments, cc('Erriccc', '/agent keep going', 3.2)], continueRuns: five }), { action: 'dispatch', attempt: 1 }, 'a new owner /agent restarts the numbering')
+// Owner comments since the last completed run: T0 (earlier instruction), T1 (the /agent that replaced a queued run), T2 (mid-run).
+{
+  const res = cc(BOTL, 'Issue agent result (run 1):\nNot done: nothing', 10)
+  const all = [cc('Erriccc', 'old, handled', 12), res, cc('Erriccc', 'T0 do A', 8), cc('stranger', 'noise', 7.5), cc('Erriccc', '/agent T1 do B', 7), cc('Erriccc', 'T2 do C', 2.5)]
+  assert.deepEqual(ownerCommentsToHandle(all).map((c) => c.body), ['T0 do A', '/agent T1 do B', 'T2 do C'], 'all owner comments after the last result, not just the trigger')
+  assert.deepEqual(ownerCommentsToHandle(all, 'Erriccc', at(3)).map((c) => c.body), ['T2 do C'], 'the pre-hand-off re-check sees only comments after the run start')
+  assert.equal(ownerCommentsToHandle([cc('Erriccc', 'first', 3)]).length, 1, 'no earlier result: every owner comment')
+  const same = [base.comments[0], prevHand, curHand('PR #40\nNot done:\n- [ ] wire the API\n- [ ] tests\nLeft off at: API')]
+  assert.equal(continueDecision({ ...base, moved: false, comments: same }).action, 'stop', 'baseline: no progress stops')
+  assert.equal(continueDecision({ ...base, moved: false, comments: [...same, cc('Erriccc', 'T2 also do C', 2.5)] }).action, 'dispatch', 'a mid-run owner comment is a reason to continue')
+}
 // Never after a CI fix run, nor for an unknown trigger.
 assert.equal(continueDecision({ ...base, trigger: 'ci-retry' }).action, 'skip')
 assert.equal(continueDecision({ ...base, trigger: '' }).action, 'skip')
