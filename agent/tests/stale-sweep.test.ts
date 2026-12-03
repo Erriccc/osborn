@@ -195,7 +195,7 @@ assert.ok(md.startsWith(`${LEDGER_MARKER}\n<!-- stale-sweep `))
 assert.deepEqual(readStaleMarker(md), m50)
 assert.match(md, /## Close\? \(1\)\n- \[#5\]\(https:\/\/github\.com\/o\/r\/issues\/5\) Five: refs in \[#30\]\(https:\/\/github\.com\/o\/r\/pull\/30\), closes in \[#31\]/)
 assert.match(md, /## Stale PRs acted on this run \(1\)\n- \[#50\]\(https:\/\/github\.com\/o\/r\/pull\/50\) PR 50: sent to redo on fresh main \(conflict\)/)
-assert.match(md, /## Waiting on you \(1\)\n- \[#50\]\(https:\/\/github\.com\/o\/r\/pull\/50\) PR 50 \(since .*\)\n {2}> no progress since the automatic rework/)
+assert.match(md, /## Waiting on you \(1\)\n- \[#50\]\(https:\/\/github\.com\/o\/r\/pull\/50\) PR 50: \*\*waiting on you\*\* \(since .*\)\n {2}> no progress since the automatic rework/)
 assert.ok(!/@(?!​)/.test(md), 'no live @mention')
 assert.deepEqual(renderLedger({ waiting: [], awaiting: [], leftovers: [] }, []).split('\n')[0], LEDGER_MARKER, 'an older ledger shape still renders')
 

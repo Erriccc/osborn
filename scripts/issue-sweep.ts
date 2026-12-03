@@ -317,7 +317,7 @@ export function ledger({ items, openPrs = [] as any[], mergedPrs = [] as any[], 
 export function renderLedger(l, duplicates: number[][], url = `https://github.com/${REPO}`, now = new Date()) {
   const link = (n: number, pr = false) => `[#${n}](${url}/${pr ? 'pull' : 'issues'}/${n})`
   const t = (s: string) => quote(s, 200)
-  const merge = l.order.map((e) => `${e.position}. ${link(e.number, true)} ${e.line}: **${e.mark}**${e.draft && !e.mark.includes('draft') ? ' (draft)' : ''}.\n   Why here: ${e.why}.`)
+  const merge = (l.order ?? []).map((e) => `${e.position}. ${link(e.number, true)} ${e.line}: **${e.mark}**${e.draft && !e.mark.includes('draft') ? ' (draft)' : ''}.\n   Why here: ${e.why}.`)
   const waiting = l.waiting.map((w) => `- ${link(w.number, w.pr)} ${t(w.title)}: **waiting on you** (since ${w.since.slice(0, 10)}${w.needsFounder ? ', needs:founder' : ''})${w.question ? `\n  > ${w.question}` : ''}${w.note ? `\n  > ${quote(w.note)}` : ''}`)
   const close = (l.close ?? []).map((c) => `- ${link(c.number)} ${t(c.title)}: ${[...c.prs.map((p) => `${p.how} in ${link(p.pr, true)}`), ...(c.proof ? ['proof posted'] : [])].join(', ')}`)
   const verb = { restart: 'restarted', rework: 'sent to redo on fresh main', update: 'updated from main', supersede: 'closed' }
