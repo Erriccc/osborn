@@ -108,8 +108,8 @@ t('loop: no live turn, 2 tries per item, started removes it, never a ledger item
   assert.equal(o.takeForLoop(), null)
 })
 t('loop: an item dismissed in the backlog is dropped, not sent', () => {
-  const o = O.makeOfferer({ hubIdle: () => true, stillOpen: isQueuedOpen })
-  const o2 = O.makeOfferer({ hubIdle: () => true, stillOpen: isQueuedOpen })
+  const o = O.makeOfferer({ hubIdle: () => true })
+  const o2 = O.makeOfferer({ hubIdle: () => true })
   L.appendQueuedLoop('s9', cwd, 'tidy the docs', 'api')
   o.add('api', 'tidy the docs', false, cwd)
   o2.add('api', 'tidy the docs', false, cwd)

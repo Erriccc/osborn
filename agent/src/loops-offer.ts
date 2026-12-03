@@ -7,7 +7,7 @@
  */
 import { dispatchFieldsOk } from './dispatch.js'
 import { queuedLoopRecord } from './loops-ledger.js'
-import { orderForDispatch } from './project-backlog.js'
+import { isQueuedOpen, orderForDispatch } from './project-backlog.js'
 
 const OFFER_REPEAT_MS = 60 * 60 * 1000
 const MAX_OFFERS = 2
@@ -15,9 +15,10 @@ const MAX_LOOP_TRIES = 2
 
 type Held = { k: string; cwd: string; project: string; instruction: string; offers: number; last: number; source: 'explicit' | 'inferred'; at: string; tries: number }
 
-export function makeOfferer(deps: { hubIdle: () => boolean; now?: () => number; /** False once the user dismissed, closed or filed the item in the backlog: it is then neither offered nor sent. */ stillOpen?: (cwd: string, project: string, instruction: string) => boolean }) {
+export function makeOfferer(deps: { hubIdle: () => boolean; now?: () => number }) {
   const items = new Map<string, Held>()
-  const open = (i: Held) => !i.cwd || !deps.stillOpen || deps.stillOpen(i.cwd, i.project, i.instruction)
+  /** False once the user dismissed, closed or filed the item in the backlog: it is then neither offered nor sent. */
+  const open = (i: Held) => !i.cwd || isQueuedOpen(i.cwd, i.project, i.instruction)
   const now = deps.now ?? Date.now
   const key = (project: string, instruction: string) => queuedLoopRecord(instruction, project).id!
   return {
@@ -43,7 +44,7 @@ export function makeOfferer(deps: { hubIdle: () => boolean; now?: () => number; 
     },
     /**
      * The opt-in backlog loop's next item (same order), at most 2 tries each; it leaves the list only when `started` is
-     * called. An item no longer open (see `deps.stillOpen`) is dropped, not sent.
+     * called. An item no longer open (see `isQueuedOpen`) is dropped, not sent.
      */
     takeForLoop(): { project: string; instruction: string } | null {
       if (!deps.hubIdle()) return null
