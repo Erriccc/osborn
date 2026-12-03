@@ -4,7 +4,7 @@ import assert from 'node:assert'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { DIRECT_MODE_PROMPT, SPEAK_BY_TOPIC, getRealtimeInstructions, getUndeliveredNote, getSpokeReport, getFollowThroughRecap } from '../src/prompts.js'
+import { DIRECT_MODE_PROMPT, SPEAK_BY_TOPIC, SPEAK_BY_TOPIC_SHORT, getRealtimeInstructions, getUndeliveredNote, getSpokeReport, getFollowThroughRecap } from '../src/prompts.js'
 
 const dir = dirname(fileURLToPath(import.meta.url))
 
@@ -18,6 +18,8 @@ const texts: Record<string, string> = {
   spokeReport: getSpokeReport({ project: 'osborn', sessionId: 'abcdef012345', status: 'done', summary: 'finished' }),
   recap: getFollowThroughRecap([{ text: 'tidy the docs' } as any]),
 }
+assert.ok(texts.spokeReport.includes(SPEAK_BY_TOPIC_SHORT), 'spokeReport carries the short rule')
+delete texts.spokeReport
 for (const [name, t] of Object.entries(texts)) assert.ok(t.includes(SPEAK_BY_TOPIC), `${name} carries the rule`)
 
 const pipeline = readFileSync(join(dir, '../src/prompts/direct-mode-research.md'), 'utf-8')
