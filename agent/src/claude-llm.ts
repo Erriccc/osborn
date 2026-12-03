@@ -10,7 +10,7 @@
 import { llm, shortuuid, DEFAULT_API_CONNECT_OPTIONS, type APIConnectOptions, type ToolContextLike } from '@livekit/agents'
 import { query, type Options, type McpServerConfig, type SDKMessage, type SDKUserMessage, type Query as SDKQuery, type RewindFilesResult } from '@anthropic-ai/claude-agent-sdk'
 import { EventEmitter } from 'events'
-import { saveSessionMetadata, getSessionWorkspace, previewUserText } from './config.js'
+import { saveSessionMetadata, getSessionWorkspace, previewUserText, readSessionSpec } from './config.js'
 import { statusManager } from './status-manager.js'
 import { getResearchSystemPrompt, getDirectModeResearchPrompt, getTurnShapeReminder, SPEAK_CADENCE_N, getSpeakCadenceNudge, getStewardPrompt, loadAgentDef, getChainReminder, getGroundingBlock, getRecalledContextBlock, getFollowThroughRecap, getPointsChecklist, getLongLocalWriteNote, PHONE_TOOLS_DENIED, SCREEN_NO_FRAME_NOTE, getScreenFrameCapNote } from './prompts.js'
 import { dispatchCallRefusal, DISPATCH_TOOL } from './dispatch.js'
@@ -32,6 +32,7 @@ import { stewardGate } from './steward-gate.js'
 import { issueGate } from './issue-gate.js'
 import { addressedPoints, turnPoints } from './points.js'
 import { testedChangeRecord } from './tested-change.js'
+import { buildTangentSnapshot, tangentRecord } from './tangent-snapshot.js'
 import { appendLoopRecord, classifyPromptOrigin, diffTodos, extractAsks, loopIds, MAX_PROMPT_BYTES, namesThread, parkableThreads, planFileRecord, readLoopRecords, takeLoopsRecap, workLedgerEnabled, type LoopRecordInput, type SpokenLine } from './loops-ledger.js'
 import { stripInjected } from './content/lens-strip.js'
 import { outboundText } from './follow-through-client.js'
@@ -1374,6 +1375,10 @@ export class ClaudeLLM extends llm.LLM {
     for (const th of parkableThreads(readLoopRecords(sid, cwd), String(prompt || ''))) {
       const text = `Parked thread, work still in flight: ${th}`
       this.recordLoop({ kind: 'open_loop', id: loopIds.parked(th), text: outboundText(text).slice(0, 200), source: 'inferred', origin: 'system' }, sid)
+      // The same thread, with where the conversation stood, for the flush to file (#884; public-mode projects only).
+      const records = readLoopRecords(sid, cwd)
+      const tangent = tangentRecord(th, buildTangentSnapshot(records, readSessionSpec(cwd, sid)))
+      if (tangent) this.recordLoop(tangent, sid)
     }
   }
 
