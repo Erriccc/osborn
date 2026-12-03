@@ -4876,6 +4876,7 @@ async function main() {
     // resolves must not wedge every later switch).
     const outcome = await switchGuard.run(async (): Promise<string | null> => {
       if (pendingSwitch) { clearInterval(pendingSwitch.timer); pendingSwitch = null }
+      clientNotes.dropRestored()
       const llmAny = currentLLM as any
 
       // 1. Target runs as an idle background slot → stop it (one process per JSONL).

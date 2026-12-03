@@ -190,6 +190,9 @@ export class TypedEchoTracker {
   }
 
   clear(): void { this.#items = [] }
+  /** A restore note belongs to the session it was made in. */
+  dropRestored(): void { this.#restored = ''; this.#restoredFiles = [] }
+
   get size(): number { return this.#items.length }
 
   #prune(now: number) {
@@ -241,6 +244,7 @@ function noteSafe(s: unknown): string {
 export class ClientNoteQueue {
   #favorites = new Map<string, FavoriteChange>()
   #restored = ''
+  #restoredFiles: string[] = []
   constructor(private max = 20) {}
 
   favoriteChanged(raw: FavoriteChange): void {
@@ -264,11 +268,12 @@ export class ClientNoteQueue {
   /** The user restored project files to an earlier prompt (#779): the agent's view of them is stale. */
   filesRestored(files: string[]): void {
     const names = files.slice(0, 20).map(noteSafe).filter(Boolean).join(', ')
-    this.#restored = getFilesRestoredNote(names)
+    this.#restoredFiles = [...new Set([...this.#restoredFiles, ...files.slice(0, 20).map(noteSafe).filter(Boolean)])].slice(0, 20)
+    this.#restored = getFilesRestoredNote(this.#restoredFiles.join(', '))
   }
 
   get size(): number { return this.#favorites.size + (this.#restored ? 1 : 0) }
-  clear(): void { this.#favorites.clear(); this.#restored = '' }
+  clear(): void { this.#favorites.clear(); this.#restored = ''; this.#restoredFiles = [] }
 
   /** Return the pending notes as one hidden-context block and clear them; '' when none. */
   drain(): string {

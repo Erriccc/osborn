@@ -41,7 +41,7 @@ function classify(m: ChatMessage): { kind: MomentKind; label: string } | null {
   if (m.steward) return { kind: m.steward.verdict === 'BLOCK' ? 'blocked' : 'verdict', label: `${m.steward.verdict}: ${clip(m.steward.summary || '')}`.replace(/: $/, '') }
   if (m.stewardGate) return m.stewardGate.gate === 'deny' ? { kind: 'blocked', label: clip(m.stewardGate.message ?? '') } : null
   if (m.agentResult) return { kind: 'result', label: clip(m.content) }
-  if (m.fileRef) return { kind: 'file', label: m.fileRef.fileName }
+  if (m.fileRef) return { kind: 'file', label: clip(m.fileRef.fileName) }
   if (m.compaction) return { kind: 'compaction', label: 'Conversation compacted' }
   if (m.role === 'user') {
     const text = oneLine(userBubbleText(m.content) ?? '')
@@ -125,6 +125,8 @@ export function checkpointAt(rows: { id: string; role: string; content: string }
     const text = echoMatchKey(r.content)
     if (!text || rows.filter(x => x.role === 'user' && echoMatchKey(x.content) === text).length > 1) continue
     const hits = cn.flatMap((c, n) => (c.t && (c.t === text || (c.clipped && text.startsWith(c.t))) ? [n] : []))
+    const exact = hits.filter(n => cn[n].t === text)
+    if (exact.length) hits.splice(0, hits.length, ...exact)
     if (hits.length === 1) return { rowId: r.id, checkpointId: checkpoints[hits[0]].id }
   }
   return null

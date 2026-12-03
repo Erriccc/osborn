@@ -1239,7 +1239,7 @@ async function buildMachineNudge(): Promise<string> {
 
 /** The text of a real user prompt (not a tool result, not a sub-agent turn), else ''. */
 function realPromptText(message: any): string {
-  return message.parent_tool_use_id ? '' : (userEchoText(previewUserText(message.message?.content) ?? '') ?? '').replace(/\s+/g, ' ').trim()
+  return message.parent_tool_use_id ? '' : (userEchoText(previewUserText(message.message?.content) ?? '') ?? '').replace(/\n*\[(?:Image|File)(?: attached)?:[\s\S]*$/, '').replace(/\s+/g, ' ').trim()
 }
 
 export class ClaudeLLM extends llm.LLM {

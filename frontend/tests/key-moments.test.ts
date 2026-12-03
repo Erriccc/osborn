@@ -60,4 +60,7 @@ const long = 'a'.repeat(299) + ' tail of a long prompt'
 assert.deepEqual(checkpointAt([ur('l1', long)], 'l1', [{ id: 'cl', text: long.slice(0, 300), clipped: true }]), { rowId: 'l1', checkpointId: 'cl' })
 assert.equal(checkpointAt([ur('l2', 'fix the bug please')], 'l2', [{ id: 'cs', text: 'fix the bug' }]), null)
 assert.deepEqual(checkpointAt([ur('f1', 'fix this\n\n[File: a.txt]\nhello')], 'f1', [{ id: 'cf', text: 'fix this' }]), { rowId: 'f1', checkpointId: 'cf' }, 'a prompt with an attachment pairs')
+const two = [ur('t1', 'fix this'), ur('t2', 'fix this test too')]
+assert.deepEqual(checkpointAt(two, 't2', [{ id: 'k1', text: 'fix this' }, { id: 'k2', text: 'fix this test too' }]), { rowId: 't2', checkpointId: 'k2' }, 'an exact prompt is not a prefix of the next')
 console.log('key-moments replay: ok')
+assert.deepEqual(checkpointAt(two, 't2', [{ id: 'k1', text: 'fix this', clipped: true }, { id: 'k2', text: 'fix this test too' }]), { rowId: 't2', checkpointId: 'k2' }, 'an exact hit beats a clipped prefix')
