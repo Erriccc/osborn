@@ -4,8 +4,8 @@
  * Hooks append small JSON lines to `{osbDir}/loops.jsonl` with no model involved:
  * the user's own asks, todo and task changes, sub-agent dispatches that never
  * stopped, unanswered questions, unsettled permission requests, refused
- * background sessions, work cut off by the tool-call limit and plan, spec or
- * findings files written to the session workspace. Folding the lines
+ * background sessions, work cut off by the tool-call limit and plan, spec,
+ * findings, decision or design files written to the session workspace. Folding the lines
  * gives the items still open; the flush worker files those as GitHub issues
  * through the frontend and appends `filed`, and the next session start recaps
  * up to three of them (`recapped`).
@@ -543,8 +543,8 @@ export function listLedgers(): Array<{ sessionId: string; path: string; cwd?: st
 
 // ── Recap (tier b): at most RECAP_MAX lines, each item once ─────────────────
 
-/** Unfiled open items come back in this order: refused-at-capacity work, unanswered questions, the rest, then inferred points and plan files. */
-const UNFILED_RANK: Partial<Record<LoopKind, number>> = { queued: 0, question: 1, plan_file: 3, point: 3, work_opened: 3, work_result: 3, work_surfaced: 3 }
+/** Unfiled open items come back in this order: refused-at-capacity work, unanswered questions, the rest, then inferred points. */
+const UNFILED_RANK: Partial<Record<LoopKind, number>> = { queued: 0, question: 1, point: 3, work_opened: 3, work_result: 3, work_surfaced: 3 }
 
 /** `filed` marks an item the ledger says was filed; `url` is set only when it points into this project's own repo. */
 export interface RecapItem { text: string; url?: string; filed?: true }
@@ -573,7 +573,8 @@ export function takeLoopsRecap(workingDir: string, max = RECAP_MAX, skipSession?
         if (item.state && (!workLedgerEnabled() || Date.now() - Date.parse(item.resultAt ?? item.at) > WORK_SURFACE_WINDOW_MS)) continue
         // Filing happens after a session ends, so the live session still hears of its own filed items.
         if (item.filedUrl) filed.push({ sessionId, item })
-        else if (item.open && sessionId !== skipSession) unfiled.push({ sessionId, item })
+        // An unfiled plan file (incognito never files it) is no pending work to recap.
+        else if (item.open && sessionId !== skipSession && item.kind !== 'plan_file') unfiled.push({ sessionId, item })
       }
     }
     // Equal timestamps fall back to the id so the order does not depend on directory listing order.

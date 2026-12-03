@@ -97,7 +97,8 @@ export async function flushSession(sessionId: string, cwd: string, deps: FlushDe
     const byKey = new Map<string, string>()
     const payload: FollowThroughItem[] = []
     for (const it of items) {
-      const key = loopKey(it.kind, it.text)
+      // A plan file's text changes on every rewrite, so its key is the file's id (a retried flush must not file twice).
+      const key = loopKey(it.kind, it.kind === 'plan_file' ? it.id : it.text)
       if (byKey.has(key)) continue
       byKey.set(key, it.id)
       payload.push({ key, kind: it.kind, text: it.text, source: it.source, origin: it.origin, ...(typeof it.turn === 'number' ? { turn: it.turn } : {}) })
