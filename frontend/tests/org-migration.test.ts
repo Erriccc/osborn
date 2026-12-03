@@ -44,7 +44,7 @@ const deps: MigrationDeps = {
     if (method === 'POST' && /\/volumes$/.test(path)) return { status: 200, data: { id: 'vol_new' } }
     if (method === 'POST' && /\/machines$/.test(path)) return { status: 200, data: { id: 'newm' } }
     if ((m = path.match(/^\/apps\/([^/]+)\/machines\/\w+\/exec$/))) {
-      const cmd: string = body.command[2]
+      const cmd: string = (body as any).command[2]
       execs.push({ app: m[1], cmd })
       if (cmd.startsWith('printenv')) return { status: 200, data: { stdout: '' } } // dormant: no token anywhere
       if (cmd.includes('.jsonl')) return { status: 200, data: { stdout: '7\n' } }
