@@ -48,7 +48,7 @@ const cliSrc = readFileSync(new URL('../src/recall-cli.ts', import.meta.url), 'u
 const refusal = cliSrc.match(/const REFUSED = '((?:[^'\\]|\\.)*)'/)![1]
 assert.match(refusal, /Cross-project recall is off/); assert.match(refusal, /Ask the user/)
 assert.doesNotMatch(refusal, /crossProjectRecall|CROSS_PROJECT_RECALL|settings/i)
-assert.doesNotMatch(readFileSync(new URL('../.claude/skills/recall/SKILL.md', import.meta.url), 'utf-8'), /crossProjectRecall|CROSS_PROJECT_RECALL/i)
+assert.doesNotMatch(readFileSync(new URL('../plugin/skills/recall/SKILL.md', import.meta.url), 'utf-8'), /crossProjectRecall|CROSS_PROJECT_RECALL/i)
 
 // slug helper reuse
 assert.equal(getOsbRoot('/a/b').endsWith(join('projects', '-a-b', 'osb')), true)

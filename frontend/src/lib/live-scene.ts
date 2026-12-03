@@ -30,5 +30,5 @@ export function sceneAt(messages: readonly ChatMessage[]): Scene {
     f.files.push({ path: p, name: p.slice(i + 1), current: p === current })
     byDir.set(dir, f)
   }
-  return { folders: [...byDir.values()], agents, current }
+  return { folders: Array.from(byDir.values()), agents, current }
 }

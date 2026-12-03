@@ -11,7 +11,7 @@ process.env.HOME = home // the saved project mode is read from ~/.osborn/config.
 const cwd = join(home, 'proj')
 mkdirSync(cwd, { recursive: true })
 const L = await import('../src/loops-ledger.js')
-const { flushSession, filingRepo, filingOffer } = await import('../src/loops-flush.js')
+const { flushSession, filingRepo, filingOffer, sweepDue, sweepable } = await import('../src/loops-flush.js')
 const { readPublicSince, ignoredModeReason } = await import('../src/config.js')
 const { acquireLock, releaseLock } = await import('../src/content/lens-paths.js')
 
@@ -32,7 +32,7 @@ const routeStub = (mode: 'ok' | 'fail' = 'ok') => (async (_url: string, init: an
     : { key: i.key, action: 'held' })
   return new Response(JSON.stringify({ results }), { status: 200 })
 }) as unknown as typeof fetch
-const deps = (extra: any = {}) => ({ publicSince: () => '2000-01-01T00:00:00.000Z', syncToken: 'tok-0123456789abcdef', frontendUrl: 'https://f', repoFor: () => 'o/r', fetchFn: routeStub(), filerCap: null, ...extra })
+const deps = (extra: any = {}) => ({ publicSince: () => '2000-01-01T00:00:00.000Z', syncToken: 'tok-0123456789abcdef', frontendUrl: 'https://f', repoFor: () => 'o/r', linkedRepo: () => 'o/r', fetchFn: routeStub(), filerCap: null, ...extra })
 
 function seed(sid: string) {
   L.appendLoopRecord(sid, cwd, { kind: 'prompt', text: 'remind me to ship', origin: 'user_mic', fg: true })
@@ -171,6 +171,14 @@ await t('filingRepo (#685): origin, then link, then default; none is empty', () 
   assert.deepEqual(filingRepo(cwd, { repoFor: () => undefined, linkedRepo: () => undefined, defaultRepo: 'o/d' }), { repo: 'o/d', via: 'default' })
 })
 
+await t('filingRepo (#841): an origin with no confirmed link files nothing; with a link it files', async () => {
+  assert.deepEqual(filingRepo(cwd, { repoFor: () => 'o/r', linkedRepo: () => undefined }), {})
+  assert.deepEqual(filingRepo(cwd, { repoFor: () => 'o/r', linkedRepo: () => 'o/r' }), { repo: 'o/r', via: 'origin' })
+  L.appendLoopRecord('s-nolink', cwd, { kind: 'ask', id: L.loopIds.ask('remind me nolink'), text: 'remind me nolink', source: 'explicit', origin: 'user_mic', fg: true })
+  const r = await flushSession('s-nolink', cwd, deps({ linkedRepo: () => undefined }))
+  assert.equal(r.status, 'no-repo')
+})
+
 await t('filingOffer (#841): an origin with no link; never with a link or without an origin', () => {
   assert.equal(filingOffer(cwd, { repoFor: () => 'o/r', linkedRepo: () => undefined }), 'o/r')
   assert.equal(filingOffer(cwd, { repoFor: () => 'o/r', linkedRepo: () => 'o/l' }), undefined)
@@ -285,7 +293,7 @@ await t('plan_file: two sessions writing the same file name send distinct keys; 
   for (const sid of ['s-plan-a', 's-plan-b']) L.appendLoopRecord(sid, cwd, { ...rec, fg: true })
   const keysFor = async (sid: string) => {
     sent = []
-    await flushSession(sid, cwd, deps({ repoFor: () => `o/${sid}` }))
+    await flushSession(sid, cwd, deps({ repoFor: () => `o/${sid}`, fetchFn: routeStub('fail') }))
     return sent[0].items.map((i: any) => i.key)
   }
   const a = await keysFor('s-plan-a')
@@ -293,6 +301,22 @@ await t('plan_file: two sessions writing the same file name send distinct keys; 
   assert.equal(a.length, 1)
   assert.notEqual(a[0], b[0], 'same file name in two sessions must not collide on the server key')
   assert.deepEqual(await keysFor('s-plan-a'), a, 'a retried flush keeps the key')
+})
+
+await t('periodic sweep (#452): 25 min while a session is connected, daily otherwise', () => {
+  const m = 60_000
+  assert.equal(sweepDue(24 * m, 0, true), false)
+  assert.equal(sweepDue(25 * m, 0, true), true)
+  assert.equal(sweepDue(25 * m, 0, false), false)
+  assert.equal(sweepDue(24 * 60 * m, 0, false), true)
+})
+
+await t('periodic sweep leaves a recently written or live ledger alone', () => {
+  const m = 60_000
+  const live = new Set(['live'])
+  assert.equal(sweepable(100 * m, 110 * m, 25 * m, live, 'a'), false, 'written 10 min ago')
+  assert.equal(sweepable(100 * m, 130 * m, 25 * m, live, 'a'), true)
+  assert.equal(sweepable(0, 130 * m, 25 * m, live, 'live'), false, 'live session')
 })
 
 rmSync(home, { recursive: true, force: true })

@@ -15,25 +15,10 @@
  * the cwd's project slug.
  */
 
-import { existsSync, statSync, readdirSync } from 'fs'
+import { existsSync } from 'fs'
 import { join } from 'path'
-import { openStore, recall, clipHitText, getStorePath, recallScope, getOsbRoot, rowInScope, pathWithin, type RecallHit } from './session-store.js'
+import { openStore, recall, clipHitText, getStorePath, recallScope, getOsbRoot, listStores, rowInScope, pathWithin, type RecallHit } from './session-store.js'
 import { getEmbedder } from './embedder.js'
-
-/** Every session.db under a project's osb dir, newest first. */
-function listStores(cwd: string): { sessionId: string; path: string; mtime: number; bytes: number }[] {
-  const root = getOsbRoot(cwd)
-  if (!existsSync(root)) return []
-  const out: { sessionId: string; path: string; mtime: number; bytes: number }[] = []
-  for (const sid of readdirSync(root)) {
-    const p = join(root, sid, 'session.db')
-    if (existsSync(p)) {
-      const st = statSync(p)
-      out.push({ sessionId: sid, path: p, mtime: st.mtimeMs, bytes: st.size })
-    }
-  }
-  return out.sort((a, b) => b.mtime - a.mtime)
-}
 
 function parseArgs(argv: string[]) {
   const opts: Record<string, string | boolean> = {}
