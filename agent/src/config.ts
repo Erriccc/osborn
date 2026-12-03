@@ -78,6 +78,25 @@ export function readPublicSince(cwd: string, file = CONFIG_FILE): string | undef
   }
 }
 
+/**
+ * Why a `projectModes` entry that is not plainly incognito counts as incognito (#663): an unknown mode, a
+ * non-map entry, or `public` with a missing or unparseable `since`. Undefined when there is no entry, the entry
+ * is `incognito`, or the project is public. Only for the log line; `readPublicSince` decides the mode.
+ */
+export function ignoredModeReason(cwd: string, file = CONFIG_FILE): string | undefined {
+  try {
+    const m = projectEntry(cwd, file) as unknown
+    if (m == null || readPublicSince(cwd, file)) return undefined
+    if (typeof m !== 'object' || Array.isArray(m)) return 'projectModes entry is not a map'
+    const { mode, since } = m as { mode?: unknown; since?: unknown }
+    if (mode === undefined || mode === 'incognito') return undefined
+    if (mode !== 'public') return `unknown mode ${JSON.stringify(String(mode)).slice(0, 40)}`
+    return since === undefined ? 'public mode needs a since time' : 'since is not a valid time'
+  } catch {
+    return undefined
+  }
+}
+
 /** The project's linked repo (#685, `projectModes.<dir>.repo`, `owner/name`, validated by the follow-through route); kept when filing is switched off. */
 export function readProjectLink(cwd: string, file = CONFIG_FILE): string | undefined {
   try {
