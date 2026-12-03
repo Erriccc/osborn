@@ -11,6 +11,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { today } from './content/content-llm.js'
 import { osbornHomeDir } from './lib/safe-artifact-path.js'
+import { isAnthropicBase } from './agent-store.js'
 import { cleanEnvKey } from './env-key.js'
 import { envWholeNumber } from './env-keys.js'
 import { outboundText, type FollowThroughItem, type KnownIssue } from './follow-through-client.js'
@@ -91,8 +92,7 @@ export function parseFilerReply(text: string, items: FilerItem[], known: KnownIs
 
 /** The key the filer may send to api.anthropic.com. A gateway's key is never sent there: with a non-Anthropic ANTHROPIC_BASE_URL set there is none, and nothing is filed. */
 export function filerApiKey(env: NodeJS.ProcessEnv = process.env): string {
-  const base = env.ANTHROPIC_BASE_URL?.trim()
-  return base && !/^https:\/\/api\.anthropic\.com\/?$/.test(base) ? '' : cleanEnvKey(env.ANTHROPIC_API_KEY)
+  return isAnthropicBase(env.ANTHROPIC_BASE_URL) ? cleanEnvKey(env.ANTHROPIC_API_KEY) : ''
 }
 
 /** One model call. Null on any failure (no key, HTTP error, bad reply): the items stay open for the next flush. */

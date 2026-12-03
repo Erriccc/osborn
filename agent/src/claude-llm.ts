@@ -39,7 +39,7 @@ import { stripInjected } from './content/lens-strip.js'
 import { outboundText } from './follow-through-client.js'
 import { writeLastSession } from './content/lens-paths.js'
 import { parseStewardVerdict, appendStewardRecord, agentResultRecord, githubIssueBase, type StewardRecord } from './steward-verdict.js'
-import { ROLES, EDIT_TOOLS, ROUTABLE_ROLES, parseRoleModels, roleOf, coreRole, installsSkillsSilently, parseFrontMatter, OSBORN_PLUGINS, PLUGIN_DIR, type Role, type WriteRule } from './agent-store.js'
+import { ROLES, EDIT_TOOLS, isAnthropicBase, parseRoleModels, roleOf, coreRole, installsSkillsSilently, parseFrontMatter, OSBORN_PLUGINS, PLUGIN_DIR, type Role, type WriteRule } from './agent-store.js'
 import { isOwnApiCurl } from './canvas-key.js'
 import { currentIdOnPush } from './stale-turn.js'
 import { markPush, markHookDone } from './turn-timing.js'
@@ -598,7 +598,7 @@ export function shouldRestartForAuth(
 /**
  * Apply turbo override to an agents roster.
  * When turbo is true returns a DEEP COPY with every agent's model set to
- * FAST_MODEL, except the built-in steward and reviewer, which keep their own. When false returns the input object unchanged (zero allocation).
+ * FAST_MODEL, except the built-in steward and reviewer (by core name; a fork of one is moved), which keep their own. When false returns the input object unchanged (zero allocation).
  * NEVER mutates the input — NAMED_AGENTS and DB-sourced rows are untouched.
  */
 export function applyTurbo(
@@ -629,7 +629,7 @@ export function applyRoleModels(
   const out: Record<string, any> = {}
   for (const [name, agent] of Object.entries(agents)) {
     const role = coreRole(name, NAMED_AGENTS)
-    const id = role && (ROUTABLE_ROLES as readonly string[]).includes(role) ? roleModels[role] : undefined
+    const id = role ? roleModels[role] : undefined
     out[name] = id ? { ...agent, model: id } : agent
   }
   return out
@@ -644,9 +644,7 @@ let roleModelsWarned = ''
 export function roleModelsFromEnv(env: NodeJS.ProcessEnv = process.env): Partial<Record<Role, string>> {
   const map = parseRoleModels(env.OSBORN_ROLE_MODELS)
   if (!Object.keys(map).length) return map
-  let host = 'api.anthropic.com'
-  try { if (env.ANTHROPIC_BASE_URL) host = new URL(env.ANTHROPIC_BASE_URL).hostname } catch { host = '' }
-  const why = host === 'api.anthropic.com' || !host
+  const why = isAnthropicBase(env.ANTHROPIC_BASE_URL)
     ? 'ANTHROPIC_BASE_URL is not a non-Anthropic gateway'
     : env.CLAUDE_CODE_SUBAGENT_MODEL_FORCE ? 'CLAUDE_CODE_SUBAGENT_MODEL_FORCE overrides every agent model' : ''
   if (!why) return map
@@ -3435,7 +3433,7 @@ class ClaudeLLMStream extends llm.LLMStream {
         // TURBO BYPASS: when turbo is on and no custom agents were provided,
         // opts.agents is undefined — the ?? NAMED_AGENTS fallback would skip
         // the override entirely. Explicitly apply applyTurbo(NAMED_AGENTS)
-        // so built-in agents always get FAST_MODEL when turbo is on.
+        // so built-in agents (except the steward and reviewer) get FAST_MODEL when turbo is on.
         agents: applyGrounding(
           applyRoleModels(
             this.#llmRef.turbo

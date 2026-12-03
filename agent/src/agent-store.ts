@@ -165,6 +165,13 @@ export function parseRoleModels(raw: unknown): Partial<Record<Role, string>> {
   return out
 }
 
+/** True when ANTHROPIC_BASE_URL is unset or names api.anthropic.com (any path); an unparsable value counts as a gateway. */
+export function isAnthropicBase(base: string | undefined): boolean {
+  const b = base?.trim()
+  if (!b) return true
+  try { return new URL(b).hostname === 'api.anthropic.com' } catch { return false }
+}
+
 export const AGENT_LIMITS = { name: 40, description: 500, prompt: 20000 } as const
 
 /** Roles, chains and the editor's rules for the store (served by /agents and agents_status). */
