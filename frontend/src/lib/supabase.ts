@@ -15,8 +15,8 @@ export interface UploadResult {
   success: boolean
   url?: string
   error?: string
-  /** 'too_large' is the client-side size cap; anything else is the storage call failing. */
-  errorCode?: 'too_large' | 'not_configured' | 'upload_failed'
+  /** Set when the file is over MAX_UPLOAD_BYTES, so callers need not re-check the size. */
+  errorCode?: 'too_large'
   fileName?: string
   fileType?: string
   size?: number
@@ -27,7 +27,7 @@ export interface UploadResult {
  */
 export async function uploadFile(file: File, folder: string = 'uploads'): Promise<UploadResult> {
   if (!supabaseUrl || !supabaseAnonKey) {
-    return { success: false, error: 'Supabase not configured', errorCode: 'not_configured' }
+    return { success: false, error: 'Supabase not configured' }
   }
 
   if (file.size > MAX_UPLOAD_BYTES) {
@@ -52,7 +52,7 @@ export async function uploadFile(file: File, folder: string = 'uploads'): Promis
 
     if (error) {
       console.error('Supabase upload error:', error)
-      return { success: false, error: error.message, errorCode: 'upload_failed' }
+      return { success: false, error: error.message }
     }
 
     // Get public URL
@@ -69,7 +69,7 @@ export async function uploadFile(file: File, folder: string = 'uploads'): Promis
     }
   } catch (err) {
     console.error('Upload failed:', err)
-    return { success: false, error: (err as Error).message, errorCode: 'upload_failed' }
+    return { success: false, error: (err as Error).message }
   }
 }
 
