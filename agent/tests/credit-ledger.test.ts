@@ -48,10 +48,8 @@ st = foldCredits([d('a', 500), al('l1', 'a', 'project', 200), { kind: 'refund', 
 assert.equal(st.errors.length, 1); assert.equal(st.donations[0].refunded, 400); assert.deepEqual(st.allocated, { project: 100 }); assert.equal(st.balance, 0)
 // bad routes, expired donations and unknown donations are refused
 assert.equal(foldCredits([d('a', 5), al('l1', 'a', 'elsewhere', 1), al('l2', 'zz', 'project', 1), { kind: 'expire', id: 'e', at: '', donation: 'a' }, al('l3', 'a', 'project', 1)]).errors.length, 3)
-// a mix splits by percent and always sums to the amount
-assert.deepEqual((planAllocation([d('a', 101)], { donation: 'a', split: [{ route: 'project', percent: 50 }, { route: 'environment', percent: 50 }] }) as any).entries.map((x: any) => [x.route, x.cents]), [['project', 51], ['environment', 50]])
-assert.ok('error' in planAllocation([d('a', 100)], { donation: 'a', split: [{ route: 'project', percent: 60 }] }))
-assert.ok('error' in planAllocation([d('a', 100)], { donation: 'a', split: [{ route: 'project', percent: 50 }, { route: 'project', percent: 50 }] }))
+// a route is lower-case: a mixed-case one is refused, never matched apart from its lower-case twin
+assert.equal(foldCredits([d('a', 5), al('l1', 'a', 'upstream:Acme/lib', 1)]).errors.length, 1)
 const routes = ['project', 'environment', 'upstream:a/b']
 
 // property: after any sequence the balance equals donations minus spends minus refunds minus expired remainder, and is never negative
@@ -86,17 +84,16 @@ writeFileSync(creditsFile(dir), JSON.stringify(d('a', 5)) + '\n{torn\n')
 assert.equal(readCredits(dir).entries.length, 1)
 writeFileSync(creditsFile(dir), 'x'.repeat(1_000_001))
 assert.equal(readCredits(dir).refused, 'too large')
-// planAllocation: one route (default all unallocated), a percent split, and refusals that write nothing
+// planAllocation: one route (default all unallocated), a mixed-case route folded, and refusals that write nothing
 const log0: CreditEntry[] = [d('a', 1001)]
-let plan = planAllocation(log0, { donation: 'a', split: [{ route: 'project', percent: 60 }, { route: 'environment', percent: 40 }] })
+let plan = planAllocation(log0, { donation: 'a', route: 'Upstream:Acme/Lib' })
 assert.ok('entries' in plan)
 const after = foldCredits([...log0, ...(plan as any).entries])
 assert.equal(after.balance, 0); assert.deepEqual(after.errors, [])
-assert.equal(after.allocated.project + after.allocated.environment, 1001)
+assert.deepEqual(after.allocated, { 'upstream:acme/lib': 1001 })
 plan = planAllocation(log0, { donation: 'a', route: 'project', cents: 400 })
 assert.equal(foldCredits([...log0, ...(plan as any).entries]).balance, 601)
-for (const bad of [{ donation: 'zz', route: 'project' }, { donation: 'a', route: 'nope' }, { donation: 'a', route: 'project', cents: 1002 }, { donation: 'a', route: 'project', cents: 1.5 },
-  { donation: 'a', split: [{ route: 'project', percent: 50 }] }, { donation: 'a', split: 'x' }]) assert.ok('error' in planAllocation(log0, bad as any), JSON.stringify(bad))
+for (const bad of [{ donation: 'zz', route: 'project' }, { donation: 'a', route: 'nope' }, { donation: 'a', route: 'project', cents: 1002 }, { donation: 'a', route: 'project', cents: 1.5 }, { donation: 'a' }]) assert.ok('error' in planAllocation(log0, bad as any), JSON.stringify(bad))
 // credit already set aside cannot be set aside twice
 assert.ok('error' in planAllocation([...log0, ...(planAllocation(log0, { donation: 'a', route: 'project' }) as any).entries], { donation: 'a', route: 'environment' }))
 

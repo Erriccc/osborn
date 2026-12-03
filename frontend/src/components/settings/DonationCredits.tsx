@@ -12,6 +12,7 @@ import type { AgentRequest } from '@/lib/agent-read'
 interface Donation { id: string; donor: string; cents: number; remaining: number; allocated: Record<string, number>; spent: { run: string; issue?: number; cents: number; route?: string }[]; refunded: number; expired: boolean }
 interface CreditsState { balance: number; allocated: Record<string, number>; donations: Donation[]; errors: string[] }
 
+// Mirrors BASE_ROUTES and the `upstream:owner/name` rule in agent/src/credit-ledger.ts (the frontend cannot import agent code); the agent refuses anything else.
 const ROUTES: [string, string][] = [['project', 'This project'], ['environment', 'A dev environment']]
 const money = (cents: number) => `$${(cents / 100).toFixed(2)}`
 const routeName = (r: string) => ROUTES.find(([v]) => v === r)?.[1] ?? r.replace('upstream:', 'Upstream ')
@@ -36,7 +37,7 @@ export default function DonationCredits({ request, ready = true }: { request: Ag
   return (
     <>
       <SettingsRow label="Donation credits"
-        sublabel={state.errors.length ? state.errors[0] : `${money(state.balance)} not set aside${Object.keys(state.allocated).length ? '. Set aside: ' + Object.entries(state.allocated).map(([r, c]) => `${routeName(r)} ${money(c)}`).join(', ') : ''}.`} />
+        sublabel={`${money(state.balance)} not set aside${Object.keys(state.allocated).length ? '. Set aside: ' + Object.entries(state.allocated).map(([r, c]) => `${routeName(r)} ${money(c)}`).join(', ') : ''}.${state.errors.length ? ` ${state.errors.length} credit log line(s) were refused.` : ''}`} />
       <SettingsRow stacked label="Set aside for" sublabel="Moves a sponsor's unused credit to one place for good.">
         <div className="flex flex-col gap-2 sm:flex-row">
           <select aria-label="Route" value={route} onChange={(e) => pick(e.target.value)} className={inputClass}>

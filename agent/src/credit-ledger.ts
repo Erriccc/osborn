@@ -19,7 +19,8 @@ export type CreditEntry =
   | { kind: 'expire'; id: string; at: string; donation: string }
 
 /** Where a pledge can go (#565): the project itself, a replicable dev environment, or an upstream project as `upstream:owner/name`. */
-const isRoute = (r: unknown): r is string => typeof r === 'string' && (r === 'project' || r === 'environment' || (r.startsWith('upstream:') && isRepoSlug(r.slice(9))))
+export const BASE_ROUTES = ['project', 'environment'] as const
+const isRoute = (r: unknown): r is string => typeof r === 'string' && r === r.toLowerCase() && ((BASE_ROUTES as readonly string[]).includes(r) || (r.startsWith('upstream:') && isRepoSlug(r.slice(9))))
 export interface DonationState {
   id: string; donor: string; cents: number
   /** Unspent and unallocated: what the streamer can still allocate, and what a spend with no route draws from. */
@@ -35,16 +36,6 @@ export interface CreditState {
   /** Live credit set aside, by route. */
   allocated: Record<string, number>
   donations: DonationState[]; errors: string[]
-}
-
-/** Split `cents` by whole percentages that add to 100 (a sponsor's choice or a streamer's default), the remainder going to the largest shares first, so the parts always sum to `cents`. Null for a bad split. */
-function splitByPercent(cents: number, split: { route: string; percent: number }[]): { route: string; cents: number }[] | null {
-  if (!posInt(cents) || !split.length || split.some((p) => !isRoute(p.route) || !Number.isInteger(p.percent) || p.percent <= 0)) return null
-  if (new Set(split.map((p) => p.route)).size !== split.length || split.reduce((n, p) => n + p.percent, 0) !== 100) return null
-  const parts = split.map((p) => ({ route: p.route, percent: p.percent, cents: Math.floor((cents * p.percent) / 100) }))
-  let left = cents - parts.reduce((n, p) => n + p.cents, 0)
-  for (const p of [...parts].sort((a, b) => b.percent - a.percent)) { if (!left) break; p.cents++; left-- }
-  return parts.filter((p) => p.cents > 0).map(({ route, cents }) => ({ route, cents }))
 }
 
 /** Fold the log. An entry that breaks a rule is reported and skipped, so a bad line never changes a balance. */
@@ -110,20 +101,18 @@ export function foldCredits(entries: CreditEntry[], opts: { perIssueCapCents?: n
 
 /**
  * The `allocate` entries for one donation's unallocated credit (#565): `cents` (default: all that is unallocated) for one
- * `route`, or split by a list of whole percentages. Checked by folding the log with the new entries, so a refusal is the
+ * `route` (case-folded). Checked by folding the log with the new entries, so a refusal is the
  * fold's own reason. Nothing is written here.
  */
-export function planAllocation(entries: CreditEntry[], req: { donation?: unknown; cents?: unknown; route?: unknown; split?: unknown }, now = new Date().toISOString()): { entries: CreditEntry[] } | { error: string } {
+export function planAllocation(entries: CreditEntry[], req: { donation?: unknown; cents?: unknown; route?: unknown }, now = new Date().toISOString()): { entries: CreditEntry[] } | { error: string } {
   const before = foldCredits(entries)
   const d = typeof req.donation === 'string' ? before.donations.find((x) => x.id === req.donation) : undefined
   if (!d || d.expired) return { error: 'unknown or expired donation' }
   const cents = req.cents === undefined ? d.remaining : req.cents
   if (!posInt(cents)) return { error: 'cents must be a positive whole number' }
-  const parts = req.split !== undefined
-    ? splitByPercent(cents, Array.isArray(req.split) ? req.split.map((p: any) => ({ route: p?.route, percent: p?.percent })) : [])
-    : isRoute(req.route) ? [{ route: req.route, cents }] : null
-  if (!parts) return { error: 'send a route (project, environment or upstream:owner/name) or a split of whole percentages that adds to 100' }
-  const added: CreditEntry[] = parts.map((p) => ({ kind: 'allocate', id: randomUUID(), at: now, donation: d.id, route: p.route.toLowerCase(), cents: p.cents }))
+  const route = typeof req.route === 'string' ? req.route.toLowerCase() : req.route
+  if (!isRoute(route)) return { error: 'send a route: project, environment or upstream:owner/name' }
+  const added: CreditEntry[] = [{ kind: 'allocate', id: randomUUID(), at: now, donation: d.id, route, cents }]
   const after = foldCredits([...entries, ...added])
   return after.errors.length > before.errors.length ? { error: after.errors[after.errors.length - 1] } : { entries: added }
 }
