@@ -299,8 +299,8 @@ export function renderLedger(l, duplicates: number[][], url = `https://github.co
     : `## ${h} (${a.length})\n${a.length ? a.join('\n') : 'none'}`
   return [
     LEDGER_MARKER,
-    '## Merge next',
-    ...(merge.length ? [`${merge.length} open PR${merge.length === 1 ? '' : 's'}, in the order to merge them (ready ones first, then those that unblock the most):`, merge.join('\n')] : ['none']),
+    `## Merge next (${merge.length})`,
+    ...(merge.length ? ['In the order to merge them (ready ones first, then those that unblock the most):', merge.join('\n')] : ['none']),
     sec('Waiting on you', waiting),
     sec('Leftovers after merge', left),
     sec('Likely duplicates', dupes),
