@@ -40,6 +40,7 @@ export function validatePacket(p: any, core: CoreAgents): string[] {
   for (const d of dropped) bad.push(`agent ${d.name}: ${d.reason}`)
   // The hash covers the raw rows: a disabled row or a name that normalises differently must not ride along unreported.
   for (const r of rows) if (r?.enabled !== undefined || storeName(r?.name) !== r?.name) bad.push(`agent ${JSON.stringify(r?.name)}: must not set enabled, and its name must be a-z, 0-9, -`)
+  for (const r of rows) for (const k of ['prompt', 'description']) if (typeof r?.[k] === 'string' && (r[k].replace(HIDDEN_CHARS, '') !== r[k])) bad.push(`agent ${r?.name}: ${k} has hidden characters`)
   for (const r of rows) if (r?.role !== undefined && !isRole(r.role)) bad.push(`agent ${r?.name}: unknown role`)
   const chain = p.workflow?.chain
   if (!Array.isArray(chain) || !chain.length) bad.push('workflow.chain must list the agents in order')
