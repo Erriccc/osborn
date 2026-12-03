@@ -765,7 +765,8 @@ export async function stopMachineCold(sandboxId: string): Promise<boolean> {
 /**
  * Auto-grow (#429): when the machine's own /health says its volume is 85%+ full, extend it by 10 GB
  * up to 100 GB. The fullness is read here from the machine's /health, not from the caller; the machine
- * runs the user's code, so the 100 GB ceiling and the pending-resize check are the real bounds.
+ * runs the user's code, so it can ask for a grow: the real bounds are the 100 GB ceiling, the pending-resize
+ * check and the 60 s per-sandbox cooldown (in memory, reset on a frontend restart), at most +10 GB a minute.
  * Triggered by a dashboard visit (the only sender of `grow_disk`).
  */
 const growLastAt = new Map<string, number>()
@@ -780,8 +781,9 @@ export async function growVolume(sandboxId: string): Promise<{ grew: boolean; fr
   const { disk } = await readOsbornHealth(sandboxId)
   if (!disk) return { grew: false, reason: 'no_disk_reading' }
   try {
-    const vols = await api<{ id: string; size_gb: number }[]>('GET', `/v1/apps/${appName}/volumes`)
-    const vol = vols?.[0]
+    const vols = await api<{ id: string; size_gb: number; state?: string }[]>('GET', `/v1/apps/${appName}/volumes`)
+    // Skip a volume Fly is destroying; first live one otherwise.
+    const vol = vols?.find(v => !/destroy|deleted/i.test(v.state ?? ''))
     if (!vol) return { grew: false, reason: 'no_volume' }
     const plan = planVolumeGrow(vol.size_gb, disk.pct, disk.totalGb)
     if (!plan.grow) {
