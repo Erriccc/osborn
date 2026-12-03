@@ -24,6 +24,7 @@ import { checkSandboxClaim, claimSandboxForUser, knownSandboxClaim } from '@/lib
 import { connectUserAgent, lookupSandbox } from '@/lib/connect-agent'
 import { touchLastSeen } from '@/lib/last-seen'
 import { volumeSyncProblem } from '@/lib/volume-sync'
+import { growVolume } from '@/lib/machines'
 
 // lookupSandbox's undefined is "unknown": answered with lookupFailed(), never
 // "no sandbox" (which clears the record or provisions another).
@@ -409,6 +410,19 @@ export async function POST(request: Request) {
         }).eq('user_id', user.id)
       }
       return NextResponse.json({ success: ok })
+    }
+
+    case 'grow_disk': {
+      // Fly volumes only (#429). The machine's own /health decides; the caller sends no size.
+      if (!sandboxId) {
+        return NextResponse.json({ error: 'sandboxId required' }, { status: 400 })
+      }
+      if (process.env.CLOUD_PROVIDER !== 'machines') {
+        return NextResponse.json({ grew: false, reason: 'unsupported_provider' })
+      }
+      const growDenied = await rejectIfNotOwned(sandboxId)
+      if (growDenied) return growDenied
+      return NextResponse.json(await growVolume(sandboxId))
     }
 
     case 'delete': {

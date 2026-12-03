@@ -22,6 +22,7 @@
 
 import { forwardHostEnv, livekitRoom, stripDeniedMachineEnv } from './platform-env'
 import { volumeSyncProblem, type VolumeSyncStatus } from './volume-sync'
+import { planVolumeGrow } from './volume-grow'
 
 // ─────────────────────────────────────────
 // Types
@@ -758,6 +759,33 @@ export async function stopMachineCold(sandboxId: string): Promise<boolean> {
   } catch (err) {
     console.error(`[machines] stopMachineCold failed: ${(err as Error).message}`)
     return false
+  }
+}
+
+/**
+ * Auto-grow (#429): when the machine's own /health says its volume is 85%+ full, extend it by 10 GB
+ * up to 100 GB. The fullness is read here from the machine, never taken from the caller.
+ */
+export async function growVolume(sandboxId: string): Promise<{ grew: boolean; fromGb?: number; toGb?: number; reason?: string }> {
+  const appName = sandboxId
+  let pct: number | null = null
+  try {
+    const res = await fetch(`https://${appName}.fly.dev/health`, { signal: AbortSignal.timeout(5000) })
+    if (res.ok) pct = ((await res.json()) as { disk?: { pct?: number } }).disk?.pct ?? null
+  } catch { /* unreadable: no grow */ }
+  if (pct === null) return { grew: false, reason: 'no_disk_reading' }
+  try {
+    const vols = await api<{ id: string; size_gb: number }[]>('GET', `/v1/apps/${appName}/volumes`)
+    const vol = vols?.[0]
+    const plan = planVolumeGrow(vol?.size_gb, pct)
+    if (!vol || !plan.grow) return { grew: false, reason: plan.grow ? 'no_volume' : plan.reason }
+    await api('PUT', `/v1/apps/${appName}/volumes/${vol.id}/extend`, { size_gb: plan.toGb })
+    // Cost event: one line per extension so the owner can see every grow.
+    console.warn(`[machines] volume grown ${plan.fromGb} -> ${plan.toGb} GB on ${appName} (${pct}% full)`)
+    return { grew: true, fromGb: plan.fromGb, toGb: plan.toGb }
+  } catch (err) {
+    console.warn(`[machines] growVolume failed on ${appName}: ${(err as Error).message}`)
+    return { grew: false, reason: 'fly_error' }
   }
 }
 
