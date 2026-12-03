@@ -421,7 +421,7 @@ else if (isMain) {
     const skip = self ? [self.number] : []
     const r = sweep({ issues: issues.filter((i) => !skip.includes(i.number)), prs, openPrs, branches, comments, config })
     const checks = {}
-    for (const p of openPrs) checks[p.head?.sha] = (() => { try { return gh(`repos/${REPO}/commits/${p.head?.sha}/check-runs?per_page=100`).flatMap((x) => x.check_runs ?? []) } catch { return [] } })()
+    for (const p of openPrs) checks[p.head?.sha] = (() => { try { return gh(`repos/${REPO}/commits/${p.head?.sha}/check-runs?per_page=100`).flatMap((x) => x.check_runs ?? []) } catch { return [{ status: 'unread' }] } })() // unreadable is not green: show it as running
     const l = ledger({ items, openPrs, mergedPrs: prs, comments, checks, skip })
     let body = renderLedger(l, r.duplicates)
     if (body.length > 65000) body = `${body.slice(0, 64000)}${(body.slice(0, 64000).match(/<details>/g) ?? []).length > (body.slice(0, 64000).match(/<\/details>/g) ?? []).length ? '\n\n</details>' : ''}\n\n(truncated at GitHub's body limit: run \`npx tsx scripts/issue-sweep.ts --ledger\` for the full list)`
