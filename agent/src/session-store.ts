@@ -73,9 +73,9 @@ export interface RecallHit {
 }
 
 /** A recall hit's text with runs of blank lines folded, cut to `max` characters. Shared with the per-turn recall block. */
-export function clipHitText(text: string, max: number): string {
+export function clipHitText(text: string, max: number, suffix = ' …'): string {
   const body = text.replace(/\n{3,}/g, '\n\n').trim()
-  return body.length > max ? body.slice(0, max) + ' …' : body
+  return body.length > max ? body.slice(0, max) + suffix : body
 }
 
 export interface StoreStats {

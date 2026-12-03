@@ -64,7 +64,7 @@ function resolveDbPath(opts: Record<string, string | boolean>, cwd: string): str
 
 function fmtHit(h: RecallHit, maxChars: number): string {
   const head = `[${h.source} L${h.lineNum} · ${h.msgType}${h.toolName ? `:${h.toolName}` : ''} · ${h.matchedBy}${h.model ? ` · ${h.model}` : ''}] ${h.ts || ''}`
-  const body = clipHitText(h.text, maxChars > 0 ? maxChars : Infinity)
+  const body = clipHitText(h.text, maxChars > 0 ? maxChars : Infinity, ' …[truncated]')
   return `${head}\n${body}`
 }
 
@@ -112,11 +112,8 @@ export async function main(argv: string[]): Promise<number> {
 
   const db = openStore(dbPath)
   try {
-    let hits = await recall(db, query, { mode, topK, embed: embed ?? undefined, scopeCwd: scope })
-    if (typeof opts.type === 'string') {
-      const types = new Set((opts.type as string).split(',').map(s => s.trim()))
-      hits = hits.filter(h => types.has(h.msgType))
-    }
+    const msgTypes = typeof opts.type === 'string' ? (opts.type as string).split(',').map(s => s.trim()) : undefined
+    const hits = await recall(db, query, { mode, topK, embed: embed ?? undefined, scopeCwd: scope, msgTypes })
 
     if (opts.json) {
       console.log(JSON.stringify({ query, mode, dbPath, count: hits.length, hits }, null, 2))
