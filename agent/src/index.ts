@@ -6670,10 +6670,9 @@ async function main() {
 
       // Error handler
       sess.on('error' as any, (ev: any) => {
-        // The event's own type is always 'error'; the session wraps the plugin's TTSError/STTError/LLMError {type, label, recoverable, error}.
-        const msg = ev.error?.message || ev.error?.error?.message || String(ev.error?.label ?? ev.error)
-        const errType = ev.error?.type || ev.type || 'unknown'
-        const recoverable = ev.error?.recoverable ?? ev.recoverable
+        const msg = ev.error?.error?.message || String(ev.error?.label ?? ev.error)
+        const errType = ev.error?.type || 'unknown'  // ev.type is always 'error'; ev.error is the TTS/STT/LLM/realtime error {type, label, error, recoverable}
+        const recoverable = ev.error?.recoverable
 
         // 0.9.68: counter mirror — increment for recoverable:false same as SDK does
         if (recoverable === false) {
