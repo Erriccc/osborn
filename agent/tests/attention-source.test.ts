@@ -61,18 +61,17 @@ test('toCandidate claimed, review, closed, malformed', () => {
   assert.equal(toCandidate('a/b', [], { foo: 1 } as any), null)
 })
 
-test('cardText orders needs and marks sponsored', () => {
-  const m = (over: any) => ({ repo: 'a/b', number: 1, title: 'Title', need: 'author', evidence: 'we need a parser', topic: 'parser', sponsored: false, ...over })
+test('cardText orders needs', () => {
+  const m = (over: any) => ({ repo: 'a/b', number: 1, title: 'Title', need: 'author', evidence: 'we need a parser', topic: 'parser', ...over })
   const text = cardText({
-    review: [m({ number: 2, title: 'Review me', need: 'review', sponsored: true })],
+    review: [m({ number: 2, title: 'Review me', need: 'review' })],
     author: [m({ number: 1, title: 'Write me' })],
   } as any)
   assert.ok(text.indexOf('Needs an author:') >= 0 && text.indexOf('Needs a reviewer:') > text.indexOf('Needs an author:'))
   const [authorPart, reviewPart] = text.split('Needs a reviewer:')
   assert.ok(authorPart.includes('a/b#1') && authorPart.includes('Write me') && authorPart.includes('we need a parser'))
   assert.ok(authorPart.includes('github.com'))
-  assert.ok(!authorPart.includes('[Sponsored] '))
-  assert.ok(reviewPart.includes('[Sponsored] ') && reviewPart.includes('a/b#2') && reviewPart.includes('github.com'))
+  assert.ok(reviewPart.includes('a/b#2') && reviewPart.includes('github.com'))
 })
 
 const issue = (n: number, title: string, extra: any = {}) => ({ number: n, title, state: 'open', assignees: [], labels: [{ name: 'help wanted' }], ...extra })
@@ -83,11 +82,12 @@ const fakeGh = (issues: Record<string, any[]>) => async (p: string): Promise<any
   for (const r of Object.keys(issues)) if (p.includes(`/repos/${r}/issues`) && p.includes('help%20wanted')) return issues[r]
   return null
 }
+const stubMatch = (repos: string[]) => (async (topic: string) => ({ topic, matches: repos.map((repo) => ({ repo, language: '' })), excluded: [], notes: [] })) as any
 const flat = (r: any): any[] => Array.isArray(r) ? r : [...(r?.review ?? []), ...(r?.author ?? [])]
 
 test('liveCandidates reads help wanted issues and skips opted-out repos', async () => {
   const gh = fakeGh({ 'ok/repo': [issue(7, 'Rust parser crash')], 'no/thanks': [issue(8, 'Rust parser bug')] })
-  const r = (await liveCandidates('rust parser', { gh, optedOut: ['no/thanks'], repos: ['ok/repo', 'no/thanks'] })).candidates
+  const r = (await liveCandidates('rust parser', { gh, optedOut: ['no/thanks'], match: stubMatch(['ok/repo', 'no/thanks']) })).candidates
   assert.ok(r.some((c: any) => c.repo === 'ok/repo' && c.number === 7))
   assert.ok(!r.some((c: any) => c.repo === 'no/thanks'))
 })
@@ -101,10 +101,19 @@ test('suggestFromTalk never returns closed, assigned or opted-out items', async 
     ],
     'no/thanks': [issue(4, 'Rust parser opted out')],
   })
-  const r = flat((await suggestFromTalk('the rust parser crash on empty input is annoying', 'rust parser', { gh, optedOut: ['no/thanks'], repos: ['ok/repo', 'no/thanks'] })).result)
+  const r = flat((await suggestFromTalk('the rust parser crash on empty input is annoying', 'rust parser', { gh, optedOut: ['no/thanks'], match: stubMatch(['ok/repo', 'no/thanks']) })).result)
   assert.ok(r.some((m) => m.number === 1))
   assert.ok(!r.some((m) => m.repo === 'no/thanks'))
   assert.ok(!r.some((m) => m.number === 2 || m.number === 3))
+})
+
+test('attention messages are controller-only', async () => {
+  const { checkControlSender, CONTROL_MESSAGE_TYPES } = await import('../src/data-sender-auth.js')
+  for (const type of ['attention_suggest', 'attention_optout']) {
+    assert.ok(CONTROL_MESSAGE_TYPES.has(type))
+    assert.equal(checkControlSender(type, 'user-ctrl', 'user-ctrl').ok, true)
+    assert.equal(checkControlSender(type, 'user-other', 'user-ctrl').ok, false)
+  }
 })
 
 let failed = 0

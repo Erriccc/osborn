@@ -6,7 +6,7 @@
  * apart from those that need an author, because review labour is the scarce one.
  */
 
-import { STOPWORDS } from './stopwords.js'
+import { SPEECH_STOPWORDS } from './stopwords.js'
 
 export interface AttentionCandidate {
   repo: string // owner/name
@@ -19,8 +19,6 @@ export interface AttentionCandidate {
   needsReview: boolean
   /** Topic words the project or issue is known by (repo topics, labels). */
   topics: string[]
-  /** Paid placement: the card must say so. */
-  sponsored?: boolean
 }
 
 export interface AttentionMatch {
@@ -32,12 +30,11 @@ export interface AttentionMatch {
   evidence: string
   /** The topic term that matched. */
   topic: string
-  sponsored: boolean
 }
 
 export interface AttentionResult { review: AttentionMatch[]; author: AttentionMatch[] }
 
-const STOP = new Set([...STOPWORDS, 'fix', 'add', 'issue', 'bug', 'help', 'wanted', 'support', 'use', 'new', 'open', 'source'])
+const STOP = new Set([...SPEECH_STOPWORDS, 'fix', 'add', 'issue', 'bug', 'help', 'wanted', 'support', 'use', 'new', 'open', 'source'])
 
 const words = (s: string): string[] => s.toLowerCase().split(/[^a-z0-9+#.]+/).map((w) => w.replace(/^\.+|\.+$/g, '')).filter(Boolean)
 
@@ -81,7 +78,7 @@ export function matchTranscript(
       if (!strong && hit.length < 2) continue
       seen.add(key)
       scored.push({
-        m: { repo: c.repo, number: c.number, title: c.title, need: c.needsReview ? 'review' : 'author', evidence: s, topic: (strong ?? hit[0]).term, sponsored: !!c.sponsored },
+        m: { repo: c.repo, number: c.number, title: c.title, need: c.needsReview ? 'review' : 'author', evidence: s, topic: (strong ?? hit[0]).term },
         score: hit.length + (strong ? 1 : 0),
       })
       break

@@ -19,7 +19,7 @@ const candidates: AttentionCandidate[] = [
   c({ repo: 'rust-lang/rust', number: 3, topics: ['rust'], state: 'closed' }),
   c({ repo: 'rust-lang/rust', number: 4, topics: ['rust'], claimed: true }),
   c({ repo: 'kubernetes-sigs/operator-sdk', number: 10, topics: ['kubernetes'] }),
-  c({ repo: 'cloud/k8s-tools', number: 11, topics: ['kubernetes'], sponsored: true }),
+  c({ repo: 'cloud/k8s-tools', number: 11, topics: ['kubernetes'] }),
   c({ repo: 'sveltejs/svelte', number: 20, topics: ['svelte'], needsReview: true }),
   c({ repo: 'SvelteJS/Kit', number: 21, topics: ['svelte'] }),
   c({ repo: 'old/cobol', number: 30, topics: ['cobol'] }),
@@ -85,13 +85,6 @@ test('review and author needs are listed separately', () => {
   assert.ok(r.author.some((m) => m.repo === 'rust-lang/rust' && m.number === 2))
   assert.ok(!r.author.some((m) => m.number === 1 && m.repo === 'rust-lang/rust'))
   assert.ok(!r.review.some((m) => m.number === 2 && m.repo === 'rust-lang/rust'))
-})
-
-test('sponsored placement is labelled', () => {
-  const r = run()
-  assert.equal(find(r, 'cloud/k8s-tools', 11)?.sponsored, true)
-  assert.equal(find(r, 'kubernetes-sigs/operator-sdk', 10)?.sponsored, false)
-  assert.equal(find(r, 'rust-lang/rust', 1)?.sponsored, false)
 })
 
 test('unrelated candidate is not proposed', () => {

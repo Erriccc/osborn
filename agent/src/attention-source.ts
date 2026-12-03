@@ -1,6 +1,6 @@
 // Attention funding (#575): the I/O around the pure matcher in attention-match.ts. A rolling window of
 // what was said, live candidates read from GitHub (state read now, never cached), the maintainer opt-out
-// list, and the card text with its sponsored disclosure. Nothing here posts or speaks on its own: the
+// list, and the card text. Nothing here posts or speaks on its own: the
 // streamer asks (`attention_suggest`), the agent answers with `attention_cards`.
 import { mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -58,7 +58,7 @@ export function setOptOut(repo: string, out: boolean, file = optOutFile()): bool
 const CANDIDATE_REPOS = 6
 const PER_REPO = 8
 
-/** An issue or PR from GitHub's list endpoint as a candidate; state, assignees and linked work are read now. */
+/** An issue or PR from GitHub's list endpoint as a candidate; state and assignees are read now. */
 export function toCandidate(repo: string, topics: string[], it: any): AttentionCandidate | null {
   if (!it || typeof it.number !== 'number' || typeof it.title !== 'string') return null
   const isPr = !!it.pull_request
@@ -79,13 +79,10 @@ export function toCandidate(repo: string, topics: string[], it: any): AttentionC
  * (`matchRepos`: maintained, not opted out by the repo itself); the issue state is read here, at the
  * moment of the call. A repo whose read fails is skipped, a rate limit ends the list early.
  */
-export async function liveCandidates(topic: string, opts: { gh?: GhGet; optedOut?: Iterable<string>; repos?: string[] } = {}): Promise<{ candidates: AttentionCandidate[]; notes: string[] }> {
+export async function liveCandidates(topic: string, opts: { gh?: GhGet; optedOut?: Iterable<string>; match?: typeof matchRepos } = {}): Promise<{ candidates: AttentionCandidate[]; notes: string[] }> {
   const gh = opts.gh ?? makeGh()
   const out = new Set([...(opts.optedOut ?? readOptOut())].map((r) => r.toLowerCase()))
-  // `repos` (owner/name) skips the repo search: the streamer named them.
-  const { matches, notes } = opts.repos
-    ? { matches: opts.repos.filter(isRepoSlug).map((repo) => ({ repo, language: '' })), notes: [] as string[] }
-    : await matchRepos(topic, { gh, limit: CANDIDATE_REPOS + out.size })
+  const { matches, notes } = await (opts.match ?? matchRepos)(topic, { gh, limit: CANDIDATE_REPOS + out.size })
   const candidates: AttentionCandidate[] = []
   const stop = notes.slice()
   for (const m of matches.filter((x) => !out.has(x.repo.toLowerCase())).slice(0, CANDIDATE_REPOS)) {
@@ -116,13 +113,10 @@ export async function liveCandidates(topic: string, opts: { gh?: GhGet; optedOut
 
 // ── Card text ────────────────────────────────────────────────────────────────
 
-/** Spoken or shown label for a paid placement; the card never hides it. */
-export const SPONSORED_LABEL = 'Sponsored'
-
 /** The card for the streamer: author needs first, review needs after, each with the quoted trigger and its link. */
 export function cardText(r: AttentionResult): string {
   const line = (m: AttentionResult['author'][number]) =>
-    `- ${m.sponsored ? `[${SPONSORED_LABEL}] ` : ''}${m.repo}#${m.number} ${m.title}: heard "${m.evidence.slice(0, 160)}" (${m.topic}) https://github.com/${m.repo}/issues/${m.number}`
+    `- ${m.repo}#${m.number} ${m.title}: heard "${m.evidence.slice(0, 160)}" (${m.topic}) https://github.com/${m.repo}/issues/${m.number}`
   const parts: string[] = []
   if (r.author.length) parts.push(`Needs an author:\n${r.author.map(line).join('\n')}`)
   if (r.review.length) parts.push(`Needs a reviewer:\n${r.review.map(line).join('\n')}`)
@@ -130,7 +124,7 @@ export function cardText(r: AttentionResult): string {
 }
 
 /** One request: what was said, matched against live candidates for the topic. */
-export async function suggestFromTalk(talk: string, topic: string, opts: { gh?: GhGet; optedOut?: Iterable<string>; repos?: string[] } = {}): Promise<{ result: AttentionResult; text: string; notes: string[] }> {
+export async function suggestFromTalk(talk: string, topic: string, opts: { gh?: GhGet; optedOut?: Iterable<string>; match?: typeof matchRepos } = {}): Promise<{ result: AttentionResult; text: string; notes: string[] }> {
   const optedOut = [...(opts.optedOut ?? readOptOut())]
   const { candidates, notes } = await liveCandidates(topic, { ...opts, optedOut })
   const result = matchTranscript(talk, candidates, { optedOut })
