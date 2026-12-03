@@ -1,11 +1,12 @@
 // Run: cd frontend && npx --yes tsx tests/follow-through-route.test.ts
-// Spec (#378): POST /api/follow-through files a voice session's open items as GitHub
-// issues. Sync-token auth (like /api/phone/code), a per-account repo allowlist, a daily
-// per-account cap, only the user's own explicit mic asks go into a public repo (unknown
-// visibility counts as public), skip when an open or dismissed (not_planned) issue has the
-// key, issues are inert (mentions, links, images and issue refs neutralized, no assignees,
-// only follow-through + osborn:proposed/osborn:noted labels), and the bug report mirror
-// behaves as before.
+// Spec (#378, #653): POST /api/follow-through files a voice session's open items as GitHub
+// issues into the project's server-side link (`{projectId, items}`; see follow-through-link.test.ts
+// for the link rules themselves). Sync-token auth (like /api/phone/code), the linked repo must be
+// one the server can push to with issues on, a daily per-account cap, only the user's own explicit
+// mic asks go into a public repo (unknown visibility counts as public) and only when the security
+// hold releases them, skip when an open or dismissed (not_planned) issue has the key, issues are
+// inert (mentions, links, images and issue refs neutralized, no assignees, only follow-through +
+// osborn:proposed/osborn:noted labels), and the bug report mirror behaves as before.
 import Module from 'node:module'
 
 const results: [string, boolean, string?][] = []
@@ -36,21 +37,49 @@ function asNewAccount() {
   process.env.ADMIN_EMAILS = `someone-else@example.com, ${emails(USER)}`
 }
 process.env.GITHUB_TOKEN = 'ghp_test_token_not_real'
+// The security hold's classifier (lib/security-hold.ts via resolveTextProvider) is answered by the
+// fetch stub below with SAFE for every item it is shown, so only the keyword screen and the
+// explicit-ask rules decide here. Fail-closed classifier cases live in security-hold.test.ts and
+// follow-through-link.test.ts.
+process.env.FIREWORKS_API_KEY = 'fw_test_key_not_real'
+delete process.env.Z_AI_PERSONAL_API_KEY
+delete process.env.ZAI_API_KEY
 
-// ── Supabase: instances(sync_token → user_id) ──
+// ── Project links: project_repos(user_id, project_id → github_repo) ──
+// Each repo a test files to gets its own project id; `fileTo` links it for the current account.
+const links: { user_id: string; project_id: string; github_repo: string }[] = []
+const projectIds = new Map<string, string>()
+function projectFor(repo: string): string {
+  let id = projectIds.get(repo)
+  if (!id) { id = `dir:${(projectIds.size + 1).toString(16).padStart(16, '0')}`; projectIds.set(repo, id) }
+  return id
+}
+function linkFor(repo: string, user = USER): string {
+  const projectId = projectFor(repo)
+  if (!links.some((l) => l.user_id === user && l.project_id === projectId)) links.push({ user_id: user, project_id: projectId, github_repo: repo })
+  return projectId
+}
+
+// ── Supabase: instances(sync_token → user_id), project_repos ──
+const fromTable = (table: string) => {
+  const filters: [string, any][] = []
+  const rows = () => table === 'instances'
+    ? (filters.some(([k, v]) => k === 'sync_token' && tokens.has(v)) ? [{ user_id: tokens.get(filters.find(([k]) => k === 'sync_token')![1]) }] : [])
+    : table === 'project_repos'
+      ? links.filter((r) => filters.every(([k, v]) => (r as any)[k] === v))
+      : []
+  const b: any = {
+    select: () => b,
+    eq: (k: string, v: any) => { filters.push([k, v]); return b },
+    limit: async () => ({ data: rows(), error: null }),
+  }
+  return b
+}
 const mocks: Record<string, any> = {
   'next/server': { NextResponse: { json: (body: any, init?: any) => ({ body, status: init?.status ?? 200 }) } },
   '@/lib/sandbox-claims': {
     serviceClient: () => ({
-      from: () => {
-        let tok = ''
-        const b: any = {
-          select: () => b,
-          eq: (_k: string, v: string) => { tok = v; return b },
-          limit: async () => ({ data: tokens.has(tok) ? [{ user_id: tokens.get(tok) }] : [] }),
-        }
-        return b
-      },
+      from: fromTable,
       auth: { admin: { getUserById: async (id: string) => lookupFails.has(id)
         ? { data: { user: null }, error: { message: 'not found' } }
         : ({ data: { user: { id, email: emails(id) } }, error: null }) } },
@@ -62,21 +91,26 @@ const mocks: Record<string, any> = {
   },
 }
 
-// ── GitHub stub ──
+// ── GitHub stub (and the classifier's chat-completions endpoint) ──
 type Issue = { number: number; html_url: string; body: string; state: string; state_reason?: string; labels: string[]; title: string; payload: any }
 const row = (i: Issue) => ({ title: i.title, number: i.number, html_url: i.html_url, body: i.body, state: i.state, state_reason: i.state_reason ?? null })
 const gh = { issues: new Map<string, Issue[]>(), labelPosts: [] as string[], creates: [] as any[], calls: [] as string[] }
-const privacy: Record<string, boolean | 'error' | 'readonly'> = { 'acme/public-repo': false, 'acme/private-repo': true, 'acme/broken-repo': 'error', 'acme/readonly-repo': 'readonly' }
+const privacy: Record<string, boolean | 'error' | 'readonly' | 'no-issues'> = { 'acme/public-repo': false, 'acme/private-repo': true, 'acme/broken-repo': 'error', 'acme/readonly-repo': 'readonly', 'acme/no-issues-repo': 'no-issues' }
 const json = (o: any, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json' } })
 ;(globalThis as any).fetch = async (url: string, init: any = {}) => {
   const u = new URL(url)
   const method = init.method ?? 'GET'
+  if (u.hostname === 'api.fireworks.ai') {
+    const user = String(JSON.parse(init.body).messages?.[1]?.content ?? '')
+    const nums = user.split('\n').map((l) => l.match(/^(\d+):/)?.[1]).filter(Boolean)
+    return json({ choices: [{ message: { content: nums.map((n) => `${n}: SAFE`).join('\n') } }] })
+  }
   gh.calls.push(`${method} ${u.pathname}${u.search}`)
   let m: RegExpMatchArray | null
   if (method === 'GET' && (m = u.pathname.match(/^\/repos\/([^/]+\/[^/]+)$/))) {
     const p = privacy[m[1]]
     if (p === 'error' || p === undefined) return json({ message: 'nope' }, 500)
-    return json({ private: p === true, permissions: { push: p !== 'readonly' } })
+    return json({ private: p === true, has_issues: p !== 'no-issues', permissions: { push: p !== 'readonly' } })
   }
   if (method === 'GET' && (m = u.pathname.match(/^\/repos\/([^/]+\/[^/]+)\/issues$/))) {
     return json((gh.issues.get(m[1]) ?? []).map(row))
@@ -120,30 +154,32 @@ async function main() {
   const route: any = await import('../src/app/api/follow-through/route')
   const mirror: any = await import('../src/lib/github-issue-mirror')
   const post = (body: any, token: string | null = GOOD_TOKEN) => route.POST(req(body, token))
+  // File into `repo` through the project linked to it for the current account (`extra` adds body fields).
+  const fileTo = (repo: string, items: any[], token: string | null = GOOD_TOKEN, extra: any = {}) => post({ projectId: linkFor(repo), items, ...extra }, token)
 
   await t('401 without or with unknown sync token', async () => {
     reset()
-    ok((await post({ repo: 'acme/private-repo', items: [item(1)] }, null)).status === 401, 'no token')
-    ok((await post({ repo: 'acme/private-repo', items: [item(1)] }, 'wrong-token-0123456789')).status === 401, 'unknown token')
+    ok((await fileTo('acme/private-repo', [item(1)], null)).status === 401, 'no token')
+    ok((await fileTo('acme/private-repo', [item(1)], 'wrong-token-0123456789')).status === 401, 'unknown token')
     ok(gh.calls.length === 0, 'no GitHub call before auth')
   })
 
   await t('413 oversize body', async () => {
     reset()
-    const r = await post({ repo: 'acme/private-repo', items: [item(1, { text: 'x'.repeat(40_000) })] })
+    const r = await fileTo('acme/private-repo', [item(1, { text: 'x'.repeat(40_000) })])
     ok(r.status === 413, `status ${r.status}`)
   })
 
   await t('403 for a repo the server cannot reach', async () => {
     reset()
-    const r = await post({ repo: 'someone/else', items: [item(1)] })
+    const r = await fileTo('someone/else', [item(1)])
     ok(r.status === 403, `status ${r.status}`)
     ok(gh.creates.length === 0 && !gh.calls.some((c) => c.startsWith('POST')), 'only a read, no write, for a refused repo')
   })
 
   await t('inferred item not filed into a public repo, explicit item is', async () => {
     reset()
-    const r = await post({ repo: 'acme/public-repo', items: [item(1), item(2, { source: 'inferred', kind: 'todo', origin: 'tool' })] })
+    const r = await fileTo('acme/public-repo', [item(1), item(2, { source: 'inferred', kind: 'todo', origin: 'tool' })])
     ok(r.status === 200, `status ${r.status}`)
     const by = Object.fromEntries(r.body.results.map((x: any) => [x.key, x.action]))
     ok(by[key(1)] === 'created', `explicit: ${by[key(1)]}`)
@@ -154,34 +190,40 @@ async function main() {
   await t('a security-sounding explicit ask is held on a public repo, filed on a private one', async () => {
     reset()
     const sec = (n: number) => item(n, { text: 'fix the vulnerability where the api key is exposed' })
-    const pub = await post({ repo: 'acme/public-repo', items: [sec(5)] })
-    ok(pub.body.results[0].action === 'held' && gh.creates.length === 0, JSON.stringify(pub.body.results))
-    const priv = await post({ repo: 'acme/private-repo', items: [sec(6)] })
+    const pub = await fileTo('acme/public-repo', [sec(5)])
+    ok(pub.body.results[0].action === 'held' && pub.body.results[0].why === 'security' && gh.creates.length === 0, JSON.stringify(pub.body.results))
+    const priv = await fileTo('acme/private-repo', [sec(6)])
     ok(priv.body.results[0].action === 'created', JSON.stringify(priv.body.results))
   })
 
-  await t('ordinary asks that mention tokens, leaks or passwords still file; real secret exposure is held', async () => {
+  // #653 widened the keyword screen: asks that mention tokens, leaks or passwords are now held off
+  // a public repo (fail closed) even when the classifier would say SAFE; they still file privately.
+  await t('asks that mention tokens, leaks or passwords file to a private repo; on a public one they and real secret exposure are held', async () => {
     reset()
     const ordinary = ['show the token count in the header', 'fix the memory leak in the poller', 'add a password reset screen to login']
-    const r = await post({ repo: 'acme/public-repo', items: ordinary.map((text, n) => item(30 + n, { text })) })
-    ok(r.body.results.every((x: any) => x.action === 'created'), JSON.stringify(r.body.results))
+    const priv = await fileTo('acme/private-repo', ordinary.map((text, n) => item(30 + n, { text })))
+    ok(priv.body.results.every((x: any) => x.action === 'created'), JSON.stringify(priv.body.results))
+    reset()
+    const pub = await fileTo('acme/public-repo', ordinary.map((text, n) => item(30 + n, { text })))
+    ok(pub.body.results.every((x: any) => x.action === 'held' && x.why === 'security'), JSON.stringify(pub.body.results))
     const bad = ['the sync token is leaked in the logs', 'SECRET_KEY is hardcoded in the repo', 'XSS in the chat']
     reset()
-    const h = await post({ repo: 'acme/public-repo', items: bad.map((text, n) => item(40 + n, { text })) })
-    ok(h.body.results.every((x: any) => x.action === 'held'), JSON.stringify(h.body.results))
+    const h = await fileTo('acme/public-repo', bad.map((text, n) => item(40 + n, { text })))
+    ok(h.body.results.every((x: any) => x.action === 'held' && x.why === 'security'), JSON.stringify(h.body.results))
+    ok(gh.creates.length === 0, 'nothing created on the public repo')
   })
 
   await t('a meeting- or phone-sourced "explicit" item never files to a public repo', async () => {
     reset()
-    const r = await post({ repo: 'acme/public-repo', items: [item(3, { origin: 'meeting' }), item(4, { origin: 'phone' })] })
+    const r = await fileTo('acme/public-repo', [item(3, { origin: 'meeting' }), item(4, { origin: 'phone' })])
     ok(r.body.results.every((x: any) => x.action === 'held'), JSON.stringify(r.body.results))
     ok(gh.creates.length === 0, 'nothing created')
   })
 
-  await t('a repo the server cannot read or push to gets 403 (fail closed)', async () => {
+  await t('a repo the server cannot read, push to, or file issues in gets 403 (fail closed)', async () => {
     reset()
-    for (const repo of ['acme/broken-repo', 'acme/readonly-repo', 'someone/else']) {
-      const r = await post({ repo, items: [item(5)] })
+    for (const repo of ['acme/broken-repo', 'acme/readonly-repo', 'acme/no-issues-repo', 'someone/else']) {
+      const r = await fileTo(repo, [item(5)])
       ok(r.status === 403, `${repo}: status ${r.status}`)
     }
     ok(gh.creates.length === 0, 'nothing created')
@@ -189,7 +231,7 @@ async function main() {
 
   await t('private repo: inferred items file, marked noted and not a work order', async () => {
     reset()
-    const r = await post({ repo: 'acme/private-repo', items: [item(7, { source: 'inferred', kind: 'todo', origin: 'tool', text: 'wire the route' }), item(8, { origin: 'meeting', source: 'explicit' })] })
+    const r = await fileTo('acme/private-repo', [item(7, { source: 'inferred', kind: 'todo', origin: 'tool', text: 'wire the route' }), item(8, { origin: 'meeting', source: 'explicit' })])
     ok(r.body.results.every((x: any) => x.action === 'created'), JSON.stringify(r.body.results))
     for (const c of gh.creates) {
       ok(c.labels.includes('osborn:noted') && !c.labels.includes('osborn:proposed'), `labels ${c.labels}`)
@@ -205,36 +247,37 @@ async function main() {
     gh.issues.set('acme/private-repo', [
       { number: 1, html_url: 'https://github.com/acme/private-repo/issues/1', body: `old\n${marker(10)}`, state: 'closed', state_reason: 'not_planned', labels: ['follow-through'], title: 't', payload: {} },
     ])
-    const r = await post({ repo: 'acme/private-repo', items: [item(10), item(11)] })
+    const r = await fileTo('acme/private-repo', [item(10), item(11)])
     const by = Object.fromEntries(r.body.results.map((x: any) => [x.key, x]))
     ok(by[key(10)].action === 'skipped' && by[key(10)].url === 'https://github.com/acme/private-repo/issues/1', JSON.stringify(by[key(10)]))
     ok(by[key(11)].action === 'created', 'new one created')
     // A second identical POST creates nothing new.
-    const again = await post({ repo: 'acme/private-repo', items: [item(10), item(11)] })
+    const again = await fileTo('acme/private-repo', [item(10), item(11)])
     ok(again.body.results.every((x: any) => x.action === 'skipped'), JSON.stringify(again.body.results))
     ok(gh.creates.length === 1, `creates ${gh.creates.length}`)
   })
 
   await t('labels created once per repo per batch', async () => {
     reset()
-    await post({ repo: 'acme/public-repo', items: [item(20), item(21), item(22)] })
+    const r = await fileTo('acme/public-repo', [item(20), item(21), item(22)])
+    ok(r.body.results.every((x: any) => x.action === 'created'), JSON.stringify(r.body.results))
     const forRepo = gh.labelPosts.filter((l) => l.startsWith('acme/public-repo:'))
     ok(new Set(forRepo).size === forRepo.length, `duplicate label posts: ${forRepo}`)
   })
 
-  await t('body has redacted text and no session id, user id, email or path', async () => {
+  await t('body has redacted text and no session id, user id, email, path or project id', async () => {
     reset()
     const text = 'remind me to rotate sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUVWX in /home/founder/proj/.env for founder@example.com'
-    const r = await post({ repo: 'acme/private-repo', session_id: 'sess-SECRET-999', items: [item(30, { text })] })
+    const r = await fileTo('acme/private-repo', [item(30, { text })], GOOD_TOKEN, { session_id: 'sess-SECRET-999' })
     ok(r.body.results[0].action === 'created', JSON.stringify(r.body.results))
     const c = gh.creates[0]
     const hay = `${c.title}\n${c.body}`
-    for (const s of ['ABCDEFGHIJKLMNOP', '/home/founder', 'founder@', 'sess-SECRET-999', USER, GOOD_TOKEN]) ok(!hay.includes(s), `leaked ${s}`)
+    for (const s of ['ABCDEFGHIJKLMNOP', '/home/founder', 'founder@', 'sess-SECRET-999', USER, GOOD_TOKEN, projectFor('acme/private-repo')]) ok(!hay.includes(s), `leaked ${s}`)
   })
 
   await t('a mention in the item text comes out neutralized', async () => {
     reset()
-    await post({ repo: 'acme/private-repo', items: [item(40, { text: 'remind me to ask @someone and @helperbot to fix it' })] })
+    await fileTo('acme/private-repo', [item(40, { text: 'remind me to ask @someone and @helperbot to fix it' })])
     const c = gh.creates[0]
     ok(!/@[A-Za-z]/.test(c.title) && !/@[A-Za-z]/.test(c.body), `title=${c.title}`)
     ok(c.body.includes('@\u200dsomeone'), 'mention kept readable')
@@ -242,7 +285,7 @@ async function main() {
 
   await t('HTML in the item text is escaped in the body; URLs survive the path scrub, Windows paths do not', async () => {
     reset()
-    await post({ repo: 'acme/private-repo', items: [item(60, { text: 'remind me <script>alert(1)</script> see https://github.com/o/r/issues/1 and C:\\Users\\me\\f.txt' })] })
+    await fileTo('acme/private-repo', [item(60, { text: 'remind me <script>alert(1)</script> see https://github.com/o/r/issues/1 and C:\\Users\\me\\f.txt' })])
     const c = gh.creates[0]
     ok(!c.body.includes('<script>') && c.body.includes('&lt;script&gt;'), c.body)
     ok(c.body.includes('https://github.com/o/r/issues/1'), 'url kept')
@@ -251,7 +294,7 @@ async function main() {
 
   await t('the issue has no assignees and only labels from the allowed set', async () => {
     reset()
-    await post({ repo: 'acme/private-repo', items: [item(50), item(51, { source: 'inferred', origin: 'tool' })] })
+    await fileTo('acme/private-repo', [item(50), item(51, { source: 'inferred', origin: 'tool' })])
     for (const c of gh.creates) {
       ok(!('assignees' in c) && !('assignee' in c), 'assignees sent')
       ok(c.labels.every((l: string) => mirror.FOLLOW_UP_LABELS.includes(l)), `labels ${c.labels}`)
@@ -266,7 +309,7 @@ async function main() {
   await t('a failed account lookup gets 403 with no GitHub call, even for an admin email', async () => {
     reset()
     lookupFails.add(USER)
-    const r = await post({ repo: 'acme/private-repo', items: [item(62)] })
+    const r = await fileTo('acme/private-repo', [item(62)])
     lookupFails.delete(USER)
     ok(r.status === 403, `status ${r.status}`)
     ok(gh.calls.length === 0, 'no GitHub call')
@@ -275,35 +318,36 @@ async function main() {
   await t('a non-admin account gets 403 with no GitHub call', async () => {
     reset()
     const b = newAccount() // not in ADMIN_EMAILS
-    const r = await post({ repo: 'acme/private-repo', items: [item(60)] }, b.token)
+    linkFor('acme/private-repo', b.user)
+    const r = await fileTo('acme/private-repo', [item(60)], b.token)
     ok(r.status === 403, `status ${r.status}`)
     ok(gh.calls.length === 0 && gh.creates.length === 0, 'no GitHub call for a non-admin')
     process.env.ADMIN_EMAILS = ''
-    ok((await post({ repo: 'acme/private-repo', items: [item(61)] })).status === 403, 'no admins configured')
+    ok((await fileTo('acme/private-repo', [item(61)])).status === 403, 'no admins configured')
   })
 
   await t('going over the daily cap gets 429', async () => {
     reset()
     const batch = (from: number) => Array.from({ length: 10 }, (_, i) => item(from + i))
     for (const from of [100, 200, 300]) {
-      const r = await post({ repo: 'acme/private-repo', items: batch(from) })
+      const r = await fileTo('acme/private-repo', batch(from))
       ok(r.status === 200 && r.body.results.every((x: any) => x.action === 'created'), `batch ${from}: ${r.status}`)
     }
-    const over = await post({ repo: 'acme/private-repo', items: [item(400)] })
+    const over = await fileTo('acme/private-repo', [item(400)])
     ok(over.status === 429, `status ${over.status}`)
     ok(gh.creates.length === 30, `creates ${gh.creates.length}`)
     // Held items never reach GitHub and never count.
-    const held = await post({ repo: 'acme/public-repo', items: [item(401, { source: 'inferred', origin: 'tool' })] })
+    const held = await fileTo('acme/public-repo', [item(401, { source: 'inferred', origin: 'tool' })])
     ok(held.status === 200 && held.body.results[0].action === 'held', JSON.stringify(held.body))
     // Another account is unaffected.
     reset()
-    ok((await post({ repo: 'acme/private-repo', items: [item(402)] })).status === 200, 'other account')
+    ok((await fileTo('acme/private-repo', [item(402)])).status === 200, 'other account')
   })
 
   await t('a cap reached mid-batch leaves the rest open (error), not 429', async () => {
     reset()
-    await post({ repo: 'acme/private-repo', items: Array.from({ length: 20 }, (_, i) => item(500 + i)) })
-    const r = await post({ repo: 'acme/private-repo', items: Array.from({ length: 15 }, (_, i) => item(600 + i)) })
+    await fileTo('acme/private-repo', Array.from({ length: 20 }, (_, i) => item(500 + i)))
+    const r = await fileTo('acme/private-repo', Array.from({ length: 15 }, (_, i) => item(600 + i)))
     ok(r.status === 200, `status ${r.status}`)
     const actions = r.body.results.map((x: any) => x.action)
     ok(actions.filter((a: string) => a === 'created').length === 10 && actions.filter((a: string) => a === 'error').length === 5, actions.join())
@@ -312,7 +356,7 @@ async function main() {
   await t('markdown links, images and issue references are neutralized', async () => {
     reset()
     const text = 'remind me: see [the doc](https://evil.example/x) and ![img](https://evil.example/i.png), fixes #12, acme/other#7 and GH-3'
-    await post({ repo: 'acme/private-repo', items: [item(70, { text })] })
+    await fileTo('acme/private-repo', [item(70, { text })])
     const c = gh.creates[0]
     for (const s of ['](', '![', '#12', 'other#7', 'GH-3']) ok(!c.body.includes(s) && !c.title.includes(s), `live ${s} in ${c.body}`)
     ok(c.body.includes('#\u200d12') && c.body.includes(']\u200d('), 'kept readable')
@@ -323,13 +367,13 @@ async function main() {
     gh.issues.set('acme/private-repo', [
       { number: 1, html_url: 'https://github.com/acme/private-repo/issues/1', body: `old\n<!-- osborn-fp-${key(80)} do-not-remove -->`, state: 'closed', state_reason: 'completed', labels: ['follow-through'], title: 't', payload: {} },
     ])
-    const r = await post({ repo: 'acme/private-repo', items: [item(80)] })
+    const r = await fileTo('acme/private-repo', [item(80)])
     ok(r.body.results[0].action === 'created', JSON.stringify(r.body.results))
   })
 
   await t('relative file paths are scrubbed', async () => {
     reset()
-    await post({ repo: 'acme/private-repo', items: [item(90, { text: 'remind me to fix src/lib/follow-through.ts and ./x/y.json' })] })
+    await fileTo('acme/private-repo', [item(90, { text: 'remind me to fix src/lib/follow-through.ts and ./x/y.json' })])
     const c = gh.creates[0]
     ok(!c.body.includes('src/lib') && !c.body.includes('x/y.json'), c.body)
     ok(c.body.includes('&lt;path&gt;'), 'replaced')
@@ -340,17 +384,17 @@ async function main() {
     const marker = (n: number) => `<!-- osborn-fp-${key(n)} do-not-remove -->`
     gh.issues.set('acme/private-repo', Array.from({ length: 30 }, (_, i) => ({ number: i + 1, html_url: `https://github.com/acme/private-repo/issues/${i + 1}`, body: marker(700 + i), state: 'open', labels: ['follow-through'], title: 't', payload: {} })))
     for (const from of [700, 710, 720]) {
-      const r = await post({ repo: 'acme/private-repo', items: Array.from({ length: 10 }, (_, i) => item(from + i)) })
+      const r = await fileTo('acme/private-repo', Array.from({ length: 10 }, (_, i) => item(from + i)))
       ok(r.body.results.every((x: any) => x.action === 'skipped'), JSON.stringify(r.body))
     }
-    const r = await post({ repo: 'acme/private-repo', items: [item(800)] })
+    const r = await fileTo('acme/private-repo', [item(800)])
     ok(r.status === 200 && r.body.results[0].action === 'created', `status ${r.status} ${JSON.stringify(r.body)}`)
   })
 
   await t("an item quoting another item's dedup marker does not block it", async () => {
     reset()
-    await post({ repo: 'acme/private-repo', items: [item(900, { text: `remind me: log said osborn-fp-${key(901)} twice` })] })
-    const r = await post({ repo: 'acme/private-repo', items: [item(901)] })
+    await fileTo('acme/private-repo', [item(900, { text: `remind me: log said osborn-fp-${key(901)} twice` })])
+    const r = await fileTo('acme/private-repo', [item(901)])
     ok(r.body.results[0].action === 'created', JSON.stringify(r.body))
   })
 
@@ -368,9 +412,10 @@ async function main() {
     ok(again.ok && again.action === 'commented', JSON.stringify(again))
   })
 
-  // /api/follow-through/known (#457): the issue filer's duplicate list.
+  // /api/follow-through/known (#457): the issue filer's duplicate list, for the project's linked repo.
   const known: any = await import('../src/app/api/follow-through/known/route')
   const askKnown = (body: any, token: string | null = GOOD_TOKEN) => known.POST(req(body, token))
+  const knownFor = (repo: string, token: string | null = GOOD_TOKEN) => askKnown({ projectId: linkFor(repo) }, token)
 
   await t('known: lists open and closed issues with their title, state and not-planned', async () => {
     reset()
@@ -378,19 +423,19 @@ async function main() {
       { number: 1, html_url: 'https://github.com/acme/private-repo/issues/1', body: '', state: 'open', labels: [], title: 'Open one', payload: {} },
       { number: 2, html_url: 'https://github.com/acme/private-repo/issues/2', body: '', state: 'closed', state_reason: 'not_planned', labels: [], title: 'Dismissed', payload: {} },
     ])
-    const r = await askKnown({ repo: 'acme/private-repo' })
+    const r = await knownFor('acme/private-repo')
     ok(r.status === 200, `status ${r.status}`)
     ok(JSON.stringify(r.body.issues.map((i: any) => [i.number, i.state, !!i.notPlanned, i.title])) === JSON.stringify([[1, 'open', false, 'Open one'], [2, 'closed', true, 'Dismissed']]), JSON.stringify(r.body))
   })
 
   await t('known: the same gates as filing (401, 403 for a repo the server cannot push to, 400 for a bad body)', async () => {
     reset()
-    ok((await askKnown({ repo: 'acme/private-repo' }, null)).status === 401, 'no token')
-    ok((await askKnown({ repo: 'someone/else' })).status === 403, 'unreachable repo')
-    ok((await askKnown({ repo: 'acme/readonly-repo' })).status === 403, 'no push access')
+    ok((await knownFor('acme/private-repo', null)).status === 401, 'no token')
+    ok((await knownFor('someone/else')).status === 403, 'unreachable repo')
+    ok((await knownFor('acme/readonly-repo')).status === 403, 'no push access')
     ok((await askKnown({ nope: 1 })).status === 400, 'bad body')
     process.env.ADMIN_EMAILS = 'nobody@example.com'
-    ok((await askKnown({ repo: 'acme/private-repo' })).status === 403, 'not an admin')
+    ok((await knownFor('acme/private-repo')).status === 403, 'not an admin')
   })
 
   let failed = 0

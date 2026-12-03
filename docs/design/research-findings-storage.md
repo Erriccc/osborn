@@ -36,7 +36,7 @@ Two axes are kept apart throughout: **project mode** (#663: incognito or public,
 
 - Project mode: `readPublicSince` (`agent/src/config.ts`), as used by `flushSession` (`agent/src/loops-flush.ts`) and `issueGate` (`agent/src/issue-gate.ts`).
 - Repo visibility: `repoAccess` (`frontend/src/lib/github-issue-mirror.ts`, returns `{canPush, isPrivate}`, fails closed). Public-repo hold: `mayFile` / `looksSecurityRelated` (`frontend/src/lib/follow-through.ts`).
-- Repo resolution: `repoFromCwd` (`loops-ledger.ts`) and the `no-repo` outcome. `OSBORN_FOLLOW_THROUGH_DEFAULT_REPO` is documented as the repo follow-through files into; research gets its own setting rather than widening it.
+- Repo resolution: follow-through files into the repo the user confirmed for the project on the server (`projectIdFor` in `agent/src/project-id.ts`, `/api/project-repo`, #653) and stops at `needs-link` without one; `repoFromCwd` (`loops-ledger.ts`) is only a suggestion. There is no shared default repo; research gets its own setting.
 - Secret scan: `detectSecrets` (`agent/src/content/secret-rules.ts`, the same rules as `redactSecrets`). The guard rejects on any hit; it does not rewrite the file.
 - Frontend-held GitHub token: `postFollowThrough` goes through `/api/follow-through`, which uses one server-wide token and answers 403 to non-admins (per-user GitHub is #463). The PR path would be a sibling route with the same limits. Non-admin users get the local file only until #463.
 - Stable `id`: #451's fingerprint is a content hash (`loopKey`, `reportFingerprint` style) and changes when the finding is rewritten, so it only detects exact duplicates. `id` is the slug (or session plus topic) and survives edits.

@@ -47,7 +47,7 @@ await t('the flush sends the tangent with its snapshot (public project, same pat
     const body = JSON.parse(init.body); sent.push(body)
     return new Response(JSON.stringify({ results: body.items.map((i: any) => ({ key: i.key, action: 'created', url: 'https://github.com/o/r/issues/9' })) }), { status: 200 })
   }) as unknown as typeof fetch
-  const out = await flushSession(sid, cwd, { publicSince: () => '2000-01-01T00:00:00.000Z', syncToken: 'tok-0123456789abcdef', frontendUrl: 'https://f', repoFor: () => 'o/r', fetchFn, filerCap: null } as any)
+  const out = await flushSession(sid, cwd, { publicSince: () => '2000-01-01T00:00:00.000Z', syncToken: 'tok-0123456789abcdef', frontendUrl: 'https://f', fetchFn, filerCap: null } as any)
   assert.equal(out.status, 'done')
   const item = sent[0].items.find((i: any) => i.kind === 'tangent')
   assert.ok(item, 'tangent sent')
