@@ -77,7 +77,7 @@ import { decideNextSession, planSwitch, resolveSessionCwd, keepNonConversationIt
 import { confirmGate, dryRunKey, REWIND_PREVIEW_TTL_MS, type RewindPreviewed } from './rewind-confirm.js'
 import { createSmitheryProxy, destroySmitheryProxy, parseSmitheryUrl, isSmitheryUrl, SmitheryAuthorizationError } from './smithery-proxy.js'
 import { DIRECT_MODE_PROMPT, PHONE_PERMISSION_DENIED, getSpokeReport, getUndeliveredNote, getInterruptedWorkNote, getNoiseCancelNote, getDroppedUnspokenNote, getUnheardGapNote, getOpenPointsNote } from './prompts.js'
-import { MCP_CATALOG, readApprovalMode, isProjectMode, projectModeOf, writeApprovalMode, writeProjectMode, writeCrossProjectRecall, isRepoSlug } from './config.js'
+import { MCP_CATALOG, readApprovalMode, isProjectMode, projectModeOf, readPublicSince, writeApprovalMode, writeProjectMode, writeCrossProjectRecall, isRepoSlug } from './config.js'
 import { launchLibraryOnSessionEnd, launchLibrarySweep, librarySweepHealth, setLibraryLiveSessions, isContentLensEnabled, launchLoopsFlush, flushLastSessionThenExit } from './content/lens-launch.js'
 import { hasContentModelKey } from './content/content-llm.js'
 import { resolveIngestConfig } from './content/lens-ingest.js'
@@ -102,6 +102,8 @@ import { PHONE_CODE_HANGUP_GRACE_MS, PHONE_CODE_TIMEOUT_MS, addCodeDigit, checkP
 import { alwaysScope, answerPending, answerPendingWithoutId, approvalModeAnnouncement, approvalModeLabel, autoApproval, describePermission, isAlwaysAllowed, isApprovalMode, newSessionAllows, phoneApprovalPrompt, speakablePermission, type ApprovalMode, type PermissionAnswer } from './approval-policy.js'
 import { filingRepo } from './loops-flush.js'
 import { filerApiKey, filerDailyCap } from './issue-filer.js'
+import { matchFilingCommand, planFiling, filingAnswer, sayFilingChanged, noRepoNotice, type FilingPending } from './filing-voice.js'
+import { listLedgers, fileableLoops, readLoopRecordsAt } from './loops-ledger.js'
 import { isFilingQuestion, sayFiling, matchVoiceAction, phoneMayChangeMode, promptHeard, sayBlocked, sayModeChanged, sayOutputs, saySessions, sayStatus, saySwitchOutcome, type SessionChoice, type VoiceAction } from './phone-voice-actions.js'
 import { readVolumeSyncStatus } from './volume-sync-status.js'
 import { llm } from '@livekit/agents'
@@ -7147,6 +7149,9 @@ async function main() {
         clearInterval(readyInterval)
       })
 
+      // Items wait with no repo linked (#909): say so once, after the greeting.
+      setTimeout(tellNoRepoOnce, 12_000)
+
       // Greet user via TTS (delayed if resume prompt will be shown)
       // For realtime mode: use generateReply() since there's no standalone TTS
       // For direct mode: use say() which goes through the configured TTS
@@ -8485,6 +8490,53 @@ async function main() {
     return replies
   }
 
+  // "Link this project to owner/name", "turn filing on/off" (#909): read back, then a yes writes the same per-project
+  // setting as Settings. A change waits one turn for its yes/no, a minute at most.
+  let filingPending: { change: FilingPending; expires: number } | null = null
+  function takeFilingCommand(text: string): boolean {
+    const pending = filingPending && Date.now() < filingPending.expires ? filingPending.change : null
+    filingPending = null
+    const say = (line: string) => void (currentSession as any)?.say?.(line)
+    if (pending) {
+      const ans = filingAnswer(text)
+      if (ans === false) { say('Okay, nothing changed.'); return true }
+      if (ans === true) {
+        const saved = pending.kind === 'link' ? writeProjectMode(workingDir, 'public', undefined, undefined, pending.repo) : writeProjectMode(workingDir, pending.mode)
+        console.log(`🕶️ Project filing by voice: ${JSON.stringify(pending)}${saved ? '' : ' (not saved)'}`)
+        sendToFrontend({ type: 'project_mode', mode: projectModeOf(workingDir), ...(saved ? {} : { error: 'config.yaml could not be written' }) })
+        say(sayFilingChanged(pending, saved, filingState(workingDir).repo))
+        return true
+      }
+    }
+    const cmd = matchFilingCommand(text)
+    if (!cmd) return false
+    // A call is not a confirmed second factor: it may only switch filing off.
+    if (inPhoneRoom() && cmd.kind !== 'off') { say('I can change what gets filed to GitHub only in the app, not on a call. You can switch filing off here.'); return true }
+    const plan = planFiling(cmd, filingState(workingDir), workingDir)
+    if (plan.pending) filingPending = { change: plan.pending, expires: Date.now() + 60_000 }
+    say(plan.say)
+    return true
+  }
+
+  // Told once per process and project: items wait but no repo is linked, so the flush would stop at `no-repo` (#909).
+  const noRepoToldFor = new Set<string>()
+  function tellNoRepoOnce(): void {
+    try {
+      const dir = workingDir
+      if (noRepoToldFor.has(dir) || projectModeOf(dir) !== 'public') return
+      const st = filingState(dir)
+      if (st.repo) return
+      const since = readPublicSince(dir)
+      let n = 0
+      for (const l of listLedgers()) if (l.cwd === dir) n += fileableLoops(readLoopRecordsAt(l.path)).filter((i) => !since || i.at >= since).length
+      if (!n) return
+      noRepoToldFor.add(dir)
+      const line = noRepoNotice(n)
+      void sendToFrontend({ type: 'system', text: line })
+      void (currentSession as any)?.say?.(line)
+    } catch {}
+  }
+
   /** Spoken commands handled before the model turn: the phone actions, then "shh" (#587, any room; the gate's 'state' event tells the frontend). */
   function takeVoiceCommand(text: string): boolean {
     if (takePhoneVoiceAction(text)) return true
@@ -8492,6 +8544,7 @@ async function main() {
       void (currentSession as any)?.say?.(sayFiling(filingState(workingDir)))
       return true
     }
+    if (takeFilingCommand(text)) return true
     // On a call the caller gets no confirmation and has no voice way off: the classifier would drop directed speech.
     if (inPhoneRoom() || !isShhCue(text)) return false
     console.log('🤫 [shh] side-conversation filter on, no reply')
