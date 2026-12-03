@@ -70,7 +70,7 @@ import { parseUserAgents, mergeAgents, describeAgents, describeRoles, coreRole, 
 import { clearPipelineFastBrainSession, prewarmBM25Index, probeFastBrain, fastBrainModelStatus } from './pipeline-fastbrain.js'
 import type { FastBrainPanelResult } from './pipeline-direct-llm.js'
 import { ensureClaudeAuth, applyAuthFallback, replayInFlightAuth, startClaudeAuthOnDemand, isOnDemandAuthInFlight, probeActiveProviderKey, type ActiveProvider, type KeyHealthEntry } from './claude-auth.js'
-import { validToken, whoAmI, startConnect, type ConnectHandle, type GithubConnectEvent } from './github-connect.js'
+import { validToken, whoAmI, startConnect, spokenConnectLine, type ConnectHandle, type GithubConnectEvent } from './github-connect.js'
 import { statusManager } from './status-manager.js'
 import { outboundText } from './follow-through-client.js'
 import { loopIds, noticeThrottled, pendingPoints, appendLoopRecord, appendQueuedLoop, markQueuedStarted, pendingDeliveries, staleWork, expiredWork, interruptedWork, readLoopRecords, workLedgerEnabled } from './loops-ledger.js'
@@ -7515,7 +7515,13 @@ async function main() {
             sendToFrontend({ type: 'github_connect', state: 'connected', login: (await whoAmI(token)) || 'you' })
           } else {
             const slot: { handle: ConnectHandle; last: GithubConnectEvent } = { handle: null as any, last: { state: 'error', message: '' } }
-            slot.handle = startConnect({ emit: (e) => { slot.last = e; sendToFrontend({ type: 'github_connect', ...e }) } }, { reason: data.reason, repo: typeof data.repo === 'string' ? data.repo.slice(0, 140) : undefined })
+            let toldCode = false
+            const repoName = typeof data.repo === 'string' ? data.repo.slice(0, 140) : undefined
+            slot.handle = startConnect({ emit: (e) => {
+              slot.last = e
+              sendToFrontend({ type: 'github_connect', ...e })
+              if (e.state === 'code' && !toldCode) { toldCode = true; void (currentSession as any)?.say?.(spokenConnectLine(repoName)) }
+            } },{ reason: data.reason, repo: typeof data.repo === 'string' ? data.repo.slice(0, 140) : undefined })
             githubConnect = slot
             void slot.handle.done.finally(() => { if (githubConnect === slot) githubConnect = null })
           }
