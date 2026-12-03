@@ -101,7 +101,7 @@ async function main() {
   assert.ok(!execs.some((e) => e.app === 'osborn-dormant-k'), 'nothing run on the dest of a dormant machine')
 
   // pull: download to a file, then extract, then credentials, then parity
-  execs.length = 0
+  execs.length = 0; pings.length = 0
   const res = await pullData(deps, { src: SRC, dst: DST }, 'osborn-alice-n', 'osborn-alice-k')
   assert.equal(res.status, 'ok')
   assert.ok(pings[0].startsWith('https://osborn-alice-n.fly.dev'), 'source woken by request')
