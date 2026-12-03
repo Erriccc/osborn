@@ -38,7 +38,7 @@ const gh: GhGet = async (path, raw) => {
 }
 
 const issue = { title: 'Rust compiler crashes on borrow checker lifetimes', body: 'The rust compiler panics when the borrow checker handles nested lifetimes. @alice please look. Using @scope/pkg 1.2.', labels: ['bug'], repo: 'own/repo' }
-assert.ok(topicWords(issue, 5).includes('rust'))
+assert.deepEqual(topicWords(issue), ['rust', 'compiler', 'borrow', 'checker'], 'five title words tie; the earliest win')
 
 const res = await matchIssue(issue, { gh, dir: mkdtempSync(join(tmpdir(), 'issue-match-')), now: NOW })
 assert.ok(res.matches.length >= 5, `${res.matches.length} matches`)
