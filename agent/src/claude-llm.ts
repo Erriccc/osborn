@@ -598,7 +598,7 @@ export function shouldRestartForAuth(
 /**
  * Apply turbo override to an agents roster.
  * When turbo is true returns a DEEP COPY with every agent's model set to
- * FAST_MODEL. When false returns the input object unchanged (zero allocation).
+ * FAST_MODEL, except the built-in steward and reviewer, which keep their own. When false returns the input object unchanged (zero allocation).
  * NEVER mutates the input — NAMED_AGENTS and DB-sourced rows are untouched.
  */
 export function applyTurbo(
@@ -633,6 +633,25 @@ export function applyRoleModels(
     out[name] = id ? { ...agent, model: id } : agent
   }
   return out
+}
+
+let roleModelsWarned = ''
+/**
+ * OSBORN_ROLE_MODELS, only where it can work (#703): ANTHROPIC_BASE_URL must name a non-Anthropic gateway (a model id
+ * Anthropic does not serve would fail every writer/tester call) and CLAUDE_CODE_SUBAGENT_MODEL_FORCE must be unset
+ * (it overrides each agent's own model, as the z.ai and OpenRouter fallbacks do). Otherwise logs once and returns {}.
+ */
+export function roleModelsFromEnv(env: NodeJS.ProcessEnv = process.env): Partial<Record<Role, string>> {
+  const map = parseRoleModels(env.OSBORN_ROLE_MODELS)
+  if (!Object.keys(map).length) return map
+  let host = 'api.anthropic.com'
+  try { if (env.ANTHROPIC_BASE_URL) host = new URL(env.ANTHROPIC_BASE_URL).hostname } catch { host = '' }
+  const why = host === 'api.anthropic.com' || !host
+    ? 'ANTHROPIC_BASE_URL is not a non-Anthropic gateway'
+    : env.CLAUDE_CODE_SUBAGENT_MODEL_FORCE ? 'CLAUDE_CODE_SUBAGENT_MODEL_FORCE overrides every agent model' : ''
+  if (!why) return map
+  if (roleModelsWarned !== why) { roleModelsWarned = why; console.log(`[role-models] ignored: ${why}`) }
+  return {}
 }
 
 /**
@@ -3422,7 +3441,7 @@ class ClaudeLLMStream extends llm.LLMStream {
             this.#llmRef.turbo
               ? applyTurbo(this.#opts.agents ?? NAMED_AGENTS, true)
               : (this.#opts.agents ?? NAMED_AGENTS),
-            parseRoleModels(process.env.OSBORN_ROLE_MODELS),
+            roleModelsFromEnv(),
           ),
           this.#sessionId,
           this.#opts.workingDirectory,
