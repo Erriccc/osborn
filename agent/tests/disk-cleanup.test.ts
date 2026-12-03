@@ -31,7 +31,7 @@ assert.equal(await keepReason(idle, Date.now(), (() => { throw new Error('x') })
 assert.equal(await keepReason(idle, Date.now(), ((c: string, a: string[]) => a.includes('--ignored') ? '!! agent/node_modules/\n!! frontend/.next/\n' : clean(c, a)) as any), null)
 assert.equal(await keepReason(idle, Date.now(), ((c: string, a: string[]) => a.includes('--ignored') ? '!! agent/.env\n' : clean(c, a)) as any), 'ignored file agent/.env')
 assert.equal(await keepReason(idle, Date.now(), ((c: string, a: string[]) => a[0] === 'log' && a.includes('HEAD') ? 'abc detached' : clean(c, a)) as any), 'unpushed commits')
-writeFileSync(join(idle, '.gitmodules'), ''); old(join(idle, '.gitmodules'), 20)
+writeFileSync(join(idle, '.gitmodules'), ''); old(join(idle, '.gitmodules'), 20); old(idle, 20)
 assert.equal(await keepReason(idle, Date.now(), git as any), 'has submodules')
 rmSync(join(idle, '.gitmodules')); old(idle, 20)
 
