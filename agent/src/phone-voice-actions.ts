@@ -62,8 +62,8 @@ const SESSIONS = /^(?:what (?:were|are) my recent (?:sessions|conversations)|(?:
 // session/project/conversation" or "switch session to X". Then the name must
 // pick a session by its title, and the caller confirms with a yes.
 const SWITCH = /^(?:switch to (?:my |the )?(.+?) (?:session|project|conversation)|switch session to (?:my |the )?(.+))$/
-const CONFIRM_YES = /^(?:yes|yeah|yep|yup|yes please|do it|switch)$/
-const CONFIRM_NO = /^(?:no|nope|cancel|dont|do not|stay|stay here)$/
+export const CONFIRM_YES = /^(?:yes|yeah|yep|yup|yes please|do it|switch)$/
+export const CONFIRM_NO = /^(?:no|nope|cancel|dont|do not|stay|stay here)$/
 const OUTPUTS = /^(?:what did you make(?: in this session)?|what files did you (?:make|create)(?: in this session)?|read me the session summary|what are (?:the|your) outputs)$/
 const KEEP_WORKING = /^(?:keep working (?:after i hang up|when i hang up|in the background)|work in the background)$/
 
@@ -250,7 +250,8 @@ export function isFilingQuestion(text: string): boolean {
 }
 
 /** The spoken answer: on or off for this project, and which repo it files to. */
-export function sayFiling(f: { on: boolean; repo?: string }): string {
-  if (f.on) return f.repo ? `Yes. Filing is on for this project: follow-through items go to ${f.repo}. On a public repo only what you asked for out loud is filed, and anything that sounds security-related is held.` : `Filing is on for this project, but it has no repo to file to yet, so nothing is filed. Link a repo in Settings.`
-  return f.repo ? `No. Filing is off for this project; it is linked to ${f.repo}. Turn it on in Settings.` : `No. Filing is off for this project and no repo is linked. Nothing is filed on GitHub.`
+export function sayFiling(f: { on: boolean; repo?: string; blocked?: 'no-key' }): string {
+  if (f.on && f.repo && f.blocked) return `Filing is on for this project, but nothing is filed until an Anthropic API key is set for the issue filter.`
+  if (f.on) return f.repo ? `Yes. Filing is on for this project: follow-through items go to ${f.repo}. On a public repo only what you asked for out loud is filed, and anything that sounds security-related is held.` : `Filing is on for this project, but it has no repo to file to yet, so nothing is filed. Say "link this project to" and the owner, slash, name, or link a repo in Settings.`
+  return f.repo ? `No. Filing is off for this project; it is linked to ${f.repo}. Say "turn filing on" or turn it on in Settings.` : `No. Filing is off for this project and no repo is linked. Nothing is filed on GitHub.`
 }

@@ -4,7 +4,9 @@
  * Hooks append small JSON lines to `{osbDir}/loops.jsonl` with no model involved:
  * the user's own asks, todo and task changes, sub-agent dispatches that never
  * stopped, unanswered questions, unsettled permission requests, refused
- * background sessions and work cut off by the tool-call limit. Folding the lines
+ * background sessions, work cut off by the tool-call limit and plan, spec,
+ * findings, decision or design files written to the session workspace (recorded on Write only: an Edit or MultiEdit
+ * before the flush leaves the last Write's title and text). Folding the lines
  * gives the items still open; the flush worker files those as GitHub issues
  * through the frontend and appends `filed`, and the next session start recaps
  * up to three of them (`recapped`).
@@ -24,6 +26,8 @@ import { acquireLock, claudeDir, releaseLock } from './content/lens-paths.js'
 import { clip } from './content/lens-ingest.js'
 import { terms } from './stopwords.js'
 import { githubIssueBase } from './steward-verdict.js'
+import type { TangentSnapshot } from './tangent-snapshot.js'
+import type { TestedChangeDetail } from './tested-change.js'
 
 const LOOPS_FILE = 'loops.jsonl'
 export const LOOPS_LOCK = 'loops.flush.lock'
@@ -61,13 +65,14 @@ export type LoopSource = 'explicit' | 'inferred'
 export type BacklogHandler = 'session' | 'loop' | 'issue'
 
 export type LoopKind =
-  | 'session' | 'prompt' | 'ask' | 'point' | 'point_addressed'
+  | 'session' | 'prompt' | 'ask' | 'point' | 'point_addressed' | 'point_surfaced'
   | 'todo' | 'todo_status' | 'task' | 'task_status'
   | 'dispatch_started' | 'dispatch_stopped' | 'dispatch_severed'
   | 'steward_block' | 'steward_clear'
   | 'question' | 'question_answered'
   | 'permission_pending' | 'permission_settled'
   | 'slot_refused' | 'budget_denied' | 'open_loop' | 'queued' | 'started'
+  | 'plan_file' | 'tested_change' | 'tangent'
   | 'filed' | 'recapped' | 'held' | 'judged' | 'backlog_state'
   | 'work_opened' | 'work_result' | 'work_surfaced' | 'work_delivered' | 'work_dropped'
 
@@ -78,6 +83,10 @@ export interface LoopRecord {
   /** The item this record opens or changes. */
   id?: string
   text?: string
+  /** `tested_change`: the issue's steps, done-when, test files and what is left (tested-change.ts). */
+  detail?: TestedChangeDetail
+  /** `tangent`: decisions, open questions and running work when a thread was parked (tangent-snapshot.ts). */
+  snapshot?: TangentSnapshot
   source?: LoopSource
   origin?: LoopOrigin
   /** Written by the foreground voice session: the only records that may file. */
@@ -122,6 +131,8 @@ export interface LoopItem {
   turn?: number
   at: string
   open: boolean
+  detail?: TestedChangeDetail
+  snapshot?: TangentSnapshot
   filedUrl?: string
   filedAt?: string
   recapped?: boolean
@@ -141,6 +152,11 @@ export interface LoopItem {
 }
 
 // ── Pure helpers ────────────────────────────────────────────────────────────
+
+/** The key of a ledger item across sessions: a plan file by its id (its text changes on every rewrite), else by kind and text. */
+export function itemKey(item: { kind: string; id: string; text: string }): string {
+  return item.kind === 'plan_file' ? loopKey('plan_file', item.id) : loopKey(item.kind, item.text)
+}
 
 /** 12 hex of sha256 over kind + normalized text: stable under case and punctuation. */
 export function loopKey(kind: string, text: string): string {
@@ -194,6 +210,8 @@ const OPENS: Partial<Record<LoopKind, (r: LoopRecord) => boolean>> = {
   // A point of a long turn (#455), its own kind so a build without it skips it; closed when the reply covered it.
   point: () => true,
   point_addressed: () => false,
+  // The point was brought back once at a pause (#455): still open, never brought back twice. Old builds skip the kind.
+  point_surfaced: () => true,
   todo: (r) => r.status !== 'completed',
   todo_status: (r) => r.status === 'pending' || r.status === 'in_progress',
   task: (r) => r.status !== 'completed' && r.status !== 'deleted',
@@ -212,6 +230,12 @@ const OPENS: Partial<Record<LoopKind, (r: LoopRecord) => boolean>> = {
   slot_refused: () => true,
   budget_denied: () => true,
   open_loop: () => true,
+  // A plan, spec or findings file written to the session workspace (#451): open until filed as an issue.
+  plan_file: () => true,
+  // A change the tester tested (#373): open until filed as a user-facing issue (an unfinished one stays open there).
+  tested_change: () => true,
+  // A parked thread with its snapshot (#884): open until filed as an issue.
+  tangent: () => true,
   // An instruction that found no free background slot: startable later, open until filed.
   queued: () => true,
   // The queued item was sent (the hub's dispatch matched it): closed, so it is neither offered nor filed.
@@ -228,7 +252,10 @@ const WORK_STATE: Partial<Record<LoopKind, WorkState>> = {
   work_opened: 'opened', work_result: 'result_ready', work_delivered: 'delivered', work_dropped: 'dropped',
 }
 /** Old builds ignore these kinds (no OPENS entry), so a mixed fleet shares one ledger safely. */
-const isWorkKind =(k: string): boolean => k.startsWith('work_')
+export const isWorkKind = (k: string): boolean => k.startsWith('work_')
+
+/** Kinds carrying their own sections: a rewrite keeps the newest text until filed, and the recap never lists them unfiled. */
+export const SECTIONED_KINDS: ReadonlySet<string> = new Set(['plan_file', 'tested_change', 'tangent'])
 const WORK_END: WorkState[] = ['delivered', 'dropped']
 
 function applyWork(item: LoopItem, r: LoopRecord): void {
@@ -239,7 +266,7 @@ function applyWork(item: LoopItem, r: LoopRecord): void {
   if (r.via) item.via = r.via
   if (r.thread && !item.thread) item.thread = r.thread
   if (r.kind === 'work_result') { item.result = r.result ?? r.text; item.resultAt = r.at }
-  if (r.kind === 'work_surfaced') { item.surfaced = (item.surfaced ?? 0) + 1; item.lastSurfacedAt = r.at }
+  if (r.kind === 'work_surfaced' || r.kind === 'point_surfaced') { item.surfaced = (item.surfaced ?? 0) + 1; item.lastSurfacedAt = r.at }
 }
 
 /** Fold the ledger: the last record per item id wins. `prompt` and `session` lines are never items. */
@@ -276,15 +303,20 @@ export function foldLoops(records: LoopRecord[]): Map<string, LoopItem> {
     const item: LoopItem = prev ?? {
       id: r.id, kind: r.kind, text: '', source: 'inferred', origin, fg: false, at: r.at, open: true,
     }
-    if (r.text && (!prev || !item.text)) item.text = r.text
+    // A plan file rewritten with Write keeps its newest text until it is filed.
+    if (r.text && (!prev || !item.text || (SECTIONED_KINDS.has(r.kind) && !item.filedUrl))) item.text = r.text
+    if (r.detail && !item.filedUrl) item.detail = r.detail
+    if (r.snapshot && !item.filedUrl) item.snapshot = r.snapshot
     if (!prev) {
       // Only a user's own words can be explicit.
       item.source = r.source === 'explicit' && origin === 'user_mic' ? 'explicit' : 'inferred'
       item.fg = r.fg === true
       if (typeof r.turn === 'number') item.turn = r.turn
     }
-    item.open = opens(r)
+    // A plan file or tangent the user closed (Backlog) or that was filed stays closed when it is rewritten.
+    item.open = (r.kind === 'plan_file' || r.kind === 'tangent') && prev ? prev.open : opens(r)
     if (isWorkKind(r.kind)) applyWork(item, r)
+    else if (r.kind === 'point_surfaced') item.surfaced = (item.surfaced ?? 0) + 1
     items.set(r.id, item)
   }
   // A parked tangent (#612) is moot once no delegated work for its thread is in flight (told or dropped).
@@ -294,7 +326,7 @@ export function foldLoops(records: LoopRecord[]): Map<string, LoopItem> {
   return items
 }
 
-/** A parked-tangent row (#612): local only, never filed, recapped or listed in the backlog. */
+/** A parked-thread row (#612): local only, never filed, recapped or listed in the backlog (its `tangent:` copy files in public mode, #884). */
 export const isParkedId = (id: string): boolean => id.startsWith('parked:')
 
 /** Items still open and not yet filed. */
@@ -339,11 +371,35 @@ export const loopIds = {
   permission: (requestId: string) => `perm:${requestId}`,
   slot: (text: string) => `slot:${loopKey('slot', text)}`,
   budget: (turn: number, at: string) => `budget:${turn}:${at}`,
+  /** Keyed by file name, so a rewrite of the same file never opens a second issue. */
+  plan: (fileName: string) => `plan:${loopKey('plan_file', fileName)}`,
   /** A parked tangent (#612): open only while a work row with this thread is in flight. */
   parked: (thread: string) => `parked:${loopKey('parked', thread)}`,
   openLoop: (text: string) => `open_loop:${loopKey('open_loop', text)}`,
   queued: (project: string, instruction: string) => `queued:${loopKey('queued', `${project} ${instruction}`)}`,
+  /** Keyed by the parked thread, so parking it again updates one issue. */
+  tangent: (thread: string) => `tangent:${loopKey('tangent', thread)}`,
+  /** Keyed by the experience sentence, so a retest of the same change updates one issue. */
+  tested: (experience: string) => `tested:${loopKey('tested_change', experience)}`,
   steward: () => 'steward',
+}
+
+// spec.md is the fast brain's file; the lookahead keeps this pure helper from recording it even if a caller skips the write deny.
+const PLAN_FILE_RE = /^(?!spec\.md$)(?:.*[-_.])?(plans?|specs?|findings?|decisions?|design)(?:[-_.].*)?\.md$/i
+
+/**
+ * The follow-through record for a plan, spec or findings file written to the session workspace (#451), or null for any
+ * other file. The text is the file's title and first line (the flush redacts and clips it); the id is the file name, so
+ * the issue is opened once. `spec.md` itself is managed elsewhere and never recorded.
+ */
+export function planFileRecord(filePath: string, content: unknown): LoopRecordInput | null {
+  const name = String(filePath || '').split('/').pop() || ''
+  if (!PLAN_FILE_RE.test(name) || typeof content !== 'string') return null
+  const lines = content.slice(0, 4096).split('\n').map((l) => l.replace(/^\s*(#+|[-*>])\s*/, '').trim()).filter((l) => /[a-z0-9]/i.test(l))
+  const title = lines[0]
+  if (!title) return null
+  const rest = lines[1]
+  return { kind: 'plan_file', id: loopIds.plan(name), text: clip(`Plan file ${name}: ${title}${rest ? ` — ${rest}` : ''}`, MAX_ITEM_CHARS), source: 'inferred', origin: 'tool' }
 }
 
 // Keeps the record, title included, under MAX_LINE_BYTES (one O_APPEND write) for most text.
@@ -494,6 +550,22 @@ export function pendingDeliveries(records: LoopRecord[], now: number, opts: { ma
     .slice(0, opts.max ?? 1)
 }
 
+/** A point of a long turn is brought back only while it is this fresh, and only once it is this old (the reply to the turn gets first go). */
+const POINT_SURFACE_WINDOW_MS = 20 * 60 * 1000
+const POINT_SETTLE_MS = 20 * 1000
+
+/** Points of a long turn (#455) the reply never covered, oldest first, to bring back once at the next pause. Local rows: never filed here. */
+export function pendingPoints(records: LoopRecord[], now: number, opts: { max?: number; sinceMs?: number } = {}): LoopItem[] {
+  return [...foldLoops(records).values()]
+    .filter((i) => i.kind === 'point' && i.fg && i.open && !i.judged && !i.filedUrl && !!i.text && !(i.surfaced ?? 0))
+    .filter((i) => {
+      const t = Date.parse(i.at)
+      return now - t >= POINT_SETTLE_MS && now - t <= POINT_SURFACE_WINDOW_MS && (opts.sinceMs === undefined || t >= opts.sinceMs)
+    })
+    .sort((a, b) => a.at.localeCompare(b.at))
+    .slice(0, opts.max ?? 3)
+}
+
 /** True while a new notice would break the limit: one per 5 minutes, three per hour, per process and per session (this session's `work_surfaced` records plus `extraAt`, the times this process sent). */
 export function noticeThrottled(records: LoopRecord[], now: number, extraAt: number[] = [], limits: { gapMs?: number; perHour?: number } = {}): boolean {
   const at = [...records.filter((r) => r.kind === 'work_surfaced' || (r.kind === 'work_dropped' && r.reason === 'interrupted')).map((r) => Date.parse(r.at)), ...extraAt].filter((t) => t <= now)
@@ -605,7 +677,8 @@ export function takeLoopsRecap(workingDir: string, max = RECAP_MAX, skipSession?
         if (item.state && (!workLedgerEnabled() || Date.now() - Date.parse(item.resultAt ?? item.at) > WORK_SURFACE_WINDOW_MS)) continue
         // Filing happens after a session ends, so the live session still hears of its own filed items.
         if (item.filedUrl) filed.push({ sessionId, item })
-        else if (item.open && sessionId !== skipSession) unfiled.push({ sessionId, item })
+        // An unfiled plan file (incognito never files it) is no pending work to recap.
+        else if (item.open && sessionId !== skipSession && !SECTIONED_KINDS.has(item.kind)) unfiled.push({ sessionId, item })
       }
     }
     // Equal timestamps fall back to the id so the order does not depend on directory listing order.

@@ -58,7 +58,7 @@ interface RoleSpec {
   historyFirst?: boolean
   /** Its final message is parsed into a steward verdict card. */
   verdict?: boolean
-  /** Its final message shows in chat as a result entry (roles whose findings the orchestrator does not relay). */
+  /** Its final message shows in chat as a result entry with the full text (#837): every role except the steward, whose verdict has its own card. */
   resultCard?: boolean
   /** Verifier chain: who runs after it. The text pushed to the orchestrator when it
    *  finishes is a prompt: prompts/chain-after-<role>.md (getChainReminder). */
@@ -66,13 +66,15 @@ interface RoleSpec {
 }
 
 export const ROLES: Record<Role, RoleSpec> = {
-  reader: { summary: 'Reads and reports. Writes notes in the session workspace only.', icon: 'robot', write: 'workspace' },
+  reader: { resultCard: true, summary: 'Reads and reports. Writes notes in the session workspace only.', icon: 'robot', write: 'workspace' },
   researcher: {
+    resultCard: true,
     summary: 'Digs through your code and the web to gather facts; a reasoner checks them before they are used.',
     icon: 'search', write: 'workspace', chain: ['reasoner'],
   },
-  reasoner: { summary: 'Thinks through hard problems, writes plans and gates research. Writes notes in the session workspace only.', icon: 'brain', write: 'workspace' },
+  reasoner: { resultCard: true, summary: 'Thinks through hard problems, writes plans and gates research. Writes notes in the session workspace only.', icon: 'brain', write: 'workspace' },
   planner: {
+    resultCard: true,
     summary: 'Breaks a task into ordered steps; the steward checks the plan for things that already exist.',
     icon: 'list', write: 'workspace', chain: ['steward', 'writer'],
   },
@@ -83,11 +85,11 @@ export const ROLES: Record<Role, RoleSpec> = {
   },
   tester: { resultCard: true, summary: 'Writes and runs tests to check the work holds up. May write test files only.', icon: 'test', write: { extensions: /\.(test|spec)\.[jt]sx?$/, label: 'test', matchBasename: true } },
   steward: {
-    summary: 'Keeps the code lean: reuses what exists and makes sure a change breaks nothing that depends on it.',
+    summary: 'Keeps the code lean: reuses what exists and makes sure a change breaks nothing that depends on it. Can hold a commit, push or PR until it signs off.',
     icon: 'shield', write: 'anywhere',  // refactors the writer's diff in place
     verdict: true,
   },
-  reviewer: { summary: 'Reviews the final diff for problems before it ships. May write documentation files only.', icon: 'eye', write: { extensions: /\.(md|markdown|mdx|txt|rst|adoc)$/i, label: 'documentation' } },
+  reviewer: { resultCard: true, summary: 'Reviews the final diff for problems before it ships. May write documentation files only.', icon: 'eye', write: { extensions: /\.(md|markdown|mdx|txt|rst|adoc)$/i, label: 'documentation' } },
 }
 
 /** Tools that edit files: the write gate covers each of them, and a catalog draft with one is a writer. */

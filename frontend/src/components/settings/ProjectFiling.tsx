@@ -8,7 +8,7 @@ import type { AgentRequest } from '@/lib/agent-read'
 // The focused project's GitHub filing (#685, #663): on/off and the repo it files to. The first "on" with no
 // repo is the one-time confirmation, which also turns filing on. What a public repo may receive is the
 // follow-through route's rule (`mayFile`); nothing here changes the repo's own visibility.
-export interface ProjectFilingState { on: boolean; repo?: string; via?: 'origin' | 'link' | 'default'; dir?: string }
+export interface ProjectFilingState { on: boolean; repo?: string; via?: 'origin' | 'link' | 'default'; dir?: string; blocked?: 'no-key' }
 
 const projectName = (dir?: string) => dir?.split('/').filter(Boolean).pop() || 'this project'
 
@@ -26,7 +26,7 @@ export default function ProjectFiling({ request, ready = true }: { request: Agen
       <SettingsRow
         label={`File to GitHub: ${name}`}
         sublabel={state.repo
-          ? `${state.on ? 'Follow-through items go to' : 'Off. Linked to'} ${state.repo}. On a public repo only what you asked for out loud is filed, and anything security-related is held. ${ships}`
+          ? `${state.on ? (state.blocked ? 'On, but nothing is filed until an Anthropic API key is set for the issue filter. Linked to' : 'Follow-through items go to') : 'Off. Linked to'} ${state.repo}. On a public repo only what you asked for out loud is filed, and anything security-related is held. ${ships}`
           : state.on ? `On, but no repo is linked, so nothing is filed. ${ships}` : 'Off. No repo is linked, so nothing is filed.'}>
         {(state.repo || state.on) && <Switch checked={state.on} disabled={busy} label={`File ${name} items to GitHub`} onChange={() => void apply({ mode: state.on ? 'incognito' : 'public' })} />}
       </SettingsRow>

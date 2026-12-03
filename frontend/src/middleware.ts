@@ -11,6 +11,7 @@ export async function middleware(request: NextRequest) {
     pathname.startsWith('/auth/') ||
     pathname.startsWith('/api/') ||
     pathname.startsWith('/p/') ||
+    pathname.startsWith('/s/') || // public streamer project pages (#563)
     pathname.startsWith('/phone/') || // static phone-call audio fetched by LiveKit Ingress
     pathname === '/sitemap.xml' ||
     pathname === '/robots.txt'

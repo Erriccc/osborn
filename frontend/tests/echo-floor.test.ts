@@ -1,7 +1,7 @@
 // Run: cd frontend && npx --yes tsx tests/echo-floor.test.ts
 // The barge-in duck's echo floor stays within (0, ONSET_MAX / 3] however it is fed (#242).
 import assert from 'node:assert'
-import { FLOOR_MAX, ONSET_MAX, ONSET_MIN, duckOnset, learnEchoFloor, liftEchoFloor } from '../src/lib/echo-floor'
+import { FLOOR_MAX, ONSET_MAX, ONSET_MIN, duckOnset, learnEchoFloor, liftEchoFloor, duckRestoreHoldMs, shouldLiftOnRestore } from '../src/lib/echo-floor'
 
 // 30 s of sound just under the onset while the agent plays: the floor walks up to its cap, never past it.
 let floor = FLOOR_MAX
@@ -64,3 +64,10 @@ import { afterAnalyserBuild, planAgentTrack, type AgentTrackState } from '../src
   eq(frame(null, 11300, false), { reapply: false, build: false, log: false }, 'still dropped: nothing to do')
   console.log('PASS agent track wiring')
 }
+
+// #720 item 4: burst split of the restore hold and of the floor lift.
+assert.equal(duckRestoreHoldMs(599), 250)
+assert.equal(duckRestoreHoldMs(600), 1200)
+assert.equal(shouldLiftOnRestore(300, false), true)
+assert.equal(shouldLiftOnRestore(900, false), false, 'real barge-in, agent stopped: no lift')
+assert.equal(shouldLiftOnRestore(900, true), true, 'agent still audible: echo')

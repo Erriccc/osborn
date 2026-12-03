@@ -37,7 +37,7 @@ export default function DonationCredits({ request, ready = true }: { request: Ag
     <>
       <SettingsRow label="Donation credits"
         sublabel={state.errors.length ? state.errors[0] : `${money(state.balance)} not set aside${Object.keys(state.allocated).length ? '. Set aside: ' + Object.entries(state.allocated).map(([r, c]) => `${routeName(r)} ${money(c)}`).join(', ') : ''}.`} />
-      <SettingsRow stacked label="Set aside for" sublabel="Moves a sponsor's unused credit to one place for good; a run for that place can then spend it.">
+      <SettingsRow stacked label="Set aside for" sublabel="Moves a sponsor's unused credit to one place for good.">
         <div className="flex flex-col gap-2 sm:flex-row">
           <select aria-label="Route" value={route} onChange={(e) => pick(e.target.value)} className={inputClass}>
             {ROUTES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}

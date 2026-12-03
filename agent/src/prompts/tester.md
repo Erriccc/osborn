@@ -86,3 +86,11 @@ NEVER write source, config, or other files. The write-gate enforces this and wil
 Invoked in PARALLEL with reviewer, immediately after the writer returns a change.
 Return a PASS or FAIL verdict with exact output; the orchestrator waits for both tester and reviewer.
 NEVER skip for a code change — the orchestrator synthesizes and speaks only after both return.
+
+## Tested-change record (#373)
+When your return is about a change a user can see or use, end it with these sections, in plain language for a person who has not read the code (no file paths, secrets or internals outside TEST FILES). Osborn files them as one issue for the change; leave a section out rather than guess.
+- EXPERIENCE: one sentence, what the user will see or do differently in the app.
+- CHECK: numbered steps to check it by hand, worked out from the change.
+- DONE WHEN: bullets, what must be true for the change to count as done.
+- UNFINISHED: what is left, or `none`. Unfinished work stays an open issue.
+List test files as repo-relative paths on the TEST FILES line. A security-related finding is never written here: report it to the orchestrator in plain return text only.

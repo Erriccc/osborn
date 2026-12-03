@@ -1,11 +1,12 @@
 {
   "name": "osborn",
-  "version": "0.9.327",
+  "version": "0.9.328",
   "description": "Voice AI coding assistant - local agent that connects to Osborn frontend",
   "type": "module",
   "bin": {
     "osborn": "bin/cli.js",
-    "osborn-recall": "bin/recall.js"
+    "osborn-recall": "bin/recall.js",
+    "osborn-funding": "bin/funding.js"
   },
   "scripts": {
     "dev": "tsx src/index.ts",
@@ -27,6 +28,10 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Erriccc/osborn.git"
+  },
+  "funding": {
+    "type": "github",
+    "url": "https://github.com/sponsors/Erriccc"
   },
   "author": "Osborn Ojure",
   "license": "MIT",
