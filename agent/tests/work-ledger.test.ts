@@ -317,3 +317,28 @@ t('interruptedWork: only rows opened before this process with no result; closes 
 rmSync(home, { recursive: true, force: true })
 console.log(`\n${pass} passed`)
 
+
+// #612: park a tangent, and tell a late result with its thread.
+{
+  const tid = L.loopIds.work('t1')
+  const withThread = rec(0, { kind: 'work_opened', id: tid, text: 'researcher: why is the disk full', owner: 'main', via: 'task', thread: 'diagnose the disk full problem on the server' })
+  t('thread is folded onto the work row', () => {
+    assert.equal(L.foldLoops([withThread]).get(tid)!.thread, 'diagnose the disk full problem on the server')
+  })
+  t('a tangent parks the open thread', () => {
+    assert.deepEqual(L.parkableThreads([withThread], 'can you open the pull request for the login ticket'), ['diagnose the disk full problem on the server'])
+  })
+  t('a related turn or a short turn parks nothing', () => {
+    assert.deepEqual(L.parkableThreads([withThread], 'what did the disk check find so far'), [])
+    assert.deepEqual(L.parkableThreads([withThread], 'yes ok'), [])
+  })
+  t('a delivered row is not parked', () => {
+    assert.deepEqual(L.parkableThreads([withThread, rec(5, { kind: 'work_delivered', id: tid, by: 'spoken' })], 'can you open the pull request for the login ticket'), [])
+  })
+  t('the late-result notice names the thread', () => {
+    const row = { ...L.foldLoops([withThread, rec(9, { kind: 'work_result', id: tid, result: 'logs filled /var' })]).get(tid)! }
+    const note = getUndeliveredNote([row])
+    assert.ok(note.includes('diagnose the disk full'), note)
+    assert.ok(note.includes('logs filled'), note)
+  })
+}

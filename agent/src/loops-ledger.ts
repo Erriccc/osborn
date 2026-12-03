@@ -97,6 +97,8 @@ export interface LoopRecord {
   result?: string
   /** `work_dropped`: why it was closed without delivery. */
   reason?: string
+  /** `work_opened`: what the user was asking when the work started (their thread), short, redacted. */
+  thread?: string
 }
 
 export type WorkVia = 'task' | 'dispatch'
@@ -129,6 +131,8 @@ export interface LoopItem {
   resultAt?: string
   surfaced?: number
   lastSurfacedAt?: string
+  /** `work_*` rows only: the user's thread when the work opened. */
+  thread?: string
 }
 
 // ── Pure helpers ────────────────────────────────────────────────────────────
@@ -228,6 +232,7 @@ function applyWork(item: LoopItem, r: LoopRecord): void {
   if (r.owner) item.owner = r.owner
   if (r.role) item.role = r.role
   if (r.via) item.via = r.via
+  if (r.thread && !item.thread) item.thread = r.thread
   if (r.kind === 'work_result') { item.result = r.result ?? r.text; item.resultAt = r.at }
   if (r.kind === 'work_surfaced') { item.surfaced = (item.surfaced ?? 0) + 1; item.lastSurfacedAt = r.at }
 }
@@ -400,6 +405,27 @@ function isStaleOrRedundant(row: LoopItem, ctx: { records: LoopRecord[]; now: nu
     if (![...rt].some((t) => later.has(t))) return 'stale'
   }
   return null
+}
+
+const PARK_MIN_TERMS = 3
+
+/**
+ * Threads to park (#612): the user's thread for each delegation still open (running, or a result nobody has told)
+ * when a turn of `userText` shares no key term with it. A short turn ("yes", "ok") never parks. Pure; the caller
+ * records each as an `open_loop` (one row per thread text), which follow-through files in public mode.
+ */
+export function parkableThreads(records: LoopRecord[], userText: string, max = 2): string[] {
+  const now = terms(userText)
+  if (now.size < PARK_MIN_TERMS) return []
+  const out: string[] = []
+  for (const i of foldLoops(records).values()) {
+    if (!(i.fg && i.open && i.thread && (i.state === 'opened' || i.state === 'result_ready'))) continue
+    const th = terms(`${i.thread} ${i.text}`)
+    if ([...now].some((t) => th.has(t)) || out.includes(i.thread)) continue
+    out.push(i.thread)
+    if (out.length >= max) break
+  }
+  return out
 }
 
 /** Open undelivered results to close as dropped, never told: `{id, reason}`. Same window and start cut as pendingDeliveries. */

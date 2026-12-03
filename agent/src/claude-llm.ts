@@ -30,7 +30,7 @@ import { monitorEventLoopDelay } from 'node:perf_hooks'
 import { stewardGate } from './steward-gate.js'
 import { issueGate } from './issue-gate.js'
 import { addressedPoints, turnPoints } from './points.js'
-import { appendLoopRecord, classifyPromptOrigin, diffTodos, extractAsks, loopIds, MAX_PROMPT_BYTES, takeLoopsRecap, workLedgerEnabled, type LoopRecordInput, type SpokenLine } from './loops-ledger.js'
+import { appendLoopRecord, classifyPromptOrigin, diffTodos, extractAsks, loopIds, MAX_PROMPT_BYTES, parkableThreads, readLoopRecords, takeLoopsRecap, workLedgerEnabled, type LoopRecordInput, type SpokenLine } from './loops-ledger.js'
 import { outboundText } from './follow-through-client.js'
 import { writeLastSession } from './content/lens-paths.js'
 import { parseStewardVerdict, appendStewardRecord, agentResultRecord, githubIssueBase, type StewardRecord } from './steward-verdict.js'
@@ -1335,8 +1335,22 @@ export class ClaudeLLM extends llm.LLM {
   recordWork(rec: LoopRecordInput, sessionId?: string | null): void {
     if (!this.#opts.followThrough || !workLedgerEnabled()) return
     const cut = (t?: string) => t === undefined ? undefined : outboundText(t)
+    if (rec.kind === 'work_opened' && this.#lastAsk && !rec.thread) rec = { ...rec, thread: this.#lastAsk }
     if (rec.kind === 'work_surfaced' && rec.id) this.#workSurfaced.set(rec.id, this.#loopTurn)
-    this.recordLoop({ ...rec, ...(rec.text !== undefined ? { text: cut(rec.text) } : {}), ...(rec.result !== undefined ? { result: cut(rec.result) } : {}), source: 'inferred', origin: 'tool' }, sessionId)
+    this.recordLoop({ ...rec, ...(rec.text !== undefined ? { text: cut(rec.text) } : {}), ...(rec.result !== undefined ? { result: cut(rec.result) } : {}), ...(rec.thread !== undefined ? { thread: cut(rec.thread) } : {}), source: 'inferred', origin: 'tool' }, sessionId)
+  }
+  /** The user's latest spoken ask: the thread a delegation opened under (#612). */
+  #lastAsk = ''
+
+  /** A turn that shares nothing with a delegation still in flight parks that thread as an open loop, so it cannot be dropped (#612). */
+  #parkTangents(prompt: string, sessionId?: string | null): void {
+    const sid = sessionId || this.#sessionId
+    const cwd = this.#opts.workingDirectory
+    if (!sid || !cwd || !this.#opts.followThrough || !workLedgerEnabled()) return
+    for (const th of parkableThreads(readLoopRecords(sid, cwd), String(prompt || ''))) {
+      const text = `Parked thread, work still in flight: ${th}`
+      this.recordLoop({ kind: 'open_loop', id: loopIds.openLoop(text), text: outboundText(text).slice(0, 200), source: 'inferred', origin: 'system' }, sid)
+    }
   }
 
   /** A result arrived: ready to deliver, once per id (a SubagentStop that fires twice records once). */
@@ -1402,6 +1416,8 @@ export class ClaudeLLM extends llm.LLM {
       let points: string[] = []
       let pointsTotal = 0
       if (origin === 'user_mic') {
+        this.#parkTangents(prompt, sessionId)
+        this.#lastAsk = String(prompt || '').replace(/\s+/g, ' ').trim().slice(0, 160)
         const asks = extractAsks(prompt)
         for (const ask of asks) this.recordLoop({ kind: 'ask', id: loopIds.ask(ask), text: ask, source: 'explicit', origin }, sessionId)
         // A long turn (#455): each point is a local `point` item; the checklist rides on this turn's context.
