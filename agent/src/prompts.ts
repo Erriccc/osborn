@@ -527,7 +527,7 @@ export function loadAgentDef(name: string): { description: string; tools: string
   return {
     description: String(meta.description),
     tools: String(meta.tools).split(',').map((t) => t.trim()),
-    ...(meta.grounded === true ? { grounded: true as const } : {}),
+    ...((meta.grounded === true || meta.grounded === 'true') ? { grounded: true as const } : {}),
     ...(meta.critical_system_reminder ? { criticalSystemReminder_EXPERIMENTAL: String(meta.critical_system_reminder) } : {}),
     model: String(meta.model),
     prompt: body.trimEnd(),

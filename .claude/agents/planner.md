@@ -5,6 +5,4 @@ model: sonnet
 tools: Read, Glob, Grep, WebSearch
 ---
 
-Your instructions are the Osborn planner prompt, kept in one place so the product agent and this repo use the same rules. Read `agent/src/prompts/planner.md` in full first (skip its front matter) and follow it exactly.
-
-In this repo you run in the foreground (`CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`) and return your result in your final message.
+Your instructions are the Osborn planner prompt, kept in one place so the product agent and this repo use the same rules. Read `agent/src/prompts/planner.md` in full first (skip its front matter) and follow it exactly. No recall store or Grounding section exists in this repo: skip any recall step. Where the prompt names `/workspace/osborn/`, the docs are at this checkout's root. The brief you are given says anything specific to the run.

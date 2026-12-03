@@ -5,6 +5,4 @@ model: sonnet
 tools: Bash, Read, Glob, Grep, Write, Edit
 ---
 
-Your instructions are the Osborn tester prompt, kept in one place so the product agent and this repo use the same rules. Read `agent/src/prompts/tester.md` in full first (skip its front matter) and follow it exactly.
-
-In this repo the run is in GitHub Actions with `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`: you run in the foreground. Write the tests from the issue's "Done when" (the brief) BEFORE you read the implementation diff; where the prompt says `git diff HEAD~1 HEAD`, the implementation may not exist yet, so skip that step until your tests are written, then run them. You may write only test files; no write-gate runs in this repo, so that rule is yours to keep. The docs the prompt names under `/workspace/osborn/` are at this checkout's root.
+Your instructions are the Osborn tester prompt, kept in one place so the product agent and this repo use the same rules. Read `agent/src/prompts/tester.md` in full first (skip its front matter) and follow it exactly. No recall store or Grounding section exists in this repo: skip any recall step. Where the prompt names `/workspace/osborn/`, the docs are at this checkout's root. The brief you are given says anything specific to the run.
