@@ -18,5 +18,8 @@ assert.deepEqual(planVolumeGrow(30, NaN, 30), { grow: false, reason: 'below_thre
 assert.deepEqual(planVolumeGrow(40, 95, 29.4), { grow: false, reason: 'pending_resize' })
 assert.deepEqual(planVolumeGrow(40, 95, null), { grow: false, reason: 'pending_resize' })
 assert.deepEqual(planVolumeGrow(40, 95, 39.2), { grow: true, fromGb: 40, toGb: 50 })
+// At large sizes a 10 GB step not yet in the filesystem is still pending (80 GB filesystem, 90 GB volume).
+assert.deepEqual(planVolumeGrow(90, 95, 74.5), { grow: false, reason: 'pending_resize' })
+assert.deepEqual(planVolumeGrow(90, 95, 83.5), { grow: true, fromGb: 90, toGb: 100 })
 
 console.log('volume-grow: ok')
