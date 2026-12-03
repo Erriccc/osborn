@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { terms } from '../agent/src/stopwords.js'
-import { CLAIMED_LABEL, claimState } from '../agent/src/claim.js'
+import { CLAIMED_LABEL, claimState, refs, branchIssue } from '../agent/src/claim.js'
 import { FOLLOW_THROUGH_LABEL, REPO } from '../frontend/src/lib/github-issue-mirror.js'
 
 export const DAY = 864e5
@@ -12,8 +12,7 @@ export const DAY = 864e5
 export const readConfig = () => JSON.parse(readFileSync(new URL('../docs/issue-sweep-config.json', import.meta.url), 'utf8'))
 export const skipSet = (config: { parked?: number[]; founderDecision?: number[] } = {}) => new Set<number>([...(config.parked ?? []), ...(config.founderDecision ?? [])])
 
-/** Issue numbers a text refers to: `#N` only, not hex colours (`#1e293b`) or other-repo refs (`owner/repo#10`). */
-export const refs = (text: string): number[] => [...text.matchAll(/(?<![\w/])#(\d+)\b/g)].map((m) => +m[1])
+export { refs }
 
 export const shared = (a: Set<string>, b: Set<string>): number => {
   let n = 0
@@ -112,8 +111,8 @@ export const groupComments = (all: any[]): Record<number, any[]> => {
 
 /** The issue a PR works on: its auto/<n>-* branch, else the first Fixes|Closes|Resolves|Refs|Closes on proof: #n (as agent-ci-retry, the prompt and issue-agent.yml's target job). */
 export function linkedIssue(pr: { head?: { ref?: string }; body?: string }): number | null {
-  const b = /^auto\/(\d+)-/.exec(pr.head?.ref ?? '')
-  if (b) return +b[1]
+  const b = branchIssue(pr.head?.ref ?? '')
+  if (b) return b
   const m = /\b(?:Fixes|Closes(?: on proof)?|Resolves|Refs):?\s+#(\d+)\b/i.exec(pr.body ?? '')
   return m ? +m[1] : null
 }

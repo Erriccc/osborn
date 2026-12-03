@@ -1,38 +1,27 @@
 /**
  * Reads open issues and PRs of the repos in `OSBORN_FEED_REPOS` from GitHub and folds them through `buildFeed` (#568).
- * Public reads only, nothing stored: subscriptions come in as query params. Each call re-reads GitHub, so `checkedAt`
+ * Nothing stored: subscriptions come in as query params. Each call re-reads GitHub, so `checkedAt`
  * is the read time and a merge leaves the feed on the next call. A repo that cannot be read is named in `errors`.
  */
 import { buildFeed, type FeedEntry, type FeedItem, type Subscription } from './feed.js'
-import { CLAIMED_LABEL } from './claim.js'
+import { CLAIMED_LABEL, refs, branchIssue } from './claim.js'
+import { isRepoSlug } from './config.js'
 import { RateLimited, type GhGet } from './repo-match.js'
 
 export const MAX_FEED_REPOS = 20
-const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
-const AUTO_BRANCH = /^auto\/(\d+)-/
-const CLOSES = /\b(?:fix(?:e[sd])?|close[sd]?|resolve[sd]?|refs?)\s+#(\d+)/gi
 
 const list = (v: string[] | string | null | undefined) =>
   (Array.isArray(v) ? v : [v ?? '']).flatMap((s) => s.split(',')).map((s) => s.trim()).filter(Boolean)
 
 /** Repos from the env value: owner/name only, deduped, capped. */
 export function parseFeedRepos(raw: string | undefined): string[] {
-  return [...new Set(list(raw).filter((r) => REPO.test(r)))].slice(0, MAX_FEED_REPOS)
+  return [...new Set(list(raw).filter(isRepoSlug))].slice(0, MAX_FEED_REPOS)
 }
 
 /** One subscription from the query: `topic`, `repo`, `language` and `streamer`, each repeated or comma separated. */
 export function parseSubscription(q: URLSearchParams): Subscription {
   const get = (k: string) => list(q.getAll(k)).slice(0, 50).map((s) => s.slice(0, 100))
   return { topics: get('topic'), repos: get('repo'), languages: get('language'), streamers: get('streamer') }
-}
-
-/** Issue numbers a PR names, by its `auto/<n>-*` branch and its Fixes/Closes/Resolves/Refs lines. */
-function named(pr: any): number[] {
-  const out = new Set<number>()
-  const b = AUTO_BRANCH.exec(pr?.head?.ref ?? '')
-  if (b) out.add(Number(b[1]))
-  for (const m of String(pr?.body ?? '').matchAll(CLOSES)) out.add(Number(m[1]))
-  return [...out]
 }
 
 /** Open items of one repo as feed items; throws on a GitHub failure (the caller names the repo). */
@@ -44,8 +33,9 @@ export async function readRepoItems(gh: GhGet, repo: string, now: number): Promi
     gh(`/repos/${repo}/branches?per_page=100`),
   ])
   if (!meta || !Array.isArray(issues)) throw new Error('not readable')
-  const openPrFor = new Set<number>((Array.isArray(pulls) ? pulls : []).flatMap(named))
-  const branchFor = new Set<number>((Array.isArray(branches) ? branches : []).map((b: any) => AUTO_BRANCH.exec(b?.name ?? '')?.[1]).filter(Boolean).map(Number))
+  if (meta.private) throw new Error('private repo skipped')
+  const openPrFor = new Set<number>((Array.isArray(pulls) ? pulls : []).flatMap((p: any) => [branchIssue(p?.head?.ref ?? ''), ...refs(`${p?.title ?? ''} ${p?.body ?? ''}`).filter((n) => n !== p?.number)].filter((n): n is number => !!n)))
+  const branchFor = new Set<number>((Array.isArray(branches) ? branches : []).map((b: any) => branchIssue(b?.name ?? '')).filter((n): n is number => !!n))
   const topics: string[] = Array.isArray(meta.topics) ? meta.topics : []
   const language: string | undefined = meta.language || undefined
   const items = await Promise.all(issues.map(async (i: any): Promise<FeedItem> => {

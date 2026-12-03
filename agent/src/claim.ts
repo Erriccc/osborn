@@ -29,3 +29,9 @@ export function claimState({ bodies, labelled, openPr, branch, now }: { bodies: 
   }
   return { claimed: labelled || openPr, claim, expired }
 }
+
+/** Issue numbers a text refers to: `#N` only, not hex colours (`#1e293b`) or other-repo refs (`owner/repo#10`). */
+export const refs = (text: string): number[] => [...text.matchAll(/(?<![\w/])#(\d+)\b/g)].map((m) => +m[1])
+
+/** The issue number in an `auto/<n>-*` branch name, else null. */
+export const branchIssue = (name: string): number | null => { const m = /^auto\/(\d+)-/.exec(name); return m ? +m[1] : null }

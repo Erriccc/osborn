@@ -380,6 +380,7 @@ const livekitState: {
 // stopped). The hooks below are populated by main() (which owns `room` and the
 // connect-with-retry loop) so the module-level HTTP server can drive them.
 let intentionalLeave = false
+let feedGh: ReturnType<typeof makeGh> | undefined
 // Native barge-in duck on the live session's audio output (see duck.ts)
 let currentDuck: ReturnType<typeof installDuck> | null = null
 let duckRestoreTimer: ReturnType<typeof setTimeout> | null = null
@@ -1015,7 +1016,7 @@ function startApiServer(workingDir: string, port: number): void {
       if (unauthorized() || storeRefused(true)) return
       const repos = parseFeedRepos(process.env.OSBORN_FEED_REPOS)
       if (!repos.length) return reply(200, { entries: [], repos, errors: ['OSBORN_FEED_REPOS is not set'] })
-      try { return reply(200, await readFeed(makeGh(), repos, [parseSubscription(url.searchParams)], { order: url.searchParams.get('order') === 'funded' ? 'funded' : 'newest' })) } catch (e) { return reply(502, { error: e instanceof Error ? e.message : String(e) }) }
+      try { return reply(200, await readFeed(feedGh ??= makeGh(process.env.GITHUB_TOKEN, fetch, { conditional: true }), repos, [parseSubscription(url.searchParams)], { order: url.searchParams.get('order') === 'funded' ? 'funded' : 'newest' })) } catch (e) { return reply(502, { error: e instanceof Error ? e.message : String(e) }) }
     }
 
     if (url.pathname.startsWith('/store/')) {

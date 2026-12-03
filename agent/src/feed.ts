@@ -75,7 +75,8 @@ export function buildFeed(items: FeedItem[], subs: Subscription[], now: number, 
     const key = `${item.kind}:${norm(item.repo)}#${item.number}`
     const prev = seen.get(key)
     if (prev) { prev.matched = [...new Set([...prev.matched, ...matched])]; continue }
-    seen.set(key, { ...item, claim: claimOf(item, now), matched })
+    const { comments, ...rest } = item
+    seen.set(key, { ...rest, claim: claimOf(item, now), matched })
   }
   const time = (e: FeedEntry) => Date.parse(e.createdAt) || 0
   return [...seen.values()].sort((a, b) =>
