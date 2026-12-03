@@ -517,6 +517,26 @@ export function getStewardPrompt(): string {
   return readFileSync(join(PROMPTS_FILE_DIR, 'steward.md'), 'utf-8').replaceAll('${SIGNOFF_COMMAND}', SIGNOFF_COMMAND)
 }
 
+/** A built-in sub-agent from prompts/<name>.md: front matter (description and critical_system_reminder as JSON
+ *  strings, model, comma-separated tools, optional grounded) then the prompt. .claude/agents/<name>.md points at
+ *  the same file, so the product and the repo's Claude Code runs use one definition. */
+export function loadAgentDef(name: string): { description: string; tools: string[]; model: string; prompt: string; grounded?: true; criticalSystemReminder_EXPERIMENTAL?: string } {
+  const raw = readFileSync(join(PROMPTS_FILE_DIR, `${name}.md`), 'utf-8')
+  const m = /^---\n([\s\S]*?)\n---\n/.exec(raw)
+  if (!m) throw new Error(`agent prompt ${name}.md has no front matter`)
+  const fm: Record<string, string> = {}
+  for (const line of m[1].split('\n')) { const i = line.indexOf(': '); if (i > 0) fm[line.slice(0, i)] = line.slice(i + 2) }
+  const json = (k: string) => JSON.parse(fm[k])
+  return {
+    description: json('description'),
+    tools: fm.tools.split(',').map((t) => t.trim()),
+    ...(fm.grounded === 'true' ? { grounded: true as const } : {}),
+    ...(fm.critical_system_reminder ? { criticalSystemReminder_EXPERIMENTAL: json('critical_system_reminder') } : {}),
+    model: fm.model,
+    prompt: raw.slice(m[0].length).trimEnd(),
+  }
+}
+
 /** Pushed to the orchestrator when an agent with a verifier chain finishes
  *  (prompts/chain-after-<role>.md; {{agent}} = the agent that finished, a fork included). */
 export function getChainReminder(role: string, agent: string = role): string | null {
