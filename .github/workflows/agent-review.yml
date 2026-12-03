@@ -1,21 +1,24 @@
 name: agent-review
-# agent-ci-retry.yml reads the PR and head from this title (a pull_request_target
-# run's head_branch and head_sha are the base branch's).
+# agent-ci-retry.yml reads the PR and head from this title.
 run-name: agent-review pr-${{ github.event.pull_request.number || inputs.pr }} ${{ github.event.pull_request.head.sha || inputs.sha }}
 
 # Reviews the issue agent's PRs (same-repo auto/* branches, and same-repo PRs the
 # owner has commented /agent on) in CI, so the agent
 # never records its own review: the steward, then the pre-PR reviewer, run fresh
 # on origin/main...<head> with read-only tools, and a job with no model posts the
-# `agent-review` commit status and one PR comment. The agents, prompt and this
-# workflow always come from main: pull_request_target runs main's copy, and the
-# PR's files are only read from a detached checkout outside the working folder.
-# The agent's App token has no statuses or workflows permission, so it cannot
-# write this status or change this file. .claude/hooks/pre-pr-gate.py lets the
-# agent mark its PR ready only when this status is green on the PR's head.
-# Any other PR gets a "not an agent PR" success, so the check can be required.
+# `agent-review` commit status and one PR comment. The agents and prompt come from
+# main (the review job checks out the default branch), and the PR's files are only
+# read from a detached checkout outside the working folder. The agent's App token
+# has no statuses or workflows permission, so it cannot write this status or change
+# this file: the PR merge commit's copy that pull_request runs is main's.
+# pull_request, not pull_request_target: GitHub's default Actions policy blocks
+# pull_request_target on public repositories (every run was a startup_failure).
+# .claude/hooks/pre-pr-gate.py lets the agent mark its PR ready only when this
+# status is green on the PR's head.
+# Any other same-repo PR gets a "not an agent PR" success, so the check can be
+# required; a fork PR's token is read-only, so the owner passes it by hand.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, ready_for_review]
   workflow_dispatch:
     inputs:
