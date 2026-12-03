@@ -1,3 +1,5 @@
+import { USER_QUIET_MS } from './speech-timeline.js'
+
 /**
  * Stale-turn rule (#456). A barge-in only makes the cut-off turn stale once the
  * pipeline consumes the interruption context (it then interrupts the turn, so
@@ -74,7 +76,7 @@ type ReplayInput = {
   sameInterruption: boolean   // lastInterruption is still the object captured when the timer armed
   hasText: boolean
   agentSpeaking: boolean
-  gateTriaging: boolean       // the noise gate holds a barge-in utterance: its turn will consume the text
+  gateTriaging: boolean       // the noise gate holds a barge-in utterance, or the user is still talking: their turn will consume the text
 }
 
 /**
@@ -89,7 +91,7 @@ function replayStep(i: ReplayInput & { expired: boolean; attempts: number }):
   if (!i.sameInterruption) return { act: 'skip', reason: 'replaced or consumed by a new turn' }
   if (!i.hasText) return { act: 'skip', reason: 'nothing buffered' }
   if (i.expired) return { act: 'expire' }
-  const busy = i.gateTriaging ? 'speech hold or noise gate' : i.agentSpeaking ? 'agent speaking' : ''
+  const busy = i.gateTriaging ? 'user talking, speech hold or noise gate' : i.agentSpeaking ? 'agent speaking' : ''
   if (busy) return i.attempts < MAX_REPLAY_REARMS ? { act: 'rearm', reason: busy } : { act: 'skip', reason: `${busy}, gave up` }
   return { act: 'speak' }
 }
@@ -175,7 +177,7 @@ export class ReplayScheduler<C extends Pending> {
       else if (step.act === 'expire') this.d.expire()
       else if (step.act === 'rearm') { this.#attempts++; this.d.log(`REPLAY WAITING ${totalChars(captured.suppressedBlocks)} chars (${step.reason}, retry ${this.#attempts})`); this.arm(false) }
       else this.d.log(`REPLAY SKIPPED ${totalChars(captured.suppressedBlocks)} chars (${step.reason})`)
-    }, this.d.delayMs ?? 1200)
+    }, this.d.delayMs ?? USER_QUIET_MS)
   }
 }
 

@@ -91,7 +91,7 @@ import { envFlagOn, envWholeNumber, missingRequiredEnv, parseAecWarmupMs, parseI
 import { armPermissionPush, handleWatchAck, setWatchResultHandler, osbornFrontendUrl, notifyPhone, isWatchBridgeEnabled, phonePushPending, settlePermissionPush } from './pushover.js'
 import { startWatchGateway } from './watch-gateway.js'
 import { noiseGate, isShhCue } from './noise-gate.js'
-import { installDuck, DUCK_LEVEL } from './duck.js'
+import { installDuck, DUCK_LEVEL, duckRestoreMs } from './duck.js'
 import { meetingAddressing, isRoutableTarget } from './meeting-addressing.js'
 import { listSecretStatus, setSecrets, deleteSecret } from './secrets-store.js'
 import { AGENT_SELF_IDENTITY, CONNECT_ROOM_MAX_BODY, PHONE_ACTION_TYPES, PHONE_KEYPAD_APPROVALS_ENABLED, PHONE_TOOLS_ENABLED, checkControlSender, handlePhoneKeypad, isPhoneCallLive, isViewerIdentity, MEETING_CANVAS_IDENTITY, roomOccupants, VIEWER_IDENTITY_PREFIX, isPhoneRoomName, phoneAnswerAllowed, phoneRequestRoute, planConnectRoom, readBodyCapped, resolveJoin, userIdFromMetadata } from './data-sender-auth.js'
@@ -371,6 +371,7 @@ let intentionalLeave = false
 // Native barge-in duck on the live session's audio output (see duck.ts)
 let currentDuck: ReturnType<typeof installDuck> | null = null
 let duckRestoreTimer: ReturnType<typeof setTimeout> | null = null
+let duckBurstStart = 0 // when the user's current VAD speech began (0 = not speaking)
 // phoneRoom: join this caller's room (a phone call) instead of a fresh one.
 let connectRoomHook: ((phoneRoom?: string) => Promise<string>) | null = null
 // Failed fast-brain lookups are kept out of the chat; the count is on /health, shown in Settings on a cloud machine.
@@ -4232,6 +4233,7 @@ async function main() {
   // all pre-queued chunks before going to listen. Safe on 1.8.1 + Soniox WebSocket
   // (the 1.4.x crash path was OpenAI HTTP fetch abort → recoverable:false — gone now).
   const activeSpeechHandles = new Set<any>()
+  const agentSpeaking = () => activeSpeechHandles.size > 0 || agentState === 'speaking'
   // Turns the user cut off: their later tts_say blocks are dropped (#456)
   let staleTurnId: string | null = null
   let bargeInPausedAt: number | null = null  // diagnostic (#483): an overlap paused the agent's audio; set until it resumes or the turn hard-interrupts
@@ -4342,6 +4344,7 @@ async function main() {
   let currentTts: any = null
   const sayPacer = new SayPacer<SayItem>()
   let sayPumpTimer: NodeJS.Timeout | null = null
+  const userTalking = () => userState === 'speaking' || speechTimeline.interimRecent()  // #720: no queued speech within 1.2 s of an interim
   function pumpSay() {
     if (sayPumpTimer) { clearTimeout(sayPumpTimer); sayPumpTimer = null }
     if (!currentSession) {
@@ -4351,13 +4354,13 @@ async function main() {
       return
     }
     while (sayPacer.ready(activeSpeechHandles.size)) {
-      // A live overlap may be a cough the SDK resumes from: wait, never park already-accepted chunks for it.
-      if (userState === 'speaking') break
+      // A live overlap may be a cough the SDK resumes from, or words are still arriving (#720): wait, never park already-accepted chunks for it.
+      if (userTalking()) break
       if (holdSay()) break
       const next = sayPacer.take()!
       if (!staleSay(next)) issueSay(next)
     }
-    if (sayPacer.size && userState === 'speaking') sayPumpTimer = setTimeout(pumpSay, 250)
+    if (sayPacer.size && userTalking()) sayPumpTimer = setTimeout(pumpSay, 250)
   }
   /** One line per outcome in the session's speech.jsonl (#694). */
   function recordSpeech(outcome: SpeechOutcome, p: SpeechParts) { appendSpeechRecord(currentLLM?.sessionId, currentLLM?.workingDirectory || workingDir, speechRecord(outcome, p)) }
@@ -4589,8 +4592,8 @@ async function main() {
       hasSession: !!currentSession,
       sameInterruption: lastInterruption === captured,
       hasText: !!lastInterruption?.suppressedBlocks.length,
-      agentSpeaking: activeSpeechHandles.size > 0 || agentState === 'speaking',
-      gateTriaging: noiseGate.triaging || speechTimeline.shouldHold(),  // or the user's next chunk will take the text (#581)
+      agentSpeaking: agentSpeaking(),
+      gateTriaging: noiseGate.triaging || speechTimeline.shouldHold() || speechTimeline.interimRecent(),  // or the user's next chunk will take the text (#581)
     }),
     speak: () => speakBuffered('user quiet, no new turn'),
     expire: () => {
@@ -5694,6 +5697,7 @@ async function main() {
       // Older suppressed text still pending: speak it first so a later block never
       // plays before an earlier one, and the earlier one is never lost (#539 B).
       if (lastInterruption?.suppressedBlocks.length) {
+        if (speechTimeline.interimRecent()) { appendSuppressedText(item.text, item.messageId); replayTimer.arm(); return }  // words still arriving (#720): the replay speaks both, in order
         speakBuffered('ahead of a newer block')
       }
 
@@ -6581,16 +6585,19 @@ async function main() {
         console.log(`👤 User state: ${prev} → ${ev.newState} (agent: ${agentState})` + (overAgent ? ` [agentSpeakingForMs ${Date.now() - speakingSince}, aecWarmupRemaining ${(sess as any)._aecWarmupRemaining}]` : ''))
 
         // Native duck: drop agent TTS to DUCK_LEVEL while the user talks over it;
-        // restore 250ms after they go quiet (cancelled if they speak again).
+        // restore duckRestoreMs after they go quiet (cancelled if they speak again).
         if (ev.newState === 'speaking') {
           if (duckRestoreTimer) { clearTimeout(duckRestoreTimer); duckRestoreTimer = null }
+          duckBurstStart = Date.now()
           if (agentState === 'speaking') currentDuck?.setDuck(DUCK_LEVEL, 'user speaking')
         } else {
+          const holdMs = duckRestoreMs(duckBurstStart > 0 ? Date.now() - duckBurstStart : null)
+          duckBurstStart = 0
           if (duckRestoreTimer) clearTimeout(duckRestoreTimer)
           duckRestoreTimer = setTimeout(() => {
             duckRestoreTimer = null
             currentDuck?.setDuck(1, 'user quiet')
-          }, 250)
+          }, holdMs)
         }
 
         if (ev.newState === 'speaking' && agentState === 'speaking') {
@@ -6670,7 +6677,7 @@ async function main() {
         const words = wordCount(t)
         const tag = isFinal ? '📝 FINAL' : '✏️  interim'
         markTranscript(isFinal)
-        speechTimeline.onTranscript(words)
+        speechTimeline.onTranscript(words, Date.now(), isFinal, agentSpeaking())
         interimRelay.onTranscript(t, isFinal)
         console.log(`${tag} transcript (${words}w, ${t.length}c) [${new Date().toISOString()}]: "${t.slice(0, 120)}${t.length > 120 ? '…' : ''}"`)
       })
