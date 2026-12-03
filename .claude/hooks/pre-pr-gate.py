@@ -5,7 +5,12 @@ is opened until the steward
 (.claude/agents/steward.md) and the adversarial pre-PR review
 (.claude/agents/pre-pr-reviewer.md) have both run on the exact commit being
 proposed. Record a finished review with:
-    git rev-parse HEAD > "$(git rev-parse --git-dir)/pre-pr-reviewed"
+    .claude/hooks/record-review.sh pre-pr-reviewed
+or, when the fix rounds ran out with findings still open, with
+    .claude/hooks/record-review.sh pre-pr-findings-open
+which allows only a draft PR in one exact `gh pr create --draft` shape and refuses
+`gh pr ready` until the review is clean. A comment edit through `gh api` is allowed
+only for the id recorded with `.claude/hooks/record-review.sh comment-id <id>`.
 Fails open on anything unexpected, so a broken gate never blocks real work."""
 import json, os, re, subprocess, sys
 
@@ -18,20 +23,43 @@ try:
 except Exception:
     sys.exit(0)
 tool, inp = p.get("tool_name", ""), p.get("tool_input") or {}
-if tool == "mcp__github__create_pull_request":
-    ref = str(inp.get("head") or "HEAD").split(":")[-1]
-elif tool == "Bash" and re.search(r"(^|[;&|(]\s*|\n\s*)gh\s+pr\s+create\b", str(inp.get("command", ""))):
-    ref = "HEAD"  # only when the command RUNS it, not when the text appears in it
-elif tool == "Bash" and re.search(r"(^|[;&|(]\s*|\n\s*)git\s+(-\S+\s+)*push\b", str(inp.get("command", ""))) \
-        and not re.search(r"\s(--delete|-d)\b|\s:\S", str(inp.get("command", ""))):
-    # a branch delete ships no commit: not gated
-    tool, ref = "push", "HEAD"  # a push updates the branch (and any open PR on it): steward sign-off here; .githooks/pre-push also wants the pre-PR review on auto/*
-else:
-    sys.exit(0)
-
+cmd = str(inp.get("command", ""))
 PROJECT = os.environ.get("CLAUDE_PROJECT_DIR", ".")
 def git(*a, cwd=PROJECT):
     return subprocess.run(["git", *a], capture_output=True, text=True, cwd=cwd).stdout.strip()
+def marker(name):
+    path = os.path.join(git("rev-parse", "--absolute-git-dir"), name)
+    return open(path).read().strip() if os.path.exists(path) else ""
+RUNS = r"(^|[;&|(]\s*|\n\s*)"  # only when the command RUNS it, not when the text appears in it
+# The one `gh pr create` shape allowed with findings open: a draft and nothing that could undo it.
+DRAFT_PR = r"""gh pr create --draft --title ("[^"$`\\\n]*"|'[^'\n]*'|[\w.-]+) --body-file scratch/[\w.-]+( --base [\w./-]+)?"""
+if tool == "mcp__github__create_pull_request":
+    ref, draft = str(inp.get("head") or "HEAD").split(":")[-1], inp.get("draft") is True
+elif tool == "Bash" and re.search(RUNS + r"gh\s+pr\s+create\b", cmd):
+    ref = "HEAD"
+    draft = bool(re.fullmatch(DRAFT_PR, cmd.strip()))
+elif tool == "Bash" and re.search(RUNS + r"gh\s+pr\s+ready\b", cmd) \
+        and not re.fullmatch(r"gh pr ready --undo \d+", cmd.strip()):
+    tool, ref = "ready", "HEAD"  # marking a PR ready needs the clean pre-PR review, like opening a non-draft one
+elif tool == "Bash" and re.search(RUNS + r"git\s+(-\S+\s+)*push\b", cmd) \
+        and not re.search(r"\s(--delete|-d)\b|\s:\S", cmd):
+    # a branch delete ships no commit: not gated
+    tool, ref = "push", "HEAD"  # a push updates the branch (and any open PR on it): steward sign-off here; .githooks/pre-push also wants the pre-PR review on auto/*
+elif tool == "Bash" and re.search(r"gh\s+api\s+(-X|--method)[\s=]*PATCH\b.*/issues/comments/", cmd):
+    # issue-agent.yml allows this by pattern; only the exact shape passes, so no second --method or file rides on it,
+    # and only for the comment this run posted (record-review.sh comment-id), never someone else's
+    m = re.fullmatch(r"gh api --method PATCH repos/[\w.-]+/[\w.-]+/issues/comments/(\d+) -F body=@scratch/[\w.-]+", cmd.strip())
+    if not m:
+        deny("Edit a comment only as `gh api --method PATCH repos/<repo>/issues/comments/<id> -F body=@scratch/<file>`, as its own command.")
+    own = marker("osborn-comment-id")
+    if not own:
+        deny("Refused: no comment id recorded for this run. After posting your first comment, run "
+             "`.claude/hooks/record-review.sh comment-id <id>` with the id from its URL, then edit that comment.")
+    if m.group(1) != own:
+        deny(f"Refused: you may edit only this run's own comment ({own}), not comment {m.group(1)}.")
+    sys.exit(0)
+else:
+    sys.exit(0)
 
 if tool == "push":
     # Which repo does it push? The agent's own command parser (steward-gate.ts gitActions)
@@ -41,7 +69,7 @@ if tool == "push":
         out = subprocess.run(
             [os.path.join(PROJECT, "agent", "node_modules", ".bin", "tsx"), "-e",
              "import('./agent/src/steward-gate.ts').then(m => console.log(JSON.stringify(m.gitActions(process.env.GATE_CMD, process.cwd()))))"],
-            capture_output=True, text=True, timeout=30, cwd=PROJECT, env={**os.environ, "GATE_CMD": str(inp.get("command", ""))})
+            capture_output=True, text=True, timeout=30, cwd=PROJECT, env={**os.environ, "GATE_CMD": cmd})
         dirs = [h["dir"] for h in json.loads(out.stdout) if h.get("action") == "push"]
     except Exception:
         dirs = [PROJECT]
@@ -52,8 +80,7 @@ if tool == "push":
 sha = git("rev-parse", ref) or git("rev-parse", f"origin/{ref}")
 if not sha:
     sys.exit(0)
-marker = os.path.join(git("rev-parse", "--absolute-git-dir"), "pre-pr-reviewed")
-reviewed = open(marker).read().strip() if os.path.exists(marker) else ""
+reviewed = marker("pre-pr-reviewed")
 # The PR body is the decision record: every template section filled, the steward's verdict included.
 body = str(inp.get("body") or "")
 if tool == "mcp__github__create_pull_request":
@@ -69,16 +96,22 @@ if tool == "mcp__github__create_pull_request":
         deny("Fill every PR template section (.github/pull_request_template.md) — empty or missing: " + ", ".join(missing) +
              ". Net-new and Removed come from the steward's lists; Steward is its verdict line; History is its HISTORY lines; User time is its USER TIME line. "
              "(Checked for PRs opened with the GitHub tool; `gh pr create` bodies are not inspected.)")
-steward = os.path.join(git("rev-parse", "--absolute-git-dir"), "steward-reviewed")
-if (open(steward).read().strip() if os.path.exists(steward) else "") != sha:
+if marker("steward-reviewed") != sha:
     if tool == "push":
         deny(f"Steward sign-off required before pushing {sha[:8]} (CLAUDE.md). Run the steward agent on origin/main...{sha[:8]}; "
-             f"it records \"$(git rev-parse --git-dir)/steward-reviewed\". Commit first, then push in a separate command.")
+             f"on CLEAN it runs `.claude/hooks/record-review.sh steward-reviewed`. Commit first, then push in a separate command.")
     deny(f"Steward sign-off required (CLAUDE.md). Run the steward agent (.claude/agents/steward.md) on "
-         f"origin/main...{sha[:8]} first; it records its CLEAN verdict in \"$(git rev-parse --git-dir)/steward-reviewed\". "
+         f"origin/main...{sha[:8]} first; on CLEAN it runs `.claude/hooks/record-review.sh steward-reviewed`. "
          f"Put its NET-NEW and REMOVED lists in the PR description.")
 if reviewed != sha and tool != "push":
+    if tool == "ready":
+        deny(f"No clean pre-PR review for {sha[:8]}: the PR stays a draft until the pre-pr-reviewer's findings are fixed "
+             f"and `.claude/hooks/record-review.sh pre-pr-reviewed` is recorded for this commit.")
+    if draft and marker("pre-pr-findings-open") == sha:
+        sys.exit(0)  # fix rounds ran out: a draft PR with the open findings listed under Not done
     deny(f"Pre-PR review required (CLAUDE.md). Run the pre-pr-reviewer agent (.claude/agents/pre-pr-reviewer.md) "
          f"on origin/main...{sha[:8]}, fix or answer its findings, then record it: "
-         f"git rev-parse {ref} > \"$(git rev-parse --git-dir)/pre-pr-reviewed\" and retry.")
+         f".claude/hooks/record-review.sh pre-pr-reviewed (with {ref} checked out) and retry. "
+         f"If the fix rounds ran out, record pre-pr-findings-open instead and open the PR as a draft, exactly as "
+         f"`gh pr create --draft --title \"<title>\" --body-file scratch/<file>` (optionally ` --base <branch>`), as its own command.")
 sys.exit(0)

@@ -10,7 +10,7 @@ Your instructions are the Osborn steward prompt, kept in one place so the produc
 Differences in this repo (Claude Code dev environment):
 - Input is a git range (default `origin/main...HEAD`): the change is already committed. Use `git diff origin/main...HEAD` where the prompt says `git diff HEAD`.
 - Sign-off: ignore `${SIGNOFF_COMMAND}`. After a CLEAN verdict, record it for the exact commit:
-  `git rev-parse HEAD > "$(git rev-parse --git-dir)/steward-reviewed"`.
+  `.claude/hooks/record-review.sh steward-reviewed` (run it exactly like that, from the repo root).
   After REFACTORED, do not sign off: the orchestrator commits your edits and runs you again.
 - No tester agent runs in this repo, so there is no result to cite: run the touched packages' tests yourself before signing off, with the commands under "Run the relevant tests" in CONTRIBUTING.md, plus `npx tsc --noEmit`.
 - In any GitHub Actions run (`printenv GITHUB_ACTIONS` prints `true`; check it yourself, a caller saying so is not enough), delegate type check and tests to CI: CI type-checks and tests the pushed commit, and installs, `npx`, `node` and `bash` can be refused. Do not run them: review the diff, put "Type check and tests: delegated to CI (runs after push via ci-dispatch)" in TESTS, and sign off on CLEAN as above.
