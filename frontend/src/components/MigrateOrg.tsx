@@ -26,17 +26,10 @@ async function post(path: string, body: unknown): Promise<{ ok: boolean; status:
 
 const KEEP = 'osborn-migrate-org'
 
-/** migrate.py writes `src dst` per line (its nm_load reads them); JSON is accepted too. */
+/** migrate.py writes `src dst` per line (its nm_load reads them). */
 function parseNamemap(raw: string): NameMap {
-  const text = raw.trim()
-  if (text.startsWith('{')) {
-    try {
-      const j = JSON.parse(text)
-      return Object.fromEntries(Object.entries(j).filter(([, v]) => typeof v === 'string')) as NameMap
-    } catch {}
-  }
   const map: NameMap = {}
-  for (const line of text.split('\n')) {
+  for (const line of raw.trim().split('\n')) {
     const [src, dst] = line.trim().split(/\s+/)
     if (src && dst) map[src] = dst
   }
@@ -64,6 +57,12 @@ export default function MigrateOrg() {
   useEffect(() => {
     try {
       const kept = JSON.parse(localStorage.getItem(KEEP) || 'null')
+      // A finished migration's backup must not seed the next one: drop it once the delete gate has opened (7 days after cutover) or a never-committed backup is that old.
+      const since = kept?.cutoverAt ?? kept?.backup?.takenAt
+      if (since && deleteOldGate(since).open) {
+        localStorage.removeItem(KEEP)
+        return
+      }
       if (kept?.backup) setBackup(kept.backup)
       if (kept?.cutoverAt) setCutoverAt(kept.cutoverAt)
     } catch {}
@@ -110,9 +109,10 @@ export default function MigrateOrg() {
         }
         const c = await post('/api/admin/migrate/cutover', { action: 'commit', backup: kept, namemap, expectOrg })
         if (!c.ok) {
-          // A mismatch means the backup is stale; a fresh backup refused before any write is spent. Any other failure may follow a partial flip, so the backup stays.
+          // A fresh backup refused before any write is spent. A kept one may be the only rollback after a partial flip, so it stays; a stale one is cleared by Restore backup.
           const code = c.status === 409 ? c.data?.code : null
-          if (code === 'backup-mismatch' || (fresh && (code === 'no-backup' || code === 'not-live'))) dropBackup()
+          if (fresh && (code === 'backup-mismatch' || code === 'no-backup' || code === 'not-live')) dropBackup()
+          else if (code === 'backup-mismatch') throw new Error(`${c.data?.error}. Use Restore backup to roll back, then run this step again.`)
           throw new Error(c.data?.error || `Cutover failed (HTTP ${c.status})`)
         }
         setCutoverAt((prev) => prev ?? c.data.cutoverAt)
@@ -131,7 +131,7 @@ export default function MigrateOrg() {
           }
           if (Object.keys(namemap).length === 0) {
             // The cutover skips every pool app without this map.
-            const raw = window.prompt('Paste the contents of namemap.txt migrate.py wrote (one "old new" pair per line, or JSON), or leave empty if there is none.') || ''
+            const raw = window.prompt('Paste the contents of namemap.txt migrate.py wrote (one "old new" pair per line), or leave empty if there is none.') || ''
             setNamemap(parseNamemap(raw))
           }
           set(id, { phase: 'done', msg: 'Marked done (run outside the app)' })
