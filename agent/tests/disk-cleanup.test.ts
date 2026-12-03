@@ -16,7 +16,7 @@ const checkout = (name: string, days: number) => {
 }
 const clean = (cwd: string, args: string[]) => args[0] === 'worktree' ? 'worktree /a\n' : ''
 const idle = checkout('idle', 20), fresh = checkout('fresh', 1), dirty = checkout('dirty', 20)
-const git = (cwd: string, args: string[]) => (cwd === dirty && args[0] === 'status' && args.length === 2) ? ' M a.ts\n' : clean(cwd, args)
+const git = (cwd: string, args: string[]) => (cwd === dirty && args[0] === 'status' && args.length === 3) ? ' M a.ts\n' : clean(cwd, args)
 
 assert.equal(await keepReason(fresh, Date.now(), git as any), 'used recently')
 assert.equal(await keepReason(idle, Date.now(), git as any), null)
@@ -32,10 +32,10 @@ writeFileSync(join(idle, '.gitmodules'), ''); old(join(idle, '.gitmodules'), 20)
 assert.equal(await keepReason(idle, Date.now(), git as any), 'has submodules')
 rmSync(join(idle, '.gitmodules')); old(idle, 20)
 
-const inUse = await runDiskCleanup({ apply: true, git: git as any, checkoutRoots: [wt], cacheRoot: join(root, 'nocache'), busyDirs: [join(idle, 'src')] })
+const inUse = await runDiskCleanup({ apply: true, git: git as any, checkoutRoots: [wt], busyDirs: [join(idle, 'src')] })
 assert.deepEqual(inUse.deleted, []); assert.ok(inUse.kept.some((k) => k.path === idle && k.reason === 'in use by a running process'))
-const dry = await runDiskCleanup({ apply: false, git: git as any, checkoutRoots: [wt], cacheRoot: join(root, 'nocache') })
+const dry = await runDiskCleanup({ apply: false, git: git as any, checkoutRoots: [wt] })
 assert.deepEqual(dry.wouldDelete, [idle]); assert.ok(existsSync(idle))
-const real = await runDiskCleanup({ apply: true, git: git as any, checkoutRoots: [wt], cacheRoot: join(root, 'nocache') })
+const real = await runDiskCleanup({ apply: true, git: git as any, checkoutRoots: [wt] })
 assert.deepEqual(real.deleted, [idle]); assert.ok(!existsSync(idle)); assert.ok(existsSync(dirty) && existsSync(fresh))
 console.log('disk-cleanup: ok')

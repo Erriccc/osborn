@@ -430,6 +430,7 @@ export default function Dashboard() {
     // agentUrl is transiently 'localhost' before the sandbox URL lands — don't
     // wipe the last-known city then (that flashed "Cloud" on mobile).
     if (connectionMode === 'local') { setMachineRegion(null); setDisk(null); return }
+    if (cloudAsleep) setDisk(null)
     if (isLocalAgentUrl(agentUrl) || cloudAsleep) return
     fetch(`${agentUrl.replace(/\/$/, '')}/health`, { signal: AbortSignal.timeout(8000) })
       .then((r) => (r.ok ? r.json() : null))

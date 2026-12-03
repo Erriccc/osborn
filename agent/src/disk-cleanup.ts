@@ -1,4 +1,4 @@
-// Daily cleanup of idle checkouts and caches on a cloud volume (#429). Dry run unless OSBORN_DISK_CLEANUP=on.
+// Daily cleanup of idle checkouts on a cloud volume (#429). Dry run unless OSBORN_DISK_CLEANUP=on.
 // Async throughout: git status on a large checkout and a recursive delete take seconds, and a blocked
 // event loop drops the live voice session's audio.
 import { execFile } from 'node:child_process'
@@ -10,9 +10,7 @@ import { envFlagOn } from './env-keys.js'
 import { DAY_MS } from './housekeeping.js'
 
 const CHECKOUT_IDLE_MS = 14 * DAY_MS
-const CACHE_IDLE_MS = 30 * DAY_MS
 const CHECKOUT_ROOTS = ['/workspace/wt', '/workspace/lanes']
-const CACHE_ROOT = '/workspace/.cache'
 // Ignored paths that a build recreates; anything else ignored (.env, local data) may be the only copy.
 const REGENERABLE = new Set(['node_modules', '.next', 'dist', 'build', '.turbo', 'target', '.cache', '__pycache__'])
 
@@ -47,7 +45,7 @@ export async function keepReason(dir: string, now: number, git: Git = realGit): 
   if (now - lastTouched(dir) < CHECKOUT_IDLE_MS) return 'used recently'
   if (existsSync(join(dir, '.gitmodules'))) return 'has submodules'
   try {
-    if ((await git(dir, ['status', '--porcelain'])).trim()) return 'uncommitted or untracked files'
+    if ((await git(dir, ['status', '--porcelain', '--untracked-files=normal'])).trim()) return 'uncommitted or untracked files'
     if ((await git(dir, ['stash', 'list'])).trim()) return 'has a stash'
     if ((await git(dir, ['worktree', 'list', '--porcelain'])).split('\n').filter((l) => l.startsWith('worktree ')).length > 1) return 'has linked worktrees'
     // HEAD too: commits on a detached HEAD are on no branch.
@@ -66,7 +64,7 @@ export async function keepReason(dir: string, now: number, git: Git = realGit): 
 
 export interface CleanupReport { deleted: string[]; wouldDelete: string[]; kept: { path: string; reason: string }[] }
 
-export async function runDiskCleanup(opts: { apply: boolean; now?: number; git?: Git; checkoutRoots?: string[]; cacheRoot?: string; busyDirs?: string[] }): Promise<CleanupReport> {
+export async function runDiskCleanup(opts: { apply: boolean; now?: number; git?: Git; checkoutRoots?: string[]; busyDirs?: string[] }): Promise<CleanupReport> {
   const now = opts.now ?? Date.now()
   const report: CleanupReport = { deleted: [], wouldDelete: [], kept: [] }
   const busy = opts.busyDirs ?? processCwds()
@@ -82,13 +80,6 @@ export async function runDiskCleanup(opts: { apply: boolean; now?: number; git?:
       const why = busy.some((c) => c === dir || c.startsWith(`${dir}/`)) ? 'in use by a running process' : await keepReason(dir, now, opts.git)
       if (why) report.kept.push({ path: dir, reason: why }); else await remove(dir)
     }
-  }
-  const cacheRoot = opts.cacheRoot ?? CACHE_ROOT
-  let cached: string[] = []
-  try { cached = readdirSync(cacheRoot) } catch {}
-  for (const name of cached) {
-    const p = join(cacheRoot, name)
-    if (now - mtime(p) >= CACHE_IDLE_MS) await remove(p)
   }
   return report
 }
