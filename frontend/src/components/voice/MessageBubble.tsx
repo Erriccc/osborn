@@ -163,6 +163,8 @@ function StewardVerdictCard({ data }: { data: StewardVerdict }) {
 
 // A named sub-agent's return (#212): name + role, first line, the rest collapsed.
 // The steward keeps StewardVerdictCard; this is the plain entry for every other agent.
+const CHIP_CLASS = 'px-1.5 py-0.5 rounded border border-border-subtle text-[10px] text-text-muted shrink-0'
+
 function AgentResultCard({ data }: { data: AgentResultRecord }) {
   const text = data.result.trim()
   const firstLine = text.split('\n').find(l => l.trim())?.trim() ?? ''
@@ -172,11 +174,11 @@ function AgentResultCard({ data }: { data: AgentResultRecord }) {
       <summary className={`flex items-start gap-2 list-none [&::-webkit-details-marker]:hidden ${more ? 'cursor-pointer' : 'cursor-default'}`}>
         <span className="text-[11px] font-semibold text-text-secondary mt-0.5 shrink-0">{data.agent}</span>
         {data.role && data.role !== data.agent && (
-          <span className="px-1.5 py-0.5 rounded border border-border-subtle text-[10px] text-text-muted shrink-0">{data.role}</span>
+          <span className={CHIP_CLASS}>{data.role}</span>
         )}
         <span className="min-w-0 flex-1 truncate text-text-primary">{firstLine}</span>
         {data.checkedBy && (
-          <span className="px-1.5 py-0.5 rounded border border-border-subtle text-[10px] text-text-muted shrink-0" title={`The ${data.checkedBy} checks this before it is relied on; the full text is here now.`}>being checked</span>
+          <span className={CHIP_CLASS} title={`This result goes to the ${data.checkedBy} for a check before it is relied on.`}>checked by {data.checkedBy}</span>
         )}
         {more && (
           <svg className="w-3 h-3 mt-0.5 text-text-muted shrink-0 transition-transform group-open:rotate-90" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden>

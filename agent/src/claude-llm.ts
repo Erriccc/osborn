@@ -3453,7 +3453,8 @@ class ClaudeLLMStream extends llm.LLMStream {
                   if (tested) this.#llmRef.recordLoop(tested, input?.session_id)
                   this.#recordSteward(result)
                   this.#eventEmitter.emit('agent_result', result)
-                  if (input?.agent_id) this.#llmRef.noteWorkShown(loopIds.work(String(input.agent_id)), input?.session_id)
+                  // Only a writer or tester card closes its ledger row as shown; the other roles keep the spoken highlight path.
+                  if (input?.agent_id && (atRole === 'writer' || atRole === 'tester')) this.#llmRef.noteWorkShown(loopIds.work(String(input.agent_id)), input?.session_id)
                 }
               }
               // Pattern #1 verifier chaining — CORRECT timing (moved here from PostToolUse).
