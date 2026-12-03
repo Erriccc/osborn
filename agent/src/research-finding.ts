@@ -7,7 +7,8 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { detectSecrets } from './content/secret-rules.js'
-import { oneLine } from './content/lens-profile.js'
+import { normalizeWs as oneLine } from './content/lens-quotes.js'
+import { today } from './content/content-llm.js'
 import { cell, INDEX_FILE } from './content/lens-library-index.js'
 import { writeAtomic } from './content/content-manifest.js'
 
@@ -50,10 +51,10 @@ export function writeFinding(projectDir: string, f: ResearchFinding): WriteFindi
   const baseSlug = slugify(oneLine(f.id || title))
   if (!title || !body || !f.session) return { ok: false, reason: 'invalid' }
   if (f.date && (!/^\d{4}-\d{2}-\d{2}$/.test(f.date) || isNaN(Date.parse(f.date)) || new Date(f.date).toISOString().slice(0, 10) !== f.date)) return { ok: false, reason: 'invalid' }
-  const date = f.date || new Date().toISOString().slice(0, 10)
+  const date = f.date || today()
 
   const sources = (f.sources || []).map(oneLine).filter(Boolean)
-  const kinds = [...new Set(detectSecrets([title, baseSlug, status, f.session, body, f.private || '', ...sources].join('\n'), { assistant: true }).map((h) => h.kind))]
+  const kinds = [...new Set(detectSecrets([title, baseSlug, f.id || '', status, f.session, body, f.private || '', ...sources].join('\n'), { assistant: true }).map((h) => h.kind))]
   if (kinds.length) return { ok: false, reason: 'secret', kinds }
 
   const dir = join(projectDir, 'docs', 'research')
@@ -65,11 +66,10 @@ export function writeFinding(projectDir: string, f: ResearchFinding): WriteFindi
   }
 
   const priv = (f.private || '').trim()
-  const fingerprint = hash(`${title}\n${body}\n${priv}`, 12)
   // A rewritten finding (same id) keeps its original date and file.
   const existing = existingFile(dir, slug)
   const text =
-    `---\ntitle: ${q(title)}\ndate: ${existing ? existing.slice(0, 10) : date}\nsession: ${q(f.session)}\nid: ${q(slug)}\nfingerprint: ${q(fingerprint)}\n` +
+    `---\ntitle: ${q(title)}\ndate: ${existing ? existing.slice(0, 10) : date}\nsession: ${q(f.session)}\nid: ${q(slug)}\n` +
     `visibility: ${f.visibility === 'public' ? 'public' : 'private'}\nstatus: ${q(status)}\n` +
     `sources:${sources.length ? '' : ' []'}\n${sources.map((s) => `  - ${q(s)}`).join('\n')}${sources.length ? '\n' : ''}---\n\n` +
     `## Findings\n\n${body}\n`
@@ -83,7 +83,7 @@ export function writeFinding(projectDir: string, f: ResearchFinding): WriteFindi
   writeAtomic(join(privDir, '.gitignore'), '*\n')
   const privatePath = priv ? join(privDir, file) : undefined
   if (privatePath) writeAtomic(privatePath, `# ${title}\n\n## Private\n\n${priv}\n`)
-  else rmSync(join(privDir, file), { force: true })
+  else if (f.private !== undefined) rmSync(join(privDir, file), { force: true })
 
   const indexPath = join(privDir, INDEX_FILE)
   const row = `| [${file}](../${file}) | ${cell(title)} | ${existing ? existing.slice(0, 10) : date} | ${cell(status)} |`

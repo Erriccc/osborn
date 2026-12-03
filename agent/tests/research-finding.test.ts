@@ -39,7 +39,7 @@ try {
     assert.equal(readFileSync(join(dir, 'docs', 'research', '.private', '.gitignore'), 'utf8'), '*\n')
     assert.equal(r.privatePath, join(dir, 'docs', 'research', '.private', name))
     const body = readFileSync(r.path, 'utf8')
-    for (const s of ['title', 'date', 'session', 'fingerprint', 'visibility', 'status', 'sources']) {
+    for (const s of ['title', 'date', 'session', 'visibility', 'status', 'sources']) {
       assert.match(body, new RegExp(`^${s}:`, 'm'), `frontmatter ${s}`)
     }
     assert.match(body, /Cache Eviction Strategy/)
@@ -187,10 +187,9 @@ try {
     assert.equal(a2.path, a.path)
     assert.match(readFileSync(a.path, 'utf8'), /a2/)
     assert.match(readFileSync(b.path, 'utf8'), /^id: "summary-[0-9a-f]{6}"$/m)
-    // id and fingerprint are quoted so "true" or digits stay strings
+    // id is quoted so "true" or digits stay strings
     const t: any = writeFinding(dir, { title: 'true', session: 's', findings: 'x' })
     assert.match(readFileSync(t.path, 'utf8'), /^id: "true"$/m)
-    assert.match(readFileSync(t.path, 'utf8'), /^fingerprint: "[0-9a-f]{12}"$/m)
   }
 
   // a malformed date is refused, nothing written
@@ -202,9 +201,11 @@ try {
     assert.equal(existsSync(join(dir, 'docs')), false)
     const n: any = writeFinding(dir, { title: 't', session: 's', date: '2026-13-45', findings: 'x' })
     assert.equal(n.reason, 'invalid')
+    const d: any = writeFinding(dir, { title: 't', session: 's', date: '2026-02-30', findings: 'x' })
+    assert.equal(d.reason, 'invalid')
   }
 
-  // a rewrite keeps the original frontmatter date and drops a stale Private file
+  // a rewrite keeps the original frontmatter date and keeps the Private file unless private is empty
   {
     const dir = tmp()
     const a: any = writeFinding(dir, { title: 'T', session: 's', id: 'k', date: '2026-01-02', findings: 'one', private: 'secret plan' })
@@ -212,7 +213,16 @@ try {
     const b: any = writeFinding(dir, { title: 'T', session: 's', id: 'k', date: '2026-02-03', findings: 'two' })
     assert.equal(b.path, a.path)
     assert.match(readFileSync(b.path, 'utf8'), /^date: 2026-01-02$/m)
+    assert.equal(existsSync(a.privatePath), true, 'an update without private keeps the private file')
+    writeFinding(dir, { title: 'T', session: 's', id: 'k', findings: 'three', private: '' })
     assert.equal(existsSync(a.privatePath), false)
+  }
+
+  // a token-like id is refused
+  {
+    const dir = tmp()
+    const r: any = writeFinding(dir, { title: 'T', session: 's', id: 'sk-ant-api03-' + 'a'.repeat(40), findings: 'x' })
+    assert.equal(r.reason, 'secret')
   }
 
   // a body line that looks like a session line does not let another session overwrite

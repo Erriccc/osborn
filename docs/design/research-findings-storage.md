@@ -19,7 +19,7 @@ Two axes are kept apart throughout: **project mode** (#663: incognito or public,
 
 ## Design
 
-1. **Format.** One file per finding: `docs/research/YYYY-MM-DD-<slug>.md`. Frontmatter: `title`, `date`, `session`, `id` (a stable key, so a rewritten finding updates its file), `fingerprint` (content hash, stored for a later duplicate check; nothing compares it yet), `visibility`, `status` (local draft marker; PR review state is the PR's), `sources`, and `superseded_by` when replaced. The file's repo decides what is published.
+1. **Format.** One file per finding: `docs/research/YYYY-MM-DD-<slug>.md`. Frontmatter: `title`, `date`, `session`, `id` (a stable key, so a rewritten finding updates its file), `visibility`, `status` (local draft marker; PR review state is the PR's), `sources`, and `superseded_by` when replaced. The file's repo decides what is published.
 2. **Index.** The local write (#842) keeps `docs/research/.private/INDEX.md`, one row per file, in a folder with a `*` .gitignore. The PR path (later slice) does not commit it (concurrent PRs would conflict on it); reading back greps the frontmatter.
 3. **Public/private split.** Each file has a `Findings` section (sourced facts) and a `Private` section (strategy, margins, legal-risk analysis). A private repo in a public-mode project commits both. A public repo never gets the Private section in the diff (v1 keeps it in a local, git-ignored file: the local write of #842 puts it in `docs/research/.private/<file>.md`, never in the finding file the PR path commits), needs explicit approval, and holds security-sounding findings with the same rule as follow-through (`mayFile` / `looksSecurityRelated`).
 4. **Write path.**
