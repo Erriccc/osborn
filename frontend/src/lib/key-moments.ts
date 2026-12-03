@@ -113,7 +113,7 @@ export function stepMoment(moments: KeyMoment[], rows: { id: string }[], rowId: 
 
 export interface PromptCheckpoint { id: string; text: string }
 
-/** The restore point at or before `rowId`: the newest user row up to it whose text matches exactly one agent checkpoint. A prompt that matches two (say "yes" twice) has no safe restore point, so it is skipped. */
+/** The restore point at or before `rowId`: the newest user row up to it whose text matches exactly one agent checkpoint. A prompt that matches two checkpoints, or whose text appears in two user rows (say "yes" twice), has no safe restore point, so it is skipped. */
 export function checkpointAt(rows: { id: string; role: string; content: string }[], rowId: string, checkpoints: PromptCheckpoint[]): { rowId: string; checkpointId: string } | null {
   const i = rows.findIndex(r => r.id === rowId)
   const upto = i < 0 ? rows : rows.slice(0, i + 1)
@@ -122,7 +122,7 @@ export function checkpointAt(rows: { id: string; role: string; content: string }
     const r = upto[k]
     if (r.role !== 'user') continue
     const text = norm(r.content)
-    if (!text) continue
+    if (!text || rows.filter(x => x.role === 'user' && norm(x.content) === text).length > 1) continue
     const hits = cn.flatMap((c, n) => (c && (c === text || (c.length >= 300 && text.startsWith(c))) ? [n] : []))
     if (hits.length === 1) return { rowId: r.id, checkpointId: checkpoints[hits[0]].id }
   }

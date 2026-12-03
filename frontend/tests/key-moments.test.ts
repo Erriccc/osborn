@@ -54,4 +54,6 @@ assert.deepEqual(checkpointAt(rs, 'a1', cps), { rowId: 'u1', checkpointId: 'c1' 
 assert.equal(checkpointAt(rs, 'a2', []), null)
 assert.equal(checkpointAt(rs, 'a2', [{ id: 'x', text: 'unrelated' }]), null)
 assert.equal(checkpointAt([ur('y1', 'yes')], 'y1', [{ id: 'p', text: 'yes' }, { id: 'q', text: 'yes' }]), null)
+const dup = [ur('d1', 'run the tests'), { id: 'da', role: 'assistant', content: 'ok' }, ur('d2', 'fix it'), ur('d3', 'run the tests')]
+assert.equal(checkpointAt(dup, 'da', [{ id: 'cp3', text: 'run the tests' }]), null)
 console.log('key-moments replay: ok')
