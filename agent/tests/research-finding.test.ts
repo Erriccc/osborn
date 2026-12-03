@@ -34,7 +34,9 @@ try {
     assert.equal(dirname(r.path), join(dir, 'docs', 'research'))
     const name = r.path.split(sep).pop()!
     assert.match(name, /^2026-01-02-.+\.md$/)
-    assert.equal(r.indexPath, join(dir, 'docs', 'research', 'INDEX.md'))
+    assert.equal(r.indexPath, join(dir, 'docs', 'research', '.private', 'INDEX.md'))
+    assert.equal(readFileSync(join(dir, 'docs', 'research', '.private', '.gitignore'), 'utf8'), '*\n')
+    assert.equal(r.privatePath, join(dir, 'docs', 'research', '.private', name))
     const body = readFileSync(r.path, 'utf8')
     for (const s of ['title', 'date', 'session', 'fingerprint', 'visibility', 'status', 'sources']) {
       assert.match(body, new RegExp(`^${s}:`, 'm'), `frontmatter ${s}`)
@@ -44,10 +46,10 @@ try {
     assert.match(body, /status:\s*"?draft"?/)
     assert.match(body, /sess-123/)
     assert.match(body, /https:\/\/example\.com\/a/)
-    const fi = body.indexOf('## Findings'), pi = body.indexOf('## Private')
-    assert.ok(fi >= 0 && pi > fi)
-    assert.ok(body.indexOf('LRU wins') > fi && body.indexOf('LRU wins') < pi)
-    assert.ok(body.indexOf('ask the founder') > pi)
+    const fi = body.indexOf('## Findings')
+    assert.ok(fi >= 0 && body.indexOf('LRU wins') > fi)
+    assert.doesNotMatch(body, /## Private|ask the founder/)
+    assert.match(readFileSync(r.privatePath!, 'utf8'), /## Private\n\nask the founder/)
     const idx = readFileSync(r.indexPath, 'utf8')
     const rows = idx.split('\n').filter(l => l.includes(name))
     assert.equal(rows.length, 1)
@@ -62,7 +64,7 @@ try {
     assert.equal(r2.ok, true)
     if (!r2.ok) throw new Error('unreachable')
     assert.equal(r2.path, r.path)
-    const files = readdirSync(join(dir, 'docs', 'research')).filter(f => f !== 'INDEX.md')
+    const files = readdirSync(join(dir, 'docs', 'research')).filter(f => f !== '.private')
     assert.equal(files.length, 1)
     const body2 = readFileSync(r.path, 'utf8')
     assert.match(body2, /ARC wins/)
@@ -172,6 +174,31 @@ try {
     assert.equal((writeFinding(tmp(), { title: 't', session: 's', findings: 'x', status: `ghp_${'aB3dE5gH7jK9mN1pQ3sT5vW7yZ2bC4dF6hJ8'}` }) as any).reason, 'secret')
     const d: any = writeFinding(dir, { title: 'colon', session: 's', findings: 'x', status: 'a: b' })
     assert.match(readFileSync(d.path, 'utf8'), /^status: "a: b"$/m)
+  }
+
+  // same slug from two sessions with no id: separate files; same session rewrites in place
+  {
+    const dir = tmp()
+    const a: any = writeFinding(dir, { title: 'Summary', session: 'one', date: '2026-04-04', findings: 'a' })
+    const b: any = writeFinding(dir, { title: 'Summary', session: 'two', date: '2026-04-04', findings: 'b' })
+    const a2: any = writeFinding(dir, { title: 'Summary', session: 'one', date: '2026-04-04', findings: 'a2' })
+    assert.notEqual(a.path, b.path)
+    assert.equal(a2.path, a.path)
+    assert.match(readFileSync(a.path, 'utf8'), /a2/)
+    assert.match(readFileSync(b.path, 'utf8'), /^id: "summary-[0-9a-f]{6}"$/m)
+    // id and fingerprint are quoted so "true" or digits stay strings
+    const t: any = writeFinding(dir, { title: 'true', session: 's', findings: 'x' })
+    assert.match(readFileSync(t.path, 'utf8'), /^id: "true"$/m)
+    assert.match(readFileSync(t.path, 'utf8'), /^fingerprint: "[0-9a-f]{12}"$/m)
+  }
+
+  // a malformed date is refused, nothing written
+  {
+    const dir = tmp()
+    const r: any = writeFinding(dir, { title: 't', session: 's', date: '2026-1-2', findings: 'x' })
+    assert.equal(r.ok, false)
+    assert.equal(r.reason, 'invalid')
+    assert.equal(existsSync(join(dir, 'docs')), false)
   }
 
   assert.equal(netCalls, 0, 'no network call')

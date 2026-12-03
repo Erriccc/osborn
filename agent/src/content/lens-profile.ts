@@ -48,7 +48,7 @@ const PROFILE_HEADER =
   '(disable with OSBORN_CONTENT_LENS=0). Every quote below was verified verbatim against the sanitized session ' +
   'recall store (session.db row #, timestamp); capabilities are tagged shipped | root-caused. Review before posting.\n'
 
-const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim()
+export const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim()
 
 function quoteLines(quotes: Quote[], rec: RecordingAlignment | null, indent = '  '): string[] {
   return quotes.map(q => {
