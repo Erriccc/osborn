@@ -47,8 +47,7 @@ test('toCandidate maps an issue', () => {
   assert.ok(c)
   assert.equal(c.repo, 'a/b'); assert.equal(c.number, 5); assert.equal(c.state, 'open')
   assert.equal(c.claimed, false); assert.equal(c.needsReview, false)
-  assert.ok(c.topics.includes('rust') && c.topics.includes('parser'))
-  assert.ok(!c.topics.includes('help wanted'))
+  assert.deepEqual(c.topics, ['rust']) // labels and language are not topic words: one generic word must not match
 })
 
 test('toCandidate claimed, review, closed, malformed', () => {

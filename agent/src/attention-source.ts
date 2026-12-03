@@ -68,9 +68,9 @@ export function toCandidate(repo: string, topics: string[], it: any): AttentionC
     number: it.number,
     title: it.title,
     state: it.state === 'open' ? 'open' : 'closed',
-      claimed: (!isPr && ((it.assignees?.length ?? 0) > 0 || !!it.assignee)) || labels.some((l) => /\b(claimed|in progress|wip)\b/i.test(l)),
+    claimed: (!isPr && ((it.assignees?.length ?? 0) > 0 || !!it.assignee)) || labels.some((l) => /\b(claimed|in progress|wip)\b/i.test(l)),
     needsReview: isPr,
-    topics: [...topics, ...labels.filter((l) => !/help wanted|good first issue/i.test(l))],
+    topics: [...topics],
   }
 }
 
@@ -89,7 +89,7 @@ export async function liveCandidates(topic: string, opts: { gh?: GhGet; optedOut
   const candidates: AttentionCandidate[] = []
   const stop = notes.slice()
   for (const m of matches.filter((x) => !out.has(x.repo.toLowerCase())).slice(0, CANDIDATE_REPOS)) {
-    const topics = [m.language, ...m.repo.split('/')[1].split(/[-_.]/)].filter(Boolean)
+    const topics = m.repo.split('/')[1].split(/[-_.]/).filter(Boolean)
     try {
       const [wanted, wantedDash, pulls] = await Promise.all([
         gh(`/repos/${m.repo}/issues?state=open&labels=${encodeURIComponent('help wanted')}&per_page=${PER_REPO}`),
