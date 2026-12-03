@@ -5071,7 +5071,7 @@ async function main() {
     if (held) next.events.emit('permission_request', held)
 
     if (!demote) {
-      launchSessionEnd(warmParkKey(left), leftCwd, 'session_switch', [...liveSessionIds(), target])
+      launchLibraryOnSessionEnd(warmParkKey(left), leftCwd, 'session_switch', [...liveSessionIds(), target])
       cancelPushOf(left)
       left.resetForSessionSwitch()
       return true
@@ -5275,7 +5275,7 @@ async function main() {
         // One process per JSONL: a target slot that could not move back is stopped before the target resumes.
         const stale = plan.reattach ? findSlotKey(target) : undefined
         if (stale) { slots.remove(stale); await sendToFrontend({ type: 'background_session_stopped', slotId: stale }) }
-        launchSessionEnd(warmParkKey(llmAny), llmAny.workingDirectory || workingDir, 'session_switch', [...liveSessionIds(), target])
+        launchLibraryOnSessionEnd(warmParkKey(llmAny), llmAny.workingDirectory || workingDir, 'session_switch', [...liveSessionIds(), target])
         cancelPushOf(currentLLM)
         currentLLM.resetForSessionSwitch()
       }
