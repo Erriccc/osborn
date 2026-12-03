@@ -23,9 +23,9 @@ const CONTROL_PREFIXES: RegExp[] = [
   // visible: the agent's shared sanitizer (agent/src/content/transcript-
   // sanitizer.ts, DROP_PREFIXES) and the frontend cleaner (transcript-clean.ts,
   // titles and history) drop the same generic shape, so the bubble would show
-  // live and vanish on resume. "[SYSTEM design] …" (no ], :, or dash) is not
-  // matched. Narrow all three together if this ever matters.
-  /^\[SYSTEM(?:\]|\s*[—–:-])/,
+  // live and vanish on resume. "[SYSTEM design] …" (no ], :, dash or "note") is
+  // not matched. Narrow all three together if this ever matters.
+  /^\[SYSTEM(?:\]|\s*[—–:-]|\s+note\b)/,
   /^\[Request interrupted by user/,
   /^\[ignored:/,
   /^\[(?:favorited|liked|welcome-back)\]/,

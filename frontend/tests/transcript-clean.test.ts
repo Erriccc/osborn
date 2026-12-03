@@ -60,6 +60,7 @@ const notices = [
   T + '[favorited] The user favorited the file plan.md.',
   '[welcome-back] The user just returned after 3 hours away.',
   '[SYSTEM] Session resumed.',
+  '[SYSTEM note — noise cancellation is now on]',
   '[SYSTEM — SILENT CONTROL MESSAGE] do not reply',
   '<task-notification>\n<task-id>x</task-id>\n</task-notification>',
   tail,
