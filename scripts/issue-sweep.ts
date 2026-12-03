@@ -145,6 +145,9 @@ export const notDone = (body: string): string[] => {
   return lines.slice(0, end < 0 ? undefined : end).map((l) => /^\s*[-*] \[ \]\s+(.+)$/.exec(l)?.[1]).filter(Boolean) as string[]
 }
 
+/** When the agent's question comment was asked: its last edit. */
+export const askedAt = (c: any) => Date.parse(c.updated_at ?? c.created_at)
+
 /** #710's rule: the newest bot "Question for owner:" comment with no later owner comment, else null. */
 export const openQuestion = (comments: any[], owner = OWNER) => {
   const cs = [...comments].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
@@ -152,7 +155,7 @@ export const openQuestion = (comments: any[], owner = OWNER) => {
   const qi = cs.map((c) => isBot(c.user?.login) && String(c.body ?? '').includes(QUESTION)).lastIndexOf(true)
   if (qi < 0) return null
   // The agent edits its progress comment to add the question, so time it from the edit.
-  const asked = Date.parse(cs[qi].updated_at ?? cs[qi].created_at)
+  const asked = askedAt(cs[qi])
   return cs.slice(qi + 1).some((c) => c.user?.login === owner && Date.parse(c.created_at) >= asked) ? null : cs[qi]
 }
 
@@ -176,10 +179,9 @@ export function ledger({ items, openPrs = [] as any[], mergedPrs = [] as any[], 
   const mine = (x) => x.user?.login === owner
   for (const i of live) {
     const q = openQuestion(comments[i.number] ?? [], owner)
-    // Answered (#946): a design doc chose, or the owner commented on another item after the question was asked and either that comment names this issue or the question names that item.
-    const asked = q ? Date.parse(q.updated_at ?? q.created_at) : 0
-    const named = q ? new Set(refs(String(q.body).split('\n').filter((l) => l.includes(QUESTION)).join('\n'))) : new Set<number>()
-    const answered = !!q && !isNotice(q) && (decided.has(i.number) || Object.entries(comments).some(([j, cs]) => +j !== i.number && !own.has(+j) && cs.some((c) => mine(c) && Date.parse(c.created_at) >= asked && (named.has(+j) || refs(String(c.body ?? '')).includes(i.number)))))
+    // Answered (#946): a design doc chose, or the owner commented on another item, after the question was asked, naming this issue.
+    const asked = q ? askedAt(q) : 0
+    const answered = !!q && !isNotice(q) && (decided.has(i.number) || Object.entries(comments).some(([j, cs]) => +j !== i.number && !own.has(+j) && cs.some((c) => mine(c) && Date.parse(c.created_at) >= asked && refs(String(c.body ?? '')).includes(i.number))))
     if (answered) retired.push(i.number)
     const founder = labelNames(i).includes('needs:founder')
     const open = q && !answered
