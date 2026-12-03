@@ -31,7 +31,7 @@ import { isTransportError } from './lens-model.js'
 import { hasContentModelKey } from './content-llm.js'
 import { DEFAULT_MIN_SPAN_MS, pageFileName, period, pickLibraryPeriod, segmentPeriods, type LibraryPeriod, type Segmentation } from './lens-library-select.js'
 import { rebuildIndex } from './lens-library-index.js'
-import { posInt } from '../credit-ledger.js'
+import { posInt } from '../lib/validate.js'
 import { contentHashFor, ingestPage, needsIngest, resolveIngestConfig, type IngestOptions, type IngestState } from './lens-ingest.js'
 
 export const MANIFEST_FILE = '.library-manifest.json'

@@ -13,7 +13,7 @@ import { stableJson } from './approval-policy.js'
 import { parseUserAgents, isRole, type CoreAgents } from './agent-store.js'
 import { COMMIT_SHA } from './store-catalog.js'
 import { storeName } from './store-name.js'
-import { posInt } from './credit-ledger.js'
+import { posInt } from './lib/validate.js'
 
 const PACKET_VERSION = 1
 const HASH = /^[0-9a-f]{64}$/

@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { readJsonlLines, readRefusal } from './jsonl-sidecar.js'
 import { ledgerDir } from './content/content-llm.js'
+import { posInt } from './lib/validate.js'
 
 export type CreditEntry =
   | { kind: 'donate'; id: string; at: string; donor: string; cents: number; ref: string }
@@ -18,7 +19,6 @@ export type CreditEntry =
 export interface DonationState { id: string; donor: string; cents: number; remaining: number; spent: { run: string; issue?: number; cents: number }[]; refunded: number; expired: boolean }
 export interface CreditState { balance: number; donations: DonationState[]; errors: string[] }
 
-export const posInt = (n: unknown): n is number => Number.isInteger(n) && (n as number) > 0
 
 /** Fold the log. An entry that breaks a rule is reported and skipped, so a bad line never changes a balance. */
 export function foldCredits(entries: CreditEntry[], opts: { perIssueCapCents?: number } = {}): CreditState {
