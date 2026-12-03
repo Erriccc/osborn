@@ -7,10 +7,10 @@ import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { envFlagOn } from './env-keys.js'
+import { DAY_MS } from './housekeeping.js'
 
-const DAY = 86_400_000
-const CHECKOUT_IDLE_MS = 14 * DAY
-const CACHE_IDLE_MS = 30 * DAY
+const CHECKOUT_IDLE_MS = 14 * DAY_MS
+const CACHE_IDLE_MS = 30 * DAY_MS
 const CHECKOUT_ROOTS = ['/workspace/wt', '/workspace/lanes']
 const CACHE_ROOT = '/workspace/.cache'
 // Ignored paths that a build recreates; anything else ignored (.env, local data) may be the only copy.
@@ -96,5 +96,5 @@ export function scheduleDiskCleanup(): void {
   }
   const safeRun = () => { run().catch((e) => console.warn('[disk-cleanup] failed:', e?.message || e)) }
   setTimeout(safeRun, 5 * 60_000).unref()
-  setInterval(safeRun, DAY).unref()
+  setInterval(safeRun, DAY_MS).unref()
 }

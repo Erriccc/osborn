@@ -2249,7 +2249,6 @@ function startApiServer(workingDir: string, port: number): void {
   }
   cleanStaleUploadDirs()
   setInterval(cleanStaleUploadDirs, 10 * 60 * 1000)
-  scheduleDiskCleanup()
 
 
 
@@ -3956,6 +3955,7 @@ async function main() {
   const firstHousekeeping = setTimeout(runHousekeeping, 60_000)
   firstHousekeeping.unref?.()
   setInterval(runHousekeeping, 6 * 60 * 60 * 1000)
+  scheduleDiskCleanup()
 
   // Claude auth code submission handler (set during OAuth flow, cleared after)
   let pendingAuthSubmitCode: ((code: string) => void) | null = null
