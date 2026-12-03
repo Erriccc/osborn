@@ -101,8 +101,7 @@ export async function runIssueFiler(
   opts: { apiKey?: string; fetchFn?: typeof fetch } = {},
 ): Promise<FilerDecision[] | null> {
   const apiKey = opts.apiKey ?? filerApiKey()
-  if (!items.length) return null
-  if (!apiKey) return null
+  if (!items.length || !apiKey) return null
   try {
     const r = await (opts.fetchFn ?? fetch)('https://api.anthropic.com/v1/messages', {
       method: 'POST',

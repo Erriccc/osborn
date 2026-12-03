@@ -124,7 +124,7 @@ export async function flushSession(sessionId: string, cwd: string, deps: FlushDe
       const byDecision = new Map(decisions.map((d) => [d.key, d]))
       for (const it of payload) {
         const d = byDecision.get(it.key)!
-        const id = byKey.get(d.key)!
+        const id = byKey.get(it.key)!
         // The user's own explicit ask is never judged away as noise: a skip or merge of one files it like 'file'.
         if (d.action === 'skip' && it.source !== 'explicit') appendLoopRecord(sessionId, cwd, { kind: 'judged', id })
         // Not 'filed': the recap would tell the user it was filed, and the issue may be closed.
