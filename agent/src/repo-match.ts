@@ -196,13 +196,13 @@ export function makeGh(token = process.env.GITHUB_TOKEN, fetchImpl: typeof fetch
 
 /** The stance a repo states in a file or label: opt-out always wins over opt-in. */
 function stanceOf(optFile: string | null, labels: string[], texts: string[]): RepoFacts['stance'] {
-  if (optFile != null) {
-    const allow = /^\s*(?:allow|open|accept)\w*\s*:\s*(true|yes|false|no)\b/im.exec(optFile)
-    if (allow) return /^(false|no)$/i.test(allow[1]) ? { kind: 'out', evidence: 'its contributions file says allow: false' } : { kind: 'in', evidence: 'its contributions file says allow: true' }
-  }
+  const allow = optFile == null ? null : /^\s*(?:allow|open|accept)\w*\s*:\s*(true|yes|false|no)\b/im.exec(optFile)
+  const fileNo = !!allow && /^(false|no)$/i.test(allow[1])
+  if (fileNo) return { kind: 'out', evidence: 'its contributions file says allow: false' }
   const out = labels.find((l) => OPT_OUT_LABEL.test(l))
   if (out) return { kind: 'out', evidence: `label "${out}"` }
   for (const t of texts) { const n = noOutsideNotice(t); if (n) return { kind: 'out', evidence: `"${n}"` } }
+  if (allow) return { kind: 'in', evidence: 'its contributions file says allow: true' }
   const inn = labels.find((l) => OPT_LABEL.test(l))
   return inn ? { kind: 'in', evidence: `label "${inn}"` } : { kind: null, evidence: '' }
 }
