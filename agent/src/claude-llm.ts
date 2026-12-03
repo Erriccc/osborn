@@ -1237,9 +1237,10 @@ async function buildMachineNudge(): Promise<string> {
   }
 }
 
-/** The text of a real user prompt (not a tool result, not a sub-agent turn), else ''. */
+/** The text of a real user prompt (not a tool result, not a sub-agent turn), else ''.
+ *  The attachment cut is frontend chat-echo.ts ATTACHMENT_LINE_RE, kept identical so the chat pairs the row. */
 function realPromptText(message: any): string {
-  return message.parent_tool_use_id ? '' : (userEchoText(previewUserText(message.message?.content) ?? '') ?? '').replace(/\n*\[(?:Image|File)(?: attached)?:[\s\S]*$/, '').replace(/\s+/g, ' ').trim()
+  return message.parent_tool_use_id ? '' : (userEchoText(previewUserText(message.message?.content) ?? '') ?? '').replace(/\n*\[(?:Image|File)(?: attached)?:[^\]]*\](?:\([^)]*\))?[\s\S]*$/, '').replace(/\s+/g, ' ').trim()
 }
 
 export class ClaudeLLM extends llm.LLM {
