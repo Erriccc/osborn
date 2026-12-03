@@ -97,7 +97,7 @@ The fast brain (`fast-brain.ts`) maintains `spec.md` — reading FULL untruncate
 
 ### Packaged plugin (#867)
 
-`agent/plugin/` is the `osborn` Claude Code plugin (`.claude-plugin/plugin.json`, version equal to `agent/package.json`: bump both). The packaged skills live in `agent/plugin/skills/` and load prefixed `osborn:` through the SDK `plugins` option (`OSBORN_PLUGINS` in `agent-store.ts`, passed by `ClaudeLLMStream.run` and background slots); issue-agent runs load it with `--plugin-dir agent/plugin` (pending `/apply-workflows`). Nothing copies packaged skills into `~/.claude/skills` any more (`installMissingCoreSkills` is gone); `~/.claude/skills` holds only the user's own and store installs. Test: `agent/tests/plugin-skeleton.test.ts`.
+`agent/plugin/` is the `osborn` Claude Code plugin (`.claude-plugin/plugin.json` has no version: the plugin follows `agent/package.json`, nothing extra to bump). The packaged skills live in `agent/plugin/skills/` and load prefixed `osborn:` through the SDK `plugins` option (`OSBORN_PLUGINS` in `agent-store.ts`, passed by `ClaudeLLMStream.run` and background slots); issue-agent runs load it with `--plugin-dir agent/plugin` (pending `/apply-workflows`). Nothing copies packaged skills into `~/.claude/skills` any more (`installMissingCoreSkills` is gone); `~/.claude/skills` holds only the user's own and store installs. Test: `agent/tests/plugin-skeleton.test.ts`.
 
 ### Key Source Files
 
