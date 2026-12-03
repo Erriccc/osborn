@@ -9,7 +9,7 @@ import { voice, initializeLogger, type Agent } from '@livekit/agents'
 import { CloudTurnDetector } from './turn-detector-shim.js'
 import { SayPacer } from './say-pacer.js'
 import { speechRecord, appendSpeechRecord, type SpeechOutcome, type SpeechParts } from './speech-record.js'
-import { transcriptRecent, interimStamp, staleIdOnConsume, isStaleBlock, heardSlice, expiredChars, isExpired, ReplayScheduler, takePending, putBack, settleAfterSay, expireDecision, appendBlock, partitionForReplay, liveBlocks, joinBlocks, totalChars, type SuppressedBlock } from './stale-turn.js'
+import { staleIdOnConsume, isStaleBlock, heardSlice, expiredChars, isExpired, ReplayScheduler, takePending, putBack, settleAfterSay, expireDecision, appendBlock, partitionForReplay, liveBlocks, joinBlocks, totalChars, type SuppressedBlock } from './stale-turn.js'
 import {
   Room, RoomEvent, RemoteParticipant, LocalParticipant, DisconnectReason, ParticipantKind,
 } from '@livekit/rtc-node'
@@ -4234,8 +4234,7 @@ async function main() {
   let currentTts: any = null
   const sayPacer = new SayPacer<SayItem>()
   let sayPumpTimer: NodeJS.Timeout | null = null
-  let lastUserTranscriptAt = 0  // last interim that counts as speech (interimStamp; a final clears it), for #720's 1.2 s no-queued-speech rule
-  const userTalking = () => userState === 'speaking' || transcriptRecent(lastUserTranscriptAt, Date.now())
+  const userTalking = () => userState === 'speaking' || speechTimeline.interimRecent()  // #720: no queued speech within 1.2 s of an interim
   function pumpSay() {
     if (sayPumpTimer) { clearTimeout(sayPumpTimer); sayPumpTimer = null }
     if (!currentSession) {
@@ -4474,7 +4473,7 @@ async function main() {
       sameInterruption: lastInterruption === captured,
       hasText: !!lastInterruption?.suppressedBlocks.length,
       agentSpeaking: agentSpeaking(),
-      gateTriaging: noiseGate.triaging || speechTimeline.shouldHold() || transcriptRecent(lastUserTranscriptAt, Date.now()),  // or the user's next chunk will take the text (#581)
+      gateTriaging: noiseGate.triaging || speechTimeline.shouldHold() || speechTimeline.interimRecent(),  // or the user's next chunk will take the text (#581)
     }),
     speak: () => speakBuffered('user quiet, no new turn'),
     expire: () => {
@@ -5574,7 +5573,7 @@ async function main() {
       // Older suppressed text still pending: speak it first so a later block never
       // plays before an earlier one, and the earlier one is never lost (#539 B).
       if (lastInterruption?.suppressedBlocks.length) {
-        if (transcriptRecent(lastUserTranscriptAt, Date.now())) { appendSuppressedText(item.text, item.messageId); replayTimer.arm(); return }  // words still arriving (#720): the replay speaks both, in order
+        if (speechTimeline.interimRecent()) { appendSuppressedText(item.text, item.messageId); replayTimer.arm(); return }  // words still arriving (#720): the replay speaks both, in order
         speakBuffered('ahead of a newer block')
       }
 
@@ -6542,8 +6541,7 @@ async function main() {
         const words = t.trim().split(/\s+/).filter(Boolean).length
         const tag = isFinal ? '📝 FINAL' : '✏️  interim'
         markTranscript(isFinal)
-        lastUserTranscriptAt = interimStamp(lastUserTranscriptAt, isFinal, words, agentSpeaking(), Date.now())
-        speechTimeline.onTranscript(words)
+        speechTimeline.onTranscript(words, Date.now(), isFinal, agentSpeaking())
         console.log(`${tag} transcript (${words}w, ${t.length}c) [${new Date().toISOString()}]: "${t.slice(0, 120)}${t.length > 120 ? '…' : ''}"`)
       })
 

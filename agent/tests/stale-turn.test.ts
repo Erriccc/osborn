@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { staleIdOnConsume, isStaleBlock, currentIdOnPush, ReplayScheduler, takePending, putBack, settleAfterSay, isExpired, expireDecision, appendBlock, partitionForReplay, liveBlocks, joinBlocks, expiredChars, heardSlice, transcriptRecent, interimStamp } from '../src/stale-turn.js'
+import { staleIdOnConsume, isStaleBlock, currentIdOnPush, ReplayScheduler, takePending, putBack, settleAfterSay, isExpired, expireDecision, appendBlock, partitionForReplay, liveBlocks, joinBlocks, expiredChars, heardSlice } from '../src/stale-turn.js'
+import { SpeechTimeline } from '../src/speech-timeline.js'
 import { noiseGate } from '../src/noise-gate.js'
 
 let stale: string | null = null
@@ -208,14 +209,22 @@ assert.equal(heardSlice('one\ntwo three', 9), 'one\ntwo', 'cut at the last white
 }
 {
   // #720: an interim stamps the quiet window unless it is empty or the agent's own echo; a final clears it
-  assert.equal(interimStamp(500, true, 5, false, 9000), 0, 'a final clears the stamp')
-  assert.equal(interimStamp(500, false, 0, false, 9000), 500, 'an empty interim keeps the stamp')
-  assert.equal(interimStamp(500, false, 2, false, 9000), 500, 'a 1-2 word fragment (late echo, cough) does not stamp')
-  assert.equal(interimStamp(500, false, 3, false, 9000), 9000, 'three words stamp while the agent is quiet')
-  assert.equal(interimStamp(500, false, 2, true, 9000), 500, 'while the agent speaks an interim is echo: no stamp')
-  assert.equal(interimStamp(500, false, 6, true, 9000), 500, 'a long echo does not stamp either')
-  assert.equal(transcriptRecent(0, 5000), false, 'no transcript yet')
-  assert.equal(transcriptRecent(1000, 2199), true, 'inside the window')
-  assert.equal(transcriptRecent(1000, 2200), false, 'window over')
+  const st = new SpeechTimeline()
+  assert.equal(st.interimRecent(5000, true), false, 'no transcript yet')
+  st.onTranscript(3, 1000)
+  assert.equal(st.interimRecent(2199, true), true, 'inside the window')
+  assert.equal(st.interimRecent(2200, true), false, 'window over')
+  assert.equal(st.interimRecent(1500, false), false, 'kill switch off: never holds')
+  st.onTranscript(0, 3000)
+  st.onTranscript(2, 3000)
+  assert.equal(st.interimRecent(3100, true), false, 'empty and 1-2 word interims do not stamp')
+  st.onTranscript(3, 3000, false, true)
+  assert.equal(st.interimRecent(3100, true), false, 'while the agent speaks an interim is echo: no stamp')
+  st.onTranscript(3, 4000)
+  assert.equal(st.interimRecent(4100, true), true, 'three words stamp while the agent is quiet')
+  st.onTranscript(5, 4200, true)
+  assert.equal(st.interimRecent(4300, true), false, 'a final clears the stamp')
+  st.onTranscript(3, 5000); st.reset()
+  assert.equal(st.interimRecent(5100, true), false, 'reset clears the stamp')
 }
 console.log('stale-turn: ok')

@@ -1,4 +1,4 @@
-import { countsAsSpeech } from './speech-timeline.js'
+import { USER_QUIET_MS } from './speech-timeline.js'
 
 /**
  * Stale-turn rule (#456). A barge-in only makes the cut-off turn stale once the
@@ -49,12 +49,6 @@ export function currentIdOnPush(retired: Set<string>, current: string | null): s
 const SUPPRESSED_MAX_AGE_MS = 60_000
 export const isExpired = (timestamp: number, now: number): boolean => now - timestamp > SUPPRESSED_MAX_AGE_MS
 const MAX_REPLAY_REARMS = 5
-/** The user's quiet window (#720), longer than a pause inside a sentence: the replay's delay, how long queued speech waits after an interim, and how long the agent's duck holds after VAD quiet (a new onset cancels it). */
-export const USER_QUIET_MS = 1200
-export const transcriptRecent = (lastAt: number, now: number): boolean => lastAt > 0 && now - lastAt < USER_QUIET_MS
-/** The next interim stamp: a final clears it (the user is done); an interim stamps only if it countsAsSpeech (while the agent speaks, a real barge-in is VAD's job, and the agent's speech already holds queued speech). */
-export const interimStamp = (prev: number, isFinal: boolean, words: number, agentSpeaking: boolean, now: number): number =>
-  isFinal ? 0 : countsAsSpeech(words, agentSpeaking) ? now : prev
 
 type ReplayInput = {
   hasSession: boolean

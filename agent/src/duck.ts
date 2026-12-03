@@ -3,7 +3,7 @@
 // captureFrame on the outermost session.output.audio and scale Int16 samples.
 // Frames already queued in the rtc AudioSource (~200ms) play at the old gain.
 
-import { USER_QUIET_MS } from './stale-turn.js'
+import { USER_QUIET_MS } from './speech-timeline.js'
 
 // Gain while ducked: 0.35 = 35% of original volume (65% quieter).
 export const DUCK_LEVEL = 0.35
