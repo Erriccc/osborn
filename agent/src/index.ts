@@ -37,6 +37,8 @@ import { getHeapStatistics } from 'node:v8'
 import { randomUUID, randomBytes, createHmac } from 'node:crypto'
 import { dispatchFieldsOk, resolveDispatchTarget, spokePhoneNotice } from './dispatch.js'
 import { dispatchServers } from './dispatch-tool.js'
+import { founderServers } from './founder-tool.js'
+import { FounderAnswers, frontendFounderClient, unreadItems, getFounderQueueNote, type FounderItem } from './founder-queue.js'
 import { newCanvasKey, secretMatches, withCanvasKey, canvasRouteAllowed, ttsLineSig } from './canvas-key.js'
 import httpProxy from 'http-proxy'
 import { createRequire } from 'node:module'
@@ -3568,7 +3570,44 @@ async function main() {
     const sent = await dispatchToSlot(pick.sessionId, instruction.trim(), { cwd, report: { project: pick.project } })
     return sent.ok ? `Sent to ${pick.project}. Its result comes back as a notification.` : `Not sent: ${sent.error}`
   }
-  const hubTools = dispatchServers(dispatchByName)
+  // needs:founder queue (#885): read at a quiet pause, an answer posted only after a spoken yes (founder-queue.ts).
+  let founderItems: FounderItem[] = []
+  const founderTold = new Map<number, string>()  // issue/PR number -> ISO time it was last told
+  let founderRead: string | null = null  // when the queue was last read; comments after it count as new
+  let founderLastAt = 0
+  const FOUNDER_GAP_MS = 10 * 60_000
+  const founderClient = (): ReturnType<typeof frontendFounderClient> | null => {
+    const cwd = (currentLLM as any)?.workingDirectory as string | undefined
+    const repo = cwd ? filingRepo(cwd).repo : undefined
+    return repo ? frontendFounderClient(osbornFrontendUrl(), process.env.OSBORN_SYNC_TOKEN, repo, fetch, (d) => console.warn(`⚠️ [founder-queue] ${d}`)) : null
+  }
+  const founderAnswers = new FounderAnswers(
+    { list: async (s) => founderClient()?.list(s) ?? null, answer: async (n, t) => founderClient()?.answer(n, t) ?? null },
+    () => founderItems)
+  async function surfaceFounderQueue(): Promise<void> {
+    try {
+      const now = Date.now()
+      if (!hubIdle() || now - founderLastAt < FOUNDER_GAP_MS || inPhoneRoom()) return
+      if ((noticeTimes.length && now - noticeTimes[noticeTimes.length - 1] < NOTICE_GAP_MS) || now - lastUnheardAt < NOTICE_GAP_MS) return
+      if (process.env.OSBORN_FOUNDER_QUEUE === 'off') return
+      const client = founderClient()
+      if (!client) return
+      founderLastAt = now  // a failed read waits out the gap too
+      const items = await client.list(founderRead)
+      if (!items) return
+      founderRead = new Date(now).toISOString()
+      founderItems = items
+      const fresh = unreadItems(items, founderTold)
+      if (!fresh.length || !hubIdle()) return  // the user started talking during the read: next gap
+      for (const i of items) founderTold.set(i.number, founderRead)
+      noticeTimes.push(Date.now())
+      const ctx = new llm.ChatContext()
+      ctx.addMessage({ role: 'user', content: getFounderQueueNote(fresh) })
+      currentLLM.chat({ chatCtx: ctx })
+    } catch (err) { console.warn(`⚠️ Founder queue surfacing failed: ${(err as Error).message}`) }
+  }
+  setInterval(() => { void surfaceFounderQueue() }, 30_000).unref()
+  const hubTools = () => ({ ...dispatchServers(dispatchByName)(), ...founderServers(founderAnswers)() })
 
   // Backlog loop (#462), opt-in: OSBORN_BACKLOG_LOOP=on AND approval mode allow-all (the user already let tools run
   // without asking; a dispatch is an MCP call, so ask / auto-review never get here). Sends the next item this process
@@ -8573,6 +8612,7 @@ async function main() {
 
   /** Spoken commands handled before the model turn: the phone actions, then "shh" (#587, any room; the gate's 'state' event tells the frontend). */
   function takeVoiceCommand(text: string): boolean {
+    founderAnswers.noteUserTurn(text)  // #885: the confirm tool posts only after a yes that is the very next turn
     if (takePhoneVoiceAction(text)) return true
     if (isFilingQuestion(text)) {
       void (currentSession as any)?.say?.(sayFiling(filingState(workingDir)))
