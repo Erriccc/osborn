@@ -1,7 +1,7 @@
 name: backlog-ledger
 
 # Rewrites the one "Backlog ledger" issue (scripts/issue-sweep.ts --ledger --write):
-# Waiting on you (#710's rule), PRs awaiting merge, Leftovers after merge, Likely
+# Merge next (derived order, #783; also one merge-order comment per agent PR), Waiting on you (#710's rule), Leftovers after merge, Likely
 # duplicates. Replaces #710's unapplied waiting-on-owner.yml. On a merged agent PR
 # it also posts one "Prove on live" checklist, and after a website deploy it runs
 # merged PRs' `Live check:` lines on the hosted browser engine

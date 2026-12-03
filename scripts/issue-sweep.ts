@@ -136,12 +136,120 @@ export const openQuestion = (comments: any[], owner = OWNER) => {
   return cs.slice(qi + 1).some((c) => c.user?.login === owner && Date.parse(c.created_at) >= asked) ? null : cs[qi]
 }
 
+// ---- Merge order (#783): derived each run from PR links, CI and sign-off, never stored. ----
+export const MERGE_MARKER = '<!-- merge-order -->'
+const stripComments = (s: string) => String(s ?? '').replace(/<!--[\s\S]*?-->/g, '')
+/** Text under a `## <name>` heading of a PR body, template comments removed. */
+export const bodySection = (body: string, name: string): string => {
+  const m = new RegExp(`^## ${name}[ \\t]*$([\\s\\S]*?)(?=^## |(?![\\s\\S]))`, 'im').exec(stripComments(body))
+  return m ? m[1].trim() : ''
+}
+/** `Fixes|Closes|Resolves #N` targets. */
+export const closes = (body: string): number[] => [...String(body ?? '').matchAll(/\b(?:fix(?:es|ed)?|close[sd]?|resolve[sd]?):?\s+#(\d+)\b/gi)].map((m) => +m[1])
+/** `Depends on|Blocked by|Based on #N` targets: the PR must merge after those. */
+export const dependsOn = (body: string): number[] => [...String(body ?? '').matchAll(/\b(?:depends on|blocked by|based on|stacked on|builds on):?\s+#(\d+)\b/gi)].map((m) => +m[1])
+/** The steward's one-line verdict in the PR body's "## Steward" section. */
+export const signedOff = (body: string): boolean => /\b(CLEAN|REFACTORED|BLOCK-resolved)\b/.test(bodySection(body, 'Steward'))
+/** red | pending | green | none, from the head commit's check runs. */
+export const ciState = (runs: any[] = []): 'red' | 'pending' | 'green' | 'none' => {
+  if (!runs.length) return 'none'
+  if (runs.some((r) => ['failure', 'timed_out', 'cancelled', 'action_required'].includes(r.conclusion))) return 'red'
+  return runs.some((r) => r.status !== 'completed') ? 'pending' : 'green'
+}
+/** What the PR does, in one plain line: its "What changed" first line, else the title. */
+export const plainLine = (p: { title: string; body?: string }, max = 140) => {
+  const first = bodySection(p.body ?? '', 'What changed').split('\n').map((l) => l.replace(/^\s*(?:[-*]|\d+\.)\s+/, '').trim()).find(Boolean)
+  const sentence = (first || p.title).replace(/`/g, '').split(/(?<=[.!?])\s/)[0].replace(/[.:]+$/, '')
+  return quote(sentence.length > max ? `${sentence.slice(0, max).replace(/\s+\S*$/, '')}…` : sentence, max + 1)
+}
+
+/**
+ * openPrs: open PRs {number,title,body,draft,created_at,head:{ref,sha},base:{ref}}; checks: {[sha]: check runs}.
+ * Order: ready (not draft, CI green, steward signed off) before still-checking before the rest; inside a group, the PR that
+ * unblocks more (PRs built on it, issues it closes) first, then the oldest; a PR never precedes an open PR it depends on.
+ */
+export function mergeOrder({ openPrs, comments = {} as Record<number, any[]>, checks = {} as Record<string, any[]>, owner = OWNER }: { openPrs: any[]; comments?: Record<number, any[]>; checks?: Record<string, any[]>; owner?: string }) {
+  const open = new Set(openPrs.map((p) => p.number))
+  const headOf = new Map<string, number>(openPrs.filter((p) => p.head?.ref).map((p) => [p.head.ref, p.number]))
+  const entries = openPrs.map((p) => {
+    const deps = new Set(dependsOn(p.body))
+    const stacked = headOf.get(p.base?.ref)
+    if (stacked) deps.add(stacked)
+    const blockedBy = [...deps].filter((n) => n !== p.number && open.has(n)).sort((a, b) => a - b)
+    const ci = ciState(checks[p.head?.sha])
+    const signed = signedOff(p.body)
+    const asked = !!openQuestion(comments[p.number] ?? [], owner)
+    const mark = blockedBy.length ? `blocked by ${blockedBy.map((n) => `#${n}`).join(', ')}`
+      : asked ? 'waiting on you'
+      : p.draft ? 'not ready: draft'
+      : ci === 'red' ? 'not ready: CI red'
+      : ci === 'pending' ? 'not ready: CI running'
+      : ci === 'none' ? 'not ready: no CI result yet'
+      : !signed ? 'not ready: no steward sign-off'
+      : 'ready'
+    const group = mark === 'ready' ? 0 : /CI running|no CI result|no steward/.test(mark) ? 1 : 2
+    return { number: p.number, title: p.title, line: plainLine(p), draft: !!p.draft, agent: String(p.head?.ref ?? '').startsWith('auto/'),
+      created_at: p.created_at, mark, ready: mark === 'ready', group, blockedBy, closes: [...new Set(closes(p.body))], unblocks: [] as number[] }
+  })
+  const byNum = new Map(entries.map((e) => [e.number, e]))
+  // PRs that wait on this one, directly or through others.
+  for (const e of entries) for (const d of e.blockedBy) byNum.get(d)!.unblocks.push(e.number)
+  const reach = (n: number, seen = new Set<number>()): Set<number> => { for (const m of byNum.get(n)!.unblocks) if (!seen.has(m)) { seen.add(m); reach(m, seen) } return seen }
+  const weight = new Map(entries.map((e) => [e.number, reach(e.number).size + e.closes.length]))
+  const better = (a, b) => a.group - b.group || weight.get(b.number)! - weight.get(a.number)! || Date.parse(a.created_at) - Date.parse(b.created_at) || a.number - b.number
+  const left = [...entries], order = []
+  while (left.length) {
+    const free = left.filter((e) => e.blockedBy.every((n) => !left.some((x) => x.number === n)))
+    const next = (free.length ? free : left).sort(better)[0]
+    left.splice(left.indexOf(next), 1)
+    order.push(next)
+  }
+  return order.map((e, i) => ({ ...e, position: i + 1, total: order.length, why: whyHere(e, reach(e.number).size) }))
+}
+const refList = (a: number[]) => a.map((n) => `#${n}`).join(', ')
+const whyHere = (e: { ready: boolean; mark: string; blockedBy: number[]; unblocks: number[]; closes: number[] }, reach: number) => {
+  const parts = [] as string[]
+  if (e.blockedBy.length) parts.push(`merges after ${refList(e.blockedBy)}`)
+  else if (e.ready) parts.push('CI green and steward signed off')
+  else parts.push(e.mark.replace('not ready: ', '').replace(/^draft$/, 'still a draft'))
+  if (e.unblocks.length) parts.push(`unblocks ${refList(e.unblocks)}${reach > e.unblocks.length ? ` and ${reach - e.unblocks.length} more` : ''}`)
+  if (e.closes.length) parts.push(`closes ${refList(e.closes)}`)
+  return parts.join('; ')
+}
+
+/** The one marker comment on an agent PR: its place in the merge order. No timestamps, so an unchanged order edits nothing. */
+export const mergeNote = (e: { position: number; total: number; mark: string; why: string; blockedBy: number[]; unblocks: number[]; closes: number[] }) => [
+  MERGE_MARKER,
+  `**Merge order: ${e.position} of ${e.total} open PRs. Status: ${e.mark}.**`,
+  `Why here: ${e.why}.`,
+  `Depends on: ${e.blockedBy.length ? refList(e.blockedBy) : 'nothing open'}. Unblocks: ${e.unblocks.length ? refList(e.unblocks) : 'nothing'}. Closes: ${e.closes.length ? refList(e.closes) : 'nothing'}.`,
+  'Edited in place by the backlog-ledger workflow; the full list is in the Backlog ledger issue.',
+].join('\n\n')
+
+/** One create or edit per agent PR: edits the bot's first marker comment, never adds a second; nothing when unchanged. */
+export function planNotes(order: any[], comments: Record<number, any[]>) {
+  const plan = [] as { pr: number; action: 'create' | 'update'; id?: number; body: string }[]
+  for (const e of order.filter((x) => x.agent)) {
+    const body = mergeNote(e)
+    const prior = (comments[e.number] ?? []).filter((c) => c.user?.login === BOT && String(c.body ?? '').includes(MERGE_MARKER))
+      .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))[0]
+    if (!prior) plan.push({ pr: e.number, action: 'create', body })
+    else if (prior.body !== body) plan.push({ pr: e.number, action: 'update', id: prior.id, body })
+  }
+  return plan
+}
+export function writeNotes(plan: ReturnType<typeof planNotes>, send = ghSend) {
+  for (const n of plan) n.action === 'update' ? send('PATCH', `repos/${REPO}/issues/comments/${n.id}`, { body: n.body }) : send('POST', `repos/${REPO}/issues/${n.pr}/comments`, { body: n.body })
+  return `Merge-order notes: ${plan.filter((n) => n.action === 'create').length} created, ${plan.filter((n) => n.action === 'update').length} updated`
+}
+
 /**
  * items: open issues AND PRs (the issues API shape: number, title, created_at, labels, pull_request?);
- * openPrs: open PRs {number,title,draft,created_at}; mergedPrs: {number,title,body,merged_at};
- * comments: {[number]: [{user:{login},body,created_at}]}. Waiting on you: openQuestion(), plus `needs:founder`.
+ * openPrs: open PRs {number,title,body,draft,created_at,head,base}; mergedPrs: {number,title,body,merged_at};
+ * comments: {[number]: [{user:{login},body,created_at}]}; checks: {[head sha]: check runs}.
+ * Waiting on you: openQuestion(), plus `needs:founder`.
  */
-export function ledger({ items, openPrs = [] as any[], mergedPrs = [] as any[], comments = {} as Record<number, any[]>, owner = OWNER, skip = [] as number[] }) {
+export function ledger({ items, openPrs = [] as any[], mergedPrs = [] as any[], comments = {} as Record<number, any[]>, checks = {} as Record<string, any[]>, owner = OWNER, skip = [] as number[] }) {
   const own = new Set(skip)
   const live = items.filter((i) => !own.has(i.number))
   const waiting = []
@@ -153,8 +261,9 @@ export function ledger({ items, openPrs = [] as any[], mergedPrs = [] as any[], 
     waiting.push({ number: i.number, title: i.title, pr: !!i.pull_request, since: q?.created_at ?? i.created_at, question: line.trim() ? quote(line) : null, needsFounder: founder })
   }
   waiting.sort((a, b) => Date.parse(a.since) - Date.parse(b.since))
-  const awaiting = openPrs.map((p) => ({ number: p.number, title: p.title, draft: !!p.draft, created_at: p.created_at }))
-    .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
+  const order = mergeOrder({ openPrs, comments, checks, owner })
+  const inPr = new Map<number, number>()
+  for (const p of openPrs) for (const n of [...refs(`${p.title} ${p.body ?? ''}`)]) if (n !== p.number && !inPr.has(n)) inPr.set(n, p.number)
   const openIssues = new Map<number, any>(live.filter((i) => !i.pull_request).map((i) => [i.number, i]))
   const byIssue = new Map<number, number[]>()
   for (const p of [...mergedPrs].sort((a, b) => Date.parse(a.merged_at) - Date.parse(b.merged_at)))
@@ -164,27 +273,31 @@ export function ledger({ items, openPrs = [] as any[], mergedPrs = [] as any[], 
     const c = [...(comments[n] ?? [])].filter((x) => x.user?.login === BOT && String(x.body ?? '').includes('Not done'))
       .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at)).pop()
     const lines = c ? notDone(c.body).map((t) => quote(t, 500)) : []
-    if (lines.length) leftovers.push({ number: n, title: openIssues.get(n).title, prs: prNums, items: lines })
+    if (lines.length) leftovers.push({ number: n, title: openIssues.get(n).title, prs: prNums, items: lines, openPr: inPr.get(n) ?? null })
   }
   leftovers.sort((a, b) => a.number - b.number)
-  return { waiting, awaiting, leftovers }
+  return { waiting, order, leftovers }
 }
 
 export function renderLedger(l, duplicates: number[][], url = `https://github.com/${REPO}`, now = new Date()) {
   const link = (n: number, pr = false) => `[#${n}](${url}/${pr ? 'pull' : 'issues'}/${n})`
   const t = (s: string) => quote(s, 200)
-  const waiting = l.waiting.map((w) => `- ${link(w.number, w.pr)} ${t(w.title)} (since ${w.since.slice(0, 10)}${w.needsFounder ? ', needs:founder' : ''})${w.question ? `\n  > ${w.question}` : ''}`)
-  const prs = l.awaiting.map((p) => `- ${link(p.number, true)} ${t(p.title)}${p.draft ? ' (draft)' : ''}`)
-  const left = l.leftovers.map((x) => `### ${link(x.number)} ${t(x.title)}\nMerged with Refs: ${x.prs.map((n) => link(n, true)).join(', ')}\n${x.items.map((s) => `- [ ] ${s}`).join('\n')}`)
+  const merge = l.order.map((e) => `${e.position}. ${link(e.number, true)} ${e.line}: **${e.mark}**.\n   Why here: ${e.why}.`)
+  const waiting = l.waiting.map((w) => `- ${link(w.number, w.pr)} ${t(w.title)}: **waiting on you** (since ${w.since.slice(0, 10)}${w.needsFounder ? ', needs:founder' : ''})${w.question ? `\n  > ${w.question}` : ''}`)
+  const left = l.leftovers.map((x) => `### ${link(x.number)} ${t(x.title)}\n${x.openPr ? `**blocked by ${link(x.openPr, true)}** (open PR)` : '**waiting on you**: comment `/agent` on the issue to continue'}. Merged with Refs: ${x.prs.map((n) => link(n, true)).join(', ')}\n${x.items.map((s) => `- [ ] ${s}`).join('\n')}`)
   const dupes = duplicates.map((g) => `- ${g.map((n) => link(n)).join(' ')}`)
-  const sec = (h: string, a: string[]) => `## ${h} (${a.length})\n${a.length ? a.join('\n') : 'none'}`
+  // A long section folds so the issue reads on a phone; the count stays in its header.
+  const sec = (h: string, a: string[]) => a.length > 3
+    ? `<details>\n<summary><b>${h} (${a.length})</b></summary>\n\n${a.join('\n')}\n\n</details>`
+    : `## ${h} (${a.length})\n${a.length ? a.join('\n') : 'none'}`
   return [
     LEDGER_MARKER,
+    '## Merge next',
+    ...(merge.length ? [`${merge.length} open PR${merge.length === 1 ? '' : 's'}, in the order to merge them (ready ones first, then those that unblock the most):`, merge.join('\n')] : ['none']),
     sec('Waiting on you', waiting),
-    sec('PRs awaiting merge', prs),
     sec('Leftovers after merge', left),
     sec('Likely duplicates', dupes),
-    `Refreshed ${now.toISOString().slice(0, 16)}Z by the backlog-ledger workflow (\`scripts/issue-sweep.ts --ledger --write\`); do not edit by hand. Report-only: it never closes, labels or starts anything.`,
+    `Refreshed ${now.toISOString().slice(0, 16)}Z by the backlog-ledger workflow (\`scripts/issue-sweep.ts --ledger --write\`); do not edit by hand. Report-only: it never closes, labels or starts anything, and each agent PR carries one merge-order comment it edits in place.`,
   ].join('\n\n')
 }
 
@@ -288,10 +401,12 @@ else if (isMain) {
     const self = findLedger(issues)
     const skip = self ? [self.number] : []
     const r = sweep({ issues: issues.filter((i) => !skip.includes(i.number)), prs, openPrs, branches, comments, config })
-    const l = ledger({ items, openPrs, mergedPrs: prs, comments, skip })
+    const checks = {}
+    for (const p of openPrs) checks[p.head?.sha] = gh(`repos/${REPO}/commits/${p.head?.sha}/check-runs?per_page=100`).flatMap((x) => x.check_runs ?? [])
+    const l = ledger({ items, openPrs, mergedPrs: prs, comments, checks, skip })
     let body = renderLedger(l, r.duplicates)
     if (body.length > 65000) body = `${body.slice(0, 64000)}\n\n(truncated at GitHub's body limit: run \`npx tsx scripts/issue-sweep.ts --ledger\` for the full list)`
     if (!process.argv.includes('--write')) console.log(process.argv.includes('--json') ? JSON.stringify(l, null, 2) : body)
-    else console.log(writeLedger(self, body))
+    else console.log(writeLedger(self, body), writeNotes(planNotes(l.order, comments)))
   }
 }

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { sweep, render, refs, parseClaim, ledger, renderLedger, refsOnly, notDone, findLedger, writeLedger, quote, groupComments, openQuestion, continueDecision, MAX_CONTINUES, LEDGER_MARKER, LEDGER_TITLE } from '../../scripts/issue-sweep.js'
+import { sweep, render, refs, parseClaim, ledger, renderLedger, refsOnly, notDone, findLedger, writeLedger, mergeOrder, mergeNote, planNotes, writeNotes, ciState, signedOff, MERGE_MARKER, quote, groupComments, openQuestion, continueDecision, MAX_CONTINUES, LEDGER_MARKER, LEDGER_TITLE } from '../../scripts/issue-sweep.js'
 
 const now = Date.parse('2026-11-24T00:00:00Z')
 const d = (n: number) => new Date(now - n * 864e5).toISOString()
@@ -67,14 +67,15 @@ const lcomments = {
 const l = ledger({ items, openPrs: [{ number: 24, title: 'Agent PR', draft: true, created_at: d(2) }, { number: 26, title: 'Older', draft: false, created_at: d(8) }], mergedPrs: [{ number: 30, body: 'Refs #23', merged_at: d(2) }, { number: 31, body: 'Fixes #20', merged_at: d(2) }], comments: lcomments, skip: [25] })
 assert.deepEqual(l.waiting.map((w) => w.number), [22, 20, 24], 'oldest first; an owner reply clears a question; needs:founder counts; a non-bot question does not; the ledger skips itself')
 assert.equal(l.waiting[1].question, 'ping @​someone &lt;b&gt;now&lt;/b&gt;?')
-assert.deepEqual(l.awaiting.map((p) => [p.number, p.draft]), [[26, false], [24, true]])
-assert.deepEqual(l.leftovers, [{ number: 23, title: 'Has leftovers', prs: [30], items: ['add tests', 'Live check'] }], 'newest Not done comment, unticked lines, Refs only')
+assert.deepEqual(l.order.map((p) => [p.number, p.draft]), [[26, false], [24, true]])
+assert.deepEqual(l.leftovers, [{ number: 23, title: 'Has leftovers', prs: [30], items: ['add tests', 'Live check'], openPr: null }], 'newest Not done comment, unticked lines, Refs only')
 assert.deepEqual(refsOnly('Refs #5, fixes #6, refs: #7'), [5, 7])
 assert.deepEqual(notDone('- [ ] before\nNot done\n- [ ] a\n* [ ] b\n- [x] c'), ['a', 'b'])
 const md = renderLedger(l, [[1, 2]], 'https://github.com/o/r', new Date(now))
 assert.ok(md.startsWith(LEDGER_MARKER))
 assert.match(md, /## Waiting on you \(3\)/)
-assert.match(md, /\[#24\]\(https:\/\/github\.com\/o\/r\/pull\/24\) Agent PR \(draft\)/)
+assert.match(md, /## Merge next\n\n.*\n\n1\. \[#26\]/)
+assert.match(md, /\[#24\]\(https:\/\/github\.com\/o\/r\/pull\/24\) Agent PR: \*\*waiting on you\*\*/)
 assert.match(md, /Merged with Refs: \[#30\]/)
 assert.match(md, /## Likely duplicates \(1\)\n- \[#1\]/)
 assert.ok(!/@(?!​)/.test(md), 'no live @mention')
@@ -144,4 +145,60 @@ assert.equal(continueDecision({ ...base, comments: [...base.comments, cc('strang
 // Never after a CI fix run, nor for an unknown trigger.
 assert.equal(continueDecision({ ...base, trigger: 'ci-retry' }).action, 'skip')
 assert.equal(continueDecision({ ...base, trigger: '' }).action, 'skip')
+
+// Merge order (#783): derived from links, CI and sign-off each run.
+const pr = (number: number, o: any = {}) => ({ number, title: `PR ${number}`, body: '## What changed\n- Does thing ' + number + '\n\n## Steward\nCLEAN', draft: false, created_at: d(10 - number), head: { ref: `auto/${number}-x`, sha: `s${number}` }, base: { ref: 'main' }, ...o })
+const run = (conclusion: string | null, status = 'completed') => ({ conclusion, status })
+const green = [run('success'), run('skipped')]
+const prs3 = [
+  pr(1, { body: '## What changed\nSmall fix\n## Steward\nCLEAN\nFixes #50' }),
+  pr(2, { body: '## What changed\nBase work\n## Steward\nREFACTORED\nFixes #51 Fixes #52' }),
+  pr(3, { body: '## What changed\nBuilds on it\n## Steward\nCLEAN\nDepends on #2', head: { ref: 'auto/3-x', sha: 's3' } }),
+  pr(4, { body: '## Steward\n<!-- CLEAN | REFACTORED | BLOCK-resolved -->' }),
+  pr(5, { draft: true }),
+  pr(6),
+  pr(7, { base: { ref: 'auto/6-x' } }),
+]
+const checks7 = { s1: green, s2: green, s3: green, s4: green, s5: green, s6: [run(null, 'in_progress')], s7: green }
+const o = mergeOrder({ openPrs: prs3, checks: checks7 })
+assert.deepEqual(o.map((e) => e.number), [2, 1, 6, 4, 3, 5, 7], 'ready first, the PR that unblocks most (2: PR 3 + two issues) before 1; then CI running (6 unblocks 7) and no sign-off; blocked, draft and waiting PRs last, never before what they wait on')
+assert.deepEqual(o.map((e) => e.mark), ['ready', 'ready', 'not ready: CI running', 'not ready: no steward sign-off', 'blocked by #2', 'not ready: draft', 'blocked by #6'])
+assert.equal(o[4].blockedBy[0], 2)
+assert.deepEqual(o[0].unblocks, [3])
+assert.match(o[0].why, /unblocks #3; closes #51, #52/)
+assert.equal(o[0].line, 'Base work')
+assert.equal(o[3].position, 4)
+assert.ok(o.findIndex((e) => e.number === 3) > o.findIndex((e) => e.number === 2) && o.findIndex((e) => e.number === 7) > o.findIndex((e) => e.number === 6), 'a PR follows the PR it builds on')
+assert.equal(mergeOrder({ openPrs: [pr(8, { head: { ref: 'f', sha: 'x' } })], checks: { x: [run('failure')] } })[0].mark, 'not ready: CI red')
+assert.equal(mergeOrder({ openPrs: [pr(8)], checks: {} })[0].mark, 'not ready: no CI result yet')
+assert.equal(mergeOrder({ openPrs: [pr(8)], checks: { s8: green }, comments: { 8: [c('github-actions[bot]', 'Question for owner: ok?', 1)] } })[0].mark, 'waiting on you')
+assert.equal(mergeOrder({ openPrs: [pr(9, { body: 'Depends on #99\n## Steward\nCLEAN' })], checks: { s9: green } })[0].mark, 'ready', 'a dependency that is not an open PR does not block')
+assert.deepEqual(mergeOrder({ openPrs: [pr(10, { body: 'Depends on #11' }), pr(11, { body: 'Depends on #10' })] }).map((e) => e.number), [10, 11], 'a cycle still terminates')
+assert.equal(ciState([]), 'none')
+assert.equal(ciState([run('success'), run(null, 'queued')]), 'pending')
+assert.equal(ciState([run('success'), run('failure')]), 'red')
+assert.equal(signedOff('## Steward\nBLOCK-resolved: x'), true)
+assert.equal(signedOff('## Steward\n<!-- CLEAN | REFACTORED -->'), false, 'the template comment is not a verdict')
+// Same order again: nothing to write. Agent PRs only: a fork-style branch gets no note.
+const notes = planNotes(o, {})
+assert.deepEqual(notes.map((n) => [n.pr, n.action]), [[2, 'create'], [1, 'create'], [6, 'create'], [4, 'create'], [3, 'create'], [5, 'create'], [7, 'create']])
+assert.deepEqual(planNotes(mergeOrder({ openPrs: [pr(12, { head: { ref: 'feature', sha: 'z' } })] }), {}), [])
+assert.match(notes[0].body, /^<!-- merge-order -->\n\n\*\*Merge order: 1 of 7 open PRs\. Status: ready\.\*\*/)
+const existing = (n: number, body: string, who = 'github-actions[bot]', id = 500 + n) => ({ id, user: { login: who }, body, created_at: d(1) })
+const cm = { 2: [existing(2, notes[0].body)], 3: [existing(3, 'stale ' + MERGE_MARKER)], 1: [existing(1, notes[1].body, 'stranger')], 6: [existing(6, notes[2].body), existing(6, 'dup ' + MERGE_MARKER, 'github-actions[bot]', 999)] }
+const again = planNotes(o, cm)
+assert.ok(!again.some((n) => n.pr === 2 || n.pr === 6), 'unchanged note: no write')
+assert.deepEqual(again.find((n) => n.pr === 3), { pr: 3, action: 'update', id: 503, body: notes[4].body }, 'a changed note edits the same comment')
+assert.equal(again.find((n) => n.pr === 1)!.action, 'create', "a stranger's look-alike is not ours")
+const sent: any[] = []
+assert.match(writeNotes(again, (m, path, b: any) => { sent.push([m, path]); return {} }), /4 created, 1 updated/)
+assert.deepEqual(sent.find((x) => x[0] === 'PATCH'), ['PATCH', 'repos/Erriccc/osborn/issues/comments/503'])
+assert.ok(sent.filter((x) => x[0] === 'POST').every((x) => /\/issues\/\d+\/comments$/.test(x[1])))
+// The ledger leads with the order, shows a status on every item and folds long sections.
+const big = ledger({ items: [], openPrs: prs3, checks: checks7 })
+const bigMd = renderLedger(big, [[1, 2], [3, 4], [5, 6], [7, 8]], 'https://github.com/o/r', new Date(now))
+assert.ok(bigMd.indexOf('## Merge next') < bigMd.indexOf('Waiting on you'))
+assert.match(bigMd, /1\. \[#2\]\(https:\/\/github\.com\/o\/r\/pull\/2\) Base work: \*\*ready\*\*\.\n   Why here: /)
+assert.match(bigMd, /<details>\n<summary><b>Likely duplicates \(4\)<\/b><\/summary>/)
+assert.match(md, /\*\*waiting on you\*\*: comment `\/agent`|\*\*blocked by/)
 console.log('issue-sweep ok')
