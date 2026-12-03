@@ -1438,6 +1438,7 @@ export class ClaudeLLM extends llm.LLM {
       this.recordLoop({ kind: 'prompt', text, origin, ...(truncated ? { truncated: true } : {}) }, sessionId)
       let points: string[] = []
       let pointsTotal = 0
+      if (origin !== 'user_mic') this.#lastAsk = ''  // work a phone, system or meeting turn starts is not about the last mic ask
       if (origin === 'user_mic') {
         const said = stripInjected(String(prompt || ''), 'user').text ?? ''
         this.#parkTangents(said, sessionId)

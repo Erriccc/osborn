@@ -3441,10 +3441,10 @@ async function main() {
   const hubQuiet = (): boolean =>
     !!currentLLM && !!activeRoom && peopleIn(activeRoom) > 0 && !activeMeetingBotId
     && agentState === 'listening' && userState !== 'speaking' && !haikuInFlight && !isProcessingQueue && voiceQueue.length === 0
+  const hubIdle = (): boolean => hubQuiet() && ((currentLLM as any).busyState?.()?.idle ?? false)
   function surfaceUndelivered(): void {
     try {
-      if (!workLedgerEnabled() || !hubQuiet()) return
-      if (!((currentLLM as any).busyState?.()?.idle ?? false)) return
+      if (!workLedgerEnabled() || !hubIdle()) return
       // An id handed over that was never followed by speech stays open (and may be surfaced again, twice at most);
       // aged out only here, once the agent is idle, so a long silent tool run does not lose it.
       for (const [id, at] of workSpoken) if (Date.now() - at > 90_000) workSpoken.delete(id)
@@ -3474,8 +3474,7 @@ async function main() {
   // Reply text that aged out unspoken (#612) is restated once in a quiet gap, never over the user, at most one per 2 minutes.
   function surfaceUnheard(): void {
     try {
-      if (!speechTimelineHold() || !hubQuiet()) return
-      if (!((currentLLM as any).busyState?.()?.idle ?? false)) return
+      if (!speechTimelineHold() || !hubIdle()) return
       if (noticeTimes.length && Date.now() - noticeTimes[noticeTimes.length - 1] < NOTICE_GAP_MS) return
       const text = unheardGap.take(Date.now())
       if (!text) return
