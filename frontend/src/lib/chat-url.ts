@@ -9,7 +9,7 @@
 
 const SESSION_ID_RE = /^[A-Za-z0-9_-]{6,128}$/
 // One-shot launch params: consumed on first load; must not survive a reload.
-const ONE_SHOT_PARAMS = ['prompt', 'seed']
+export const ONE_SHOT_PARAMS = ['prompt', 'seed']
 
 /**
  * The /chat URL (path + query + hash, same origin) that pins `sessionId`, or
