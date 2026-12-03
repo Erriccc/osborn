@@ -1,6 +1,6 @@
 // Disk cleanup unit tests. Run: npx tsx agent/tests/disk-cleanup.test.ts
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, writeFileSync, utimesSync, existsSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, utimesSync, existsSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runDiskCleanup, keepReason } from '../src/disk-cleanup.js'
@@ -30,8 +30,7 @@ assert.equal(await keepReason(idle, Date.now(), ((c: string, a: string[]) => a.i
 assert.equal(await keepReason(idle, Date.now(), ((c: string, a: string[]) => a[0] === 'log' && a.includes('HEAD') ? 'abc detached' : clean(c, a)) as any), 'unpushed commits')
 writeFileSync(join(idle, '.gitmodules'), ''); old(join(idle, '.gitmodules'), 20)
 assert.equal(await keepReason(idle, Date.now(), git as any), 'has submodules')
-writeFileSync(join(idle, '.gitmodules'), ''); // keep file; remove for apply case below
-import { rmSync } from 'node:fs'; rmSync(join(idle, '.gitmodules')); old(idle, 20)
+rmSync(join(idle, '.gitmodules')); old(idle, 20)
 
 const dry = await runDiskCleanup({ apply: false, git: git as any, checkoutRoots: [wt], cacheRoot: join(root, 'nocache') })
 assert.deepEqual(dry.wouldDelete, [idle]); assert.ok(existsSync(idle))
