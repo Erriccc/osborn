@@ -38,7 +38,7 @@ export function KeyMomentsRail({ rows, scrollRef, replayAt, onReplay }: { rows: 
         <button onClick={() => onReplay(null)} className="font-semibold text-amber-400">Back to live</button>
       </div>
     )}
-    <div className="absolute right-1 top-14 bottom-4 w-5 z-10 hidden lg:flex flex-col items-center pointer-events-none" aria-label="Key moments">
+    <div className="absolute right-1 top-44 bottom-4 w-5 z-10 hidden lg:flex flex-col items-center pointer-events-none" aria-label="Key moments">
       <CopyButton text={markdown} label="⧉" copiedLabel="✓" title="Copy key moments"
         className="pointer-events-auto mb-1 text-[10px] leading-none text-gray-400 hover:text-ink min-h-5 min-w-5" />
       <button onClick={() => onReplay(replayAt ? null : rows[rows.length - 1]?.id ?? null)} aria-pressed={!!replayAt}

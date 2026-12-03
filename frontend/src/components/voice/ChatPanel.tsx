@@ -92,6 +92,13 @@ export function ChatPanel({
     // it appears so a request never surfaces off-screen below the fold.
   }, [messages, activeResearch, pendingPermission])
 
+  // Entering, stepping or leaving a replay lands on the end of what is shown.
+  useEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight
+    isAtBottomRef.current = true
+    setShowJumpPill(false)
+  }, [replayAt])
+
   // Show "scroll to speaking" pill when the highlighted span is off-screen
   useEffect(() => {
     if (!speakingChunk) {
@@ -119,7 +126,7 @@ export function ChatPanel({
 
   return (
     <div className="flex-1 relative min-h-0">
-      {showJumpPill && (
+      {showJumpPill && !replayAt && (
         <button
           onClick={() => {
             if (scrollRef.current) {
