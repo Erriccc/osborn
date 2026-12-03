@@ -4,7 +4,9 @@
  * Hooks append small JSON lines to `{osbDir}/loops.jsonl` with no model involved:
  * the user's own asks, todo and task changes, sub-agent dispatches that never
  * stopped, unanswered questions, unsettled permission requests, refused
- * background sessions and work cut off by the tool-call limit. Folding the lines
+ * background sessions, work cut off by the tool-call limit and plan, spec,
+ * findings, decision or design files written to the session workspace (recorded on Write only: an Edit or MultiEdit
+ * before the flush leaves the last Write's title and text). Folding the lines
  * gives the items still open; the flush worker files those as GitHub issues
  * through the frontend and appends `filed`, and the next session start recaps
  * up to three of them (`recapped`).
@@ -68,6 +70,7 @@ export type LoopKind =
   | 'question' | 'question_answered'
   | 'permission_pending' | 'permission_settled'
   | 'slot_refused' | 'budget_denied' | 'open_loop' | 'queued' | 'started'
+  | 'plan_file'
   | 'filed' | 'recapped' | 'held' | 'judged' | 'backlog_state'
   | 'work_opened' | 'work_result' | 'work_surfaced' | 'work_delivered' | 'work_dropped'
 
@@ -212,6 +215,8 @@ const OPENS: Partial<Record<LoopKind, (r: LoopRecord) => boolean>> = {
   slot_refused: () => true,
   budget_denied: () => true,
   open_loop: () => true,
+  // A plan, spec or findings file written to the session workspace (#451): open until filed as an issue.
+  plan_file: () => true,
   // An instruction that found no free background slot: startable later, open until filed.
   queued: () => true,
   // The queued item was sent (the hub's dispatch matched it): closed, so it is neither offered nor filed.
@@ -276,7 +281,8 @@ export function foldLoops(records: LoopRecord[]): Map<string, LoopItem> {
     const item: LoopItem = prev ?? {
       id: r.id, kind: r.kind, text: '', source: 'inferred', origin, fg: false, at: r.at, open: true,
     }
-    if (r.text && (!prev || !item.text)) item.text = r.text
+    // A plan file rewritten with Write keeps its newest text until it is filed.
+    if (r.text && (!prev || !item.text || (r.kind === 'plan_file' && !item.filedUrl))) item.text = r.text
     if (!prev) {
       // Only a user's own words can be explicit.
       item.source = r.source === 'explicit' && origin === 'user_mic' ? 'explicit' : 'inferred'
@@ -339,11 +345,31 @@ export const loopIds = {
   permission: (requestId: string) => `perm:${requestId}`,
   slot: (text: string) => `slot:${loopKey('slot', text)}`,
   budget: (turn: number, at: string) => `budget:${turn}:${at}`,
+  /** Keyed by file name, so a rewrite of the same file never opens a second issue. */
+  plan: (fileName: string) => `plan:${loopKey('plan_file', fileName)}`,
   /** A parked tangent (#612): open only while a work row with this thread is in flight. */
   parked: (thread: string) => `parked:${loopKey('parked', thread)}`,
   openLoop: (text: string) => `open_loop:${loopKey('open_loop', text)}`,
   queued: (project: string, instruction: string) => `queued:${loopKey('queued', `${project} ${instruction}`)}`,
   steward: () => 'steward',
+}
+
+// spec.md is the fast brain's file; the lookahead keeps this pure helper from recording it even if a caller skips the write deny.
+const PLAN_FILE_RE = /^(?!spec\.md$)(?:.*[-_.])?(plans?|specs?|findings?|decisions?|design)(?:[-_.].*)?\.md$/i
+
+/**
+ * The follow-through record for a plan, spec or findings file written to the session workspace (#451), or null for any
+ * other file. The text is the file's title and first line (the flush redacts and clips it); the id is the file name, so
+ * the issue is opened once. `spec.md` itself is managed elsewhere and never recorded.
+ */
+export function planFileRecord(filePath: string, content: unknown): LoopRecordInput | null {
+  const name = String(filePath || '').split('/').pop() || ''
+  if (!PLAN_FILE_RE.test(name) || typeof content !== 'string') return null
+  const lines = content.slice(0, 4096).split('\n').map((l) => l.replace(/^\s*(#+|[-*>])\s*/, '').trim()).filter((l) => /[a-z0-9]/i.test(l))
+  const title = lines[0]
+  if (!title) return null
+  const rest = lines[1]
+  return { kind: 'plan_file', id: loopIds.plan(name), text: clip(`Plan file ${name}: ${title}${rest ? ` — ${rest}` : ''}`, MAX_ITEM_CHARS), source: 'inferred', origin: 'tool' }
 }
 
 // Keeps the record, title included, under MAX_LINE_BYTES (one O_APPEND write) for most text.
@@ -605,7 +631,8 @@ export function takeLoopsRecap(workingDir: string, max = RECAP_MAX, skipSession?
         if (item.state && (!workLedgerEnabled() || Date.now() - Date.parse(item.resultAt ?? item.at) > WORK_SURFACE_WINDOW_MS)) continue
         // Filing happens after a session ends, so the live session still hears of its own filed items.
         if (item.filedUrl) filed.push({ sessionId, item })
-        else if (item.open && sessionId !== skipSession) unfiled.push({ sessionId, item })
+        // An unfiled plan file (incognito never files it) is no pending work to recap.
+        else if (item.open && sessionId !== skipSession && item.kind !== 'plan_file') unfiled.push({ sessionId, item })
       }
     }
     // Equal timestamps fall back to the id so the order does not depend on directory listing order.

@@ -340,6 +340,7 @@ t('filing question (#685): the whole question only, and the answer names state a
   for (const q of ['Is filing on for this project?', 'is filing on', 'Hey Osborn, is filing on for this project please', 'am I incognito', 'is this project public', 'tell me is filing on']) assert.ok(isFilingQuestion(q), q)
   for (const q of ['is filing on the table for the budget meeting', 'turn filing on', 'file an issue', 'is the build on', 'filing cabinet']) assert.ok(!isFilingQuestion(q), q)
   assert.match(sayFiling({ on: true, repo: 'o/r' }), /^Yes\. Filing is on .*o\/r.*held/)
+  assert.match(sayFiling({ on: true, repo: 'o/r', blocked: 'no-key' }), /nothing is filed until an Anthropic API key/)
   assert.match(sayFiling({ on: false, repo: 'o/r' }), /^No\. Filing is off .*o\/r/)
   assert.match(sayFiling({ on: false }), /no repo is linked/)
   assert.match(sayFiling({ on: true }), /no repo to file to/)
