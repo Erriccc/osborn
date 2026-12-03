@@ -15,6 +15,7 @@ import { addFiledToday, filedToday, filerDailyCap, runIssueFiler } from './issue
 import {
   LOOPS_LOCK, LOOPS_LOCK_TTL_MS, appendLoopRecord, fileableLoops, getLoopsPath, loopKey, readLoopRecords, repoFromCwd,
 } from './loops-ledger.js'
+import { orderForDispatch } from './project-backlog.js'
 import { osbornFrontendUrl } from './pushover.js'
 import { ignoredModeReason, readProjectLink, readPublicSince } from './config.js'
 
@@ -86,9 +87,7 @@ export async function flushSession(sessionId: string, cwd: string, deps: FlushDe
     const repoKey = repo.toLowerCase()
     const heldHere = new Set(records.filter((r) => r.kind === 'held' && r.repo?.toLowerCase() === repoKey).map((r) => r.id))
     const repoPublic = heldHere.size > 0
-    const items = open
-      .filter((i) => !(repoPublic && i.source !== 'explicit') && !heldHere.has(i.id))
-      .sort((a, b) => (a.source === 'explicit' ? 0 : 1) - (b.source === 'explicit' ? 0 : 1))
+    const items = orderForDispatch(open.filter((i) => !(repoPublic && i.source !== 'explicit') && !heldHere.has(i.id)))
       .slice(0, MAX_BATCH)
     if (!items.length) return { status: 'nothing', filed: 0 }
     const syncToken = deps.syncToken ?? process.env.OSBORN_SYNC_TOKEN
@@ -97,8 +96,9 @@ export async function flushSession(sessionId: string, cwd: string, deps: FlushDe
     const byKey = new Map<string, string>()
     const payload: FollowThroughItem[] = []
     for (const it of items) {
-      // A plan file's text changes on every rewrite, so its key is the file's id (a retried flush must not file twice).
-      const key = loopKey(it.kind, it.kind === 'plan_file' ? it.id : it.text)
+      // A plan file's text changes on every rewrite, so its key is the session and the file's id: stable for a retried
+      // flush, yet distinct per session (the server dedupes on repo and key, so two sessions' plan.md must not collide).
+      const key = loopKey(it.kind, it.kind === 'plan_file' ? `${sessionId} ${it.id}` : it.text)
       if (byKey.has(key)) continue
       byKey.set(key, it.id)
       payload.push({ key, kind: it.kind, text: it.text, source: it.source, origin: it.origin, ...(typeof it.turn === 'number' ? { turn: it.turn } : {}) })

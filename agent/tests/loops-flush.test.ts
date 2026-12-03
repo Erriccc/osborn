@@ -274,5 +274,20 @@ await t('switching to public files only items recorded after the switch (no back
   assert.ok(sent.length > 0)
 })
 
+await t('plan_file: two sessions writing the same file name send distinct keys; a retry sends the same key', async () => {
+  const rec = L.planFileRecord('/x/osb/s/plan.md', '# Ship it\nstep one')!
+  for (const sid of ['s-plan-a', 's-plan-b']) L.appendLoopRecord(sid, cwd, { ...rec, fg: true })
+  const keysFor = async (sid: string) => {
+    sent = []
+    await flushSession(sid, cwd, deps({ repoFor: () => `o/${sid}` }))
+    return sent[0].items.map((i: any) => i.key)
+  }
+  const a = await keysFor('s-plan-a')
+  const b = await keysFor('s-plan-b')
+  assert.equal(a.length, 1)
+  assert.notEqual(a[0], b[0], 'same file name in two sessions must not collide on the server key')
+  assert.deepEqual(await keysFor('s-plan-a'), a, 'a retried flush keeps the key')
+})
+
 rmSync(home, { recursive: true, force: true })
 console.log(`\n${pass} passed`)
