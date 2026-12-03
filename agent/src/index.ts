@@ -66,7 +66,7 @@ import { outboundText } from './follow-through-client.js'
 import { loopIds, noticeThrottled, appendLoopRecord, appendQueuedLoop, markQueuedStarted, pendingDeliveries, staleWork, expiredWork, interruptedWork, readLoopRecords, workLedgerEnabled } from './loops-ledger.js'
 import { makeOfferer } from './loops-offer.js'
 import { decideNextSession, planSwitch, resolveSessionCwd, keepNonConversationItems, recoverySessionId as pickRecoverySessionId, warmParkKey, sessionMessagesDir, createSwitchGuard, scanSlugCwd, connectWorkingDir } from './session-switch.js'
-import { confirmGate, dryRunKey, type RewindPreviewed } from './rewind-confirm.js'
+import { confirmGate, dryRunKey, REWIND_PREVIEW_TTL_MS, type RewindPreviewed } from './rewind-confirm.js'
 import { createSmitheryProxy, destroySmitheryProxy, parseSmitheryUrl, isSmitheryUrl, SmitheryAuthorizationError } from './smithery-proxy.js'
 import { DIRECT_MODE_PROMPT, PHONE_PERMISSION_DENIED, getSpokeReport, getUndeliveredNote, getInterruptedWorkNote, getNoiseCancelNote, getDroppedUnspokenNote } from './prompts.js'
 import { MCP_CATALOG, readApprovalMode, isProjectMode, projectModeOf, writeApprovalMode, writeProjectMode, writeCrossProjectRecall, isRepoSlug } from './config.js'
@@ -7582,7 +7582,7 @@ async function main() {
           } else {
             if (step === 'files_changed') rewindPreviewed = null
             await reply({ type: 'rewind_files_result', ok: false, error: {
-              preview_first: 'Preview the restore first; it expires after 2 minutes.',
+              preview_first: `Preview the restore first; it expires after ${REWIND_PREVIEW_TTL_MS / 60_000} minutes.`,
               busy: 'The agent is working. Wait for it to finish, then preview again.',
               files_changed: 'Files changed since the preview. Preview again.',
             }[step] })
