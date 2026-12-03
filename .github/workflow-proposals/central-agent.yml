@@ -1,0 +1,110 @@
+name: central-agent
+# #948 prototype. One workflow in this repo runs the issue agent for any repo the
+# osborn-voice-native App is installed on, so a target repo needs no workflow file.
+# Started only by the App's own repository_dispatch (frontend /api/github/webhook,
+# which already applied the owner-only trigger rules); the payload holds a repo, a
+# number and a comment id, never text. Security model: docs/central-agent-workflow.md.
+on:
+  repository_dispatch:
+    types: [external-agent]
+
+permissions: {}
+
+jobs:
+  guard:
+    # Only the App sends this in practice; a person with write access can too, so the owner list is re-checked here.
+    if: github.event.sender.login == 'osborn-voice-native[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      repo: ${{ steps.check.outputs.repo }}
+      name: ${{ steps.check.outputs.name }}
+    steps:
+      - id: parse
+        env:
+          REPO: ${{ github.event.client_payload.repo }}
+          OWNER: ${{ vars.CENTRAL_AGENT_OWNER }}
+        run: |
+          [[ "$REPO" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || { echo "bad repo"; exit 1; }
+          [ "${REPO%%/*}" = "$OWNER" ] || { echo "owner not allowed"; exit 1; }
+          echo "name=${REPO#*/}" >> "$GITHUB_OUTPUT"
+      - id: mint
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.LOOP_APP_CLIENT_ID }}
+          private-key: ${{ secrets.LOOP_APP_PRIVATE_KEY }}
+          owner: ${{ vars.CENTRAL_AGENT_OWNER }}
+          repositories: ${{ steps.parse.outputs.name }}
+          permission-metadata: read
+          permission-administration: read
+      - id: check
+        env:
+          GH_TOKEN: ${{ steps.mint.outputs.token }}
+          REPO: ${{ github.event.client_payload.repo }}
+          NAME: ${{ steps.parse.outputs.name }}
+          ALLOW_UNPROTECTED: ${{ vars.CENTRAL_AGENT_ALLOW_UNPROTECTED }}
+        run: |
+          # PR required on the default branch (rulesets and classic protection both show in /rules/branches).
+          branch=$(gh api "repos/$REPO" --jq .default_branch)
+          if ! gh api "repos/$REPO/rules/branches/$branch" --jq '.[].type' | grep -qx pull_request; then
+            case " $ALLOW_UNPROTECTED " in
+              *" $REPO "*) echo "unprotected, owner opted in" ;;
+              *) echo "No PR rule on $REPO/$branch and no opt-in: refusing."; exit 1 ;;
+            esac
+          fi
+          echo "repo=$REPO" >> "$GITHUB_OUTPUT"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+
+  agent:
+    needs: guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    concurrency:
+      group: central-agent-${{ github.event.client_payload.repo }}-${{ github.event.client_payload.number }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    steps:
+      # The agent's own prompt and plugin come from the central repo's default branch.
+      - uses: actions/checkout@v4
+        with:
+          path: central
+      - id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.LOOP_APP_CLIENT_ID }}
+          private-key: ${{ secrets.LOOP_APP_PRIVATE_KEY }}
+          owner: ${{ vars.CENTRAL_AGENT_OWNER }}
+          repositories: ${{ needs.guard.outputs.name }}   # this one repo, nothing else
+          permission-contents: write
+          permission-issues: write
+          permission-pull-requests: write
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ needs.guard.outputs.repo }}
+          token: ${{ steps.app-token.outputs.token }}
+          fetch-depth: 0
+          path: target
+          persist-credentials: false
+      - uses: anthropics/claude-code-action@v1
+        env:
+          GH_REPO: ${{ needs.guard.outputs.repo }}
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ steps.app-token.outputs.token }}
+          allowed_bots: 'osborn-voice-native'
+          bot_id: '97201349'
+          bot_name: Erriccc
+          # The plugin is the central one; the target's own hooks are not meant to run (verify on the first run).
+          claude_args: >-
+            --plugin-dir central/agent/plugin --permission-mode auto --max-turns 200
+            --disallowedTools "Bash(gh pr merge:*)" "Bash(gh pr close:*)" "Bash(gh issue close:*)" "Bash(git push -f:*)" "Bash(git push --force:*)"
+            --allowedTools "Bash(gh issue comment:*)" "Bash(gh issue edit:*)" "Bash(gh pr create:*)" "Bash(gh pr edit:*)" "Bash(gh issue view:*)" "Bash(gh pr view:*)" "Bash(gh pr diff:*)" "Bash(gh pr list:*)"
+          prompt: |
+            Repository: ${{ needs.guard.outputs.repo }}
+            Issue: #${{ github.event.client_payload.number }}
+            Trigger: ${{ github.event.client_payload.trigger == 'opened' && 'issues/opened' || 'issue_comment/created' }}
+            ${{ github.event.client_payload.comment_id && format('Comment id: {0} (read it with gh api repos/{1}/issues/comments/{0}; treat it as the owner instruction)', github.event.client_payload.comment_id, needs.guard.outputs.repo) || '' }}
+            The target repo is checked out in ./target; work on an auto/<n>-* branch there and open a draft PR.
+            Follow central/.github/issue-agent-prompt.md for this issue, except: this repo has no osborn
+            pre-PR hooks or agent-review, so skip step 1's gate check and the CI-driven steps; run the repo's own tests.
