@@ -281,6 +281,7 @@ export default function Dashboard() {
     try { return typeof window !== 'undefined' ? localStorage.getItem('osborn-machine-region') : null } catch { return null }
   })
   // Volume fullness from agent /health `disk` (#429): shown as a banner at 80% and 90%.
+  const diskGrowAsked = useRef(false)
   const [disk, setDisk] = useState<{ pct: number; freeGb: number; level: 'ok' | 'warn' | 'critical' } | null>(null)
   const [installedVersion, setInstalledVersion] = useState<string | null>(null)
   const [latestVersion, setLatestVersion] = useState<string | null>(null)
@@ -436,6 +437,15 @@ export default function Dashboard() {
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         setDisk(d?.disk && d.disk.level !== 'ok' ? d.disk : null)
+        // Auto-grow (#429): the server re-reads /health itself and caps the size; once per page load.
+        if (d?.disk?.pct >= 85 && sandboxId && !diskGrowAsked.current) {
+          diskGrowAsked.current = true
+          fetch('/api/sandbox', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'grow_disk', sandboxId }),
+          }).catch(() => {})
+        }
         if (d?.region) {
           const city = FLY_REGION_CITIES[d.region] || String(d.region).toUpperCase()
           setMachineRegion(city)
@@ -443,7 +453,7 @@ export default function Dashboard() {
         }
       })
       .catch(() => {})
-  }, [agentUrl, connectionMode, cloudAsleep])
+  }, [agentUrl, connectionMode, cloudAsleep, sandboxId])
 
   // Persist prefs
   useEffect(() => {
