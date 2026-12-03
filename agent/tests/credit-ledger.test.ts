@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { foldCredits, readCredits, creditsFile, type CreditEntry } from '../src/credit-ledger.js'
+import { foldCredits, readCredits, creditsFile, splitByPercent, sponsorView, type CreditEntry } from '../src/credit-ledger.js'
 
 const d = (id: string, cents: number, ref = id): CreditEntry => ({ kind: 'donate', id, at: '', donor: 'ann', cents, ref })
 const s = (id: string, cents: number, issue?: number): CreditEntry => ({ kind: 'spend', id, at: '', cents, run: 'r-' + id, issue })
@@ -34,22 +34,42 @@ assert.equal(st.balance, 0); assert.equal(st.errors.length, 1)
 st = foldCredits([d('a', 500), { kind: 'expire', id: 'e', at: '', donation: 'a' }, s('s1', 1)])
 assert.equal(st.balance, 0); assert.equal(st.errors.length, 1)
 
+// allocation: set aside for a route, never above the unallocated credit; a routed spend draws only from its route
+const al = (id: string, donation: string, route: string, cents: number): CreditEntry => ({ kind: 'allocate', id, at: '', donation, route, cents })
+const sr = (id: string, route: string, cents: number): CreditEntry => ({ kind: 'spend', id, at: '', cents, run: 'r-' + id, route } as any)
+st = foldCredits([d('a', 500), al('l1', 'a', 'environment', 200), al('l2', 'a', 'project', 400), sr('s1', 'environment', 300), sr('s2', 'environment', 150), s('s3', 301)])
+assert.equal(st.balance, 300); assert.deepEqual(st.allocated, { environment: 50 })
+assert.equal(st.errors.length, 3)  // over-allocation, overspend of a route, overspend of the unallocated rest
+st = foldCredits([d('a', 500), al('l1', 'a', 'upstream:acme/lib', 100), sr('s1', 'upstream:acme/lib', 60)])
+assert.deepEqual(st.donations[0].spent, [{ run: 'r-s1', issue: undefined, cents: 60, route: 'upstream:acme/lib' }])
+assert.deepEqual(sponsorView(st, 'ann').map((x) => x.id), ['a']); assert.deepEqual(sponsorView(st, 'bob'), [])
+// bad routes, expired donations and unknown donations are refused
+assert.equal(foldCredits([d('a', 5), al('l1', 'a', 'elsewhere', 1), al('l2', 'zz', 'project', 1), { kind: 'expire', id: 'e', at: '', donation: 'a' }, al('l3', 'a', 'project', 1)]).errors.length, 3)
+// a mix splits by percent and always sums to the amount
+assert.deepEqual(splitByPercent(101, [{ route: 'project', percent: 50 }, { route: 'environment', percent: 50 }]), [{ route: 'project', cents: 51 }, { route: 'environment', cents: 50 }])
+assert.equal(splitByPercent(100, [{ route: 'project', percent: 60 }]), null)
+assert.equal(splitByPercent(100, [{ route: 'project', percent: 50 }, { route: 'project', percent: 50 }]), null)
+const routes = ['project', 'environment', 'upstream:a/b']
+
 // property: after any sequence the balance equals donations minus spends minus refunds minus expired remainder, and is never negative
 let seed = 7; const rnd = (n: number) => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) % n
 for (let t = 0; t < 300; t++) {
   const log: CreditEntry[] = []
   for (let i = 0; i < 25; i++) {
-    const k = rnd(4), id = 'x' + i
+    const k = rnd(6), id = 'x' + i
     if (k === 0) log.push(d(id, 1 + rnd(500)))
     else if (k === 1) log.push(s(id, 1 + rnd(400), rnd(3)))
     else if (k === 2) log.push({ kind: 'refund', id, at: '', donation: 'x' + rnd(i + 1), cents: 1 + rnd(300) })
-    else log.push({ kind: 'expire', id, at: '', donation: 'x' + rnd(i + 1) })
+    else if (k === 3) log.push({ kind: 'expire', id, at: '', donation: 'x' + rnd(i + 1) })
+    else if (k === 4) log.push(al(id, 'x' + rnd(i + 1), routes[rnd(3)], 1 + rnd(300)))
+    else log.push(sr(id, routes[rnd(3)], 1 + rnd(200)))
   }
   const f = foldCredits(log)
   assert.ok(f.balance >= 0)
   for (const x of f.donations) {
     assert.ok(x.remaining >= 0)
-    assert.equal(x.cents, x.remaining + x.refunded + x.spent.reduce((n, y) => n + y.cents, 0))
+    assert.equal(x.cents, x.remaining + x.refunded + x.spent.reduce((n, y) => n + y.cents, 0) + Object.values(x.allocated).reduce((n, c) => n + c, 0))
+    assert.ok(Object.values(x.allocated).every((c) => c >= 0))
   }
   assert.equal(f.balance, f.donations.filter((x) => !x.expired).reduce((n, x) => n + x.remaining, 0))
 }
