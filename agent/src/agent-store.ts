@@ -83,7 +83,7 @@ export const ROLES: Record<Role, RoleSpec> = {
   },
   tester: { resultCard: true, summary: 'Writes and runs tests to check the work holds up. May write test files only.', icon: 'test', write: { extensions: /\.(test|spec)\.[jt]sx?$/, label: 'test', matchBasename: true } },
   steward: {
-    summary: 'Keeps the code lean: reuses what exists and makes sure a change breaks nothing that depends on it.',
+    summary: 'Keeps the code lean: reuses what exists and makes sure a change breaks nothing that depends on it. Can hold a commit, push or PR until it signs off.',
     icon: 'shield', write: 'anywhere',  // refactors the writer's diff in place
     verdict: true,
   },

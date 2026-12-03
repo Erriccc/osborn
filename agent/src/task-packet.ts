@@ -1,6 +1,6 @@
 /**
  * Task packet (#571): one reviewable JSON manifest (`.osborn/packets/*.json`) holding what a donor's agent needs for
- * one piece of work. It is data, never run by itself. `packetHash` is the hash a donor's approval will bind to (`approvalRefusals` checks it; no runner or approval UI exists yet).
+ * one piece of work. It is data, never run by itself. `packetHash` is the hash a donor's approval will bind to (`approvalRefusals` checks it; nothing calls that yet, and no runner or approval store exists).
  * Agents are stored-agent rows (`parseUserAgents`), so a packet cannot override a built-in agent.
  */
 import { createHash } from 'node:crypto'
@@ -91,22 +91,6 @@ export const approvePacket = (p: unknown, now = new Date()): PacketApproval => (
 export function approvalRefusals(p: unknown, a: PacketApproval | undefined, core: CoreAgents): string[] {
   const bad = validatePacket(p, core)
   if (bad.length) return bad
-  if (!a || !HASH.test(a.hash ?? '')) return ['no approval for this packet']
+  if (!a) return ['no approval for this packet']
   return a.hash === packetHash(p) ? [] : ['packet changed since it was approved']
-}
-
-/**
- * The one message a fresh agent gets for an approved packet: task, acceptance, chain, budget and the hash it runs under.
- * Agent prompts and skills are not inlined; they load as stored agents and skills, so the donor's review (the same JSON) stays the only source.
- */
-export function packetBrief(p: any): string {
-  const t = p.task
-  return [
-    `Task packet ${packetHash(p)} from ${p.provenance.sender} (${p.provenance.project}).`,
-    p.provenance.summary,
-    `Repo ${t.repo} at commit ${t.commit}; issues ${t.issues.map((n: number) => `#${n}`).join(', ')}; expected output: ${t.output}.`,
-    `Acceptance: ${t.acceptance}`,
-    `Chain: ${p.workflow.chain.join(' -> ')}. Budget: ${p.budget.maxTurns} turns, ${p.budget.maxUsd} USD; stop when either is spent.`,
-    `Skills: ${(p.skills ?? []).map((s: any) => `${s.name}@${s.sha256.slice(0, 12)}`).join(', ') || 'none'}.`,
-  ].join('\n')
 }

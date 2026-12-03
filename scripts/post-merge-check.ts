@@ -4,6 +4,9 @@
 //   --live <sha>   after a website deploy of <sha>: run each merged PR's `Live check:` lines on the
 //                  hosted browser engine and post the evidence on the PR and its issue. When every line
 //                  passed, it closes each open issue the PR names as `Closes on proof: #N` (proof, not a model).
+//   --serve <port> --driver <issue or PR>   loopback helper for an issue-agent run: the engine token and test account email on stdin,
+//                  one route, POST /check {path, instruction, expected}, answered {kind, reason, evidence}.
+import { createServer } from 'node:http'
 import { fileURLToPath } from 'node:url'
 import { REPO } from '../frontend/src/lib/github-issue-mirror.js'
 import { isBot, gh, ghOne, ghSend, quote, linkedIssue } from './issue-sweep.js'
@@ -118,13 +121,13 @@ export function actEvidenceVerdict(navigations: string[] | null, effect: any): s
 }
 
 /** Every main-frame navigation the engine reports (all tabs) from `mark()` until `stop()`; null if the stream broke. */
-async function watchNavigations(base: string, token: string, deadline: number) {
+async function watchNavigations(base: string, token: string, deadline: number, driver = 'post-merge-check') {
   const ac = new AbortController()
   const timer = setTimeout(() => ac.abort(), Math.max(1_000, deadline - Date.now()))
   const seen: string[] = []
   let from = -1, broken = false, got = false, ready: () => void
   const isReady = new Promise<void>((r) => { ready = r })
-  const r = await fetch(`${base}/events`, { headers: { 'x-engine-token': token, 'x-driver-id': 'post-merge-check' }, signal: ac.signal })
+  const r = await fetch(`${base}/events`, { headers: { 'x-engine-token': token, 'x-driver-id': driver }, signal: ac.signal })
   if (r.status !== 200 || !r.body || !String(r.headers.get('content-type')).includes('text/event-stream')) {
     clearTimeout(timer); ac.abort(); return null
   }
@@ -160,10 +163,10 @@ async function watchNavigations(base: string, token: string, deadline: number) {
 const httpWhy = (r: { status: number; j: any }) => `HTTP ${r.status}${r.j?.code ? `, ${quote(r.j.code, 40)}` : ''}`
 
 /** One engine call, its timeout cut to the run's deadline. */
-async function engine(base: string, token: string, deadline: number, path: string, body?: object, ms = 180_000) {
+async function engine(base: string, token: string, deadline: number, path: string, body?: object, ms = 180_000, driver = 'post-merge-check') {
   const r = await fetch(`${base}${path}`, {
     method: body ? 'POST' : 'GET',
-    headers: { 'x-engine-token': token, 'x-driver-id': 'post-merge-check', 'Content-Type': 'application/json' },
+    headers: { 'x-engine-token': token, 'x-driver-id': driver, 'Content-Type': 'application/json' },
     body: body ? JSON.stringify(body) : undefined,
     signal: AbortSignal.timeout(Math.max(1_000, Math.min(ms, deadline - Date.now()))),
   })
@@ -172,12 +175,37 @@ async function engine(base: string, token: string, deadline: number, path: strin
   return { status: r.status, j }
 }
 
-async function runCheck(base: string, token: string, deadline: number, c: Check): Promise<Result> {
-  const call = (path: string, body?: object, ms?: number) => engine(base, token, deadline, path, body, ms)
+/** The signed-in email from the page's Supabase session (cookie, chunked or `base64-` encoded, else localStorage); '' when none or ambiguous. */
+export const SIGNED_IN_EMAIL = `(() => {
+  const found = new Set();
+  const take = (raw) => { try {
+    const s = raw.startsWith('base64-') ? atob(raw.slice(7).replace(/-/g, '+').replace(/_/g, '/')) : raw;
+    const e = JSON.parse(s)?.user?.email; if (typeof e === 'string') found.add(e.toLowerCase());
+  } catch {} };
+  const jar = {};
+  for (const p of document.cookie.split(/;\\s*/)) { const i = p.indexOf('='); if (i > 0) { try { jar[p.slice(0, i)] = decodeURIComponent(p.slice(i + 1)) } catch {} } }
+  const bases = new Set(Object.keys(jar).filter((k) => /^sb-.+-auth-token(\\.\\d+)?$/.test(k)).map((k) => k.replace(/\\.\\d+$/, '')));
+  for (const b of bases) {
+    if (jar[b] !== undefined) { take(jar[b]); continue }
+    let s = ''; for (let i = 0; jar[b + '.' + i] !== undefined; i++) s += jar[b + '.' + i];
+    take(s);
+  }
+  for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (/^sb-.+-auth-token$/.test(k)) take(localStorage.getItem(k) || '') }
+  return found.size === 1 ? [...found][0] : '';
+})()`
+
+async function runCheck(base: string, token: string, deadline: number, c: Check, driver = 'post-merge-check', account?: string): Promise<Result> {
+  const call = (path: string, body?: object, ms?: number) => engine(base, token, deadline, path, body, ms, driver)
   const infra = (reason: string): Result => ({ kind: 'infra', reason, evidence: '' })
-  const open = await call('/tab', { op: 'open', url: `${SITE}${c.path}`, owner: 'post-merge-check' })
+  const open = await call('/tab', { op: 'open', url: `${SITE}${c.path}`, owner: driver })
   if (open.status !== 200 || open.j?.ok === false) return infra(`could not open the page (${httpWhy(open)})`)
   try {
+    // Only the given account may be driven; an unreadable session counts as another account.
+    if (account) {
+      const who = await call('/eval', { expression: SIGNED_IN_EMAIL }, 30_000)
+      const email = who.status === 200 && who.j?.ok === true && typeof who.j.value === 'string' ? who.j.value : ''
+      if (email !== account) return { kind: 'refused', reason: 'not run: the browser is not signed in as the test account', evidence: '' }
+    }
     // The tab must be on an allowed page of the site: before the action (a redirect) and after it.
     const away = async (): Promise<Result | null> => {
       const at = await call('/eval', { expression: 'location.href' }, 30_000)
@@ -191,7 +219,7 @@ async function runCheck(base: string, token: string, deadline: number, c: Check)
     let actEvidence = ''
     if (c.instruction) {
       // Its video and screenshot are posted only when every page the tab visited during the action is allowed.
-      const nav = await watchNavigations(base, token, deadline).catch(() => null)
+      const nav = await watchNavigations(base, token, deadline, driver).catch(() => null)
       const watching = nav ? await nav.mark() : false
       let navigations: string[] | null = null
       // Stopped even when /act throws, so the stream never outlives the check.
@@ -220,6 +248,21 @@ async function runCheck(base: string, token: string, deadline: number, c: Check)
 /** Stops starting new checks when less than this is left; a check's calls are cut to the deadline anyway. */
 const CHECK_RESERVE_MS = 120_000
 
+/** Why a Live check may not run at all (its page, or an instruction naming keys or a refused page), or null. */
+export const checkRefusal = (c: Check) =>
+  liveCheckRefusal(c.path) ?? (/key|secret|token|credential|password|settings|admin/i.test(c.instruction) ? 'refused: the instruction names keys or a refused page' : null)
+
+/** A stopped engine boots on the first request (about 2 minutes). */
+async function waitHealthy(base: string, until: number, sleep: (ms: number) => Promise<unknown>) {
+  let healthy = false
+  while (!healthy) {
+    healthy = await fetch(`${base}/health`, { signal: AbortSignal.timeout(30_000) }).then((r) => r.ok).catch(() => false)
+    if (healthy || Date.now() >= until) break
+    await sleep(10_000)
+  }
+  return healthy
+}
+
 /**
  * Runs the due PRs' Live check lines and posts the results. No marker, and no comment at all, when the engine
  * never came up or every check failed on the engine, so the next deploy retries. The issue hears "did not match"
@@ -230,20 +273,13 @@ export async function runLive({ due, sha, token, post, issueClosed, close = () =
   close?: (n: number, body: string) => void
   base?: string; deadline: number; healthUntil: number; sleep?: (ms: number) => Promise<unknown>
 }) {
-  // A stopped engine boots on the first request (about 2 minutes).
-  let healthy = false
-  while (!healthy) {
-    healthy = await fetch(`${base}/health`, { signal: AbortSignal.timeout(30_000) }).then((r) => r.ok).catch(() => false)
-    if (healthy || Date.now() >= healthUntil) break
-    await sleep(10_000)
-  }
-  if (!healthy) return console.log(`The engine did not come up; nothing posted, ${due.length} PR(s) retry on the next deploy.`)
+  if (!await waitHealthy(base, healthUntil, sleep)) return console.log(`The engine did not come up; nothing posted, ${due.length} PR(s) retry on the next deploy.`)
   for (const p of due) {
     if (deadline - Date.now() < CHECK_RESERVE_MS) { console.log(`Time budget spent; PR #${p.number} and later retry on the next deploy.`); break }
     const issue = linkedIssue(p)
     const results: { c: Check; r: Result }[] = []
     for (const [i, c] of parseLiveChecks(p.body).entries()) {
-      const refused = liveCheckRefusal(c.path) ?? (/key|secret|token|credential|password|settings|admin/i.test(c.instruction) ? 'refused: the instruction names keys or a refused page' : null)
+      const refused = checkRefusal(c)
       const r: Result = refused ? { kind: 'refused', reason: `not run: ${refused}`, evidence: '' }
         : deadline - Date.now() < CHECK_RESERVE_MS ? { kind: 'infra', reason: 'not run: the time budget ran out', evidence: '' }
         : await runCheck(base, token, deadline, c).catch((e) => ({ kind: 'infra' as const, reason: `engine call failed (${(e as Error).name})`, evidence: '' }))
@@ -305,9 +341,92 @@ async function live(sha: string) {
   })
 }
 
+/** Instructions an issue-agent check refuses: the tester may do anything on allowed pages except destroy. */
+export const DESTRUCTIVE = ['delete', 'remove', 'erase', 'cancel subscription', 'close account', 'revoke']
+// Each word with any ending ("deleting", "removed"); a phrase's words up to two words apart ("close my account").
+const destructiveRe = new RegExp(`\\b(?:${DESTRUCTIVE.map((p) => p.split(' ').map((w) => `${w.replace(/e$/, '')}\\w*`).join('(?:\\s+\\S+){0,2}?\\s+')).join('|')})\\b`, 'i')
+export const destructiveRefusal = (instruction: string) =>
+  destructiveRe.test(instruction) ? 'refused: the instruction asks to delete, remove, cancel or revoke something' : null
+
+const SERVE_MAX_CHECKS = 15
+const SERVE_BUDGET_MS = 50 * 60_000
+const SERVE_MAX_BODY = 4096
+
+/**
+ * Why the helper must not start: the token and the only account it may drive (the OSBORN_TEST_ACCOUNT_EMAIL secret)
+ * come on stdin, one per line, never from its environment; a numeric issue or PR.
+ */
+export function serveRefusal(env: Record<string, string | undefined>, driver: string | undefined, token: string, account: string) {
+  for (const k of ['OSBORN_ENGINE_TOKEN', 'OSBORN_TEST_ACCOUNT_EMAIL']) if (env[k]) return `${k} is in the environment; pipe it on stdin instead`
+  if (!/^[0-9]+$/.test(driver ?? '')) return '--driver needs the issue or PR number'
+  if (!token) return 'no engine token on stdin'
+  if (!/^[^@\s]+@[^@\s]+$/.test(account)) return 'no test account email on the second stdin line'
+  return null
+}
+
+/**
+ * The issue agent's loopback route to the engine. Only POST /check {path, instruction, expected}; the driver id is
+ * `issue-agent-<n>`, never from the request; only the test account is driven; at most 15 checks, one at a time.
+ * Answers {kind, reason, evidence} with the token scrubbed; logs only each check's kind.
+ */
+export function serve({ port, driver, token, account, base = ENGINE, sleep = (ms: number) => new Promise((r) => setTimeout(r, ms)) }: {
+  port: number; driver: string; token: string; account: string; base?: string; sleep?: (ms: number) => Promise<unknown>
+}) {
+  const id = `issue-agent-${driver}`
+  const deadline = Date.now() + SERVE_BUDGET_MS
+  const scrub = (s: string) => s.split(token).join('[redacted]')
+  let count = 0, busy = false, healthy = false
+  const srv = createServer((req, res) => {
+    const send = (status: number, r: Result) => {
+      res.writeHead(status, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ kind: r.kind, reason: scrub(r.reason), evidence: scrub(r.evidence) }))
+    }
+    const refuse = (status: number, reason: string) => send(status, { kind: 'refused', reason, evidence: '' })
+    if (req.method !== 'POST' || req.url !== '/check') { res.writeHead(404).end(); req.resume(); return }
+    if (!/^application\/json\b/i.test(String(req.headers['content-type'] ?? ''))) { req.resume(); return refuse(415, 'send Content-Type: application/json') }
+    let raw = '', over = false
+    req.setEncoding('utf8')
+    req.on('data', (d: string) => { if (over) return; raw += d; if (raw.length > SERVE_MAX_BODY) { over = true; raw = '' } })
+    req.on('end', async () => {
+      if (over) return refuse(413, `body over ${SERVE_MAX_BODY} bytes`)
+      let b: any
+      try { b = JSON.parse(raw) } catch { return refuse(400, 'body is not JSON') }
+      const str = (v: unknown, max: number, empty = false) => (typeof v === 'string' && v.length <= max && (empty || v.trim()) ? v.trim() : null)
+      const path = str(b?.path, 200), expected = str(b?.expected, 200), instruction = b?.instruction == null ? '' : str(b.instruction, 500, true)
+      if (path === null || expected === null || instruction === null) return refuse(400, 'needs {"path","instruction","expected"} strings (path and expected up to 200 characters, instruction up to 500)')
+      if (busy) return refuse(409, 'another check is running; send one at a time')
+      if (count >= SERVE_MAX_CHECKS) return refuse(429, `not run: budget of ${SERVE_MAX_CHECKS} checks per run spent`)
+      const n = ++count
+      const c: Check = { path, instruction, expected }
+      const why = checkRefusal(c) ?? destructiveRefusal(instruction)
+      busy = true
+      try {
+        const r: Result = why ? { kind: 'refused', reason: `not run: ${why}`, evidence: '' }
+          : deadline - Date.now() < CHECK_RESERVE_MS ? { kind: 'refused', reason: 'not run: the time budget ran out', evidence: '' }
+          : !(healthy ||= await waitHealthy(base, Date.now() + 300_000, sleep)) ? { kind: 'infra', reason: 'the engine did not come up', evidence: '' }
+          : await runCheck(base, token, deadline, c, id, account.toLowerCase()).catch((e) => ({ kind: 'infra' as const, reason: `engine call failed (${(e as Error).name})`, evidence: '' }))
+        console.log(`check ${n}: ${r.kind}`)
+        send(200, r)
+      } finally { busy = false }
+    })
+  })
+  return new Promise<typeof srv>((resolve, reject) => { srv.once('error', reject); srv.listen(port, '127.0.0.1', () => resolve(srv)) })
+}
+
+async function serveCli(portArg: string | undefined, driver: string | undefined) {
+  let raw = ''
+  for await (const chunk of process.stdin) raw += chunk
+  const [token = '', account = ''] = raw.split('\n').map((l) => l.trim())
+  const why = !/^[0-9]+$/.test(portArg ?? '') ? '--serve needs a port' : serveRefusal(process.env, driver, token, account)
+  if (why) { console.error(`live-check helper not started: ${why}`); process.exitCode = 1; return }
+  await serve({ port: +portArg!, driver: driver!, token, account })
+  console.log(`live-check helper listening on 127.0.0.1:${portArg} as issue-agent-${driver}`)
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const arg = (f: string) => { const i = process.argv.indexOf(f); return i > 0 ? process.argv[i + 1] : undefined }
   if (arg('--proof')) proof(+arg('--proof')!)
   else if (arg('--live')) live(arg('--live')!).catch((e) => { console.error(`live check failed: ${(e as Error).message}`); process.exitCode = 1 })
-  else console.log('usage: post-merge-check.ts --proof <pr> | --live <deployed sha>')
+  else if (process.argv.includes('--serve')) serveCli(arg('--serve'), arg('--driver')).catch((e) => { console.error(`live-check helper failed: ${(e as Error).name}`); process.exitCode = 1 })
+  else console.log('usage: post-merge-check.ts --proof <pr> | --live <deployed sha> | --serve <port> --driver <issue or PR> (token, then test account email, on stdin)')
 }

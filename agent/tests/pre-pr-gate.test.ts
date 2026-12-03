@@ -81,6 +81,21 @@ try {
     assert.equal(check(body({}, '\n## Tested\n\n')), 'pass')
     assert.equal(check(body({ Tested: '' }, '\n## Tested\nfilled later\n')), 'pass')
   })
+  t('#233: `gh pr create --body-file` bodies are checked too, locally and in CI on an auto/ branch', () => {
+    mkdirSync(join(repo, 'scratch'), { recursive: true })
+    const cmd = 'gh pr create --draft --title "Fix it" --body-file scratch/body.md'
+    const ci = { GITHUB_ACTIONS: 'true' }
+    git('checkout', '-q', '-B', 'auto/1-x')
+    try {
+      writeFileSync(join(repo, 'scratch', 'body.md'), body({ Steward: '' }))
+      for (const env of [{}, ci]) assert.match(bash(cmd, env), /Fill every PR template section.*Steward/, JSON.stringify(env))
+      writeFileSync(join(repo, 'scratch', 'body.md'), body())
+      assert.doesNotMatch(bash(cmd), /Fill every PR template section/)
+      assert.equal(bash(cmd, ci), '', 'a filled body opens as a draft in CI')
+      rmSync(join(repo, 'scratch', 'body.md'))
+      assert.doesNotMatch(bash(cmd), /Fill every PR template section/, 'an unreadable body file fails open')
+    } finally { git('checkout', '-q', '-') }
+  })
   t('open pre-PR findings: a draft PR only, and never marked ready', () => {
     const gd = String(execFileSync('git', ['rev-parse', '--absolute-git-dir'], { cwd: repo })).trim()
     const head = String(execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo })).trim()
