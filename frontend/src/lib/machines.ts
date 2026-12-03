@@ -768,8 +768,15 @@ export async function stopMachineCold(sandboxId: string): Promise<boolean> {
  * runs the user's code, so the 100 GB ceiling and the pending-resize check are the real bounds.
  * Triggered by a dashboard visit (the only sender of `grow_disk`).
  */
+const growLastAt = new Map<string, number>()
+const GROW_COOLDOWN_MS = 60_000
+
 export async function growVolume(sandboxId: string): Promise<{ grew: boolean; fromGb?: number; toGb?: number; needsRestart?: boolean; reason?: string }> {
   const appName = sandboxId
+  // Paid action: at most one attempt a minute per sandbox, whatever the caller does.
+  const now = Date.now()
+  if (now - (growLastAt.get(sandboxId) ?? 0) < GROW_COOLDOWN_MS) return { grew: false, reason: 'cooldown' }
+  growLastAt.set(sandboxId, now)
   const { disk } = await readOsbornHealth(sandboxId)
   if (!disk) return { grew: false, reason: 'no_disk_reading' }
   try {
@@ -777,7 +784,11 @@ export async function growVolume(sandboxId: string): Promise<{ grew: boolean; fr
     const vol = vols?.[0]
     if (!vol) return { grew: false, reason: 'no_volume' }
     const plan = planVolumeGrow(vol.size_gb, disk.pct, disk.totalGb)
-    if (!plan.grow) return { grew: false, reason: plan.reason }
+    if (!plan.grow) {
+      // A grow that needed a restart: tell the dashboard again on later visits.
+      if (plan.reason === 'pending_resize') return { grew: false, reason: plan.reason, toGb: vol.size_gb, needsRestart: true }
+      return { grew: false, reason: plan.reason }
+    }
     const ext = await api<{ needs_restart?: boolean } | null>('PUT', `/v1/apps/${appName}/volumes/${vol.id}/extend`, { size_gb: plan.toGb })
     const needsRestart = ext?.needs_restart === true
     // Cost event: one line per extension so the owner can see every grow.

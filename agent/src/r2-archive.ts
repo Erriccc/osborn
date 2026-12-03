@@ -63,7 +63,10 @@ export async function archiveAndRemove(store: ArchiveStore, key: string, path: s
   const before = await stat(path)
   const res = await archiveFile(store, key, path)
   const after = await stat(path)
-  if (after.size !== before.size || after.mtimeMs !== before.mtimeMs || (await hashFile(path)) !== res.sha256) return null
+  if (after.size !== before.size || after.mtimeMs !== before.mtimeMs || (await hashFile(path)) !== res.sha256) {
+    await store.delete(key).catch(() => {}) // the object no longer matches the file, so it is not left behind
+    return null
+  }
   await rm(path)
   return res
 }

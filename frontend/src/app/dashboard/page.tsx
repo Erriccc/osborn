@@ -449,7 +449,7 @@ export default function Dashboard() {
             body: JSON.stringify({ action: 'grow_disk', sandboxId }),
           })
             .then((r) => (r.ok ? r.json() : null))
-            .then((g) => { if (g?.grew) setDiskGrown({ toGb: g.toGb, needsRestart: !!g.needsRestart }) })
+            .then((g) => { if (g?.grew || g?.reason === 'pending_resize') setDiskGrown({ toGb: g.toGb, needsRestart: !!g.needsRestart }) })
             .catch(() => {})
         }
         if (d?.region) {
