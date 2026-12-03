@@ -87,6 +87,8 @@ the full contract. Reuse for a new org pair = just set the two tokens.
    to the source token + redeploy).
 
 ## Reference implementation
+The admin page's Migrate org stepper (`POST /api/admin/migrate/cutover`, #863) is the other way to run step 6: it keeps a signed row backup of `instances` and `machine_pool`, refuses until the deploy's own Fly token sees a planned new app, and re-applies cleared rows. Its name rule mirrors `resolve` in `migrate.py` (namemap first, `-pool-` apps need a namemap entry, `-n` becomes `-k`); change both together.
+
 `scripts/migrate.py` is THE tool — read it before running (each subcommand shows the exact
 Machines-API / Railway commands). Its read subcommands (`list`/`audit`/`cutover-plan`) are
 validated; it mirrors the proven 2026-11-23 run whose one-off scripts are kept at

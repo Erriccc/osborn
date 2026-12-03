@@ -1,6 +1,4 @@
-import { createHash } from 'node:crypto'
-
-export { DELETE_OLD_WINDOW_MS, MIGRATION_STEPS, deleteOldGate, type StepId } from './org-migration-steps'
+import { createHmac } from 'node:crypto'
 
 /**
  * org-migration.ts — the pure half of the admin "Migrate org" flow (#863, #507).
@@ -10,7 +8,8 @@ export { DELETE_OLD_WINDOW_MS, MIGRATION_STEPS, deleteOldGate, type StepId } fro
  * the flip is keyed by user_id from a row backup, re-applies the right name to
  * a row that was already cleared, and re-checks until the rows stay put. It
  * refuses to run without a backup that covers every row it would touch, and
- * without proof the new deploy is live. Reference: .claude/skills/org-migration.
+ * without proof the new deploy is live: the deploy's own Fly token must see one
+ * destination app (a typed-in app name proves nothing). Reference: .claude/skills/org-migration.
  */
 
 export type InstanceRow = {
@@ -19,68 +18,81 @@ export type InstanceRow = {
   server_url: string | null
   sandbox_url: string | null
   instance_type?: string | null
+  sandbox_status?: string | null
 }
 
 export type RowPatch = {
   sandbox_id: string
   server_url: string | null
   sandbox_url: string | null
-  instance_type: 'cloud'
+  instance_type: string
+  sandbox_status: string
 }
+
+/** machine_pool rows hold an app name too: left on the old org they would hand out apps the new token cannot see. */
+export type PoolRow = { id: string; app_name: string }
 
 export interface CutoverStore {
   /** Every instances row, including ones a 404 already cleared. */
   listInstances(): Promise<InstanceRow[]>
   updateInstance(userId: string, patch: RowPatch): Promise<void>
+  listPool(): Promise<PoolRow[]>
+  updatePool(id: string, appName: string): Promise<void>
 }
 
-export type Backup = { takenAt: string; rows: InstanceRow[]; hash: string }
+export type Backup = { takenAt: string; rows: InstanceRow[]; pool: PoolRow[]; hash: string }
 
 export class CutoverRefusal extends Error {
-  constructor(public code: 'no-backup' | 'backup-mismatch' | 'not-live' | 'unstable', message: string) {
+  constructor(public code: 'no-backup' | 'backup-mismatch' | 'not-live' | 'unstable' | 'collision', message: string) {
     super(message)
     this.name = 'CutoverRefusal'
   }
 }
 
-export const DST_SUFFIX = '-k'
+const DST_SUFFIX = '-k'
 
 export type NameMap = Record<string, string>
 
 /** src app -> dst app. The namemap wins (pool apps need fresh names); sprites use the idempotent transform. */
-export function resolveDstApp(src: string, namemap: NameMap, suffix = DST_SUFFIX): string | null {
+function resolveDstApp(src: string, namemap: NameMap, suffix = DST_SUFFIX): string | null {
   if (namemap[src]) return namemap[src]
   if (src.includes('-pool-')) return null
   if (src.endsWith(suffix)) return src
   return src.replace(/-n$/, '') + suffix
 }
 
-function hashRows(rows: InstanceRow[]): string {
-  return createHash('sha256').update(JSON.stringify(rows)).digest('hex')
+/** Keyed with a server secret so a client cannot forge a backup it then asks to restore. */
+function hashBackup(rows: InstanceRow[], pool: PoolRow[], secret: string): string {
+  return createHmac('sha256', secret).update(JSON.stringify({ rows, pool })).digest('hex')
 }
 
-export function makeBackup(rows: InstanceRow[], now = new Date()): Backup {
+export function makeBackup(rows: InstanceRow[], pool: PoolRow[], secret: string, now = new Date()): Backup {
   const kept = rows.map((r) => ({
     user_id: r.user_id,
     sandbox_id: r.sandbox_id ?? null,
     server_url: r.server_url ?? null,
     sandbox_url: r.sandbox_url ?? null,
     instance_type: r.instance_type ?? null,
+    sandbox_status: r.sandbox_status ?? null,
   }))
-  return { takenAt: now.toISOString(), rows: kept, hash: hashRows(kept) }
+  const keptPool = pool.map((p) => ({ id: p.id, app_name: p.app_name }))
+  return { takenAt: now.toISOString(), rows: kept, pool: keptPool, hash: hashBackup(kept, keptPool, secret) }
 }
 
 /** True only for a non-empty backup whose hash matches its rows. */
-export function backupIsValid(b: Backup | null | undefined): b is Backup {
-  return !!b && Array.isArray(b.rows) && b.rows.length > 0 && typeof b.hash === 'string' && b.hash === hashRows(b.rows)
+export function backupIsValid(b: Backup | null | undefined, secret: string): b is Backup {
+  return !!b && Array.isArray(b.rows) && Array.isArray(b.pool) && b.rows.length > 0 && typeof b.hash === 'string' && !!secret && b.hash === hashBackup(b.rows, b.pool, secret)
 }
 
 export type CutoverPlanItem = { userId: string; from: string; to: string; patch: RowPatch }
+export type PoolPlanItem = { id: string; from: string; to: string }
+type Skipped = { userId: string; reason: string }
 
 /** What the flip would write, from the backup alone (never from live rows, which may be cleared). */
-export function planCutover(backup: Backup, namemap: NameMap): { items: CutoverPlanItem[]; skipped: { userId: string; reason: string }[] } {
+export function planCutover(backup: Backup, namemap: NameMap): { items: CutoverPlanItem[]; pool: PoolPlanItem[]; skipped: Skipped[] } {
   const items: CutoverPlanItem[] = []
-  const skipped: { userId: string; reason: string }[] = []
+  const pool: PoolPlanItem[] = []
+  const skipped: Skipped[] = []
   for (const r of backup.rows) {
     if (!r.sandbox_id) continue // never had a machine
     const to = resolveDstApp(r.sandbox_id, namemap)
@@ -90,10 +102,21 @@ export function planCutover(backup: Backup, namemap: NameMap): { items: CutoverP
       userId: r.user_id,
       from: r.sandbox_id,
       to,
-      patch: { sandbox_id: to, server_url: swap(r.server_url), sandbox_url: swap(r.sandbox_url), instance_type: 'cloud' },
+      patch: {
+        sandbox_id: to,
+        server_url: swap(r.server_url),
+        sandbox_url: swap(r.sandbox_url),
+        instance_type: r.instance_type || 'cloud',
+        sandbox_status: r.sandbox_status && r.sandbox_status !== 'none' ? r.sandbox_status : 'stopped',
+      },
     })
   }
-  return { items, skipped }
+  for (const p of backup.pool) {
+    const to = resolveDstApp(p.app_name, namemap)
+    if (!to) { skipped.push({ userId: `pool:${p.id}`, reason: `no namemap entry for ${p.app_name}` }); continue }
+    pool.push({ id: p.id, from: p.app_name, to })
+  }
+  return { items, pool, skipped }
 }
 
 function rowMatches(row: InstanceRow | undefined, p: RowPatch): boolean {
@@ -104,26 +127,34 @@ export type CommitOptions = {
   backup: Backup | null | undefined
   namemap: NameMap
   store: CutoverStore
-  /** True when the running deploy already serves the destination org (its own env names a destination app). */
-  deployLive: () => Promise<boolean>
+  /** Secret that keys the backup hash. */
+  secret: string
+  /** True when the running deploy's own Fly token can see this destination app, i.e. it already serves the new org. */
+  deployLive: (probeApp: string) => Promise<boolean>
   /** Consecutive clean re-reads required before reporting done. */
   stableReads?: number
   maxRounds?: number
   sleep?: (ms: number) => Promise<void>
 }
 
-export type CommitResult = { applied: string[]; repaired: string[]; skipped: { userId: string; reason: string }[] }
+export type CommitResult = { applied: string[]; repaired: string[]; pool: number; skipped: Skipped[] }
 
 export async function commitCutover(o: CommitOptions): Promise<CommitResult> {
-  if (!backupIsValid(o.backup)) throw new CutoverRefusal('no-backup', 'Cutover needs a row backup taken first')
+  if (!backupIsValid(o.backup, o.secret)) throw new CutoverRefusal('no-backup', 'Cutover needs a row backup taken first')
   const live = await o.store.listInstances()
   const liveIds = new Set(live.map((r) => r.user_id))
   const backup = o.backup
-  const { items, skipped } = planCutover(backup, o.namemap)
+  const { items, pool, skipped } = planCutover(backup, o.namemap)
+  const targets = new Set<string>()
+  for (const it of items) {
+    if (targets.has(it.to)) throw new CutoverRefusal('collision', `Two users map to ${it.to}; fix the name map`)
+    targets.add(it.to)
+  }
   // The backup must cover what is in the table now: a row it lacks cannot be repaired if a 404 clears it.
   const uncovered = [...liveIds].filter((id) => live.find((r) => r.user_id === id)?.sandbox_id && !backup.rows.some((b) => b.user_id === id))
   if (uncovered.length) throw new CutoverRefusal('backup-mismatch', `Backup is missing ${uncovered.length} row(s); take a new one`)
-  if (!(await o.deployLive())) throw new CutoverRefusal('not-live', 'The new deploy is not serving yet; flipping rows now would wipe them')
+  const probe = items[0]?.to ?? pool[0]?.to
+  if (probe && !(await o.deployLive(probe))) throw new CutoverRefusal('not-live', 'The new deploy cannot see the new org yet; flipping rows now would wipe them')
 
   const sleep = o.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)))
   const need = o.stableReads ?? 3
@@ -143,16 +174,22 @@ export async function commitCutover(o: CommitOptions): Promise<CommitResult> {
       applied.add(it.userId)
       wrote = true
     }
+    const poolNow = new Map((await o.store.listPool()).map((p) => [p.id, p.app_name]))
+    for (const p of pool) {
+      if (poolNow.get(p.id) === p.to) continue
+      await o.store.updatePool(p.id, p.to)
+      wrote = true
+    }
     clean = wrote ? 0 : clean + 1
     if (clean < need) await sleep(2000)
   }
   if (clean < need) throw new CutoverRefusal('unstable', 'Rows did not stay correct; roll back with the backup')
-  return { applied: [...applied], repaired: [...repaired], skipped }
+  return { applied: [...applied], repaired: [...repaired], pool: pool.length, skipped }
 }
 
-/** Rollback: write each backed-up row back, keyed by user_id. */
-export async function restoreBackup(backup: Backup, store: CutoverStore): Promise<number> {
-  if (!backupIsValid(backup)) throw new CutoverRefusal('no-backup', 'No valid backup to restore')
+/** Rollback: write each backed-up row back, keyed by user_id, and the pool app names by id. */
+export async function restoreBackup(backup: Backup, store: CutoverStore, secret: string): Promise<number> {
+  if (!backupIsValid(backup, secret)) throw new CutoverRefusal('no-backup', 'No valid backup to restore')
   let n = 0
   for (const r of backup.rows) {
     if (!r.sandbox_id) continue
@@ -160,9 +197,11 @@ export async function restoreBackup(backup: Backup, store: CutoverStore): Promis
       sandbox_id: r.sandbox_id,
       server_url: r.server_url,
       sandbox_url: r.sandbox_url,
-      instance_type: 'cloud',
+      instance_type: r.instance_type || 'cloud',
+      sandbox_status: r.sandbox_status || 'stopped',
     })
     n++
   }
+  for (const p of backup.pool) await store.updatePool(p.id, p.app_name)
   return n
 }
