@@ -931,7 +931,8 @@ function startApiServer(workingDir: string, port: number): void {
       try { body = JSON.parse((await readBodyCapped(req.iterator({ destroyOnReturn: false }), 1024)) ?? '') } catch { return reply(400, { error: 'bad request' }) }
       if (typeof body?.session !== 'string' || !/^[a-zA-Z0-9._-]{1,100}$/.test(body.session)) return reply(400, { error: 'send {session}' })
       const out = writeSessionSlides(projectDirHook?.() ?? workingDir, body.session)
-      return out.ok ? reply(200, { path: out.path, slides: out.slides, ms: out.ms }) : reply(out.reason === 'write-failed' ? 500 : 409, { error: out.reason })
+      if (out.ok === false) return reply(out.reason === 'write-failed' ? 500 : 409, { error: out.reason })
+      return reply(200, { path: out.path, slides: out.slides, ms: out.ms })
     }
 
     if (url.pathname === '/recall-scope') {
