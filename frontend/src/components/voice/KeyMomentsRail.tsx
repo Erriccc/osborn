@@ -4,6 +4,7 @@ import { useMemo, type RefObject } from 'react'
 import CopyButton from '@/components/CopyButton'
 import { clip } from '@/lib/outputs-model'
 import { clipUrl } from '@/lib/moment-clip'
+import { SITE_URL } from '@/lib/supabase-anon'
 import type { ChatMessage } from './shared'
 import { KIND_DOT, checkpointAt, deriveMoments, momentLine, momentsMarkdown, momentsPost, postIntentUrl, stepMoment, thinForRail, type FileRestoreState, type KeyMoment, type PromptCheckpoint } from '@/lib/key-moments'
 
@@ -38,7 +39,7 @@ export function KeyMomentsRail({ rows, scrollRef, replayAt, onReplay, promptChec
   const moments = useMemo(() => deriveMoments(rows), [rows])
   const markdown = useMemo(() => momentsMarkdown(moments), [moments])
   const post = useMemo(() => momentsPost(moments), [moments])
-  const link = useMemo(() => (typeof window === 'undefined' ? '' : clipUrl(window.location.origin, moments)), [moments])
+  const link = useMemo(() => (typeof window === 'undefined' || !canPostToX ? '' : clipUrl(/^(localhost|127\.|\[::1\])/.test(window.location.hostname) ? SITE_URL : window.location.origin, moments)), [moments, canPostToX])
   const restore = useMemo(() => (replayAt && onRestoreStep && promptCheckpoints?.length ? checkpointAt(rows, replayAt, promptCheckpoints) : null), [rows, replayAt, onRestoreStep, promptCheckpoints])
   if (!moments.length) return null
 

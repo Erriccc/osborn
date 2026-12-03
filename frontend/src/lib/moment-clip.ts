@@ -1,7 +1,7 @@
 // A short clip of a conversation's key moments, carried whole in a link's #fragment:
 // the fragment never reaches a server, so there is no storage, no account and nothing
 // to take down; whoever has the link sees exactly what the sender copied. Pure.
-import { clip, MOMENT_KINDS, type KeyMoment, type MomentKind } from './key-moments'
+import { momentLabel, MOMENT_KINDS, type KeyMoment, type MomentKind } from './key-moments'
 
 export const MAX_CLIP_MOMENTS = 30
 // Whole milliseconds a Date can hold.
@@ -9,7 +9,7 @@ const MAX_AT = 8.64e15
 
 export interface ClipMoment { kind: MomentKind; label: string; at: number }
 
-const cleanLabel = (s: unknown) => (typeof s === 'string' ? clip(s) : '')
+const cleanLabel = (s: unknown) => (typeof s === 'string' ? momentLabel(s) : '')
 
 const toB64 = (s: string) => btoa(String.fromCharCode(...new TextEncoder().encode(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 const fromB64 = (s: string) => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)))
