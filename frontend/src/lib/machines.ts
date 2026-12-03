@@ -1639,8 +1639,6 @@ export async function installOsbornSpec(
     `mv ${staged} "$M/osborn"`,
     `mkdir -p ${VOLUME_PREFIX}/bin && cd ${VOLUME_PREFIX}/bin`,
     `node -e 'const b=require("../lib/node_modules/osborn/package.json").bin||{};for(const[k,v]of Object.entries(typeof b==="string"?{osborn:b}:b))console.log(k+" "+v)' | while read n p; do ln -sfn "../lib/node_modules/osborn/$p" "$n"; chmod +x "$n"; done`,
-    'S=/workspace/.claude/skills; mkdir -p "$S"',
-    'for d in "$M"/osborn/.claude/skills/*/; do [ -d "$d" ] || continue; n=$(basename "$d"); rm -rf "$S/.$n.new" "$S/.$n.old"; cp -r "$d" "$S/.$n.new"; if [ -e "$S/$n" ]; then mv "$S/$n" "$S/.$n.old"; fi; mv "$S/.$n.new" "$S/$n"; rm -rf "$S/.$n.old"; done',
   ].join('\n')], 120)
   if (swap.exitCode !== 0) {
     const why = `swap failed (exit ${swap.exitCode}): ${(swap.stdErr || swap.stdOut).substring(0, 400)}`
