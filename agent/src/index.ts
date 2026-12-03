@@ -9,7 +9,7 @@ import { voice, initializeLogger, type Agent } from '@livekit/agents'
 import { CloudTurnDetector } from './turn-detector-shim.js'
 import { SayPacer } from './say-pacer.js'
 import { speechRecord, appendSpeechRecord, type SpeechOutcome, type SpeechParts } from './speech-record.js'
-import { staleIdOnConsume, isStaleBlock, heardSlice, expiredChars, isExpired, ReplayScheduler, takePending, putBack, settleAfterSay, expireDecision, appendBlock, partitionForReplay, liveBlocks, joinBlocks, totalChars, type SuppressedBlock } from './stale-turn.js'
+import { staleIdOnConsume, isStaleBlock, heardSlice, expiredChars, isExpired, ReplayScheduler, takePending, putBack, settleAfterSay, expireDecision, wasCut, appendBlock, partitionForReplay, liveBlocks, joinBlocks, totalChars, type SuppressedBlock } from './stale-turn.js'
 import {
   Room, RoomEvent, RemoteParticipant, LocalParticipant, DisconnectReason, ParticipantKind,
 } from '@livekit/rtc-node'
@@ -4383,6 +4383,11 @@ async function main() {
             }))
             if (unplayed) recordSpeech('cut', { messageId: data.messageId, unheard: data.text })
             else recordSpeech('cut', { messageId: data.messageId, heard: spokenText, unheard: data.text.startsWith(spokenText) ? data.text.slice(spokenText.length) : data.text, estimate: !sdkTranscript })
+            if (unplayed && !sdkTranscript && lastInterruption && wasCut(lastInterruption) && Date.now() - lastInterruption.timestamp < 2000) {
+              // The chunk that was playing already stored the cut; this one was flushed behind it. Keep that boundary and add this text as unheard.
+              appendSuppressedText(data.text, data.messageId)
+              return
+            }
             handleSpeechDone(sh, spokenText, data.text, data.messageId, !sdkTranscript && !unplayed)
           } else {
             bargeInPausedAt = null

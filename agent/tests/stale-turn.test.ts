@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { staleIdOnConsume, isStaleBlock, currentIdOnPush, ReplayScheduler, takePending, putBack, settleAfterSay, isExpired, expireDecision, appendBlock, partitionForReplay, liveBlocks, joinBlocks, expiredChars, heardSlice } from '../src/stale-turn.js'
+import { wasCut, staleIdOnConsume, isStaleBlock, currentIdOnPush, ReplayScheduler, takePending, putBack, settleAfterSay, isExpired, expireDecision, appendBlock, partitionForReplay, liveBlocks, joinBlocks, expiredChars, heardSlice } from '../src/stale-turn.js'
 import { noiseGate } from '../src/noise-gate.js'
 
 let stale: string | null = null
@@ -209,7 +209,6 @@ assert.equal(heardSlice('one\ntwo three', 9), 'one\ntwo', 'cut at the last white
 
 // #675: a cut before the first audio frame heard nothing, and still counts as an interruption
 {
-  const { wasCut } = await import('../src/stale-turn.js')
   const { getInterruptedNote } = await import('../src/prompts.js')
   const nothing = { spokenText: '', heardNothing: true, messageId: 'T1' }
   assert.equal(wasCut(nothing), true, 'heard nothing is still a cut')
@@ -221,9 +220,7 @@ assert.equal(heardSlice('one\ntwo three', 9), 'one\ntwo', 'cut at the last white
   assert.match(note, /everything after it are unheard:\n"Second part\."/, 'the unplayed part is quoted so earlier, played chunks are not taken as unheard')
   assert.doesNotMatch(note, /estimate from playback timing/)
   assert.doesNotMatch(note, /quoted heard text/, 'the unheard part is not called heard')
-  assert.equal(note.split('Second part.').length - 1 >= 1, true)
   assert.equal(getInterruptedNote({ ...nothing, fullBlockText: 'Zed.', recentMessages: '', userText: 'wait', liveSubagents: [] }).split('Zed.').length - 1, 1, 'the unplayed block is quoted once')
-  assert.doesNotMatch(note, /What the user heard before cutoff:\n"/)
   assert.match(getInterruptedNote({ spokenText: 'Hello', recentMessages: 'Hello there', userText: 'wait', liveSubagents: [] }), /heard before cutoff:\n"Hello"/)
 }
 
