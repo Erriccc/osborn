@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { sweep, render, refs, parseClaim, ledger, renderLedger, refsOnly, notDone, findLedger, writeLedger, quote, groupComments, openQuestion, continueDecision, LEDGER_MARKER, LEDGER_TITLE } from '../../scripts/issue-sweep.js'
+import { sweep, render, refs, parseClaim, ledger, renderLedger, refsOnly, notDone, findLedger, writeLedger, quote, groupComments, openQuestion, continueDecision, LEDGER_MARKER, LEDGER_TITLE,
+  linkedByMergedPrs, proofPosted, PROOF_MARKER } from '../../scripts/issue-sweep.js'
 
 const now = Date.parse('2026-11-24T00:00:00Z')
 const d = (n: number) => new Date(now - n * 864e5).toISOString()
@@ -87,6 +88,40 @@ assert.match(md, /\[#24\]\(https:\/\/github\.com\/o\/r\/pull\/24\) Agent PR \(dr
 assert.match(md, /Merged with Refs: \[#30\]/)
 assert.match(md, /## Likely duplicates \(1\)\n- \[#1\]/)
 assert.ok(!/@(?!​)/.test(md), 'no live @mention')
+
+// Close?: an open issue whose newest bot comment is the coordinator's proof, with no owner comment after it, is listed
+// as "proof posted" (never closed); a merged-PR link and a proof on one issue make one entry.
+{
+  const APPL = 'osborn-voice-native[bot]'
+  const proof = (login: string, at: number, body = `${PROOF_MARKER}\nMerged in #30: done-when met.\nReady to close: owner closes.`) => c(login, body, at)
+  const pc = {
+    40: [proof(APPL, 3)],
+    41: [proof(APPL, 3), c('Erriccc', 'not yet: the iPad case still fails', 2)],
+    42: [proof(APPL, 3), c(APPL, 'Started work on this issue.', 2)],
+    43: [proof('stranger', 3)],
+    44: [proof(APPL, 3), c('github-actions[bot]', 'Issue agent result (run x):\n\ndone', 2)],
+    45: [proof(APPL, 3)],
+    46: [c(APPL, `quoted: ${PROOF_MARKER}`, 3)],
+    47: [c('Erriccc', 'earlier', 4), proof('github-actions[bot]', 3)],
+  }
+  assert.ok(proofPosted(pc[40]))
+  assert.equal(proofPosted(pc[41]), null, 'a later owner comment is an objection')
+  assert.equal(proofPosted(pc[42]), null, 'a newer bot comment replaces it')
+  assert.equal(proofPosted(pc[43]), null, "a stranger's marker is not proof")
+  assert.ok(proofPosted(pc[44]), "the workflow's result comment does not hide it")
+  assert.equal(proofPosted(pc[46]), null, 'the marker must open the comment')
+  assert.ok(proofPosted(pc[47]), 'an owner comment before it is no objection')
+  const open = [40, 41, 42, 43, 44, 46, 47].map((n) => issue(n, `Issue ${n}`, 5)).concat([{ ...issue(45, 'a PR', 5), pull_request: {} }])
+  const close = linkedByMergedPrs(open, [{ number: 30, body: 'Refs #44', closing: [] }], pc)
+  assert.deepEqual(close, [
+    { number: 40, title: 'Issue 40', prs: [], proof: true },
+    { number: 44, title: 'Issue 44', prs: [{ pr: 30, how: 'refs' }], proof: true },
+    { number: 47, title: 'Issue 47', prs: [], proof: true },
+  ])
+  assert.deepEqual(linkedByMergedPrs(open, [{ number: 30, body: 'Refs #41', closing: [] }]), [{ number: 41, title: 'Issue 41', prs: [{ pr: 30, how: 'refs' }] }], 'no comments: the PR rule alone, unchanged')
+  const cmd = renderLedger({ waiting: [], awaiting: [], leftovers: [], close }, [], 'https://github.com/o/r', new Date(now))
+  assert.match(cmd, /## Close\? \(3\)\n- \[#40\]\(https:\/\/github\.com\/o\/r\/issues\/40\) Issue 40: proof posted\n- \[#44\]\([^)]*\) Issue 44: refs in \[#30\]\([^)]*\), proof posted/)
+}
 
 // One ledger issue: a stranger's look-alike is ignored, the lowest of ours wins, a found one is edited, never a second created.
 const by = (number: number, login: string, title: string, body = '') => ({ number, title, body, user: { login } })
