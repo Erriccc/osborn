@@ -19,5 +19,5 @@ export const MIGRATION_STEPS: { id: StepId; title: string; detail: string; destr
   { id: 'verify', title: 'Verify parity', detail: 'Compare session and file counts per user.' },
   { id: 'confirm', title: 'Confirm users', detail: 'Check every migrated user before the flip.' },
   { id: 'cutover', title: 'Cutover', detail: 'Back up rows, then flip the pointers. Refuses without a backup.', destructive: true },
-  { id: 'delete', title: 'Delete old org', detail: 'Opens 7 days after cutover. The old apps are the rollback until then.', destructive: true },
+  { id: 'delete', title: 'Delete old org', detail: 'The old apps are the rollback until it opens.', destructive: true },
 ]
