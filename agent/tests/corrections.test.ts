@@ -124,16 +124,25 @@ await t('a recorded item with the foreground flag is fileable', () => {
   assert.equal(items.filter((i) => i.kind === 'correction').length, 1)
 })
 
-await t('a dismissed correction stays closed when a later compaction repeats it', () => {
+await t('a dismissed correction is not proposed again, in any session', () => {
   const f = fresh()
   noteCorrections(line, 's1', project, f, 1)
   const [rec] = noteCorrections(line, 's2', project, f, 2)
   appendLoopRecord('s2', project, { kind: 'session', cwd: project, fg: true })
   appendLoopRecord('s2', project, { ...rec, fg: true })
   appendLoopRecord('s2', project, { kind: 'backlog_state', id: rec.id, status: 'dismissed' } as any)
-  const [again] = noteCorrections(line, 's3', project, f, 3)
-  appendLoopRecord('s2', project, { ...again, fg: true })
-  assert.equal(fileableLoops(readLoopRecords('s2', project)).filter((i) => i.kind === 'correction').length, 0)
+  assert.deepEqual(noteCorrections(line, 's3', project, f, 3), [])
+})
+
+await t('a dismissed correction stays closed when rewritten in its own session', () => {
+  const f = fresh()
+  noteCorrections(line, 's1', project, f, 1)
+  const [rec] = noteCorrections(line, 's2', project, f, 2)
+  appendLoopRecord('s9', project, { kind: 'session', cwd: project, fg: true })
+  appendLoopRecord('s9', project, { ...rec, fg: true })
+  appendLoopRecord('s9', project, { kind: 'backlog_state', id: rec.id, status: 'dismissed' } as any)
+  appendLoopRecord('s9', project, { ...rec, fg: true })
+  assert.equal(fileableLoops(readLoopRecords('s9', project)).filter((i) => i.kind === 'correction').length, 0)
 })
 
 rmSync(dir, { recursive: true, force: true })

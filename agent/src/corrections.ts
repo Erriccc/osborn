@@ -9,6 +9,7 @@
  */
 import { join } from 'node:path'
 import { loopIds, loopKey, type LoopRecordInput } from './loops-ledger.js'
+import { readProjectBacklog } from './project-backlog.js'
 import { appendJsonlLine, readJsonlLines } from './jsonl-sidecar.js'
 import { canonicalize, osbornHomeDir } from './lib/safe-artifact-path.js'
 import { redactSecrets } from './content/secret-rules.js'
@@ -96,10 +97,14 @@ export function noteCorrections(learnings: string, sessionId: string, projectDir
     recordCorrections(file, sessionId, parsed, now, projectDir)
     const counts = correctionCounts(file, projectDir)
     const out: LoopRecordInput[] = []
+    // A correction the user dismissed or finished, or that is filed, in any session of this project stays closed.
+    const settled = new Set(readProjectBacklog(projectDir).filter((i) => i.kind === 'correction' && (i.state === 'dismissed' || i.state === 'done' || i.issueUrl)).map((i) => i.key))
     for (const c of parsed) {
       const key = correctionKey(c.wrong, c.wanted)
       if ((counts.get(key)?.count ?? 0) < MIN_REPEAT_SESSIONS) continue
-      out.push({ kind: 'correction', id: loopIds.correction(key), text: correctionItemText(c.wrong, c.wanted), source: 'inferred', origin: 'system' })
+      const text = correctionItemText(c.wrong, c.wanted)
+      if (settled.has(loopKey('correction', text))) continue
+      out.push({ kind: 'correction', id: loopIds.correction(key), text, source: 'inferred', origin: 'system' })
     }
     return out
   } catch (e) {

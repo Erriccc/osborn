@@ -10,7 +10,7 @@
  * prompts are never backlog items.
  */
 import { statSync } from 'node:fs'
-import { appendLoopRecord, foldLoops, isParkedId, itemKey, projectLedgers, readLoopRecordsAt, type BacklogHandler, type LoopItem, type LoopKind, type LoopRecord } from './loops-ledger.js'
+import { appendLoopRecord, foldLoops, isParkedId, itemKey, LOCAL_UNTIL_FILED_KINDS, projectLedgers, readLoopRecordsAt, type BacklogHandler, type LoopItem, type LoopKind, type LoopRecord } from './loops-ledger.js'
 
 type BacklogState = 'open' | 'in_progress' | 'done' | 'dismissed'
 const BACKLOG_STATES: BacklogState[] = ['open', 'in_progress', 'done', 'dismissed']
@@ -45,7 +45,7 @@ function rowsOf(records: LoopRecord[]): Array<{ item: LoopItem; state: BacklogSt
   for (const item of foldLoops(records).values()) {
     // Delegated work is tracked for delivery (work ledger), not a backlog entry; a sub-agent run is its own record.
     // An unfiled plan file is not pending work (as in the recap): incognito never files it.
-    if ((item.kind === 'plan_file' || item.kind === 'tangent') && !item.filedUrl) continue
+    if (LOCAL_UNTIL_FILED_KINDS.has(item.kind) && !item.filedUrl) continue
     if (!item.fg || !item.text || item.kind.startsWith('work_') || item.kind.startsWith('dispatch_') || isParkedId(item.id)) continue
     const m = moved.get(item.id)
     let state: BacklogState = item.open ? 'open' : 'done'

@@ -257,7 +257,11 @@ const WORK_STATE: Partial<Record<LoopKind, WorkState>> = {
 export const isWorkKind = (k: string): boolean => k.startsWith('work_')
 
 /** Kinds carrying their own sections: a rewrite keeps the newest text until filed, and the recap never lists them unfiled. */
-export const SECTIONED_KINDS: ReadonlySet<string> = new Set(['plan_file', 'tested_change', 'tangent'])
+export const SECTIONED_KINDS: ReadonlySet<string> = new Set(['plan_file', 'tested_change', 'tangent', 'correction'])
+/** Kinds the user's Backlog close or a filing settles for good: a rewrite never reopens them, and incognito keeps them out of the Backlog until filed. */
+export const LOCAL_UNTIL_FILED_KINDS: ReadonlySet<string> = new Set(['plan_file', 'tangent', 'correction'])
+/** Inferred kinds a public-mode flush files although they are not the user's own words. */
+export const FILEABLE_INFERRED_KINDS: ReadonlySet<string> = new Set(['tested_change', 'tangent', 'correction'])
 const WORK_END: WorkState[] = ['delivered', 'dropped']
 
 function applyWork(item: LoopItem, r: LoopRecord): void {
@@ -316,7 +320,7 @@ export function foldLoops(records: LoopRecord[]): Map<string, LoopItem> {
       if (typeof r.turn === 'number') item.turn = r.turn
     }
     // A plan file, tangent or correction the user closed (Backlog) or that was filed stays closed when it is rewritten.
-    item.open = (r.kind === 'plan_file' || r.kind === 'tangent' || r.kind === 'correction') && prev ? prev.open : opens(r)
+    item.open = LOCAL_UNTIL_FILED_KINDS.has(r.kind) && prev ? prev.open : opens(r)
     if (isWorkKind(r.kind)) applyWork(item, r)
     else if (r.kind === 'point_surfaced') item.surfaced = (item.surfaced ?? 0) + 1
     items.set(r.id, item)

@@ -3134,7 +3134,7 @@ class ClaudeLLMStream extends llm.LLMStream {
                   while ((um = updateRe.exec(summary)) !== null) {
                     const targetSkill = um[1].trim()
                     const targetHeading = um[2].trim()
-                    const newBody = um[3].trim()
+                    const newBody = targetSkill === 'learned-behaviors' ? stripCorrectionsForSkill(um[3].trim()) : um[3].trim()
                     const skillPath = join(skillDir, '.claude', 'skills', targetSkill, 'SKILL.md')
                     if (!existsSyncFs(skillPath)) {
                       console.warn(`⚠️ PostCompact: UPDATE_SECTION skipped — no such skill '${targetSkill}'`)
