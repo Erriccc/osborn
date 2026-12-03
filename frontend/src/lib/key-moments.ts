@@ -4,6 +4,7 @@
 import type { ChatMessage } from '@/components/voice/shared'
 import { clip as clipTo } from './outputs-model'
 import { userBubbleText } from './chat-echo'
+import { redactSecrets } from './redactSecrets'
 
 export type MomentKind = 'verdict' | 'blocked' | 'result' | 'file' | 'decision' | 'compaction'
 
@@ -29,7 +30,7 @@ const MIN_GAP = 0.03
 const MAX_DECISION_WORDS = 40
 const MAX_LABEL = 90
 
-const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim()
+const oneLine = (s: string) => redactSecrets(s).replace(/\s+/g, ' ').trim()
 // Verdicts and blocks matter most: they win a crowded rail slot and go first into a post.
 const isTop = (k: MomentKind) => k === 'verdict' || k === 'blocked'
 /** One moment as a line: the rail's tooltip and a line of the post. */
