@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { terms } from '../agent/src/stopwords.js'
-import { CLAIMED_LABEL, latestClaim } from '../agent/src/claim.js'
+import { CLAIMED_LABEL, claimState } from '../agent/src/claim.js'
 import { FOLLOW_THROUGH_LABEL, REPO } from '../frontend/src/lib/github-issue-mirror.js'
 
 export const DAY = 864e5
@@ -14,7 +14,6 @@ export const skipSet = (config: { parked?: number[]; founderDecision?: number[] 
 
 /** Issue numbers a text refers to: `#N` only, not hex colours (`#1e293b`) or other-repo refs (`owner/repo#10`). */
 export const refs = (text: string): number[] => [...text.matchAll(/(?<![\w/])#(\d+)\b/g)].map((m) => +m[1])
-
 
 export const shared = (a: Set<string>, b: Set<string>): number => {
   let n = 0
@@ -46,14 +45,12 @@ export function sweep({ issues, prs, openPrs = [] as any[], branches = [] as str
   for (const p of openPrs) for (const n of refs(`${p.title} ${p.body ?? ''}`)) if (n !== p.number) openRef.add(n)
   const note = (i) => labelNames(i).includes(FOLLOW_THROUGH_LABEL)
   // The autopilot network claims with the label plus an auto/<n>-* branch or an open PR, no comment.
-  const inFlight = new Set(openRef)
-  for (const b of branches) { const n = linkedIssue({ head: { ref: b } }); if (n) inFlight.add(n) }
+  const onBranch = new Set<number>()
+  for (const b of branches) { const n = linkedIssue({ head: { ref: b } }); if (n) onBranch.add(n) }
   const expiredClaims = []
   for (const i of open.filter(claimed)) {
-    const last = latestClaim((comments[i.number] ?? []).map((c) => c.body))
-    if (!last) { if (!inFlight.has(i.number)) expiredClaims.push({ number: i.number, reason: 'no claim comment' }) }
-    else if (Number.isNaN(last.ms)) expiredClaims.push({ number: i.number, agent: last.agent, reason: 'bad expiry' })
-    else if (last.ms < now && !inFlight.has(i.number)) expiredClaims.push({ number: i.number, agent: last.agent, expiry: last.expiry })
+    const { expired } = claimState({ bodies: (comments[i.number] ?? []).map((c) => c.body), labelled: true, openPr: openRef.has(i.number), branch: onBranch.has(i.number), now })
+    if (expired) expiredClaims.push({ number: i.number, ...expired })
   }
   const tt = open.map((i) => ({ n: i.number, t: terms(i.title) }))
   const duplicates = []

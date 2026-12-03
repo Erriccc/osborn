@@ -30,15 +30,18 @@ assert.equal(buildFeed([it(1)], [], now).length, 0)
 f = buildFeed([it(1, { fundedCents: 500 }), it(2), it(3, { fundedCents: 900 }), it(4, { fundedCents: 500 })], [{ repos: ['a/b'] }], now, 'funded')
 assert.deepEqual(f.map((e) => e.number), [3, 4, 1, 2])
 
-// claims: newest valid line shows claimer and expiry; expired or malformed is none
+// claims follow the sweep's rule (claimState): a claim line counts only on a `q:claimed` item; an expired or malformed one frees it unless a branch or PR is in flight
 const one = (extra: Partial<FeedItem>) => buildFeed([it(1, extra)], [{ repos: ['a/b'] }], now)[0].claim
-assert.deepEqual(one({ comments: ['hi', 'claim: bot s1 2026-12-03T18:00:00Z.'] }), { agent: 'bot', session: 's1', expires: '2026-12-03T18:00:00Z' })
-assert.equal(one({ comments: ['claim: bot s1 2026-12-03T06:00:00Z'] }), null) // expired
-assert.equal(one({ comments: ['claim: bot s1 2026-12-03T18:00:00'] }), null) // no offset
-assert.equal(one({ comments: ['claim: bot s1'] }), null)
-assert.equal(one({ labels: ['q:claimed'], inFlight: true })?.agent, 'autopilot')
-assert.equal(one({ labels: ['q:claimed'] }), null)
-assert.equal(one({ labels: ['q:claimed'], inFlight: true, comments: ['claim: bot s1 2026-12-03T06:00:00Z'] })?.agent, 'autopilot') // branch in flight keeps an expired claim live, as in the sweep
-assert.equal(buildFeed([it(1, { comments: ['claim: bot s1 2026-12-04T00:00:00Z'] })], [{ repos: ['a/b'] }], now)[0].claim?.agent, 'bot')
+const L = ['q:claimed']
+assert.deepEqual(one({ labels: L, comments: ['hi', 'claim: bot s1 2026-12-03T18:00:00Z.'] }), { agent: 'bot', session: 's1', expires: '2026-12-03T18:00:00Z' })
+assert.equal(one({ comments: ['claim: bot s1 2026-12-03T18:00:00Z'] }), null) // no label: not held, as in the sweep
+assert.equal(one({ labels: L, comments: ['claim: bot s1 2026-12-03T06:00:00Z'] }), null) // expired
+assert.equal(one({ labels: L, comments: ['claim: bot s1 2026-12-03T18:00:00'] }), null) // no offset
+assert.equal(one({ labels: L, comments: ['claim: bot s1'] }), null)
+assert.equal(one({ labels: L }), null)
+assert.equal(one({ labels: L, branch: true })?.agent, '') // held with no claim line: no named claimer
+assert.equal(one({ openPr: true })?.agent, '') // an open PR holds it without the label
+assert.equal(one({ labels: L, branch: true, comments: ['claim: bot s1 2026-12-03T06:00:00Z'] })?.agent, 'bot') // expired claim kept live by a branch, as in the sweep
+assert.equal(one({ labels: L, branch: true, comments: ['claim: bot s1 2026-12-03T18:00:00'] }), null) // malformed expiry frees it even with a branch
 
 console.log('feed tests passed')

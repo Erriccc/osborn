@@ -2,10 +2,10 @@
  * Feed of open issues and PRs for subscribed developers (#568, slice of #562). A view, never a store: the caller passes
  * items just read from GitHub (`checkedAt`) and this folds them against subscriptions. An item that is not open, or whose
  * state was read more than `FEED_MAX_AGE_MS` ago, is dropped; a merge leaves the feed once the caller re-reads GitHub.
- * Claims come from `claim:` comment lines and the `q:claimed` label. Not wired yet: the GitHub reader and the route that
- * serves it are the next part of #568 (topics and streamer come from #563 and the #564 ranking).
+ * Claims follow the sweep's rule (`claimState` in claim.ts). Not wired yet: the GitHub reader and the route that
+ * serves it are the next part of #568 (topics and streamer come from #563).
  */
-import { CLAIMED_LABEL, latestClaim } from './claim.js'
+import { CLAIMED_LABEL, claimState } from './claim.js'
 
 export const FEED_MAX_AGE_MS = 60_000
 
@@ -27,8 +27,10 @@ export interface FeedItem {
   /** Comment bodies, oldest first; the newest `claim:` line counts. */
   comments?: string[]
   labels?: string[]
-  /** An `auto/<n>-*` branch or open PR names the item. */
-  inFlight?: boolean
+  /** An open PR names the item. */
+  openPr?: boolean
+  /** An `auto/<n>-*` branch names the item. */
+  branch?: boolean
 }
 
 export interface Subscription {
@@ -43,12 +45,11 @@ export interface Claim { agent: string; session: string; expires: string }
 
 const norm = (s: string) => s.trim().toLowerCase()
 
-/** The sweep's rule (scripts/issue-sweep.ts): a live newest claim line, else `q:claimed` with a branch or PR in flight. */
+/** The sweep's rule, shared through `claimState`. A hold with no claim line (label plus branch, or an open PR) has no named claimer. */
 function claimOf(item: FeedItem, now: number): Claim | null {
-  const c = latestClaim(item.comments ?? [])
-  if (c && c.ms >= now) return { agent: c.agent, session: c.session, expires: c.expiry }
-  if (c && Number.isNaN(c.ms)) return null
-  return item.inFlight && item.labels?.includes(CLAIMED_LABEL) ? { agent: 'autopilot', session: '', expires: '' } : null
+  const s = claimState({ bodies: item.comments ?? [], labelled: !!item.labels?.includes(CLAIMED_LABEL), openPr: !!item.openPr, branch: !!item.branch, now })
+  if (!s.claimed || s.expired) return null
+  return s.claim ? { agent: s.claim.agent, session: s.claim.session, expires: s.claim.expiry } : { agent: '', session: '', expires: '' }
 }
 
 function matches(item: FeedItem, sub: Subscription): string[] {

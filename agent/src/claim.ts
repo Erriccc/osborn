@@ -12,3 +12,20 @@ export function parseClaim(body: string) {
 
 /** The claim in the newest comment that has one (bodies oldest first). */
 export const latestClaim = (bodies: string[]) => [...bodies].reverse().map(parseClaim).find(Boolean) ?? null
+
+/**
+ * Whether an item is held, by the sweep's rule (docs/issue-flow.md): the `q:claimed` label or an open PR holds it; a
+ * claim comment counts only on a labelled item, and an expired or malformed one frees it unless a branch or PR is in flight.
+ * `expired` is the sweep's expired-claim row, or null.
+ */
+export function claimState({ bodies, labelled, openPr, branch, now }: { bodies: string[]; labelled: boolean; openPr: boolean; branch: boolean; now: number }) {
+  const claim = latestClaim(bodies)
+  const inFlight = openPr || branch
+  let expired: { reason?: string; agent?: string; expiry?: string } | null = null
+  if (labelled) {
+    if (!claim) { if (!inFlight) expired = { reason: 'no claim comment' } }
+    else if (Number.isNaN(claim.ms)) expired = { agent: claim.agent, reason: 'bad expiry' }
+    else if (claim.ms < now && !inFlight) expired = { agent: claim.agent, expiry: claim.expiry }
+  }
+  return { claimed: labelled || openPr, claim, expired }
+}
