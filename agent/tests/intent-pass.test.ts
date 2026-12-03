@@ -35,6 +35,18 @@ async function main() {
   assert.deepEqual((await runIntentPass({ user: 'remind me to ship it' }, stub(items([{ text: 'a model rewrite', kind: 'ask' }])))).items, [], 'not the user\'s words')
   assert.deepEqual((await runIntentPass({ user: '  ' }, stub(items([])))).items, [])
 
+  // Negated or partial-word quotes are not asks (agent-review on #900).
+  assert.deepEqual((await runIntentPass({ user: "no, don't delete the branch" }, stub(items([{ text: 'delete the branch', kind: 'ask' }])))).items, [])
+  assert.deepEqual((await runIntentPass({ user: 'leave the cache alone' }, stub(items([{ text: 'the cache', kind: 'ask' }])))).items, [])
+  assert.deepEqual((await runIntentPass({ user: 'rebuild the cachebuster' }, stub(items([{ text: 'the cache', kind: 'ask' }])))).items, [])
+  assert.equal((await runIntentPass({ user: 'please delete the branch' }, stub(items([{ text: 'delete the branch', kind: 'ask' }])))).items.length, 1)
+  // A yes/no proposal stays a proposal; a question starting with a wh-word is a choice.
+  assert.ok(!offersChoice('1. add the retry\n2. add a test\nWant me to go ahead?'))
+  assert.ok(!offersChoice('Should I change how retries work?'))
+  assert.ok(offersChoice('Which retry policy do you want?'))
+  // maxItems 0 gives nothing.
+  assert.deepEqual(parseIntentReply(items([{ text: 'one thing', kind: 'ask' }]), 'one thing', undefined, { maxItems: 0 }), [])
+
   // Ideas stay ideas; unknown kinds are dropped.
   r = await runIntentPass({ user: 'we should maybe cache the lookups' }, stub(items([{ text: 'cache the lookups', kind: 'idea' }, { text: 'cache', kind: 'bogus' }])))
   assert.deepEqual(r.items.map((i) => i.kind), ['idea'])

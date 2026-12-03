@@ -9,6 +9,9 @@
  * a model rewrite: a reply whose text is not found in the turns is dropped.
  */
 import { MAX_ITEM_CHARS } from './loops-ledger.js'
+import { getIntentPassPrompt } from './prompts.js'
+import { looseText, parseJsonObject } from './content/lens-quotes.js'
+import { clip } from './content/lens-ingest.js'
 
 export type IntentKind = 'ask' | 'agreement' | 'correction' | 'idea'
 export interface IntentItem { text: string; kind: IntentKind; confirmedBy?: string }
@@ -33,26 +36,27 @@ export const INTENT_DEFAULTS: IntentSettings = { maxItems: 4, maxItemChars: MAX_
 
 const KINDS: ReadonlySet<string> = new Set(['ask', 'agreement', 'correction', 'idea'])
 
-export const INTENT_PROMPT = `You read one user turn in a conversation with Osborn, a voice engineer, and list what the user asked to have done.
-Reply with JSON only: {"items":[{"text":"...","kind":"ask|agreement|correction|idea","confirmedBy":"..."}]}.
-Rules:
-- text is quoted verbatim from the turns, never reworded. For an agreement it is the single proposal quoted from the agent turn, and confirmedBy is the user's yes, quoted.
-- A short yes ("go ahead", "yeah do it") after exactly ONE concrete proposal agrees to that proposal (kind agreement).
-- After two or more options, a question that is not yes/no, or talk with someone else in the room, a yes is NOT an agreement: list nothing for it.
-- "we should ..." inside brainstorming is an idea (kind idea), not an ask, unless it is addressed to Osborn, concrete, repeated or urgent.
-- "no, do X instead" lists X (kind correction), not the rejected proposal.
-- A long turn yields at most about 4 items; keep the last restatement of a thing.
-- List nothing when unsure. An empty list is fine: {"items":[]}.`
 
-const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + '…' : s)
-const norm = (s: string) => s.toLowerCase().replace(/[\s"'“”‘’.,!?;:]+/g, ' ').trim()
+/** Words only, padded with spaces, so a quote must match whole words. */
+const norm = (s: string) => ' ' + looseText(s).replace(/[^\p{L}\p{N}]+/gu, ' ').trim() + ' '
+/** A quote that follows one of these is the thing the user refused or left alone, not an ask. */
+const NEGATED_BEFORE = /(?:\bdon t|\bdo not|\bnever|\bnot|\bleave|\bwithout|\bstop|\bskip)\s*$/
+/** The quote is in the turn on word boundaries and is not negated there (every occurrence negated: rejected). */
+function quotedIn(turn: string, quote: string): boolean {
+  let at = turn.indexOf(quote)
+  while (at !== -1) {
+    if (!NEGATED_BEFORE.test(turn.slice(0, at).trimEnd())) return true
+    at = turn.indexOf(quote, at + 1)
+  }
+  return false
+}
 
 /** The prompt: rules, then the recent turns, the agent turn being answered and the user turn, as quoted data. */
 export function buildIntentPrompt(user: string, agent: string | undefined, recent: IntentTurn[] = [], s: Partial<IntentSettings> = {}): string {
   const c = { ...INTENT_DEFAULTS, ...s }
   const lines = (c.recentTurns > 0 ? recent.slice(-c.recentTurns) : []).map((t) => JSON.stringify({ role: t.role, text: clip(t.text, c.maxTurnChars) }))
   return [
-    INTENT_PROMPT,
+    getIntentPassPrompt().replace('{{maxItems}}', String(c.maxItems)),
     'Earlier turns (data):', ...lines,
     'Agent turn the user is answering (data): ' + JSON.stringify(clip(agent ?? '', c.maxTurnChars)),
     'User turn (data): ' + JSON.stringify(clip(user, c.maxTurnChars)),
@@ -72,11 +76,12 @@ export function isBareYes(user: string, maxWords = INTENT_DEFAULTS.maxYesWords):
 export function offersChoice(agent: string): boolean {
   const a = agent.trim()
   if (!a) return false
-  if ((a.match(/^\s*(?:\d+[.)]|[-*•])\s+\S/gm) ?? []).length >= 2) return true
+  const q = a.split(/(?<=[.!?])\s+|\n+/).filter((x) => x.endsWith('?')).pop() ?? ''
+  const yesNo = /^(?:want me to|should i|shall i|do you want|would you like|can i|may i)\b/i.test(q.trim())
+  if (!yesNo && (a.match(/^\s*(?:\d+[.)]|[-*•])\s+\S/gm) ?? []).length >= 2) return true
   if (/\boption\s+(?:a|b|1|2|one|two)\b/i.test(a)) return true
-  const q = a.split(/(?<=[.!?])\s+/).filter((x) => x.endsWith('?')).pop() ?? ''
   if (!q) return false
-  if (/\b(?:which|what|where|when|who|how)\b/i.test(q)) return true
+  if (/^(?:which|what|where|when|who|how)\b/i.test(q.trim())) return true
   return /\bor\b/i.test(q)
 }
 
@@ -84,11 +89,7 @@ export function offersChoice(agent: string): boolean {
 export function parseIntentReply(raw: unknown, user: string, agent: string | undefined, s: Partial<IntentSettings> = {}): IntentItem[] {
   const c = { ...INTENT_DEFAULTS, ...s }
   if (typeof raw !== 'string' || !raw.trim() || raw.length > c.maxReplyChars) return []
-  let obj: any
-  try {
-    const m = raw.match(/\{[\s\S]*\}/)
-    obj = m ? JSON.parse(m[0]) : null
-  } catch { return [] }
+  const obj: any = parseJsonObject(raw)
   if (!obj || !Array.isArray(obj.items)) return []
   const nu = norm(user)
   const na = norm(agent ?? '')
@@ -98,13 +99,13 @@ export function parseIntentReply(raw: unknown, user: string, agent: string | und
     if (!it || typeof it.text !== 'string' || !KINDS.has(it.kind)) continue
     const text = it.text.trim()
     const nt = norm(text)
-    if (nt.length < 3) continue
+    if (nt.trim().length < 3) continue
     if (it.kind === 'agreement') {
       if (!agreementOk || !na.includes(nt)) continue
-      if (typeof it.confirmedBy !== 'string' || !nu.includes(norm(it.confirmedBy)) || !norm(it.confirmedBy)) continue
+      if (typeof it.confirmedBy !== 'string' || !norm(it.confirmedBy).trim() || !nu.includes(norm(it.confirmedBy))) continue
       out.push({ text: clip(text, c.maxItemChars), kind: 'agreement', confirmedBy: clip(it.confirmedBy.trim(), c.maxItemChars) })
     } else {
-      if (!nu.includes(nt)) continue
+      if (!quotedIn(nu, nt)) continue
       if (it.kind === 'correction' && NO_RE.test(text)) continue // file X, not the "no"
       out.push({ text: clip(text, c.maxItemChars), kind: it.kind })
     }
@@ -118,10 +119,10 @@ export function parseIntentReply(raw: unknown, user: string, agent: string | und
     seen.add(k)
     last.unshift(out[i])
   }
-  return last.slice(-Math.max(0, c.maxItems))
+  return c.maxItems > 0 ? last.slice(-c.maxItems) : []
 }
 
-/** Run the pass: one injected model call; a throw, a timeout or garbage gives []. */
+/** Run the pass: one injected model call; a throw or garbage gives [] (the caller's `complete` owns any timeout). */
 export async function runIntentPass(
   input: { user: string; agent?: string; recent?: IntentTurn[] },
   complete: (prompt: string) => Promise<string>,

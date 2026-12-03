@@ -550,6 +550,11 @@ export function getIssueFilerPrompt(): string {
   return readFileSync(join(PROMPTS_FILE_DIR, 'issue-filer.md'), 'utf-8').trim()
 }
 
+/** The intent pass's system prompt (intent-pass.ts, #853); `{{maxItems}}` is filled by the caller. */
+export function getIntentPassPrompt(): string {
+  return readFileSync(join(PROMPTS_FILE_DIR, 'intent-pass.md'), 'utf-8').trim()
+}
+
 export function getDirectModeResearchPrompt(workspacePath: string | null): string {
   // Read the prompt body from a co-located markdown file at every call.
   // This makes hot-reloading the prompt as simple as: edit the .md file, reconnect the
