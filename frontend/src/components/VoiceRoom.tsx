@@ -1213,7 +1213,9 @@ function VoiceRoomInner({
     // Onset adapts to the leftover echo of the agent's voice in YOUR mic: a fixed
     // 0.04 made people raise their voice before the duck engaged.
     const ONSET_HOLD_MS = 50  // sustained over onset before ducking (ignore single clicks/pops)
-    const QUIET_HOLD_MS = 1200 // quiet this long while ducked ⇒ restore; a pause mid-sentence keeps the duck (#720 item 4, same as the agent's DUCK_RESTORE_MS)
+    const QUIET_HOLD_MS = 1200 // quiet this long after sustained speech ⇒ restore; a pause mid-sentence keeps the duck (#720 item 4)
+    const FALSE_TRIGGER_HOLD_MS = 250 // a burst shorter than SUSTAINED_MS was a click or echo: restore at once
+    const SUSTAINED_MS = 600
     const RAMP = 0.18         // per-frame lerp toward target → click-free ramp (~tens of ms)
     const AUDIBLE = 0.01, AUDIBLE_HOLD_MS = 300 // agent audio counts as playing for 300ms after it was heard
 
@@ -1221,6 +1223,7 @@ function VoiceRoomInner({
     let targetVol = 1
     let aboveSince = 0
     let belowSince = 0
+    let voicedMs = 0 // time over the onset since the duck engaged
     let raf = 0
     let lastSpeaking: boolean | null = null
     let peak = 0 // peak mic level since the last speaking edge
@@ -1302,10 +1305,11 @@ function VoiceRoomInner({
         const onset = duckOnset(echoFloorRef.current)
         if (vol > onset) {
           belowSince = 0
+          if (targetVol !== 1) voicedMs += dt
           if (!aboveSince) aboveSince = now
           if (targetVol === 1 && now - aboveSince >= ONSET_HOLD_MS) {
             targetVol = DUCK_LEVEL
-            duckOnsetAt = aboveSince; duckedAt = now; duckVol = vol
+            duckOnsetAt = aboveSince; duckedAt = now; duckVol = vol; voicedMs = 0
             setBargeIn(true)
             console.log(`🦆 [duck] engaged: mic=${vol.toFixed(3)} onset=${onset.toFixed(3)} msSinceOnset=${Math.round(now - aboveSince)} → ${DUCK_LEVEL}`)
           }
@@ -1314,14 +1318,14 @@ function VoiceRoomInner({
           if (targetVol === 1 && agentAudible) echoFloorRef.current = learnEchoFloor(echoFloorRef.current, vol, dt)
           aboveSince = 0
           if (!belowSince) belowSince = now
-          if (targetVol !== 1 && now - belowSince >= QUIET_HOLD_MS) {
+          if (targetVol !== 1 && now - belowSince >= (voicedMs >= SUSTAINED_MS ? QUIET_HOLD_MS : FALSE_TRIGGER_HOLD_MS)) {
             targetVol = 1
             // A duck nobody kept talking through was probably the agent's own echo: lift the
             // onset to just above what tripped it, so the same echo cannot flicker the duck.
             echoFloorRef.current = liftEchoFloor(echoFloorRef.current, duckVol)
             duckOnsetAt = 0; duckedAt = 0
             setBargeIn(false)
-            console.log(`🦆 [duck] restore: quiet (mic=${vol.toFixed(3)} quiet ${Math.round(now - belowSince)}ms)`)
+            console.log(`🦆 [duck] restore: quiet after ${Math.round(voicedMs)}ms of voice (mic=${vol.toFixed(3)} quiet ${Math.round(now - belowSince)}ms)`)
           }
         }
       }

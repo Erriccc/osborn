@@ -210,7 +210,8 @@ assert.equal(heardSlice('one\ntwo three', 9), 'one\ntwo', 'cut at the last white
   // #720: an interim stamps the quiet window unless it is empty or the agent's own echo; a final clears it
   assert.equal(interimStamp(500, true, 5, false, 9000), 0, 'a final clears the stamp')
   assert.equal(interimStamp(500, false, 0, false, 9000), 500, 'an empty interim keeps the stamp')
-  assert.equal(interimStamp(500, false, 1, false, 9000), 9000, 'one word stamps while the agent is quiet')
+  assert.equal(interimStamp(500, false, 2, false, 9000), 500, 'a 1-2 word fragment (late echo, cough) does not stamp')
+  assert.equal(interimStamp(500, false, 3, false, 9000), 9000, 'three words stamp while the agent is quiet')
   assert.equal(interimStamp(500, false, 2, true, 9000), 500, 'while the agent speaks an interim is echo: no stamp')
   assert.equal(interimStamp(500, false, 6, true, 9000), 500, 'a long echo does not stamp either')
   assert.equal(transcriptRecent(0, 5000), false, 'no transcript yet')

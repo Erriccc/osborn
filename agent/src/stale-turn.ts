@@ -1,3 +1,5 @@
+import { MIN_WORDS } from './speech-timeline.js'
+
 /**
  * Stale-turn rule (#456). A barge-in only makes the cut-off turn stale once the
  * pipeline consumes the interruption context (it then interrupts the turn, so
@@ -50,9 +52,9 @@ const MAX_REPLAY_REARMS = 5
 /** The user's quiet window: the replay's delay, and how long queued speech waits after an interim, which means more words are coming (#720). */
 const INTERIM_QUIET_MS = 1200
 export const transcriptRecent = (lastAt: number, now: number): boolean => lastAt > 0 && now - lastAt < INTERIM_QUIET_MS
-/** The next interim stamp: a final clears it (the user is done); an interim stamps unless it is empty or the agent is speaking (its own echo; a real barge-in is VAD's job, and the agent's speech already holds queued speech). */
+/** The next interim stamp: a final clears it (the user is done); an interim stamps unless it is under MIN_WORDS (echo and noise fragments) or the agent is speaking (its own echo; a real barge-in is VAD's job, and the agent's speech already holds queued speech). */
 export const interimStamp = (prev: number, isFinal: boolean, words: number, agentSpeaking: boolean, now: number): number =>
-  isFinal ? 0 : words > 0 && !agentSpeaking ? now : prev
+  isFinal ? 0 : words >= MIN_WORDS && !agentSpeaking ? now : prev
 
 type ReplayInput = {
   hasSession: boolean
