@@ -4234,7 +4234,7 @@ async function main() {
   let currentTts: any = null
   const sayPacer = new SayPacer<SayItem>()
   let sayPumpTimer: NodeJS.Timeout | null = null
-  let lastUserTranscriptAt = 0  // last non-empty interim from STT (a final clears it), for #720's 1.2 s no-queued-speech rule
+  let lastUserTranscriptAt = 0  // last interim that counts as speech (interimStamp; a final clears it), for #720's 1.2 s no-queued-speech rule
   const userTalking = () => userState === 'speaking' || transcriptRecent(lastUserTranscriptAt, Date.now())
   function pumpSay() {
     if (sayPumpTimer) { clearTimeout(sayPumpTimer); sayPumpTimer = null }
