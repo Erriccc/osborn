@@ -9,7 +9,7 @@
 import { createServer } from 'node:http'
 import { fileURLToPath } from 'node:url'
 import { REPO } from '../frontend/src/lib/github-issue-mirror.js'
-import { isBot, gh, ghOne, ghSend, quote, linkedIssue } from './issue-sweep.js'
+import { isBot, claimedItems, gh, ghOne, ghSend, quote, linkedIssue, stripComments } from './issue-sweep.js'
 
 export const SITE = 'https://www.voice-native.com'
 export const ENGINE = (process.env.OSBORN_ENGINE_URL || 'https://osborn-voice-e2e-k.fly.dev/control').replace(/\/+$/, '')
@@ -17,12 +17,11 @@ export const PROOF_MARKER = '<!-- post-merge-proof -->'
 export const LIVE_MARKER = '<!-- live-check-result -->'
 const DENY = ['/settings', '/admin', '/api', '/auth', '/dev', '/browser', '/test-skill']
 
-const noComments = (s: string) => String(s ?? '').replace(/<!--[\s\S]*?-->/g, '')
 const bare = (s: string) => s.trim().replace(/^`+|`+$/g, '').trim()
 
 /** `Live check: <path> | <instruction> | <expected text>` lines (HTML comments ignored, so the template's example never counts). */
 export function parseLiveChecks(body: string) {
-  return [...noComments(body).matchAll(/^[ \t]*(?:[-*][ \t]+)?(?:\[[ xX]\][ \t]+)?Live check:[ \t]*([^|\n]+)\|([^|\n]*)\|([^\n]+)$/gim)]
+  return [...stripComments(body).matchAll(/^[ \t]*(?:[-*][ \t]+)?(?:\[[ xX]\][ \t]+)?Live check:[ \t]*([^|\n]+)\|([^|\n]*)\|([^\n]+)$/gim)]
     .map((m) => ({ path: bare(m[1]), instruction: bare(m[2]), expected: bare(m[3]) }))
     .filter((c) => c.path && c.expected)
 }
@@ -45,21 +44,11 @@ export const liveEligible = (p: any, since: number) =>
   !!p.merged_at && Date.parse(p.merged_at) > since && p.head?.repo?.full_name === REPO && parseLiveChecks(p.body).length > 0
 
 /** Issues a PR body names as `Closes on proof: #N` (the hand-off's proof line; not a GitHub closing keyword). */
-export const proofIssues = (body: string) => [...new Set([...noComments(body).matchAll(/^[ \t]*Closes on proof:[ \t]*#(\d+)\b/gim)].map((m) => +m[1]))]
+export const proofIssues = (body: string) => [...new Set([...stripComments(body).matchAll(/^[ \t]*Closes on proof:[ \t]*#(\d+)\b/gim)].map((m) => +m[1]))]
 
 /** Our own marker comment: the bot's, since anyone can paste a marker into a comment. */
 const hasMarker = (n: number, marker: string) =>
   gh(`repos/${REPO}/issues/${n}/comments?per_page=100`).some((c) => isBot(c.user?.login) && String(c.body ?? '').includes(marker))
-
-/** What the PR says it did: the bullets (else the lines) of its "## What changed" section. */
-export function claimedItems(body: string): string[] {
-  const s = noComments(body)
-  const m = /^##[ \t]*What changed[ \t]*$([\s\S]*?)(?=^##[ \t]|(?![\s\S]))/im.exec(s)
-  if (!m) return []
-  const lines = m[1].split('\n').map((l) => l.trim()).filter((l) => l && !/^Live check:/i.test(l) && !/^[-*][ \t]+\[[ xX]\]/.test(l))
-  const bullets = lines.filter((l) => /^([-*]|\d+\.)[ \t]+/.test(l)).map((l) => l.replace(/^([-*]|\d+\.)[ \t]+/, ''))
-  return bullets.length ? bullets : lines
-}
 
 export function proofComment(pr: { number: number; head?: { ref?: string }; body?: string }, files: string[]) {
   const issue = linkedIssue(pr)

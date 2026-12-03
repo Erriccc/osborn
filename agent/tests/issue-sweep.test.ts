@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { sweep, render, refs, parseClaim, ledger, renderLedger, refsOnly, notDone, findLedger, writeLedger, quote, groupComments, openQuestion, continueDecision, ciPending, ownerCommentsToHandle, LEDGER_MARKER, LEDGER_TITLE,
+import { sweep, render, refs, parseClaim, ledger, renderLedger, refsOnly, notDone, findLedger, writeLedger, mergeOrder, isAgentPr, planNotes, writeNotes, ciState, signedOff, MERGE_MARKER, quote, groupComments, openQuestion, continueDecision, ciPending, ownerCommentsToHandle, LEDGER_MARKER, LEDGER_TITLE,
   linkedByMergedPrs, proofPosted, PROOF_MARKER } from '../../scripts/issue-sweep.js'
 
 const now = Date.parse('2026-11-24T00:00:00Z')
@@ -68,8 +68,8 @@ const lcomments = {
 const l = ledger({ items, openPrs: [{ number: 24, title: 'Agent PR', draft: true, created_at: d(2) }, { number: 26, title: 'Older', draft: false, created_at: d(8) }], mergedPrs: [{ number: 30, body: 'Refs #23', merged_at: d(2) }, { number: 31, body: 'Fixes #20', merged_at: d(2) }], comments: lcomments, skip: [25] })
 assert.deepEqual(l.waiting.map((w) => w.number), [22, 20, 24], 'oldest first; an owner reply clears a question; needs:founder counts; a non-bot question does not; the ledger skips itself')
 assert.equal(l.waiting[1].question, 'ping @​someone &lt;b&gt;now&lt;/b&gt;?')
-assert.deepEqual(l.awaiting.map((p) => [p.number, p.draft]), [[26, false], [24, true]])
-assert.deepEqual(l.leftovers, [{ number: 23, title: 'Has leftovers', prs: [30], items: ['add tests', 'Live check'] }], 'newest Not done comment, unticked lines, Refs only')
+assert.deepEqual(l.order.map((p) => [p.number, p.draft]), [[26, false], [24, true]])
+assert.deepEqual(l.leftovers, [{ number: 23, title: 'Has leftovers', prs: [30], items: ['add tests', 'Live check'], openPr: null }], 'newest Not done comment, unticked lines, Refs only')
 assert.deepEqual(refsOnly('Refs #5, fixes #6, refs: #7'), [5, 7])
 assert.deepEqual(notDone('- [ ] before\nNot done\n- [ ] a\n* [ ] b\n- [x] c'), ['a', 'b'])
 // Not done ends at the Verify after deploy list, an owner question or the next heading (the hand-off split).
@@ -84,7 +84,8 @@ assert.deepEqual(refsOnly('Closes on proof: #8\nRefs #9\nFixes #10'), [8, 9])
 const md = renderLedger(l, [[1, 2]], 'https://github.com/o/r', new Date(now))
 assert.ok(md.startsWith(LEDGER_MARKER))
 assert.match(md, /## Waiting on you \(3\)/)
-assert.match(md, /\[#24\]\(https:\/\/github\.com\/o\/r\/pull\/24\) Agent PR \(draft\)/)
+assert.match(md, /## Merge next \(2\)\n\n.*\n\n1\. \[#26\]/)
+assert.match(md, /\[#24\]\(https:\/\/github\.com\/o\/r\/pull\/24\) Agent PR: \*\*waiting on you\*\* \(draft\)/)
 assert.match(md, /Merged with Refs: \[#30\]/)
 assert.match(md, /## Likely duplicates \(1\)\n- \[#1\]/)
 assert.ok(!/@(?!​)/.test(md), 'no live @mention')
@@ -178,6 +179,8 @@ assert.equal(continueDecision({ ...base, comments: [...base.comments, cc('strang
 assert.deepEqual(continueDecision({ ...base, moved: false, comments: [base.comments[0], prevHand, curHand('Not done:\n- [ ] tests\n- [ ] wire the API\nLeft off at: API')] }).action, 'stop')
 assert.equal(continueDecision({ ...base, moved: false }).action, 'dispatch', 'Not done changed without a push')
 assert.equal(continueDecision({ ...base, comments: [base.comments[0], prevHand, curHand('Not done:\n- [ ] tests\n- [ ] wire the API\nLeft off at: API')] }).action, 'dispatch', 'pushed with the same list')
+// The merge-order note says "Not done" in its status but is no hand-off.
+assert.equal(continueDecision({ ...base, comments: [base.comments[0], prevHand, curHand('Not done:\n- [ ] tests\nLeft off at: API'), cc(BOTL, MERGE_MARKER + '\n\n**Merge order: 1 of 2 open PRs. Status: not ready: open findings in Not done.**', 0.2)] }).action, 'dispatch', 'the merge note is not taken as the hand-off')
 // Nothing to continue.
 assert.equal(continueDecision({ ...base, comments: [base.comments[0], prevHand] }).reason, 'this run left no hand-off', 'a run killed before its hand-off does not continue')
 assert.equal(continueDecision({ ...base, comments: [base.comments[0], curHand('Not done: nothing\nLeft off at: x')] }).reason, 'Not done is empty')
@@ -206,6 +209,102 @@ assert.deepEqual(continueDecision({ ...base, comments: [...base.comments, cc('Er
 // Never after a CI fix run, nor for an unknown trigger.
 assert.equal(continueDecision({ ...base, trigger: 'ci-retry' }).action, 'skip')
 assert.equal(continueDecision({ ...base, trigger: '' }).action, 'skip')
+
+// Merge order (#783): derived from links, CI and sign-off each run.
+const pr = (number: number, o: any = {}) => ({ number, title: `PR ${number}`, body: '## What changed\n- Does thing ' + number + '\n\n## Steward\nCLEAN', draft: false, created_at: d(10 - number), head: { ref: `auto/${number}-x`, sha: `s${number}` }, base: { ref: 'main' }, ...o })
+const green = { 'agent-tests': 'pass', 'agent-review': 'pass' }
+const failed = { 'agent-tests': 'fail' }
+const running = { 'agent-tests': 'pending' }
+const prs3 = [
+  pr(1, { body: '## What changed\nSmall fix\n## Steward\nCLEAN\nFixes #50' }),
+  pr(2, { body: '## What changed\nBase work\n## Steward\nREFACTORED\nFixes #51 Fixes #52' }),
+  pr(3, { body: '## What changed\nBuilds on it\n## Steward\nCLEAN\nDepends on #2', head: { ref: 'auto/3-x', sha: 's3' } }),
+  pr(4, { body: '## Steward\n<!-- CLEAN | REFACTORED | BLOCK-resolved -->' }),
+  pr(5, { draft: true }),
+  pr(6),
+  pr(7, { base: { ref: 'auto/6-x' } }),
+]
+const checks7 = { s1: green, s2: green, s3: green, s4: { 'agent-tests': 'pass' }, s5: green, s6: running, s7: green }
+const o = mergeOrder({ openPrs: prs3, checks: checks7, closing: new Map([[1, [50]], [2, [51, 52]]]) })
+assert.deepEqual(o.map((e) => e.number), [2, 1, 6, 4, 5, 3, 7], 'ready first, the PR that unblocks most (2: PR 3 + two issues) before 1; then CI running (6 unblocks 7), no sign-off and a green draft; blocked PRs last, never before what they wait on')
+assert.deepEqual(o.map((e) => e.mark), ['ready', 'ready', 'not ready: CI running', 'not ready: no steward sign-off', 'draft: CI green and steward signed off, mark it ready', 'blocked by #2', 'blocked by #6'])
+assert.equal(o[5].blockedBy[0], 2)
+assert.deepEqual(o[0].unblocks, [3])
+assert.match(o[0].why, /unblocks #3; closes #51, #52/)
+assert.equal(o[0].line, 'Base work')
+assert.equal(o[3].position, 4)
+assert.ok(o.findIndex((e) => e.number === 3) > o.findIndex((e) => e.number === 2) && o.findIndex((e) => e.number === 7) > o.findIndex((e) => e.number === 6), 'a PR follows the PR it builds on')
+assert.equal(mergeOrder({ openPrs: [pr(8, { head: { ref: 'f', sha: 'x' } })], checks: { x: failed } })[0].mark, 'not ready: CI red')
+assert.equal(mergeOrder({ openPrs: [pr(8, { head: { ref: 'f', sha: 'x' } })], checks: {} })[0].mark, 'ready', 'no checks on a non-agent PR: no CI covers the paths')
+assert.equal(mergeOrder({ openPrs: [pr(8)], checks: {} })[0].mark, 'not ready: CI running', 'an agent PR with no checks yet was just pushed')
+assert.equal(mergeOrder({ openPrs: [pr(8)], checks: { s8: null } })[0].mark, 'not ready: CI running', 'unreadable checks are never ready')
+assert.equal(mergeOrder({ openPrs: [pr(8)], checks: { s8: { 'agent-tests': 'pass', 'agent-review': 'fail' } } })[0].mark, 'not ready: CI red', 'a failing agent-review status is red')
+assert.equal(mergeOrder({ openPrs: [pr(8, { head: { ref: 'f', sha: 'x' }, body: '## What changed\nx\n## Steward\nCLEAN\nNot done:\n- [ ] reviewer finding' })], checks: {} })[0].mark, 'not ready: open findings in Not done')
+assert.equal(mergeOrder({ openPrs: [pr(8)], checks: { s8: green }, comments: { 8: [c('github-actions[bot]', 'Question for owner: ok?', 1)] } })[0].mark, 'waiting on you')
+assert.equal(mergeOrder({ openPrs: [pr(9, { body: 'Depends on #99\n## Steward\nCLEAN' })], checks: { s9: green } })[0].mark, 'ready', 'a dependency that is not an open PR does not block')
+assert.deepEqual(mergeOrder({ openPrs: [pr(10, { body: 'Depends on #11' }), pr(11, { body: 'Depends on #10' })] }).map((e) => e.number), [10, 11], 'a cycle still terminates')
+const fork = pr(13, { head: { ref: 'main', sha: 'f', repo: { full_name: 'x/fork' } }, base: { ref: 'main', repo: { full_name: 'o/r' } } })
+assert.equal(mergeOrder({ openPrs: [fork, pr(14, { base: { ref: 'main', repo: { full_name: 'o/r' } }, head: { ref: 'auto/14-x', sha: 's14', repo: { full_name: 'o/r' } } })], checks: { s14: green } }).find((e) => e.number === 14)!.mark, 'ready', "a fork's main branch is not a base anything stacks on")
+assert.equal(ciState({}), 'none')
+assert.equal(ciState(null), 'pending')
+assert.equal(ciState({ a: 'pass', b: 'pending' }), 'pending')
+assert.equal(ciState({ a: 'pass', b: 'fail' }), 'red')
+assert.equal(signedOff('## Steward\nBLOCK-resolved: x'), true)
+assert.equal(signedOff('## Steward\n<!-- CLEAN | REFACTORED -->'), false, 'the template comment is not a verdict')
+// Same order again: nothing to write. Agent PRs only: a fork-style branch gets no note.
+const notes = planNotes(o, {})
+assert.deepEqual(notes.map((n) => [n.pr, n.action]), [[2, 'create'], [1, 'create'], [6, 'create'], [4, 'create'], [5, 'create'], [3, 'create'], [7, 'create']])
+assert.deepEqual(planNotes(mergeOrder({ openPrs: [pr(12, { head: { ref: 'feature', sha: 'z' } })] }), {}), [])
+assert.match(notes[0].body, /^<!-- merge-order -->\n\n\*\*Merge order: 1 of 7 open PRs\. Status: ready\.\*\*/)
+const existing = (n: number, body: string, who = 'github-actions[bot]', id = 500 + n) => ({ id, user: { login: who }, body, created_at: d(1) })
+const cm = { 2: [existing(2, notes[0].body)], 3: [existing(3, 'stale ' + MERGE_MARKER)], 1: [existing(1, notes[1].body, 'stranger')], 6: [existing(6, notes[2].body), existing(6, 'dup ' + MERGE_MARKER, 'github-actions[bot]', 999)] }
+const again = planNotes(o, cm)
+assert.ok(!again.some((n) => n.pr === 2 || n.pr === 6), 'unchanged note: no write')
+assert.deepEqual(again.find((n) => n.pr === 3), { pr: 3, action: 'update', id: 503, body: notes[5].body }, 'a changed note edits the same comment')
+assert.equal(again.find((n) => n.pr === 1)!.action, 'create', "a stranger's look-alike is not ours")
+const sent: any[] = []
+assert.match(writeNotes(again, (m, path, b: any) => { sent.push([m, path]); return {} }), /4 created, 1 updated/)
+assert.deepEqual(sent.find((x) => x[0] === 'PATCH'), ['PATCH', 'repos/Erriccc/osborn/issues/comments/503'])
+assert.ok(sent.filter((x) => x[0] === 'POST').every((x) => /\/issues\/\d+\/comments$/.test(x[1])))
+// The ledger leads with the order, shows a status on every item and folds long sections.
+const big = ledger({ items: [], openPrs: prs3, checks: checks7 })
+const bigMd = renderLedger(big, [[1, 2], [3, 4], [5, 6], [7, 8]], 'https://github.com/o/r', new Date(now))
+assert.ok(bigMd.indexOf('## Merge next') < bigMd.indexOf('Waiting on you'))
+assert.match(bigMd, /1\. \[#2\]\(https:\/\/github\.com\/o\/r\/pull\/2\) Base work: \*\*ready\*\*\.\n   Why here: /)
+assert.match(bigMd, /<details>\n<summary><b>Likely duplicates \(4\)<\/b><\/summary>/)
+assert.match(md, /Has leftovers\n\*\*no open PR\*\*: comment `\/agent`/, 'no open PR is for #23')
+const lo = ledger({ items: [issue(23, 'Has leftovers', 4), { ...issue(40, 'Mentions only', 1), pull_request: {} }], openPrs: [pr(40, { body: '## What changed\n- [ ] #23 not started', head: { ref: 'auto/41-x', sha: 'q' } })], mergedPrs: [{ number: 30, body: 'Refs #23', merged_at: d(2) }], comments: { 23: [c('github-actions[bot]', 'Not done:\n- [ ] more', 1)] } })
+assert.equal(lo.leftovers[0].openPr, null, 'an open PR that only mentions the issue does not hold it')
+assert.equal(ledger({ items: [issue(23, 'Has leftovers', 4)], openPrs: [pr(40, { head: { ref: 'auto/23-x', sha: 'q' } })], mergedPrs: [{ number: 30, body: 'Refs #23', merged_at: d(2) }], comments: { 23: [c('github-actions[bot]', 'Not done:\n- [ ] more', 1)] } }).leftovers[0].openPr, 40, "the PR's own issue does")
+// A draft (the issue agent opens every PR as one) is judged on CI and sign-off first; a cancelled run is not a failure.
+assert.equal(mergeOrder({ openPrs: [pr(8, { draft: true })], checks: { s8: failed } })[0].mark, 'not ready: CI red (draft)')
+assert.equal(ciState({ a: 'pass', ledger: 'fail' }), 'green', 'a superseded ledger job is not a failure')
+assert.equal(ciState({ a: 'pass', 'agent-tests': 'fail' }), 'red', 'a check cancelled by hand is not green')
+assert.equal(mergeOrder({ openPrs: [pr(8, { labels: [{ name: 'needs:founder' }] })], checks: { s8: green } })[0].mark, 'waiting on you')
+assert.deepEqual(mergeOrder({ openPrs: [pr(8, { body: '## Steward\nCLEAN\nRefs #70' }), pr(9, { head: { ref: 'f', sha: 'x' }, body: '## Steward\nCLEAN\nFixes #71' })], checks: { s8: green, x: green }, closing: new Map([[9, [71]]]) }).map((e) => [e.number, e.worksOn, e.closes]), [[8, [8], []], [9, [], [71]]], 'a closing reference counts as closing; the issue a PR is for counts as unblocked work')
+// An agent PR whose body has no steward verdict is signed off by a passing agent-review on its head; another PR is not.
+assert.equal(signedOff('no verdict', { 'agent-review': 'pass' }, true), true)
+assert.equal(signedOff('no verdict', { 'agent-review': 'pass' }, false), false)
+assert.equal(mergeOrder({ openPrs: [pr(8, { body: '## What changed\nx' })], checks: { s8: green } })[0].mark, 'ready')
+assert.equal(mergeOrder({ openPrs: [pr(8, { body: '## What changed\nx', head: { ref: 'f', sha: 'x' } })], checks: { x: green } })[0].mark, 'not ready: no steward sign-off')
+// A fork's own '## Steward CLEAN' is not a sign-off; the agent's progress comment Not done list counts as open findings.
+const forkPr = pr(70, { head: { ref: 'auto/70-x', sha: 'f70', repo: { full_name: 'x/r' } }, base: { ref: 'main', repo: { full_name: 'o/r' } } })
+assert.equal(mergeOrder({ openPrs: [forkPr], checks: { f70: green } })[0].mark, 'not ready: fork, needs your review')
+const handoff = (body: string) => ({ 71: [c('osborn-voice-native[bot]', body, 1)] })
+assert.equal(mergeOrder({ openPrs: [pr(71)], checks: { s71: green }, comments: handoff('Not done:\n- [ ] [MINOR] a finding') })[0].mark, 'not ready: open findings in Not done')
+assert.equal(mergeOrder({ openPrs: [pr(71)], checks: { s71: green }, comments: handoff('Not done: nothing') })[0].mark, 'ready')
+assert.match(mergeOrder({ openPrs: [pr(72, { head: { ref: 'f', sha: 'n72' } })], checks: {} })[0].why, /no CI ran/)
+assert.deepEqual(refsOnly('Closes on proof #8\nCloses on proof: #9'), [9], 'the proof line needs its colon, as post-merge-check reads it')
+assert.ok(isAgentPr({ head: { ref: 'auto/5-x' }, base: {} }) && !isAgentPr({ head: { ref: 'feat/x' }, base: {} }) && !isAgentPr(forkPr))
+// A title with markdown characters is escaped once, where it is shown.
+const esc = ledger({ items: [{ ...issue(40, 'x', 1), pull_request: {} }], openPrs: [pr(40, { body: '## What changed\n- Fix [a] thing' })], comments: { 40: [c('github-actions[bot]', 'Question for owner: ok?', 1)] } })
+assert.equal(esc.waiting[0].title, 'Fix [a] thing')
+assert.ok(renderLedger(esc, []).includes('Fix \\[a\\] thing') && !renderLedger(esc, []).includes('\\\\['), 'escaped once')
+// The agent asks on the issue: a PR for an issue with an open question or needs:founder is waiting on you, however green it is.
+const asked = (items: any[], comments: any) => mergeOrder({ openPrs: [pr(60, { draft: true, head: { ref: 'auto/50-x', sha: 'k' } })], items, comments, checks: { k: green } })[0].mark
+assert.equal(asked([issue(50, 'q', 3)], { 50: [c('github-actions[bot]', 'Question for owner: ok?', 1)] }), 'waiting on you')
+assert.equal(asked([issue(50, 'q', 3, { labels: [{ name: 'needs:founder' }] })], {}), 'waiting on you')
+assert.equal(asked([issue(50, 'q', 3)], {}), 'draft: CI green and steward signed off, mark it ready')
 // The agent never waits on CI: a hand-off of only pending checks starts no continuation (agent-ci-retry.yml follows them).
 for (const item of ['checks pending on abc1234', 'agent-review pending on `0123456789abcdef0123456789abcdef01234567`', 'typecheck, agent-tests and frontend-lint pending on deadbee (run 1)'])
   assert.ok(ciPending(item), item)
