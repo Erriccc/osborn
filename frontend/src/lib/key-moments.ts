@@ -24,8 +24,7 @@ const KIND_TITLE: Record<MomentKind, string> = {
 
 // A short spoken or typed commitment: "let's go with B", "ship it", "I decided ...".
 const DECISION = /\b(let'?s go with|we(?:'ll| will) use|i(?:'ve)? decided|decided to|ship it|that'?s the plan)\b/i
-const NEGATED = /\b(don'?t|do not|not|never|no)\b[^.!?]*$/i
-// Ticks closer than this share a pixel or two of a ~500px rail; the later one is dropped.
+const NEGATED = /\b(don'?t|do not|not|never|no)\b[^.!?,;]*$/i
 const MIN_GAP = 0.03
 const MAX_DECISION_WORDS = 40
 const MAX_LABEL = 90
