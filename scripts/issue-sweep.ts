@@ -126,8 +126,7 @@ export const groupComments = (all: any[]): Record<number, any[]> => {
 export function linkedIssue(pr: { head?: { ref?: string }; body?: string }): number | null {
   const b = /^auto\/(\d+)-/.exec(pr.head?.ref ?? '')
   if (b) return +b[1]
-  const m = /\b(?:Fixes|Closes(?: on proof)?|Resolves|Refs):?\s+#(\d+)\b/i.exec(pr.body ?? '')
-  return m ? +m[1] : null
+  return targets(pr.body ?? '', 'fixes|closes(?: on proof)?|resolves|refs')[0] ?? null
 }
 
 /** The owner's `/agent` comments: each starts a run and answers any stop. */
@@ -171,25 +170,26 @@ export function claimedItems(body: string): string[] {
   const bullets = lines.filter((l) => /^([-*]|\d+\.)[ \t]+/.test(l)).map((l) => l.replace(/^([-*]|\d+\.)[ \t]+/, ''))
   return bullets.length ? bullets : lines
 }
-/** `<keyword> #N` targets in a PR body (comments removed): `Fixes|Closes|Resolves` close the issue, `Depends on|Blocked by|...` order PRs. */
+/** `<keyword> #N` targets in a PR body (comments removed): `Depends on|Blocked by|...` order PRs; `Refs`, `Fixes`... name its issue. */
 const targets = (body: string, keywords: string): number[] => [...stripComments(body).matchAll(new RegExp(`\\b(?:${keywords}):?\\s+#(\\d+)\\b`, 'gi'))].map((m) => +m[1])
-const closes = (body: string) => targets(body, 'fix(?:es|ed)?|close[sd]?|resolve[sd]?')
 /** `Depends on|Blocked by|Based on #N` targets: the PR must merge after those. */
 const dependsOn = (body: string) => targets(body, 'depends on|blocked by|based on|stacked on|builds on')
-/** The steward's one-line verdict in the PR body's "## Steward" section. */
-export const signedOff = (body: string): boolean => /\b(CLEAN|REFACTORED|BLOCK-resolved)\b/.test(bodySection(body, 'Steward'))
+/** The steward's one-line verdict in the PR body's "## Steward" section. For an agent PR a passing agent-review check on the head counts too: it is the steward and reviewer run fresh in CI, and the issue agent need not copy its verdict into the body. */
+export const signedOff = (body: string, st?: Record<string, string> | null, agent = false): boolean =>
+  /\b(CLEAN|REFACTORED|BLOCK-resolved)\b/.test(bodySection(body, 'Steward')) || (agent && st?.['agent-review'] === 'pass')
 /** The backlog-ledger workflow's own jobs: a newer ledger run cancels an older one, so a cancelled one of these is not a failure. */
 const LEDGER_JOBS = ['proof', 'ledger', 'stale-act', 'live-check']
 /** red | pending | green | none, from a head's check states (checkStates: runs and commit statuses, agent-review included). Unreadable (null) is pending, never green; a cancelled check, other than a superseded ledger job, is red. */
 export const ciState = (st: Record<string, string> | null | undefined): 'red' | 'pending' | 'green' | 'none' => {
   if (st === null) return 'pending'
-  const v = Object.entries(st ?? {}).filter(([k]) => !LEDGER_JOBS.includes(k)).map(([, x]) => x)
-  return !v.length ? 'none' : v.includes('fail') ? 'red' : v.includes('pending') ? 'pending' : 'green'
+  const f = withoutLedgerJobs(st ?? {})
+  return !Object.keys(f).length ? 'none' : failingChecks(f).length ? 'red' : checksGreen(f) ? 'green' : 'pending'
 }
-/** What the PR does, in one plain line: its "What changed" first line, else the title. */
+export const withoutLedgerJobs = (st: Record<string, string>) => Object.fromEntries(Object.entries(st).filter(([k]) => !LEDGER_JOBS.includes(k)))
+/** What the PR does, in one plain line: its "What changed" first line, else the title. Raw: quote it where it is shown. */
 const plainLine = (p: { title: string; body?: string }, max = 140) => {
   const sentence = (claimedItems(p.body ?? '')[0] || p.title).replace(/`/g, '').split(/(?<=[.!?])\s/)[0].replace(/[.:]+$/, '')
-  return quote(sentence.length > max ? `${sentence.slice(0, max).replace(/\s+\S*$/, '')}…` : sentence, max + 1)
+  return sentence.length > max ? `${sentence.slice(0, max).replace(/\s+\S*$/, '')}…` : sentence
 }
 
 /**
@@ -197,7 +197,7 @@ const plainLine = (p: { title: string; body?: string }, max = 140) => {
  * Order: ready (not draft, CI green, steward signed off) before still-checking before the rest; inside a group, the PR that
  * unblocks more (PRs built on it, issues it closes) first, then the oldest; a PR never precedes an open PR it depends on.
  */
-export function mergeOrder({ openPrs, items = [] as any[], comments = {} as Record<number, any[]>, checks = {} as Record<string, Record<string, string> | null>, owner = OWNER }: { openPrs: any[]; items?: any[]; comments?: Record<number, any[]>; checks?: Record<string, Record<string, string> | null>; owner?: string }) {
+export function mergeOrder({ openPrs, items = [] as any[], comments = {} as Record<number, any[]>, checks = {} as Record<string, Record<string, string> | null>, closing = new Map<number, number[]>(), owner = OWNER }: { openPrs: any[]; items?: any[]; comments?: Record<number, any[]>; checks?: Record<string, Record<string, string> | null>; closing?: Map<number, number[]>; owner?: string }) {
   const open = new Set(openPrs.map((p) => p.number))
   // A fork's branch names (its `main` too) are not this repo's: only a same-repo head can be stacked on or get a note.
   const same = (p) => p.head?.repo?.full_name === p.base?.repo?.full_name
@@ -210,7 +210,7 @@ export function mergeOrder({ openPrs, items = [] as any[], comments = {} as Reco
     const agent = same(p) && String(p.head?.ref ?? '').startsWith('auto/')
     // No checks at all on a non-agent PR means no CI workflow covers its paths; on an agent PR the head was just pushed and CI has not started.
     const ci = ((s) => s === 'none' && agent ? 'pending' : s)(ciState(checks[p.head?.sha]))
-    const signed = signedOff(p.body)
+    const signed = signedOff(p.body, checks[p.head?.sha], agent)
     const issue = linkedIssue(p)
     // The agent asks on the issue (comment and needs:founder label), not on its PR.
     const asked = [p.number, issue].some((n) => n && (openQuestion(comments[n] ?? [], owner) || [...items, ...openPrs].some((i) => i.number === n && labelNames(i).includes('needs:founder'))))
@@ -221,9 +221,9 @@ export function mergeOrder({ openPrs, items = [] as any[], comments = {} as Reco
       : why ? `not ready: ${why}${p.draft ? ' (draft)' : ''}`
       : p.draft ? 'draft: CI green and steward signed off, mark it ready' : 'ready'
     const group = mark === 'ready' ? 0 : /CI red|blocked|waiting|findings/.test(mark) ? 2 : 1
-    const closing = [...new Set(closes(p.body))]
+    const closes = [...new Set(closing.get(p.number) ?? [])]
     return { number: p.number, title: p.title, line: plainLine(p), draft: !!p.draft, agent,
-      created_at: p.created_at, mark, ready: mark === 'ready', group, blockedBy, closes: closing, worksOn: issue && !closing.includes(issue) ? [issue] : [], unblocks: [] as number[] }
+      created_at: p.created_at, mark, ready: mark === 'ready', group, blockedBy, closes, worksOn: issue && !closes.includes(issue) ? [issue] : [], unblocks: [] as number[] }
   })
   const byNum = new Map(entries.map((e) => [e.number, e]))
   // PRs that wait on this one, directly or through others.
@@ -283,7 +283,7 @@ export function writeNotes(plan: ReturnType<typeof planNotes>, send = ghSend) {
  * comments: {[number]: [{user:{login},body,created_at}]}; checks: {[head sha]: checkStates}.
  * Waiting on you: openQuestion(), plus `needs:founder`.
  */
-export function ledger({ items, openPrs = [] as any[], mergedPrs = [] as any[], comments = {} as Record<number, any[]>, checks = {} as Record<string, Record<string, string> | null>, owner = OWNER, skip = [] as number[] }) {
+export function ledger({ items, openPrs = [] as any[], mergedPrs = [] as any[], comments = {} as Record<number, any[]>, checks = {} as Record<string, Record<string, string> | null>, closing = new Map<number, number[]>(), owner = OWNER, skip = [] as number[] }) {
   const own = new Set(skip)
   const live = items.filter((i) => !own.has(i.number))
   const waiting = []
@@ -296,7 +296,7 @@ export function ledger({ items, openPrs = [] as any[], mergedPrs = [] as any[], 
     waiting.push({ number: i.number, title: openPr ? plainLine(openPr) : i.title, pr: !!i.pull_request, since: q?.created_at ?? i.created_at, question: line.trim() ? quote(line) : null, needsFounder: founder })
   }
   waiting.sort((a, b) => Date.parse(a.since) - Date.parse(b.since))
-  const order = mergeOrder({ openPrs, items, comments, checks, owner })
+  const order = mergeOrder({ openPrs, items, comments, checks, closing, owner })
   const inPr = new Map<number, number>()
   for (const p of openPrs) { const n = linkedIssue(p); if (n && !inPr.has(n)) inPr.set(n, p.number) }
   const openIssues = new Map<number, any>(live.filter((i) => !i.pull_request).map((i) => [i.number, i]))
@@ -317,7 +317,7 @@ export function ledger({ items, openPrs = [] as any[], mergedPrs = [] as any[], 
 export function renderLedger(l, duplicates: number[][], url = `https://github.com/${REPO}`, now = new Date()) {
   const link = (n: number, pr = false) => `[#${n}](${url}/${pr ? 'pull' : 'issues'}/${n})`
   const t = (s: string) => quote(s, 200)
-  const merge = (l.order ?? []).map((e) => `${e.position}. ${link(e.number, true)} ${e.line}: **${e.mark}**${e.draft && !e.mark.includes('draft') ? ' (draft)' : ''}.\n   Why here: ${e.why}.`)
+  const merge = (l.order ?? []).map((e) => `${e.position}. ${link(e.number, true)} ${t(e.line)}: **${e.mark}**${e.draft && !e.mark.includes('draft') ? ' (draft)' : ''}.\n   Why here: ${e.why}.`)
   const waiting = l.waiting.map((w) => `- ${link(w.number, w.pr)} ${t(w.title)}: **waiting on you** (since ${w.since.slice(0, 10)}${w.needsFounder ? ', needs:founder' : ''})${w.question ? `\n  > ${w.question}` : ''}${w.note ? `\n  > ${quote(w.note)}` : ''}`)
   const close = (l.close ?? []).map((c) => `- ${link(c.number)} ${t(c.title)}: ${[...c.prs.map((p) => `${p.how} in ${link(p.pr, true)}`), ...(c.proof ? ['proof posted'] : [])].join(', ')}`)
   const verb = { restart: 'restarted', rework: 'sent to redo on fresh main', update: 'updated from main', supersede: 'closed' }
@@ -729,7 +729,7 @@ function staleFacts(openPrs: any[], states: Record<string, Record<string, string
     const base = { number: p.number, title: p.title, body: p.body, created_at: p.created_at, draft: !!p.draft, state: p.state, agent, headSha: p.head?.sha, headRef: p.head?.ref }
     if (p.draft && !agent) return base
     const st = states[p.head.sha]
-    const facts = { ...base, green: st ? checksGreen(st, required) : null, failing: st ? failingChecks(st) : [] }
+    const facts = { ...base, green: st ? checksGreen(withoutLedgerJobs(st), required) : null, failing: st ? failingChecks(withoutLedgerJobs(st)) : [] }
     if (!agent) return facts
     const full = tryGh(() => ghOne(`repos/${REPO}/pulls/${p.number}`), {} as any)
     const titled = (kind: string) => agentRuns.filter((r) => runFor(r.display_title, p.number, [kind]))
@@ -746,10 +746,10 @@ function staleFacts(openPrs: any[], states: Record<string, Record<string, string
   })
 }
 
-/** closingIssuesReferences of the 100 most recently updated merged PRs (GraphQL only). */
-function closingRefs(): Map<number, number[]> {
+/** closingIssuesReferences of the 100 most recently updated merged (or open) PRs (GraphQL only): GitHub's own reading of the closing keywords. */
+function closingRefs(states: 'MERGED' | 'OPEN' = 'MERGED'): Map<number, number[]> {
   const [owner, name] = REPO.split('/')
-  const q = 'query($o:String!,$n:String!){repository(owner:$o,name:$n){pullRequests(states:MERGED,first:100,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number closingIssuesReferences(first:25){nodes{number}}}}}}'
+  const q = `query($o:String!,$n:String!){repository(owner:$o,name:$n){pullRequests(states:${states},first:100,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number closingIssuesReferences(first:25){nodes{number}}}}}}`
   const out = tryGh(() => JSON.parse(execFileSync('gh', ['api', 'graphql', '-f', `query=${q}`, '-F', `o=${owner}`, '-F', `n=${name}`], { encoding: 'utf8', maxBuffer: 1 << 26 })), null)
   const nodes = out?.data?.repository?.pullRequests?.nodes ?? []
   return new Map<number, number[]>(nodes.map((p) => [p.number, (p.closingIssuesReferences?.nodes ?? []).map((i) => i.number)]))
@@ -797,7 +797,7 @@ else if (isMain) {
     // One read of each head's checks feeds the merge order and the stale sweep; unreadable (null) is not green.
     const checks: Record<string, Record<string, string> | null> = {}
     for (const p of openPrs) checks[p.head?.sha] = headStates(p.head?.sha)
-    const l: any = ledger({ items, openPrs, mergedPrs: prs, comments, checks, skip })
+    const l: any = ledger({ items, openPrs, mergedPrs: prs, comments, checks, closing: closingRefs('OPEN'), skip })
     const closing = closingRefs()
     l.close = linkedByMergedPrs(items.filter((i) => !skip.includes(i.number)), prs.map((p) => ({ number: p.number, body: p.body, closing: closing.get(p.number) ?? [] })), comments)
     // --act only on the hourly or manual run; a merge-triggered run keeps the marker and dispatches nothing.

@@ -225,7 +225,7 @@ const prs3 = [
   pr(7, { base: { ref: 'auto/6-x' } }),
 ]
 const checks7 = { s1: green, s2: green, s3: green, s4: green, s5: green, s6: running, s7: green }
-const o = mergeOrder({ openPrs: prs3, checks: checks7 })
+const o = mergeOrder({ openPrs: prs3, checks: checks7, closing: new Map([[1, [50]], [2, [51, 52]]]) })
 assert.deepEqual(o.map((e) => e.number), [2, 1, 6, 4, 5, 3, 7], 'ready first, the PR that unblocks most (2: PR 3 + two issues) before 1; then CI running (6 unblocks 7), no sign-off and a green draft; blocked PRs last, never before what they wait on')
 assert.deepEqual(o.map((e) => e.mark), ['ready', 'ready', 'not ready: CI running', 'not ready: no steward sign-off', 'draft: CI green and steward signed off, mark it ready', 'blocked by #2', 'blocked by #6'])
 assert.equal(o[5].blockedBy[0], 2)
@@ -281,7 +281,16 @@ assert.equal(mergeOrder({ openPrs: [pr(8, { draft: true })], checks: { s8: faile
 assert.equal(ciState({ a: 'pass', ledger: 'fail' }), 'green', 'a superseded ledger job is not a failure')
 assert.equal(ciState({ a: 'pass', 'agent-tests': 'fail' }), 'red', 'a check cancelled by hand is not green')
 assert.equal(mergeOrder({ openPrs: [pr(8, { labels: [{ name: 'needs:founder' }] })], checks: { s8: green } })[0].mark, 'waiting on you')
-assert.deepEqual(mergeOrder({ openPrs: [pr(8, { body: '## Steward\nCLEAN\nRefs #70' }), pr(9, { head: { ref: 'f', sha: 'x' }, body: '## Steward\nCLEAN\nFixes #71' })], checks: { s8: green, x: green } }).map((e) => [e.number, e.worksOn, e.closes]), [[8, [8], []], [9, [], [71]]], 'a Fixes counts as closing; the issue a PR is for counts as unblocked work')
+assert.deepEqual(mergeOrder({ openPrs: [pr(8, { body: '## Steward\nCLEAN\nRefs #70' }), pr(9, { head: { ref: 'f', sha: 'x' }, body: '## Steward\nCLEAN\nFixes #71' })], checks: { s8: green, x: green }, closing: new Map([[9, [71]]]) }).map((e) => [e.number, e.worksOn, e.closes]), [[8, [8], []], [9, [], [71]]], 'a closing reference counts as closing; the issue a PR is for counts as unblocked work')
+// An agent PR whose body has no steward verdict is signed off by a passing agent-review on its head; another PR is not.
+assert.equal(signedOff('no verdict', { 'agent-review': 'pass' }, true), true)
+assert.equal(signedOff('no verdict', { 'agent-review': 'pass' }, false), false)
+assert.equal(mergeOrder({ openPrs: [pr(8, { body: '## What changed\nx' })], checks: { s8: green } })[0].mark, 'ready')
+assert.equal(mergeOrder({ openPrs: [pr(8, { body: '## What changed\nx', head: { ref: 'f', sha: 'x' } })], checks: { x: green } })[0].mark, 'not ready: no steward sign-off')
+// A title with markdown characters is escaped once, where it is shown.
+const esc = ledger({ items: [{ ...issue(40, 'x', 1), pull_request: {} }], openPrs: [pr(40, { body: '## What changed\n- Fix [a] thing' })], comments: { 40: [c('github-actions[bot]', 'Question for owner: ok?', 1)] } })
+assert.equal(esc.waiting[0].title, 'Fix [a] thing')
+assert.ok(renderLedger(esc, []).includes('Fix \\[a\\] thing') && !renderLedger(esc, []).includes('\\\\['), 'escaped once')
 // The agent asks on the issue: a PR for an issue with an open question or needs:founder is waiting on you, however green it is.
 const asked = (items: any[], comments: any) => mergeOrder({ openPrs: [pr(60, { draft: true, head: { ref: 'auto/50-x', sha: 'k' } })], items, comments, checks: { k: green } })[0].mark
 assert.equal(asked([issue(50, 'q', 3)], { 50: [c('github-actions[bot]', 'Question for owner: ok?', 1)] }), 'waiting on you')
