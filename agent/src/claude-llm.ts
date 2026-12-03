@@ -1816,6 +1816,7 @@ export class ClaudeLLM extends llm.LLM {
 
     // Clear checkpoints from previous session
     this.#checkpoints = []
+    this.#promptCheckpoints = []
     this.#latestCheckpoint = null
 
     // Emit event for listeners
@@ -1858,8 +1859,8 @@ export class ClaudeLLM extends llm.LLM {
     if (promptText) {
       // Only a real prompt is a restore point the chat can show (#779).
       this.#promptCheckpoints.push({ id: checkpointId, text: promptText })
-      if (this.#promptCheckpoints.length > 200) this.#promptCheckpoints.shift()
-      this.#eventEmitter.emit('prompt_checkpoint', { checkpointId, text: promptText })
+      const evicted = this.#promptCheckpoints.length > 200 ? this.#promptCheckpoints.shift()?.id : undefined
+      this.#eventEmitter.emit('prompt_checkpoint', { checkpointId, text: promptText, evicted })
     }
     this.#checkpoints.push(checkpointId)
     this.#latestCheckpoint = checkpointId
@@ -1905,6 +1906,7 @@ export class ClaudeLLM extends llm.LLM {
    */
   clearCheckpoints(): void {
     this.#checkpoints = []
+    this.#promptCheckpoints = []
     this.#latestCheckpoint = null
     console.log('🧹 Checkpoints cleared')
   }
@@ -2020,13 +2022,6 @@ export class ClaudeLLM extends llm.LLM {
     console.log('🛑 All queries aborted (Ctrl+C equivalent)')
   }
 
-  /**
-   * Rewind file changes to a specific checkpoint.
-   * Uses the most recently added query (most likely to have the rewind capability).
-   */
-  /** Restore points for real user prompts, oldest first (#779). */
-  get promptCheckpoints(): { id: string; text: string }[] { return [...this.#promptCheckpoints] }
-
   /** What a rewind to this prompt would change, without changing anything (#779). */
   async previewRewind(checkpointId: string): Promise<{ canRewind: boolean; error?: string; filesChanged?: string[]; insertions?: number; deletions?: number }> {
     if (!this.#promptCheckpoints.some(c => c.id === checkpointId)) return { canRewind: false, error: 'unknown restore point' }
@@ -2040,6 +2035,10 @@ export class ClaudeLLM extends llm.LLM {
     }
   }
 
+  /**
+   * Rewind file changes to a specific checkpoint.
+   * Uses the most recently added query (most likely to have the rewind capability).
+   */
   async rewindToCheckpoint(checkpointId?: string): Promise<boolean> {
     const id = checkpointId || this.#latestCheckpoint
     if (!id) {
@@ -2049,7 +2048,8 @@ export class ClaudeLLM extends llm.LLM {
     // Prefer persistent query (has the full session context)
     if (this.#persistentQuery && typeof this.#persistentQuery.rewindFiles === 'function') {
       try {
-        await this.#persistentQuery.rewindFiles(id)
+        const r: any = await this.#persistentQuery.rewindFiles(id)
+        if (r?.canRewind === false) throw new Error(r.error || 'cannot rewind')
         console.log(`🔄 Files rewound to checkpoint: ${id.substring(0, 8)}...`)
         return true
       } catch (err: any) {

@@ -5600,8 +5600,8 @@ async function main() {
     })
 
     // A restore point for a real user prompt: the chat pairs it with that prompt's row by text (#779).
-    directLLM.events.on('prompt_checkpoint', (data: { checkpointId: string; text: string }) => {
-      sendToFrontend({ type: 'prompt_checkpoint', checkpointId: data.checkpointId, text: data.text })
+    directLLM.events.on('prompt_checkpoint', (data: { checkpointId: string; text: string; evicted?: string }) => {
+      sendToFrontend({ type: 'prompt_checkpoint', checkpointId: data.checkpointId, text: data.text, evicted: data.evicted })
     })
 
     // Dispatcher v1 — writer reviewer rejected verdict → frontend
@@ -7572,7 +7572,7 @@ async function main() {
           await reply({ type: 'rewind_files_result', ok: false, error: 'The agent is working. Wait for it to finish, then preview again.' })
         } else {
           rewindPreviewed = null
-          const ok = await llm.rewindAgent?.(id)
+          const ok = await (llm.rewindAgent ? llm.rewindAgent(id) : llm.rewindToCheckpoint?.(id))
           console.log(`🔄 [REWIND] files restored to ${id.substring(0, 8)}: ${ok}`)
           await reply({ type: 'rewind_files_result', ok: !!ok, error: ok ? undefined : 'The restore failed.' })
         }

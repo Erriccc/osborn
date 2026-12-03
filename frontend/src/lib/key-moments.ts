@@ -29,7 +29,8 @@ const MIN_GAP = 0.03
 const MAX_DECISION_WORDS = 40
 const MAX_LABEL = 90
 
-const oneLine = (s: string) => redactSecrets(s).replace(/\s+/g, ' ').trim()
+const norm = (s: string) => s.replace(/\s+/g, ' ').trim()
+const oneLine = (s: string) => norm(redactSecrets(s))
 // Verdicts and blocks matter most: they win a crowded rail slot and go first into a post.
 const isTop = (k: MomentKind) => k === 'verdict' || k === 'blocked'
 /** One moment as a line: the rail's tooltip and a line of the post. */
@@ -112,8 +113,6 @@ export function stepMoment(moments: KeyMoment[], rows: { id: string }[], rowId: 
 
 export interface PromptCheckpoint { id: string; text: string }
 
-const norm = (s: string) => s.replace(/\s+/g, ' ').trim()
-
 /** The restore point at or before `rowId`: the newest user row up to it whose text matches exactly one agent checkpoint. A prompt that matches two (say "yes" twice) has no safe restore point, so it is skipped. */
 export function checkpointAt(rows: { id: string; role: string; content: string }[], rowId: string, checkpoints: PromptCheckpoint[]): { rowId: string; checkpointId: string } | null {
   const i = rows.findIndex(r => r.id === rowId)
@@ -124,7 +123,7 @@ export function checkpointAt(rows: { id: string; role: string; content: string }
     if (r.role !== 'user') continue
     const text = norm(r.content)
     if (!text) continue
-    const hits = cn.flatMap((c, n) => (c && (c.startsWith(text.slice(0, 300)) || text.startsWith(c)) ? [n] : []))
+    const hits = cn.flatMap((c, n) => (c && (c.startsWith(text) || text.startsWith(c)) ? [n] : []))
     if (hits.length === 1) return { rowId: r.id, checkpointId: checkpoints[hits[0]].id }
   }
   return null

@@ -2445,6 +2445,8 @@ function VoiceRoomInner({
           // The old session's sub-agent rows and permission prompt don't follow.
           setBackgroundFlows([])
           setPendingPermission(null)
+          setPromptCheckpoints([])
+          setFileRestore(null)
 
           // Replace the transcript with the target session's own history.
           setMessages([])
@@ -2962,7 +2964,7 @@ function VoiceRoomInner({
           })
         }
       } else if (data.type === 'prompt_checkpoint' && typeof data.checkpointId === 'string') {
-        setPromptCheckpoints(prev => [...prev.filter(c => c.id !== data.checkpointId), { id: data.checkpointId, text: String(data.text || '') }].slice(-200))
+        setPromptCheckpoints(prev => [...prev.filter(c => c.id !== data.checkpointId && c.id !== data.evicted), { id: data.checkpointId, text: String(data.text || '') }])
       } else if (data.type === 'rewind_files_preview_result') {
         setFileRestore(prev => (prev && prev.checkpointId === data.checkpointId ? { ...prev, phase: data.canRewind ? 'confirm' : 'error', files: data.filesChanged || [], insertions: data.insertions, deletions: data.deletions, error: data.canRewind ? undefined : (data.error || 'Nothing can be restored to this moment.') } : prev))
       } else if (data.type === 'rewind_files_result') {
