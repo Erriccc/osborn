@@ -239,7 +239,7 @@ assert.deepEqual([bad.ok, bad.calls], [false, []], 'a malformed or unknown line 
 
 // issue-agent.yml accepts the rework dispatch and names it, so the sweep can count it.
 const agentYml = readFileSync(new URL('../../.github/workflows/issue-agent.yml', import.meta.url), 'utf8')
-assert.match(agentYml, /options: \[ci-retry, continue, rework(, start)?\]/)
+assert.match(agentYml, /options: \[ci-retry, continue, rework(, start)?(, wrapup)?\]/)
 assert.match(agentYml, /inputs\.mode == 'rework' && 'Rework'/)
 assert.match(agentYml, /continue\|rework\) tries=/)
 assert.deepEqual(agentYml.match(/^.*gh pr close.*$/gm), ['            --disallowedTools "Bash(gh pr merge:*)" "Bash(gh pr close:*)" "Bash(git push origin main:*)"'],

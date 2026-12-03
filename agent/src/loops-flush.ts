@@ -11,10 +11,11 @@ import { existsSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { acquireLock, releaseLock } from './content/lens-paths.js'
 import { fetchKnownIssues, postFollowThrough, type FollowThroughItem } from './follow-through-client.js'
-import { addFiledToday, filedToday, filerDailyCap, runIssueFiler } from './issue-filer.js'
+import { addFiledToday, filedToday, filerApiKey, filerDailyCap, runIssueFiler } from './issue-filer.js'
 import {
   LOOPS_LOCK, LOOPS_LOCK_TTL_MS, appendLoopRecord, fileableLoops, getLoopsPath, loopKey, readLoopRecords, repoFromCwd,
 } from './loops-ledger.js'
+import { orderForDispatch } from './project-backlog.js'
 import { osbornFrontendUrl } from './pushover.js'
 import { ignoredModeReason, readProjectLink, readPublicSince } from './config.js'
 
@@ -32,7 +33,7 @@ export interface FlushDeps {
   publicSince?: (cwd: string) => string | undefined
   /** Test seam: the cwd's linked repo (default: the saved link). */
   linkedRepo?: (cwd: string) => string | undefined
-  /** Test seam: the issue filer's daily cap (default: OSBORN_ISSUE_FILER_DAILY_CAP; null = the filer is off, the flush files as before). */
+  /** Test seam: the issue filer's daily cap (default: OSBORN_ISSUE_FILER_DAILY_CAP, else 30; null = the filer is off, the flush files as before). */
   filerCap?: number | null
   /** Test seam: the issue filer's model call. */
   filer?: typeof runIssueFiler
@@ -86,9 +87,7 @@ export async function flushSession(sessionId: string, cwd: string, deps: FlushDe
     const repoKey = repo.toLowerCase()
     const heldHere = new Set(records.filter((r) => r.kind === 'held' && r.repo?.toLowerCase() === repoKey).map((r) => r.id))
     const repoPublic = heldHere.size > 0
-    const items = open
-      .filter((i) => !(repoPublic && i.source !== 'explicit') && !heldHere.has(i.id))
-      .sort((a, b) => (a.source === 'explicit' ? 0 : 1) - (b.source === 'explicit' ? 0 : 1))
+    const items = orderForDispatch(open.filter((i) => !(repoPublic && i.source !== 'explicit') && !heldHere.has(i.id)))
       .slice(0, MAX_BATCH)
     if (!items.length) return { status: 'nothing', filed: 0 }
     const syncToken = deps.syncToken ?? process.env.OSBORN_SYNC_TOKEN
@@ -97,14 +96,16 @@ export async function flushSession(sessionId: string, cwd: string, deps: FlushDe
     const byKey = new Map<string, string>()
     const payload: FollowThroughItem[] = []
     for (const it of items) {
-      const key = loopKey(it.kind, it.text)
+      // A plan file's text changes on every rewrite, so its key is the session and the file's id: stable for a retried
+      // flush, yet distinct per session (the server dedupes on repo and key, so two sessions' plan.md must not collide).
+      const key = loopKey(it.kind, it.kind === 'plan_file' ? `${sessionId} ${it.id}` : it.text)
       if (byKey.has(key)) continue
       byKey.set(key, it.id)
       payload.push({ key, kind: it.kind, text: it.text, source: it.source, origin: it.origin, ...(typeof it.turn === 'number' ? { turn: it.turn } : {}) })
     }
     if (!payload.length) return { status: 'nothing', filed: 0 }
 
-    // The issue filer (#457) runs here, at the flush point, only when a daily cap is set: it merges duplicates against the
+    // The issue filer (#457) runs here, at the flush point, unless filerDailyCap() is null (`0`, `off`, not a whole number): it merges duplicates against the
     // repo's open and closed issues and drops what is finished or noise. Capped or unreadable: nothing is filed, items stay open.
     const cap = deps.filerCap !== undefined ? deps.filerCap : filerDailyCap()
     const frontendUrl = deps.frontendUrl ?? osbornFrontendUrl()
@@ -113,18 +114,24 @@ export async function flushSession(sessionId: string, cwd: string, deps: FlushDe
     if (cap) {
       const room = cap - filedToday(deps.now)
       if (room <= 0) return { status: 'capped', filed: 0, repo, via }
-      const known = await fetchKnownIssues(frontendUrl, syncToken, repo, deps.fetchFn)
-      if (!known) return { status: 'error', filed: 0, repo, via, detail: 'known issues unreadable' }
+      // No usable key: say so (the flush log line prints `detail`) before the known-issues fetch, which could not help.
+      if (!deps.filer && !filerApiKey()) return { status: 'error', filed: 0, repo, via, detail: 'issue filer has no usable ANTHROPIC_API_KEY' }
+      let knownDetail: string | undefined
+      const known = await fetchKnownIssues(frontendUrl, syncToken, repo, deps.fetchFn, undefined, (d) => { knownDetail = d })
+      if (!known) return { status: 'error', filed: 0, repo, via, detail: knownDetail ? `known issues unreadable: ${knownDetail}` : 'known issues unreadable' }
       const decisions = await (deps.filer ?? runIssueFiler)(payload, known)
       if (!decisions) return { status: 'error', filed: 0, repo, via, detail: 'issue filer gave no usable answer' }
       const keep: FollowThroughItem[] = []
-      for (const d of decisions) {
+      // Payload order (the user's own asks first), so a small `room` never goes to an inferred item ahead of an explicit one.
+      const byDecision = new Map(decisions.map((d) => [d.key, d]))
+      for (const it of payload) {
+        const d = byDecision.get(it.key)!
         const id = byKey.get(d.key)!
-        const it = payload.find((p) => p.key === d.key)!
-        if (d.action === 'skip') appendLoopRecord(sessionId, cwd, { kind: 'judged', id })
+        // The user's own explicit ask is never judged away as noise: a skip or merge of one files it like 'file'.
+        if (d.action === 'skip' && it.source !== 'explicit') appendLoopRecord(sessionId, cwd, { kind: 'judged', id })
         // Not 'filed': the recap would tell the user it was filed, and the issue may be closed.
         else if (d.action === 'duplicate') appendLoopRecord(sessionId, cwd, { kind: 'judged', id })
-        else if (d.action === 'merge') merged.set(id, d.into)
+        else if (d.action === 'merge' && it.source !== 'explicit') merged.set(id, d.into)
         else if (keep.length < room) keep.push(it)
       }
       payload.splice(0, payload.length, ...keep)

@@ -9,7 +9,7 @@ import { voice, initializeLogger, type Agent } from '@livekit/agents'
 import { CloudTurnDetector } from './turn-detector-shim.js'
 import { SayPacer } from './say-pacer.js'
 import { speechRecord, appendSpeechRecord, type SpeechOutcome, type SpeechParts } from './speech-record.js'
-import { staleIdOnConsume, isStaleBlock, heardSlice, expiredChars, isExpired, ReplayScheduler, takePending, putBack, settleAfterSay, expireDecision, appendBlock, partitionForReplay, liveBlocks, joinBlocks, totalChars, type SuppressedBlock } from './stale-turn.js'
+import { staleIdOnConsume, isStaleBlock, heardSlice, playedSeconds, expiredChars, isExpired, ReplayScheduler, takePending, putBack, settleAfterSay, expireDecision, foldsIntoCut, appendBlock, partitionForReplay, liveBlocks, joinBlocks, totalChars, UnheardGap, type SuppressedBlock } from './stale-turn.js'
 import {
   Room, RoomEvent, RemoteParticipant, LocalParticipant, DisconnectReason, ParticipantKind,
 } from '@livekit/rtc-node'
@@ -63,6 +63,7 @@ import { createClaudeLLM, NAMED_AGENTS, applyTurbo, requestAuthRestart, NO_CREDI
 import { matchRepos, makeGh } from './repo-match.js'
 import { parseFeedRepos, parseSubscription, readFeed } from './feed-fetch.js'
 import { SOURCES, loadCatalog, findEntry, installSkill, agentDraft, recommend, skillProvenance, installedIds, findUpdates } from './store-catalog.js'
+import { readProjectBacklog, setBacklogState } from './project-backlog.js'
 import { parseUserAgents, mergeAgents, describeAgents, describeRoles, coreRole, AGENT_LIMITS, storeWriteRefusal, storeWriteOriginAllowed, coreSkillNames, installMissingCoreSkills, skillForkedFrom, forkSkill, removeUserSkill, addUserSkill, readUserSkill, parseFrontMatter, skillHeading, storeName, type AgentDef, type Role } from './agent-store.js'
 import { clearPipelineFastBrainSession, prewarmBM25Index, probeFastBrain, fastBrainModelStatus } from './pipeline-fastbrain.js'
 import type { FastBrainPanelResult } from './pipeline-direct-llm.js'
@@ -74,7 +75,7 @@ import { makeOfferer } from './loops-offer.js'
 import { decideNextSession, planSwitch, resolveSessionCwd, keepNonConversationItems, recoverySessionId as pickRecoverySessionId, warmParkKey, sessionMessagesDir, createSwitchGuard, scanSlugCwd, connectWorkingDir } from './session-switch.js'
 import { confirmGate, dryRunKey, REWIND_PREVIEW_TTL_MS, type RewindPreviewed } from './rewind-confirm.js'
 import { createSmitheryProxy, destroySmitheryProxy, parseSmitheryUrl, isSmitheryUrl, SmitheryAuthorizationError } from './smithery-proxy.js'
-import { DIRECT_MODE_PROMPT, PHONE_PERMISSION_DENIED, getSpokeReport, getUndeliveredNote, getInterruptedWorkNote, getNoiseCancelNote, getDroppedUnspokenNote } from './prompts.js'
+import { DIRECT_MODE_PROMPT, PHONE_PERMISSION_DENIED, getSpokeReport, getUndeliveredNote, getInterruptedWorkNote, getNoiseCancelNote, getDroppedUnspokenNote, getUnheardGapNote } from './prompts.js'
 import { MCP_CATALOG, readApprovalMode, isProjectMode, projectModeOf, writeApprovalMode, writeProjectMode, writeCrossProjectRecall, isRepoSlug } from './config.js'
 import { launchLibraryOnSessionEnd, launchLibrarySweep, librarySweepHealth, setLibraryLiveSessions, isContentLensEnabled, launchLoopsFlush, flushLastSessionThenExit } from './content/lens-launch.js'
 import { hasContentModelKey } from './content/content-llm.js'
@@ -87,7 +88,7 @@ import { sessionListEntry, cleanHistoryRows, userEchoText, TypedEchoTracker, Cli
 import { getRecallClient } from './recall-client.js'
 import { synthMeetingAudio, selectMeetingTtsProviders, isSonioxLimit } from './meeting-tts.js'
 import { MeetingTranscriptPoller } from './meeting-transcript-poller.js'
-import { envWholeNumber, missingRequiredEnv, parseAecWarmupMs, parseInterruptionMode } from './env-keys.js'
+import { envFlagOn, envWholeNumber, missingRequiredEnv, parseAecWarmupMs, parseInterruptionMode } from './env-keys.js'
 import { armPermissionPush, handleWatchAck, setWatchResultHandler, osbornFrontendUrl, notifyPhone, isWatchBridgeEnabled, phonePushPending, settlePermissionPush } from './pushover.js'
 import { startWatchGateway } from './watch-gateway.js'
 import { noiseGate, isShhCue } from './noise-gate.js'
@@ -99,13 +100,14 @@ import { SlotRegistry, buildSlotEnv, cleanUpSlotOnFailure, type SessionSlot as S
 import { PHONE_CODE_HANGUP_GRACE_MS, PHONE_CODE_TIMEOUT_MS, addCodeDigit, checkPhoneCode, heldCode, isPhoneLinePlayer as isLinePlayer, offerPhoneCode, phoneCallerAdmission, phoneCodeAction, removePhoneCaller } from './phone-code.js'
 import { alwaysScope, answerPending, answerPendingWithoutId, approvalModeAnnouncement, approvalModeLabel, autoApproval, describePermission, isAlwaysAllowed, isApprovalMode, newSessionAllows, phoneApprovalPrompt, speakablePermission, type ApprovalMode, type PermissionAnswer } from './approval-policy.js'
 import { filingRepo } from './loops-flush.js'
+import { filerApiKey, filerDailyCap } from './issue-filer.js'
 import { isFilingQuestion, sayFiling, matchVoiceAction, phoneMayChangeMode, promptHeard, sayBlocked, sayModeChanged, sayOutputs, saySessions, sayStatus, saySwitchOutcome, type SessionChoice, type VoiceAction } from './phone-voice-actions.js'
 import { readVolumeSyncStatus } from './volume-sync-status.js'
 import { llm } from '@livekit/agents'
 import { z } from 'zod'
 import { closeSessionBounded } from './lib/settle-within.js'
 import { markTranscript, markReplay, markUserState, markSay, markAudio } from './turn-timing.js'
-import { speechTimeline } from './speech-timeline.js'
+import { speechTimeline, speechTimelineHold } from './speech-timeline.js'
 
 // ============================================================
 // PIPELINE MODE: STT (Deepgram) → Claude Agent SDK → TTS
@@ -180,7 +182,7 @@ const STORE_REPLY_TYPES: Record<string, string> = {
 // core prompts, the user's skills and the catalog. Neither answers every site's CORS. The
 // room view's token route (#383) is guarded the same way: its token hears every broadcast.
 const STORE_WRITE_PATHS = new Set(['/skills/fork', '/skills/remove', '/store/install'])
-const STORE_PATHS = new Set([...STORE_WRITE_PATHS, '/packets', '/credits', '/skills', '/skills/content', '/store/catalog', '/store/entry', '/match/repos', '/feed', '/agents', '/view-token', '/project-filing', '/recall-scope'])
+const STORE_PATHS = new Set([...STORE_WRITE_PATHS, '/packets', '/credits', '/skills', '/skills/content', '/store/catalog', '/store/entry', '/match/repos', '/feed', '/agents', '/view-token', '/project-filing', '/recall-scope', '/backlog'])
 
 // Skills shipped with the package (core: maintained by Voice Native).
 const PKG_SKILLS_DIR = join(__dirname, '..', '.claude', 'skills')
@@ -384,7 +386,7 @@ let canvasKey: string | null = null
 // The live project folder (set in main), for routes that act on the focused project (#685).
 let projectDirHook: (() => string) | null = null
 /** Whether the project files to GitHub and where: the follow-through route's own target (`filingRepo`). */
-const filingState = (cwd: string) => ({ on: projectModeOf(cwd) === 'public', ...filingRepo(cwd) })
+const filingState = (cwd: string) => ({ on: projectModeOf(cwd) === 'public', ...filingRepo(cwd), ...(filerDailyCap() && !filerApiKey() ? { blocked: 'no-key' as const } : {}) })
 // Read-only room view (#383): what the live session is doing, and with
 // `withToken` a hidden, subscribe-only LiveKit token (`viewer-*`) to watch its
 // broadcast stream. Null when no room is live. Set from main().
@@ -898,6 +900,23 @@ function startApiServer(workingDir: string, port: number): void {
       } else return reply(400, { error: 'send {mode} or {repo}' })
       console.log(`🕶️ Project filing: ${JSON.stringify(filingState(dir))}`)
       return reply(200, { ...filingState(dir), dir })
+    }
+
+    if (url.pathname === '/backlog') {
+      // The focused project's backlog (#462): every session's follow-through ledger merged (GET), or one item closed (POST {key, state: done|dismissed}).
+      if (unauthorized()) return
+      const dir = projectDirHook?.() ?? workingDir
+      if (req.method === 'GET') {
+        if (storeRefused(true)) return
+        return reply(200, { dir, items: readProjectBacklog(dir) })
+      }
+      if (req.method !== 'POST') return reply(405, { error: 'method not allowed' })
+      if (storeRefused()) return
+      let body: any
+      try { body = JSON.parse((await readBodyCapped(req.iterator({ destroyOnReturn: false }), 2048)) ?? '') } catch { return reply(400, { error: 'bad request' }) }
+      if (typeof body?.key !== 'string' || (body?.state !== 'done' && body?.state !== 'dismissed')) return reply(400, { error: 'send {key, state: done|dismissed}' })
+      if (!setBacklogState(dir, body.key, body.state, 'session')) return reply(409, { error: 'unknown item or no change' })
+      return reply(200, { dir, items: readProjectBacklog(dir) })
     }
 
     if (url.pathname === '/recall-scope') {
@@ -3311,8 +3330,8 @@ async function main() {
 
   // At the slot cap the instruction is kept in the TARGET project's own ledger (#378), so it files to that project's repo, never the hub's.
   const keepQueued = (sessionId: string, cwd: string, instruction: string, project: string, typed = false): string =>
-    appendQueuedLoop(sessionId, cwd, instruction, project, { typed }) && (queuedOfferer.add(project, instruction), true) ? ` It is saved as a queued item for ${project}; it has not started.` : ''
-  // A freed slot offers ONE item this process queued to the hub (#378), never a ledger's; it never starts one on its own.
+    appendQueuedLoop(sessionId, cwd, instruction, project, { typed }) && (queuedOfferer.add(project, instruction, typed), true) ? ` It is saved as a queued item for ${project}; it has not started.` : ''
+  // A freed slot offers ONE item this process queued to the hub (#378), never a ledger's; it starts one on its own only through the opt-in backlog loop below.
   const queuedOfferer = makeOfferer({
     hubIdle: () => (currentLLM as any)?.busyState?.()?.idle ?? true,
   })
@@ -3425,13 +3444,17 @@ async function main() {
   // agent is idle and listening and the user is quiet, as one bounded [NOTIFICATION]. Never interrupts, never
   // gates anything (busyState does not read the ledger), expired rows are dropped.
   const ledgerStartedAt = Date.now()  // a result from before this agent process started is never surfaced
+  const NOTICE_GAP_MS = 20_000  // between an unprompted notice and the next
+  let lastUnheardAt = 0  // the unheard-text restatement holds work notices off too
   const noticeTimes: number[] = []  // notices sent by this process, across session switches
+  // A person is in the room, the agent is listening, the user is quiet, nothing is queued to speak, no meeting.
+  const hubQuiet = (): boolean =>
+    !!currentLLM && !!activeRoom && peopleIn(activeRoom) > 0 && !activeMeetingBotId
+    && agentState === 'listening' && userState !== 'speaking' && !haikuInFlight && !isProcessingQueue && voiceQueue.length === 0
+  const hubIdle = (): boolean => hubQuiet() && ((currentLLM as any).busyState?.()?.idle ?? false)
   function surfaceUndelivered(): void {
     try {
-      if (!workLedgerEnabled() || !currentLLM || !activeRoom || peopleIn(activeRoom) === 0) return
-      if (agentState !== 'listening' || userState === 'speaking' || haikuInFlight || isProcessingQueue || voiceQueue.length > 0) return
-      if (activeMeetingBotId) return
-      if (!((currentLLM as any).busyState?.()?.idle ?? false)) return
+      if (!workLedgerEnabled() || !hubIdle()) return
       // An id handed over that was never followed by speech stays open (and may be surfaced again, twice at most);
       // aged out only here, once the agent is idle, so a long silent tool run does not lose it.
       for (const [id, at] of workSpoken) if (Date.now() - at > 90_000) workSpoken.delete(id)
@@ -3444,7 +3467,7 @@ async function main() {
       for (const id of expiredWork(records, now)) currentLLM.recordWork?.({ kind: 'work_dropped', id, reason: 'ttl' })
       const spoken = currentLLM.recentSpoken?.() ?? []
       for (const d of staleWork(records, now, { sinceMs: ledgerStartedAt, spoken })) currentLLM.recordWork?.({ kind: 'work_dropped', id: d.id, reason: d.reason })
-      if (noticeThrottled(records, now, noticeTimes)) return
+      if (noticeThrottled(records, now, noticeTimes) || now - lastUnheardAt < NOTICE_GAP_MS) return
       // Work an earlier process opened with no result died with the restart: closed as interrupted and told once (first).
       const cut = interruptedWork(records, now, ledgerStartedAt)
       const rows = cut.length ? [] : pendingDeliveries(records, now, { sinceMs: ledgerStartedAt, spoken })
@@ -3458,7 +3481,21 @@ async function main() {
       currentLLM.chat({ chatCtx: ctx })
     } catch (err) { console.warn(`⚠️ Undelivered work surfacing failed: ${(err as Error).message}`) }
   }
-  setInterval(surfaceUndelivered, 15_000).unref()
+  // Reply text that aged out unspoken (#612) is restated once in a quiet gap, never over the user, at most one per 2 minutes.
+  function surfaceUnheard(): void {
+    try {
+      if (!speechTimelineHold() || !hubIdle()) return
+      if (noticeTimes.length && Date.now() - noticeTimes[noticeTimes.length - 1] < NOTICE_GAP_MS) return
+      const text = unheardGap.take(Date.now())
+      if (!text) return
+      lastUnheardAt = Date.now()
+      droppedUnspokenChars = Math.max(0, droppedUnspokenChars - unheardGap.takenChars)  // told here: the next user turn's dropped-text note must not count it again
+      const ctx = new llm.ChatContext()
+      ctx.addMessage({ role: 'user', content: getUnheardGapNote(text) })
+      currentLLM.chat({ chatCtx: ctx })
+    } catch (err) { console.warn(`⚠️ Unheard-text surfacing failed: ${(err as Error).message}`) }
+  }
+  setInterval(() => { surfaceUndelivered(); surfaceUnheard() }, 15_000).unref()
 
   // The hub's `dispatch` tool (dispatch.ts, dispatch-tool.ts): an in-process MCP tool, so a call is structured
   // input that the permission dialog describes as it will run. Not in allowedTools, so canUseTool and the
@@ -3477,6 +3514,34 @@ async function main() {
     return sent.ok ? `Sent to ${pick.project}. Its result comes back as a notification.` : `Not sent: ${sent.error}`
   }
   const hubTools = dispatchServers(dispatchByName)
+
+  // Backlog loop (#462), opt-in: OSBORN_BACKLOG_LOOP=on AND approval mode allow-all (the user already let tools run
+  // without asking; a dispatch is an MCP call, so ask / auto-review never get here). Sends the next item this process
+  // itself queued at the cap (never a ledger's: any agent can write those), user's own first (orderForDispatch), when
+  // the hub is idle and the user quiet; one per 10 minutes, 3 per hour. Never during a phone call or on a brain parked
+  // after one. The result comes back as the usual spoke report.
+  const loopSentAt: number[] = []
+  function runBacklogLoop(): void {
+    try {
+      if (!envFlagOn(process.env.OSBORN_BACKLOG_LOOP) || !hubQuiet()) return
+      if (inPhoneRoom() || (phoneParkedBrain && currentLLM === phoneParkedBrain)) return
+      const now = Date.now()
+      if (noticeThrottled([], now, loopSentAt, { gapMs: 10 * 60 * 1000, perHour: 3 })) return
+      // The approval mode decides, as for any tool call (an MCP call is a high tier: only allow-all approves it).
+      const auto = autoApproval(approvalMode, 'mcp__dispatch__send', {}, (currentLLM as any)?.workingDirectory)
+      if (!auto.approve) return
+      const next = queuedOfferer.takeForLoop()
+      if (!next) return
+      const input = { project: next.project, instruction: next.instruction }
+      loopSentAt.push(now)
+      void sendToFrontend({ type: 'permission_auto_approved', requestId: `backlog-loop-${now}`, toolName: 'mcp__dispatch__send', input, description: `Backlog loop sent a queued item to ${next.project}`, diff: '', mode: approvalMode, tier: auto.tier })
+      void dispatchByName(next.project, next.instruction).then((r) => {
+        console.log(`🔁 [BACKLOG-LOOP] ${next.project}: ${r}`)
+        if (r.startsWith('Not sent')) void sendToFrontend({ type: 'system', text: `Backlog loop: ${r}` })
+      })
+    } catch (err) { console.warn(`⚠️ Backlog loop failed: ${(err as Error).message}`) }
+  }
+  setInterval(runBacklogLoop, 30_000).unref()
 
   let localParticipant: LocalParticipant | null = null
   let agentState = 'initializing'
@@ -4179,7 +4244,8 @@ async function main() {
   // Turns the user cut off: their later tts_say blocks are dropped (#456)
   let staleTurnId: string | null = null
   let bargeInPausedAt: number | null = null  // diagnostic (#483): an overlap paused the agent's audio; set until it resumes or the turn hard-interrupts
-  let droppedUnspokenChars = 0  // chars of buffered reply text that expired unspoken; the next turn is told once
+  const unheardGap = new UnheardGap()
+  let droppedUnspokenChars = 0 // chars of buffered reply text that expired unspoken; the next turn is told once
 
   // Last interruption context — gathered at interrupt time, consumed when user's message arrives
   let lastInterruption: {
@@ -4188,6 +4254,7 @@ async function main() {
     suppressedBlocks: SuppressedBlock[]  // agent text we did NOT play because the user was speaking (see tts_say gate below), one entry per block with its own turn id and first-buffered time (#549)
     fullBlockText?: string  // full intended TTS block text — fallback when JSONL is empty
     messageId?: string       // the turn the barge-in cut off; marked stale only once it is consumed
+    heardNothing?: boolean   // cut before the first audio frame: spokenText is empty (#675)
     heardIsEstimate?: boolean  // spokenText came from a position or timer, not the SDK's synced transcript (#675)
     timestamp: number
   } | null = null
@@ -4212,6 +4279,24 @@ async function main() {
     }
     console.log(`🔇 Speech interrupted. Heard (${fullText.length} chars): "${fullText}" [full block was ${fullBlockLen} chars]`)
 
+    // Store at once, so a chunk flushed behind this one (or a chat() consume) sees the cut before the JSONL read ends;
+    // the tail is filled in below. Preserve any already-buffered suppressed blocks (the user may have started speaking
+    // BEFORE the previous TTS completed, and we may have already suppressed in-flight tts_say events during that overlap).
+    dropExpired(lastInterruption?.suppressedBlocks ?? [], Date.now())
+    const carriedSuppressed = liveBlocks(lastInterruption?.suppressedBlocks ?? [], Date.now())  // original ages kept
+    const stored = {
+      spokenText: fullText,
+      recentMessages: '',
+      suppressedBlocks: carriedSuppressed,
+      fullBlockText: fullBlockText && fullBlockText !== fullText ? fullBlockText : undefined,
+      messageId,
+      heardIsEstimate,
+      heardNothing: !fullText,  // an interrupted say heard nothing only when cut before its first frame (#675)
+      timestamp: Date.now(),
+    }
+    lastInterruption = stored
+    if (carriedSuppressed.length) replayTimer.arm()
+
     // Read last 10 assistant messages from JSONL (Claude's full untruncated output).
     // SessionMessage.text is pre-joined from all text content blocks.
     let recentMessages = ''
@@ -4234,23 +4319,11 @@ async function main() {
       }
     }
 
-    // Store — consumed when user's next message arrives via chat().
-    // Preserve any already-buffered suppressed blocks (the user may have started speaking
-    // BEFORE the previous TTS completed, and we may have already suppressed in-flight
-    // tts_say events that arrived during that overlap).
-    dropExpired(lastInterruption?.suppressedBlocks ?? [], Date.now())
-    const carriedSuppressed = liveBlocks(lastInterruption?.suppressedBlocks ?? [], Date.now())  // original ages kept
-    lastInterruption = {
-      spokenText: fullText,
-      recentMessages,
-      suppressedBlocks: carriedSuppressed,
-      fullBlockText: fullBlockText && fullBlockText !== fullText ? fullBlockText : undefined,
-      messageId,
-      heardIsEstimate,
-      timestamp: Date.now(),
+    // Fill the tail only into this same cut: an append replaces the object (new fields kept), a consume or clear removes it.
+    if (recentMessages && lastInterruption && lastInterruption.timestamp === stored.timestamp && lastInterruption.messageId === messageId) {
+      lastInterruption = { ...lastInterruption, recentMessages }
     }
     console.log(`📋 Interruption context stored (text: ${fullText.length} chars, JSONL: ${recentMessages.length} chars, block: ${fullBlockText?.length ?? 0} chars, suppressed carried: ${totalChars(carriedSuppressed)} chars)`)
-    if (carriedSuppressed.length) replayTimer.arm()
   }
 
   /**
@@ -4273,6 +4346,8 @@ async function main() {
   type SayItem = { text: string; messageId?: string; chunkIndex?: number; speed?: number; retired?: (id: string) => boolean }
   // Turns a barge-in cut off: their unsent chunks stay in the next prompt but are never replayed aloud.
   const cutTurnIds = new Set<string>()
+  /** A block of a turn the user cut off or that was retired (#456): never spoken, never counted as unheard. */
+  const isCutBlock = (id?: string) => (!!id && cutTurnIds.has(id)) || isStaleBlock(staleTurnId, id, (t) => !!currentLLM?.isRetiredTurnId(t))
   let currentTts: any = null
   const sayPacer = new SayPacer<SayItem>()
   let sayPumpTimer: NodeJS.Timeout | null = null
@@ -4298,7 +4373,14 @@ async function main() {
   /** Buffered blocks past the max age will never be spoken: counted for the next turn's note and recorded as stale. */
   function dropExpired(blocks: SuppressedBlock[], now: number) {
     droppedUnspokenChars += expiredChars(blocks, now)
-    for (const b of blocks) if (isExpired(b.at, now)) recordSpeech('stale', { messageId: b.turnId, unheard: b.text })
+    const heardNever: string[] = []
+    let rawChars = 0
+    for (const b of blocks) {
+      if (!isExpired(b.at, now)) continue
+      recordSpeech('stale', { messageId: b.turnId, unheard: b.text })
+      if (!isCutBlock(b.turnId)) { heardNever.push(b.text); rawChars += b.text.length }
+    }
+    if (heardNever.length) unheardGap.add(heardNever.join(' '), now, rawChars)
   }
   /** A late block from a turn the user already cut off (#456): dropped, never buffered, or the 1.2s replay could still speak it. */
   function staleSay(d: SayItem): boolean {
@@ -4322,13 +4404,15 @@ async function main() {
   }
   /** Chunks never sent to TTS are unheard text, carried to the next turn. */
   function parkUnsentSpeech(promptOnly = false) {
-    for (const d of sayPacer.clear()) {
-      if (promptOnly && d.messageId) {
-        cutTurnIds.add(d.messageId)
-        if (cutTurnIds.size > 16) cutTurnIds.delete(cutTurnIds.values().next().value)  // buffered blocks expire in 60s; only recent cuts matter
-      }
-      appendSuppressedText(d.text, d.messageId)
+    for (const d of sayPacer.clear()) parkCutText(d, promptOnly)
+  }
+  /** Unheard text carried to the next prompt; a barge-in's cut turn is never replayed aloud. */
+  function parkCutText(d: SayItem, cut = true) {
+    if (cut && d.messageId) {
+      cutTurnIds.add(d.messageId)
+      if (cutTurnIds.size > 16) cutTurnIds.delete(cutTurnIds.values().next().value)  // buffered blocks expire in 60s; only recent cuts matter
     }
+    appendSuppressedText(d.text, d.messageId)
   }
   /** Teardown (switch, join, disconnect, recovery): the old session's speech is forgotten, never carried. */
   function dropSpeech() {
@@ -4393,24 +4477,20 @@ async function main() {
 
             let spokenText: string
             let method: string
+            const unplayed = playbackStartedAt === null  // never reached its first frame: not heard at all; the SDK's last playback belongs to the chunk before it (#694, #675)
 
             if (sdkTranscript) {
-              // Best case: LiveKit gave us word-accurate transcript (requires alignedTranscript TTS)
+              // Best case: LiveKit gave us word-accurate transcript (requires alignedTranscript TTS); for an unplayed chunk, the heard end of the speech before it
               spokenText = sdkTranscript
               method = 'sdk-transcript'
-            } else if (sdkPlaybackSec > 0) {
-              // Second: LiveKit gave us playback duration — estimate chars from it
-              spokenText = heardSlice(data.text, sdkPlaybackSec * CHARS_PER_SEC)
-              method = 'sdk-position'
-            } else if (playbackStartedAt !== null) {
-              // Third: use our wall-clock timer from first audio frame
-              const elapsedSec = (Date.now() - playbackStartedAt) / 1000
-              spokenText = heardSlice(data.text, elapsedSec * CHARS_PER_SEC)
-              method = 'wall-clock'
-            } else {
-              // Fallback: interrupt fired before first frame — nothing played yet: the opening word at most (#675)
-              spokenText = heardSlice(data.text, 0)
+            } else if (unplayed) {
+              // No first frame and no synced anchor: the user heard none of this chunk, and a position would be the earlier speech's (#675)
+              spokenText = ''
               method = 'before-first-frame'
+            } else {
+              // The SDK's playback position (it may be an earlier chunk's) capped by the wall clock since this chunk's first frame
+              spokenText = heardSlice(data.text, (playedSeconds(sdkPlaybackSec, playbackStartedAt, Date.now()) ?? 0) * CHARS_PER_SEC)
+              method = sdkPlaybackSec > 0 ? 'sdk-position' : 'wall-clock'
             }
 
             console.log('🔇 Interruption estimate:', JSON.stringify({
@@ -4422,10 +4502,14 @@ async function main() {
               fullChars: data.text.length,
               heard: spokenText.slice(0, 80) + (spokenText.length > 80 ? '...' : '')
             }))
-            // A chunk that never reached its first frame was not heard at all: the SDK's last playback belongs to the one before it.
-            if (playbackStartedAt === null) recordSpeech('cut', { messageId: data.messageId, unheard: data.text })
+            if (unplayed && foldsIntoCut(lastInterruption, Date.now())) {
+              // The chunk that was playing already stored the cut; this one was flushed behind it. Keep that boundary and add this text as unheard, never replayed.
+              parkCutText(data)
+              return
+            }
+            if (unplayed) recordSpeech('cut', { messageId: data.messageId, unheard: data.text })
             else recordSpeech('cut', { messageId: data.messageId, heard: spokenText, unheard: data.text.startsWith(spokenText) ? data.text.slice(spokenText.length) : data.text, estimate: !sdkTranscript })
-            handleSpeechDone(sh, spokenText, data.text, data.messageId, !sdkTranscript)
+            handleSpeechDone(sh, spokenText, data.text, data.messageId, !sdkTranscript && !unplayed)
           } else {
             bargeInPausedAt = null
             console.log(`✅ [${sayId}] session.say DONE`)
@@ -4474,7 +4558,7 @@ async function main() {
     if (!blocks.length || !currentSession) return
     // Blocks of a turn the user cut off (a phone "stop that" interrupts without a new turn) are never spoken, but stay buffered so the next prompt still carries them; expired ones go.
     const now = Date.now()
-    const { speak, keep, expired } = partitionForReplay(blocks, now, (id) => !!id && cutTurnIds.has(id) || isStaleBlock(staleTurnId, id, (t) => !!currentLLM?.isRetiredTurnId(t)))
+    const { speak, keep, expired } = partitionForReplay(blocks, now, isCutBlock)
     lastInterruption = rest && { ...rest, suppressedBlocks: keep }
     dropExpired(blocks, now)
     if (expired) console.log(`🤐 [suppressed] REPLAY EXPIRED ${expired} block(s) older than 60s`)
@@ -4534,7 +4618,7 @@ async function main() {
   function clearInterruption(why: string, reset = false) {
     if (reset) {
       for (const b of lastInterruption?.suppressedBlocks ?? []) recordSpeech('stale', { messageId: b.turnId, unheard: b.text })
-      droppedUnspokenChars = 0; bargeInPausedAt = null
+      droppedUnspokenChars = 0; bargeInPausedAt = null; unheardGap.clear()
     }
     else if (lastInterruption?.suppressedBlocks.length) dropExpired(lastInterruption.suppressedBlocks, Date.now())
     if (lastInterruption?.suppressedBlocks.length) console.warn(`🤐 [suppressed] DISCARDED ${totalChars(lastInterruption.suppressedBlocks)} chars unspoken (${why}, agent: ${agentState}, user: ${userState})`)
@@ -4550,6 +4634,7 @@ async function main() {
   const getAndConsumeClientNotes = () => {
     const dropped = droppedUnspokenChars
     droppedUnspokenChars = 0
+    unheardGap.clear()  // this turn's note covers it
     return [clientNotes.drain(), dropped ? getDroppedUnspokenNote(dropped) : ''].filter(Boolean).join('\n')
   }
 
@@ -4576,7 +4661,9 @@ async function main() {
       suppressedText: joinBlocks(live),
       fullBlockText: heard ? lastInterruption.fullBlockText : undefined,
       heardIsEstimate: heard && !!lastInterruption.heardIsEstimate,
+      heardNothing: heard && !!lastInterruption.heardNothing,
     }
+    unheardGap.clear()  // the user's turn carries it now
     staleTurnId = staleIdOnConsume(heard ? lastInterruption : null, staleTurnId)
     if (ctx.suppressedText) console.log(`🤐 [suppressed] CONSUMED ${ctx.suppressedText.length} chars by chat() (may not reach the prompt if the turn text was empty)`)
     lastInterruption = null

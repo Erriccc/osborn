@@ -219,6 +219,10 @@ const isHandoff = (c) => {
   const b = String(c.body ?? '')
   return isBot(c.user?.login) && b.includes('Not done') && !b.startsWith('Issue agent result') && !/<!-- agent-(ci-retry|continue)/.test(b)
 }
+/** A Not done item that only waits on CI ("checks pending on <sha>", "agent-review pending on <sha>"): agent-ci-retry.yml
+ * follows the checks (a fix run when one goes red, a wrap-up when all are green), so it starts no continuation. */
+export const ciPending = (item: string) =>
+  /^`?[\w.-]+`?(?:(?:, | and |, and )`?[\w.-]+`?)* pending on `?[0-9a-f]{7,40}`?(?: \([^()]*\))?\.?$/.test(String(item ?? '').trim())
 const sameSet = (a: string[], b: string[]) => {
   const x = new Set(a.map((s) => s.trim())), y = new Set(b.map((s) => s.trim()))
   return x.size === y.size && [...x].every((s) => y.has(s))
@@ -226,26 +230,40 @@ const sameSet = (a: string[], b: string[]) => {
 
 /**
  * comments: the issue's and its PR's comments {user:{login},body,created_at,updated_at};
- * trigger: 'owner' (owner opened the issue or commented /agent), 'continue', 'rework' (the sweep's redo, in its new PR) or 'ci-retry'; moved: the PR head moved in
- * this run; runStartedAt: this run's start; continueRuns: created_at of issue-agent runs titled "Continue pr-<pr> ".
+ * trigger: 'owner' (owner opened the issue or commented /agent), 'continue', 'rework' (the sweep's redo, in its new PR), 'ci-retry' or 'wrapup'; moved: the PR head moved in
+ * this run; runStartedAt: this run's start; continueRuns: created_at of issue-agent runs titled "Continue pr-<pr> ";
+ * ciGreen: agent-review and every other check passed on the head; wrapupRan: a "Wrap-up pr-<pr> <head>" run exists.
+ * A CI fix run or wrap-up that pushed is followed by CI (agent-ci-retry.yml), never continued, or wrapped up here when its
+ * head is already green; one that pushed nothing stops
+ * (a fix run: CI is still red; a wrap-up: only when Not done has items). A Not done list of only pending checks waits for
+ * agent-ci-retry.yml, or starts the wrap-up here when the checks already went green while this run was live.
  * No `needs:founder` check: nothing removes that label after an owner /agent (#719 unapplied), so it would stop every
  * later chain on the issue; openQuestion() is the stop. 'skip' posts nothing: only when Not done is empty or the chain is
  * not this run's (CI fix run, newer /agent: a stop note would be an open question that stops that chain); else 'stop'.
  */
-export function continueDecision({ comments, trigger, moved, runStartedAt, continueRuns = [] as string[], owner = OWNER }: { comments: any[]; trigger: string; moved: boolean; runStartedAt: string; continueRuns?: string[]; owner?: string }): { action: 'dispatch'; attempt: number } | { action: 'stop' | 'skip'; reason: string } {
-  if (!['owner', 'continue', 'rework'].includes(trigger)) return { action: 'skip', reason: 'only an owner-started run, a continuation or a rework continues, never a CI fix run' }
+export function continueDecision({ comments, trigger, moved, runStartedAt, continueRuns = [] as string[], ciGreen = false, wrapupRan = false, owner = OWNER }: { comments: any[]; trigger: string; moved: boolean; runStartedAt: string; continueRuns?: string[]; ciGreen?: boolean; wrapupRan?: boolean; owner?: string }): { action: 'dispatch'; attempt: number } | { action: 'wrapup' } | { action: 'stop' | 'skip'; reason: string } {
+  const followsCi = trigger === 'ci-retry' || trigger === 'wrapup'
+  if (!['owner', 'continue', 'rework'].includes(trigger) && !followsCi) return { action: 'skip', reason: 'only an owner-started run, a continuation, a rework, a CI fix run or a wrap-up continues' }
+  // A pushed head that went green while this run was live got no wrap-up from agent-ci-retry.yml (it skips a live run).
+  if (followsCi && moved) return ciGreen && !wrapupRan ? { action: 'wrapup' }
+    : { action: 'skip', reason: 'CI on the pushed commit starts the next run (a fix run or the wrap-up)' }
   if (!Date.parse(runStartedAt)) return { action: 'stop', reason: "could not read this run's start time" }
   const cs = [...comments].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
   const since = ownerAgents(cs, owner).at(-1)?.created_at
   // That /agent started its own run, queued behind this one, and its continue job carries the chain.
   if (since && !(Date.parse(since) < Date.parse(runStartedAt))) return { action: 'skip', reason: 'a newer owner /agent started its own run' }
+  if (trigger === 'ci-retry') return { action: 'stop', reason: 'the CI fix run pushed no new commit' }
   const hand = cs.filter(isHandoff)
   const cur = hand.at(-1)
   if (!cur || !(Date.parse(cur.updated_at ?? cur.created_at) >= Date.parse(runStartedAt))) return { action: 'stop', reason: 'this run left no hand-off' }
   const left = notDone(cur.body)
   if (!left.length) return { action: 'skip', reason: 'Not done is empty' }
+  if (trigger === 'wrapup') return left.every(ciPending) ? { action: 'skip', reason: 'Not done has only pending checks' }
+    : { action: 'stop', reason: 'the wrap-up pushed nothing and Not done has items' }
   // No "Left off at:" line is fine: the next run resumes from the Not done list (issue-agent-prompt.md).
   if (openQuestion(cs, owner)) return { action: 'stop', reason: 'a question for the owner is open' }
+  if (left.every(ciPending)) return ciGreen && !wrapupRan ? { action: 'wrapup' }
+    : { action: 'skip', reason: 'only checks are pending: agent-ci-retry.yml starts the wrap-up or a fix run when they finish' }
   const prev = hand.at(-2)
   // An owner comment posted mid-run is new work for the next run, so the same Not done set is not "no progress".
   const midRun = ownerCommentsToHandle(cs, owner, runStartedAt).length > 0
@@ -266,18 +284,79 @@ export function ownerCommentsToHandle(comments: any[], owner = OWNER, since?: st
   return cs.filter((c) => c.user?.login === owner && Date.parse(c.created_at) > from)
 }
 
-/** `--continue --pr P [--issue N] --moved true|false --run-id ID --trigger T`: prints "dispatch <k>", "stop <reason>" or "skip <reason>". */
+/** issue-agent.yml's run title for the wrap-up of one head: at most one per head. */
+const wrapupTitle = (pr: number | string, sha: string) => `Wrap-up pr-${pr} ${sha}`
+
+/**
+ * agent-ci-retry.yml on a passing check: start the one wrap-up run for this head, or skip with why. Same-repo only and the
+ * PR's head being `sha` are the workflow's to check. prComments/issueComments: the PR's and its auto/<n>-* issue's
+ * comments; checkRuns/statuses: the head's; dispatchedTitles: issue-agent dispatch run titles (any state); liveTitles:
+ * titles of the issue-agent runs not finished (liveAgentRuns); liveEventTitles: those of them an issue or comment event
+ * started (titled by GitHub with the issue's or PR's title); targetTitles: the PR's and its issue's titles.
+ */
+export function wrapupDecision({ branch, pr, issue, sha, prComments = [] as any[], issueComments = [] as any[], checkRuns = [] as any[], statuses = [] as any[],
+  dispatchedTitles = [] as string[], liveTitles = [] as string[], liveEventTitles = [] as string[], targetTitles = [] as string[], now = Date.now(), owner = OWNER }: {
+  branch: string; pr: number; issue?: number | null; sha: string; prComments?: any[]; issueComments?: any[]; checkRuns?: any[]; statuses?: any[];
+  dispatchedTitles?: string[]; liveTitles?: string[]; liveEventTitles?: string[]; targetTitles?: string[]; now?: number; owner?: string }): { action: 'wrapup' } | { action: 'skip'; reason: string } {
+  if (!String(branch).startsWith('auto/') && !ownerAgents(prComments, owner).length) return { action: 'skip', reason: 'not an auto/* branch and no owner /agent comment on the PR' }
+  if (!reviewedGreen(checkRuns, statuses)) {
+    const st = checkStates(checkRuns, statuses)
+    const waiting = Object.keys(st).filter((k) => st[k] === 'pending').sort()
+    const why = st['agent-review'] !== 'pass' || !reviewedAsAgentPr(statuses) ? 'agent-review is not green on it'
+      : waiting.length ? `checks not done: ${waiting.join(', ')}` : `checks not green: ${failingChecks(st).join(', ')}`
+    return { action: 'skip', reason: `${sha.slice(0, 7)}: ${why}` }
+  }
+  if (dispatchedTitles.includes(wrapupTitle(pr, sha))) return { action: 'skip', reason: `a wrap-up run already started for ${sha.slice(0, 7)}` }
+  // A live issue-agent run for this PR (queued or waiting ones too, so a wrap-up never takes an owner's queued /agent's place in
+  // the shared concurrency group): a dispatch titled for it, its issue's fan-out start, an issue or comment run titled with
+  // the PR's or issue's title, or an owner /agent newer than the newest run result (an issue_comment run's title does not
+  // name the PR; 150 minutes: the agent job's 90-minute limit plus time queued behind another run).
+  const all = [...prComments, ...issueComments]
+  const asked = Math.max(0, ...ownerAgents(all, owner).map((c) => Date.parse(c.created_at)))
+  const result = Math.max(0, ...all.filter((c) => isBot(c.user?.login) && /^Issue agent (result|run ended)/.test(String(c.body ?? ''))).map((c) => Date.parse(c.created_at)))
+  const targets = targetTitles.filter(Boolean)
+  if (liveTitles.some((t) => runFor(t, pr, ['Continue', 'CI retry', 'Rework', 'Wrap-up']) || (!!issue && t === `Start issue-${issue}`))
+    || liveEventTitles.some((t) => targets.includes(t)) || (asked > result && now - asked < 150 * 60e3))
+    return { action: 'skip', reason: 'an issue-agent run for this PR is live; its continue job starts the wrap-up' }
+  return { action: 'wrapup' }
+}
+
+const cliArg = (argv: string[], k: string) => { const i = argv.indexOf(k); return i >= 0 ? String(argv[i + 1] ?? '') : '' }
+const dispatchedRuns = () => gh(`repos/${REPO}/actions/workflows/issue-agent.yml/runs?event=workflow_dispatch&per_page=100`).flatMap((p) => p.workflow_runs ?? [])
+
+/** `--continue --pr P [--issue N] --moved true|false [--sha HEAD] --run-id ID --trigger T`: prints "dispatch <k>", "wrapup", "stop <reason>" or "skip <reason>". */
 function continueCli(argv: string[]) {
-  const arg = (k: string) => { const i = argv.indexOf(k); return i >= 0 ? String(argv[i + 1] ?? '') : '' }
+  const arg = (k: string) => cliArg(argv, k)
   const pr = arg('--pr'), issue = arg('--issue'), runId = arg('--run-id')
   if (!/^\d+$/.test(pr) || !/^\d+$/.test(runId) || (issue && !/^\d+$/.test(issue))) return 'stop bad arguments to the continue decision'
   const nums = [...new Set([pr, issue].filter(Boolean))]
   const comments = nums.flatMap((n) => gh(`repos/${REPO}/issues/${n}/comments?per_page=100`))
   const runStartedAt = gh(`repos/${REPO}/actions/runs/${runId}`)[0]?.run_started_at
-  const continueRuns = gh(`repos/${REPO}/actions/workflows/issue-agent.yml/runs?event=workflow_dispatch&per_page=100`)
-    .flatMap((p) => p.workflow_runs ?? []).filter((r) => runFor(r.display_title, +pr, ['Continue'])).map((r) => r.created_at)
-  const d = continueDecision({ comments, trigger: arg('--trigger'), moved: arg('--moved') === 'true', runStartedAt, continueRuns })
-  return d.action === 'dispatch' ? `dispatch ${d.attempt}` : `${d.action} ${d.reason}`
+  const dispatched = dispatchedRuns()
+  const continueRuns = dispatched.filter((r) => runFor(r.display_title, +pr, ['Continue'])).map((r) => r.created_at)
+  // The head's checks, as the hourly sweep reads them.
+  const sha = SHA.test(arg('--sha')) ? arg('--sha') : ''
+  const h = sha ? headChecks(sha) : null
+  const ciGreen = !!h && reviewedGreen(h.checkRuns, h.statuses)
+  const wrapupRan = !!sha && dispatched.some((r) => r.display_title === wrapupTitle(pr, sha))
+  const d = continueDecision({ comments, trigger: arg('--trigger'), moved: arg('--moved') === 'true', runStartedAt, continueRuns, ciGreen, wrapupRan })
+  return d.action === 'dispatch' ? `dispatch ${d.attempt}` : d.action === 'wrapup' ? 'wrapup' : `${d.action} ${d.reason}`
+}
+
+/** `--wrapup --pr P --branch B --sha HEAD [--issue N]` (agent-ci-retry.yml, a check passed): prints "wrapup" or "skip <reason>". */
+function wrapupCli(argv: string[]) {
+  const arg = (k: string) => cliArg(argv, k)
+  const pr = arg('--pr'), issue = arg('--issue'), sha = arg('--sha'), branch = arg('--branch')
+  if (!/^\d+$/.test(pr) || !SHA.test(sha) || !branch || (issue && !/^\d+$/.test(issue))) return 'skip bad arguments to the wrap-up decision'
+  const h = headChecks(sha)
+  if (!h) return "skip could not read the head's checks"
+  const live = liveAgentRuns()
+  const d = wrapupDecision({ branch, pr: +pr, issue: issue ? +issue : null, sha, ...h,
+    prComments: gh(`repos/${REPO}/issues/${pr}/comments?per_page=100`), issueComments: issue ? gh(`repos/${REPO}/issues/${issue}/comments?per_page=100`) : [],
+    dispatchedTitles: dispatchedRuns().map((r) => r.display_title), liveTitles: live.map((r) => r.display_title),
+    liveEventTitles: live.filter((r) => r.event !== 'workflow_dispatch').map((r) => r.display_title),
+    targetTitles: [pr, issue].filter(Boolean).map((n) => ghOne(`repos/${REPO}/issues/${n}`).title) })
+  return d.action === 'wrapup' ? 'wrapup' : `skip ${d.reason}`
 }
 
 // ---- Close? and stale agent PRs (hourly ledger run). The sweep decides here; backlog-ledger.yml's stale-act job,
@@ -348,6 +427,13 @@ export const failingChecks = (st: Record<string, string>) => Object.keys(st).fil
 /** The main ruleset's required checks all pass; with none required, every check passes (no checks at all counts as green). */
 export const checksGreen = (st: Record<string, string>, required: string[] = []) =>
   required.length ? required.every((c) => st[c] === 'pass') : Object.values(st).every((v) => v === 'pass')
+/** agent-review's pass is a review: agent-review.yml passes any other PR as "not an agent PR". */
+const reviewedAsAgentPr = (statuses: any[] = []) => !statuses.some((s) => s.context === 'agent-review' && s.description === 'not an agent PR')
+/** agent-review passed as a review on the head and every other check passed (the wrap-up's bar). */
+const reviewedGreen = (checkRuns: any[] = [], statuses: any[] = []) => {
+  const st = checkStates(checkRuns, statuses)
+  return st['agent-review'] === 'pass' && reviewedAsAgentPr(statuses) && checksGreen(st)
+}
 
 /**
  * A person touched the PR: a commit by a GitHub user other than the bots and the owner identity the agent commits as
@@ -482,6 +568,15 @@ function staleOne(p, { queueHead, pred, marker, own, comments, waiting, now, own
 }
 
 const tryGh = <T,>(f: () => T, fallback: T): T => { try { return f() } catch (e) { console.error(`gh: ${String((e as Error)?.message).split('\n')[0]}`); return fallback } }
+/** A commit's check runs and commit statuses, or null when GitHub could not be read. */
+const headChecks = (sha: string): { checkRuns: any[]; statuses: any[] } | null => tryGh(() => ({
+  checkRuns: gh(`repos/${REPO}/commits/${sha}/check-runs?per_page=100`).flatMap((x) => x.check_runs ?? []),
+  statuses: ghOne(`repos/${REPO}/commits/${sha}/status`).statuses ?? [] }), null)
+/** A commit's check states (checkStates), or null when GitHub could not be read. */
+const headStates = (sha: string) => { const h = headChecks(sha); return h && checkStates(h.checkRuns, h.statuses) }
+/** The issue-agent runs that have not finished (every unfinished run state). */
+export const liveAgentRuns = () => ['queued', 'in_progress', 'waiting', 'pending', 'requested'].flatMap((st) =>
+  gh(`repos/${REPO}/actions/workflows/issue-agent.yml/runs?status=${st}&per_page=100`).flatMap((p) => p.workflow_runs ?? []))
 
 /** Facts planStale needs for every open PR; full detail (commits, runs, mergeability) only for agent PRs. */
 function staleFacts(openPrs: any[]) {
@@ -495,8 +590,7 @@ function staleFacts(openPrs: any[]) {
     const agent = isBot(p.user?.login) && linkedIssue({ head: { ref: p.head?.ref } }) !== null
     const base = { number: p.number, title: p.title, body: p.body, created_at: p.created_at, draft: !!p.draft, state: p.state, agent, headSha: p.head?.sha, headRef: p.head?.ref }
     if (p.draft && !agent) return base
-    const st = tryGh(() => checkStates(gh(`repos/${REPO}/commits/${p.head.sha}/check-runs?per_page=100`).flatMap((x) => x.check_runs ?? []),
-      ghOne(`repos/${REPO}/commits/${p.head.sha}/status`).statuses ?? []), null)
+    const st = headStates(p.head.sha)
     const facts = { ...base, green: st ? checksGreen(st, required) : null, failing: st ? failingChecks(st) : [] }
     if (!agent) return facts
     const full = tryGh(() => ghOne(`repos/${REPO}/pulls/${p.number}`), {} as any)
@@ -535,6 +629,7 @@ export const ghSend = (method: string, path: string, body: object) =>
 
 const isMain = process.argv[1] === fileURLToPath(import.meta.url)
 if (isMain && process.argv.includes('--continue')) console.log(continueCli(process.argv))
+else if (isMain && process.argv.includes('--wrapup')) console.log(wrapupCli(process.argv))
 else if (isMain) {
   const config = readConfig()
   const items = gh(`repos/${REPO}/issues?state=open&per_page=100`)

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { parseClaim } from '../src/claim.js'
-import { sweep, render, refs, ledger, renderLedger, refsOnly, notDone, findLedger, writeLedger, quote, groupComments, openQuestion, continueDecision, ownerCommentsToHandle, LEDGER_MARKER, LEDGER_TITLE,
+import { sweep, render, refs, ledger, renderLedger, refsOnly, notDone, findLedger, writeLedger, quote, groupComments, openQuestion, continueDecision, ciPending, ownerCommentsToHandle, LEDGER_MARKER, LEDGER_TITLE,
   linkedByMergedPrs, proofPosted, PROOF_MARKER } from '../../scripts/issue-sweep.js'
 
 const now = Date.parse('2026-11-24T00:00:00Z')
@@ -207,6 +207,35 @@ assert.deepEqual(continueDecision({ ...base, comments: [...base.comments, cc('Er
 // Never after a CI fix run, nor for an unknown trigger.
 assert.equal(continueDecision({ ...base, trigger: 'ci-retry' }).action, 'skip')
 assert.equal(continueDecision({ ...base, trigger: '' }).action, 'skip')
+// The agent never waits on CI: a hand-off of only pending checks starts no continuation (agent-ci-retry.yml follows them).
+for (const item of ['checks pending on abc1234', 'agent-review pending on `0123456789abcdef0123456789abcdef01234567`', 'typecheck, agent-tests and frontend-lint pending on deadbee (run 1)'])
+  assert.ok(ciPending(item), item)
+for (const item of ['wire the API', 'tests', 'agent-review did not run', 'checks failed on abc1234', 'pending on owner answer',
+  'wire the API, checks pending on abc1234', 'wire the API and checks pending on abc1234', 'checks pending on ABC1234', 'checks pending on abc1234 and then wire the API'])
+  assert.ok(!ciPending(item), item)
+{
+  const pend = [base.comments[0], prevHand, curHand('Not done:\n- [ ] checks pending on abc1234\n- [ ] agent-review pending on abc1234')]
+  assert.equal(continueDecision({ ...base, comments: pend }).action, 'skip', 'pending checks alone: no continuation')
+  assert.deepEqual(continueDecision({ ...base, comments: pend, ciGreen: true }), { action: 'wrapup' }, 'checks went green while the run was live: the wrap-up starts here')
+  assert.equal(continueDecision({ ...base, comments: pend, ciGreen: true, wrapupRan: true }).action, 'skip', 'at most one wrap-up per head')
+  assert.equal(continueDecision({ ...base, trigger: 'continue', comments: pend, ciGreen: true }).action, 'wrapup')
+  const mixed = [base.comments[0], prevHand, curHand('Not done:\n- [ ] checks pending on abc1234\n- [ ] tests')]
+  assert.deepEqual(continueDecision({ ...base, comments: mixed }), { action: 'dispatch', attempt: 1 }, 'real work left still continues')
+  assert.equal(continueDecision({ ...base, comments: [...pend, cc(BOTL, 'Question for owner: which?', 0.5)], ciGreen: true }).action, 'stop', 'an open question still stops')
+  // A CI fix run or wrap-up that pushed is followed by CI; one that pushed nothing stops (no hard cap on fix runs).
+  assert.equal(continueDecision({ ...base, trigger: 'wrapup' }).action, 'skip', 'a wrap-up that pushed: CI starts the next run')
+  // Its pushed head went green while it was live (agent-ci-retry.yml skipped the live run): the wrap-up starts here, once.
+  for (const trigger of ['ci-retry', 'wrapup']) {
+    assert.deepEqual(continueDecision({ ...base, trigger, moved: true, ciGreen: true }), { action: 'wrapup' }, `${trigger} pushed, head green`)
+    assert.equal(continueDecision({ ...base, trigger, moved: true, ciGreen: true, wrapupRan: true }).action, 'skip', `${trigger} pushed, wrap-up already ran`)
+  }
+  assert.deepEqual(continueDecision({ ...base, trigger: 'ci-retry', moved: false }), { action: 'stop', reason: 'the CI fix run pushed no new commit' })
+  assert.equal(continueDecision({ ...base, trigger: 'ci-retry', moved: false, comments: [...base.comments, cc('Erriccc', '/agent fix it', 2)] }).action, 'skip', 'a newer /agent carries the chain')
+  assert.equal(continueDecision({ ...base, trigger: 'wrapup', moved: false, comments: [base.comments[0], prevHand, curHand('Not done: nothing')] }).action, 'skip', 'a finished wrap-up ends quietly')
+  assert.equal(continueDecision({ ...base, trigger: 'wrapup', moved: false, comments: [base.comments[0], prevHand, curHand('Not done:\n- [ ] [MINOR] a.ts:1 x')] }).reason,
+    'the wrap-up pushed nothing and Not done has items', 'MINOR findings left on a draft go to the owner')
+  assert.equal(continueDecision({ ...base, trigger: 'wrapup', moved: false, comments: pend }).action, 'skip')
+}
 // The workflow's continue step: every non-dispatch, non-skip outcome writes the stop note; skip writes nothing.
 {
   const { readFileSync, mkdtempSync, existsSync } = await import('node:fs')
@@ -224,6 +253,7 @@ assert.equal(continueDecision({ ...base, trigger: '' }).action, 'skip')
     return { out, note: existsSync(`${dir}/continue-stop.md`) ? readFileSync(`${dir}/continue-stop.md`, 'utf8') : null }
   }
   assert.deepEqual(decide('npm noise\ndispatch 2'), { out: 'attempt=2\n', note: null })
+  assert.deepEqual(decide('wrapup'), { out: 'attempt=1\nmode=wrapup\n', note: null }, 'the wrap-up goes through continue-dispatch')
   assert.deepEqual(decide('skip Not done is empty'), { out: '', note: null }, 'a finished run posts nothing')
   const s1 = decide('stop a question for the owner is open')
   assert.equal(s1.out, 'stop=true\n')

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { staleIdOnConsume, isStaleBlock, currentIdOnPush, ReplayScheduler, takePending, putBack, settleAfterSay, isExpired, expireDecision, appendBlock, partitionForReplay, liveBlocks, joinBlocks, expiredChars, heardSlice } from '../src/stale-turn.js'
+import { wasCut, foldsIntoCut, staleIdOnConsume, isStaleBlock, currentIdOnPush, ReplayScheduler, takePending, putBack, settleAfterSay, isExpired, expireDecision, appendBlock, partitionForReplay, liveBlocks, joinBlocks, expiredChars, heardSlice, playedSeconds } from '../src/stale-turn.js'
 import { noiseGate } from '../src/noise-gate.js'
 
 let stale: string | null = null
@@ -192,7 +192,7 @@ assert.equal(isExpired(0, 60_000), false); assert.equal(isExpired(0, 60_001), tr
 // B3: heardSlice
 assert.equal(heardSlice('hello world again', 8), 'hello', 'cut at the last space')
 assert.equal(heardSlice('extraordinarily long', 5), 'extra', 'first word longer than charCount: the chars, not the whole block')
-assert.equal(heardSlice('hi there', 0), 'hi', 'nothing measurable played: only the first word, never the whole block (#675)')
+assert.equal(heardSlice('hi there', 0), 'hi', 'a zero position still gives the first word, never the whole block')
 assert.equal(heardSlice('hi there and more', 0.03 * 14), 'hi', 'a 0.03 s position is not the whole reply')
 assert.equal(heardSlice('single', 0), 'single', 'one word: nothing shorter to claim')
 assert.equal(heardSlice('short', 99), 'short', 'clamped to the text')
@@ -205,5 +205,40 @@ assert.equal(heardSlice('one\ntwo three', 9), 'one\ntwo', 'cut at the last white
   assert.equal(expiredChars(bs, 60_100), 4)
   assert.equal(expiredChars(bs, 1000), 0)
   assert.equal(partitionForReplay(bs, 60_100, () => false).expired, 1)
+}
+
+// #675: a cut before the first audio frame heard nothing, and still counts as an interruption
+{
+  const { getInterruptedNote } = await import('../src/prompts.js')
+  const nothing = { spokenText: '', heardNothing: true, messageId: 'T1' }
+  assert.equal(wasCut(nothing), true, 'heard nothing is still a cut')
+  assert.equal(wasCut({ spokenText: '' }), false, 'buffer-only context is not a cut')
+  assert.equal(staleIdOnConsume(nothing, null), 'T1', 'the cut turn goes stale')
+  assert.equal(expireDecision({ ...nothing, recentMessages: '', suppressedBlocks: [], timestamp: 59_500 }, 60_100), 'drop-blocks', 'a recent nothing-heard cut survives its expired blocks')
+  const note = getInterruptedNote({ ...nothing, fullBlockText: 'Second part.', recentMessages: 'First part. Second part.', userText: 'wait', liveSubagents: [] })
+  assert.match(note, /heard before cutoff: nothing of the part being spoken/)
+  assert.match(note, /everything after it are unheard:\n"Second part\."/, 'the unplayed part is quoted so earlier, played chunks are not taken as unheard')
+  assert.doesNotMatch(note, /estimate from playback timing/)
+  assert.doesNotMatch(note, /quoted heard text/, 'the unheard part is not called heard')
+  assert.equal(getInterruptedNote({ ...nothing, fullBlockText: 'Zed.', recentMessages: '', userText: 'wait', liveSubagents: [] }).split('Zed.').length - 1, 1, 'the unplayed block is quoted once')
+  assert.match(getInterruptedNote({ spokenText: 'Hello', recentMessages: 'Hello there', userText: 'wait', liveSubagents: [] }), /heard before cutoff:\n"Hello"/)
+}
+
+// #675: an unplayed chunk behind a fresh cut folds into it; a buffer-only or old context does not
+{
+  const cut = { spokenText: 'Hi', timestamp: 10_000 }
+  assert.equal(foldsIntoCut(cut, 10_500), true, 'fresh cut with heard text')
+  assert.equal(foldsIntoCut({ spokenText: '', heardNothing: true, timestamp: 10_000 }, 11_999), true, 'fresh nothing-heard cut')
+  assert.equal(foldsIntoCut(cut, 12_000), false, 'window over')
+  assert.equal(foldsIntoCut({ spokenText: '', timestamp: 10_000 }, 10_100), false, 'buffer-only is not a cut')
+  assert.equal(foldsIntoCut(null, 0), false)
+}
+
+// #711 stage 3: the SDK's position never counts for more than this chunk's own wall clock
+{
+  assert.equal(playedSeconds(3, null, 5000), null, 'no first frame: nothing played')
+  assert.equal(playedSeconds(3, 4700, 5000), 0.3, 'stale earlier-chunk position capped by this chunk')
+  assert.equal(playedSeconds(0.2, 4000, 5000), 0.2, 'a smaller SDK position is kept')
+  assert.equal(playedSeconds(0, 4000, 5000), 1, 'no SDK position: wall clock')
 }
 console.log('stale-turn: ok')

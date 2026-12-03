@@ -148,10 +148,16 @@ try {
       rmSync(bin, { recursive: true, force: true })
     }
   })
-  t('the agent records no review in CI and may watch checks and mark ready', () => {
+  t('the agent records no review in CI, reads checks once (never waits on them) and may mark ready', () => {
     const wf = readFileSync(join(ROOT, '.github', 'workflows', 'issue-agent.yml'), 'utf8')
     assert.doesNotMatch(wf, /record-review\.sh (steward-reviewed|pre-pr-reviewed|pre-pr-findings-open)/)
     for (const tool of ['gh pr ready:*', 'gh pr checks:*']) assert.ok(wf.includes(`"Bash(${tool})"`), tool)
+    // Runners are the bottleneck: no long Bash timeout for a watch, and the prompt and gate never ask for one.
+    assert.doesNotMatch(wf, /BASH_MAX_TIMEOUT_MS/)
+    const prompt = readFileSync(join(ROOT, '.github', 'issue-agent-prompt.md'), 'utf8')
+    assert.match(prompt, /never run `gh pr checks --watch`/)
+    assert.doesNotMatch(prompt.replace('never run `gh pr checks --watch`', '').replace('(no `--watch`)', ''), /--watch/)
+    assert.doesNotMatch(readFileSync(join(ROOT, '.claude', 'hooks', 'pre-pr-gate.py'), 'utf8'), /--watch/)
     const review = parseYaml(readFileSync(join(ROOT, '.github', 'workflows', 'agent-review.yml'), 'utf8'))
     assert.deepEqual(Object.keys(review.on).sort(), ['pull_request', 'workflow_dispatch'], 'pull_request_target is blocked on public repos by default')
     assert.deepEqual(review.permissions, {})

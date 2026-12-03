@@ -67,6 +67,9 @@ export interface MatchResult {
   notes: string[]
 }
 
+/** A repo's help-wanted label, whatever it is called ("help wanted", "help-wanted", "status: help wanted"). */
+export const HELP_WANTED = /help[- ]wanted/i
+
 // ── Exclusions ───────────────────────────────────────────────────────────────
 
 const NO_OUTSIDE = [
@@ -259,7 +262,7 @@ export async function readFacts(gh: GhGet, item: any, now = Date.now()): Promise
       agentsFile, devSetup: has('.devcontainer') || has('devcontainer.json') || has('.devcontainer.json') || has('flake.nix') || has('docker-compose.yml') || has('Makefile'),
       ci: has('.github/workflows'),
     },
-    labels: { goodFirst: labels.find((l) => /good[- ]first[- ](?:issue|bug)|beginner|starter/i.test(l)) ?? null, helpWanted: labels.find((l) => /help[- ]wanted/i.test(l)) ?? null },
+    labels: { goodFirst: labels.find((l) => /good[- ]first[- ](?:issue|bug)|beginner|starter/i.test(l)) ?? null, helpWanted: labels.find((l) => HELP_WANTED.test(l)) ?? null },
     stance: stanceOf(optFile, labels, [readme, contributing].filter((t): t is string => typeof t === 'string').map((t) => t.slice(0, 40_000))),
     fetchedAt: now,
   }
