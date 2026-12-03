@@ -28,16 +28,29 @@ const items = [
 const known = [{ number: 7, title: 'Old', state: 'closed' as const, url: 'https://github.com/o/r/issues/7' }]
 const reply = (d: unknown[]) => JSON.stringify({ decisions: d })
 
-await t('cap: unset = 30; 0, off, junk or no API key = off; whole number overrides', () => {
-  const K = { ANTHROPIC_API_KEY: 'sk-ant-test-0123456789' }
-  assert.equal(F.filerDailyCap({ ...K }), 30)
-  assert.equal(F.filerDailyCap({}), null)
-  assert.equal(F.filerDailyCap({ ...K, ANTHROPIC_BASE_URL: 'https://gateway.example.com' }), null)
-  assert.equal(F.filerDailyCap({ ...K, ANTHROPIC_BASE_URL: 'https://api.anthropic.com' }), 30)
-  assert.equal(F.filerDailyCap({ ...K, OSBORN_ISSUE_FILER_DAILY_CAP: '0' }), null)
-  assert.equal(F.filerDailyCap({ ...K, OSBORN_ISSUE_FILER_DAILY_CAP: 'off' }), null)
-  assert.equal(F.filerDailyCap({ ...K, OSBORN_ISSUE_FILER_DAILY_CAP: '2.5' }), null)
-  assert.equal(F.filerDailyCap({ ...K, OSBORN_ISSUE_FILER_DAILY_CAP: '5' }), 5)
+await t('cap: unset = 30 (with or without a key: no fallback to unfiltered filing); 0, off or junk = off; whole number overrides', () => {
+  assert.equal(F.filerDailyCap({}), 30)
+  assert.equal(F.filerDailyCap({ ANTHROPIC_BASE_URL: 'https://gateway.example.com' }), 30)
+  assert.equal(F.filerDailyCap({ OSBORN_ISSUE_FILER_DAILY_CAP: '0' }), null)
+  assert.equal(F.filerDailyCap({ OSBORN_ISSUE_FILER_DAILY_CAP: 'off' }), null)
+  assert.equal(F.filerDailyCap({ OSBORN_ISSUE_FILER_DAILY_CAP: '2.5' }), null)
+  assert.equal(F.filerDailyCap({ OSBORN_ISSUE_FILER_DAILY_CAP: '5' }), 5)
+})
+
+await t('filer: no key, or a gateway base URL, calls nothing and answers null (items stay open)', async () => {
+  const saved = { k: process.env.ANTHROPIC_API_KEY, b: process.env.ANTHROPIC_BASE_URL }
+  let calls = 0
+  const fetchFn = (async () => { calls++; return new Response('{}', { status: 200 }) }) as any
+  try {
+    delete process.env.ANTHROPIC_API_KEY; delete process.env.ANTHROPIC_BASE_URL
+    assert.equal(await F.runIssueFiler(items as any, known, { fetchFn }), null)
+    process.env.ANTHROPIC_API_KEY = 'sk-ant-test-0123456789'; process.env.ANTHROPIC_BASE_URL = 'https://gateway.example.com'
+    assert.equal(await F.runIssueFiler(items as any, known, { fetchFn }), null)
+    assert.equal(calls, 0)
+  } finally {
+    if (saved.k === undefined) delete process.env.ANTHROPIC_API_KEY; else process.env.ANTHROPIC_API_KEY = saved.k
+    if (saved.b === undefined) delete process.env.ANTHROPIC_BASE_URL; else process.env.ANTHROPIC_BASE_URL = saved.b
+  }
 })
 
 await t('daily count resets on a new UTC day', () => {

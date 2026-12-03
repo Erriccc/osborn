@@ -4,8 +4,8 @@
  * Runs only at a follow-through flush point (flushSession), never per delegation: it reads one batch of open
  * ledger items plus the repo's recent issues (open and closed) and decides per item: file, duplicate of an
  * existing issue, merge into another item of the batch, or skip. Capture stays code-only. The daily cap is a
- * product choice: 30 a day, overridable with OSBORN_ISSUE_FILER_DAILY_CAP; `0`, `off`, no ANTHROPIC_API_KEY
- * or a non-Anthropic ANTHROPIC_BASE_URL turns the filer off and the flush files exactly as before.
+ * product choice: 30 a day, overridable with OSBORN_ISSUE_FILER_DAILY_CAP; only `0`/`off` turns the filer off
+ * (the flush then files as before). There is no fallback to unfiltered filing when it cannot run (#457).
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -22,12 +22,8 @@ const MAX_TOKENS = 1500
 /** Issues the filer may create per machine per UTC day (owner's choice on #457). */
 const DEFAULT_FILER_DAILY_CAP = 30
 
-/** The daily cap on issues the filer may create: unset = 30, a whole number of 1 or more, `0`/`off`/any other value = the filer is off.
- *  With no direct Anthropic key the filer cannot run, so it is off and the flush files as before. */
+/** The daily cap on issues the filer may create: unset = 30, a whole number of 1 or more, `0`/`off`/any other value = the filer is off. */
 export function filerDailyCap(env: NodeJS.ProcessEnv = process.env): number | null {
-  if (!cleanEnvKey(env.ANTHROPIC_API_KEY)) return null
-  // The filer calls api.anthropic.com directly; a gateway key would fail every flush and file nothing.
-  if (env.ANTHROPIC_BASE_URL?.trim() && !/^https:\/\/api\.anthropic\.com\/?$/.test(env.ANTHROPIC_BASE_URL.trim())) return null
   const raw = env.OSBORN_ISSUE_FILER_DAILY_CAP
   return raw?.trim() ? envWholeNumber(raw) || null : DEFAULT_FILER_DAILY_CAP
 }
@@ -97,8 +93,11 @@ export async function runIssueFiler(
   items: FilerItem[], known: KnownIssue[],
   opts: { apiKey?: string; fetchFn?: typeof fetch } = {},
 ): Promise<FilerDecision[] | null> {
-  const apiKey = opts.apiKey ?? cleanEnvKey(process.env.ANTHROPIC_API_KEY)
-  if (!apiKey || !items.length) return null
+  // A gateway's key is never sent to api.anthropic.com: with one set, the filer has no key and nothing is filed.
+  const base = process.env.ANTHROPIC_BASE_URL?.trim()
+  const apiKey = opts.apiKey ?? (base && !/^https:\/\/api\.anthropic\.com\/?$/.test(base) ? '' : cleanEnvKey(process.env.ANTHROPIC_API_KEY))
+  if (!items.length) return null
+  if (!apiKey) { console.warn('[issue-filer] no ANTHROPIC_API_KEY for api.anthropic.com; nothing filed, items stay open'); return null }
   try {
     const r = await (opts.fetchFn ?? fetch)('https://api.anthropic.com/v1/messages', {
       method: 'POST',
