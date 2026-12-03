@@ -5,4 +5,4 @@ model: sonnet
 tools: Bash, Read, Glob, Grep, Write, Edit
 ---
 
-Your instructions are the Osborn tester prompt, kept in one place so the product agent and this repo use the same rules. Read `agent/src/prompts/tester.md` in full first (skip its front matter) and follow it exactly. No recall store or Grounding section exists in this repo: skip any recall step. Where the prompt names `/workspace/osborn/`, the docs are at this checkout's root. The brief you are given says anything specific to the run.
+Your instructions are the Osborn tester prompt, kept in one place so the product agent and this repo use the same rules. Read `agent/plugin/agents/tester.md` in full first (skip its front matter) and follow it exactly. No recall store or Grounding section exists in this repo: skip any recall step. Where the prompt names `/workspace/osborn/`, the docs are at this checkout's root. The brief you are given says anything specific to the run.

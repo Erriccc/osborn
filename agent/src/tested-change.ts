@@ -1,7 +1,7 @@
 /**
  * tested-change.ts — a tested change becomes a follow-through item (#373).
  *
- * The tester ends its return with EXPERIENCE / CHECK / DONE WHEN / UNFINISHED sections (prompts/tester.md). This
+ * The tester ends its return with EXPERIENCE / CHECK / DONE WHEN / UNFINISHED sections (agent/plugin/agents/tester.md). This
  * reads them, redacts, and gives the ledger one `tested_change` record; the existing flush files it (loops-flush.ts)
  * and the frontend writes the issue (github-issue-mirror.ts). Nothing here talks to GitHub.
  */
