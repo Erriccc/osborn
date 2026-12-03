@@ -54,7 +54,7 @@ export const outboundSnapshot = (s: TangentSnapshot): TangentSnapshot => ({
 })
 
 /** A JSON POST to a follow-through route, signed with the machine's sync token. */
-const postToFrontend = (fetchFn: typeof fetch, url: string, syncToken: string, body: unknown, timeoutMs: number) => fetchFn(url, {
+export const postToFrontend = (fetchFn: typeof fetch, url: string, syncToken: string, body: unknown, timeoutMs: number) => fetchFn(url, {
   method: 'POST',
   headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${syncToken}` },
   body: JSON.stringify(body),
@@ -62,7 +62,7 @@ const postToFrontend = (fetchFn: typeof fetch, url: string, syncToken: string, b
 })
 
 /** A refused reply as a log detail: the HTTP status and the route's own reason ("not allowed", "repo not allowed", ...). */
-const refusalDetail = (status: number, body: any): string =>
+export const refusalDetail = (status: number, body: any): string =>
   `http ${status}${typeof body?.error === 'string' ? `: ${body.error.slice(0, 80)}` : ''}`
 
 /** The frontend's answer to POST /api/follow-through, read strictly: anything unexpected is an error. */
