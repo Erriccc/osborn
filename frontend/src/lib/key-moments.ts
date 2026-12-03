@@ -132,4 +132,4 @@ export function checkpointAt(rows: { id: string; role: string; content: string }
   return null
 }
 
-export interface FileRestoreState { checkpointId: string; phase: 'previewing' | 'confirm' | 'restoring' | 'done' | 'error'; files?: string[]; insertions?: number; deletions?: number; error?: string }
+export interface FileRestoreState { checkpointId: string; phase: 'previewing' | 'confirm' | 'restoring' | 'done' | 'error'; files?: string[]; insertions?: number; deletions?: number; skipped?: number; error?: string }

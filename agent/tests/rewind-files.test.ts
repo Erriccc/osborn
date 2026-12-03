@@ -19,6 +19,8 @@ for (const type of ['rewind_files_preview', 'rewind_files_confirm']) {
 const handler = idx.slice(idx.indexOf("data.type === 'rewind_files_preview'"), idx.indexOf("data.type === 'cancel_session_switch'"))
 assert.match(handler, /confirmGate\(/, 'the confirm goes through the pure gate')
 assert.match(handler, /rewindToPrompt/, 'confirm rewinds only the persistent query the preview checked')
+assert.match(handler, /filesRestored\(ok\.filesChanged\)/, 'the restore note lists what the SDK restored, not the dry run')
+assert.match(handler, /skippedLinks/, 'skipped links reach the panel')
 assert.ok(handler.indexOf('rewindPreviewed = null') < handler.indexOf('rewindToPrompt'), 'a preview is spent by its confirm')
 
 const dry = { canRewind: true, filesChanged: ['b.ts', 'a.ts'], insertions: 3, deletions: 1 }
