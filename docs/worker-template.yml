@@ -1,5 +1,5 @@
 # Template for a WORKER repo (not this one; it lives in docs/ so /apply-workflows never installs it here): runs Claude Code on an issue with Osborn's
-# roles, skills and workflows loaded from this repo at a pinned commit (#883).
+# roles and the packaged plugin loaded from this repo at a pinned commit (#883).
 # Hooks are not synced, so the steward and pre-PR reviewer roles cannot record sign-off markers here; ignore that step.
 # Copy to <worker repo>/.github/workflows/osborn-worker.yml. The trigger itself is #625.
 name: osborn-worker
@@ -16,7 +16,7 @@ permissions:
 
 env:
   # Bumping this is a deliberate commit; branch and tag names are refused by worker-sync.
-  OSBORN_PIN: 0000000000000000000000000000000000000000
+  OSBORN_PIN: b5a296e9af9b9f286cdce478a06d37f416fc1fb7
 
 jobs:
   worker:
@@ -25,7 +25,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v4
       # Files only, from the pinned commit; nothing from the issue text reaches this step.
       - name: Load Osborn roles at the pin
         run: |
@@ -35,6 +35,7 @@ jobs:
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # Explicit prompt and trigger: only the issue number is passed, never its text.
+          claude_args: --plugin-dir agent/plugin
           prompt: "Work on issue #${{ github.event.issue.number }} of this repo. Read it with gh, follow the roles in .claude/agents, and open a draft PR."
         # The worker's whole secret list: this token and the job's own GITHUB_TOKEN.
         # Never the main Railway/Fly/Supabase tokens, LiveKit keys or OSBORN_ENGINE_TOKEN.

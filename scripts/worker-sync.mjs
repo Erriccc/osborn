@@ -1,23 +1,24 @@
 #!/usr/bin/env node
-// Loads Osborn's roles, skills and the prompts the roles read into a worker repo at a
-// pinned commit of Erriccc/osborn, before Claude Code starts (#883).
+// Loads Osborn's roles and the packaged plugin (agents, skills, manifest) into a worker repo
+// at a pinned commit of Erriccc/osborn, before Claude Code starts (#883).
 //
 //   node worker-sync.mjs <40-hex-sha> [destRepoDir]
 //
-// Files only: regular files under .claude/{agents,skills} and agent/src/prompts/*.md
-// (the roles say to read those); symlinks and anything else are skipped and counted.
-// Each synced folder is replaced, so untracked copies of them are removed on purpose;
-// a worker that tracks any of these paths is refused, and the copies are added to .git/info/exclude; hooks are never copied. Nothing from an issue or PR is read.
-// The pin is the caller's choice (the worker workflow's OSBORN_PIN); a branch or
-// tag name is refused so a bump is always a deliberate commit change.
+// Files only: regular files under SYNC_PATHS; symlinks and anything else are skipped and
+// counted. Most .claude/agents roles are pointers to agent/plugin/agents/<role>.md, so the
+// plugin is synced too and the worker passes `--plugin-dir agent/plugin`. Each synced folder
+// is replaced; a worker that tracks any of these paths, or reaches one through a symlink, is
+// refused, and the copies go to .git/info/exclude. Hooks are never copied. Nothing from an
+// issue or PR is read. The pin is the caller's choice (the worker workflow's OSBORN_PIN); a
+// branch or tag name is refused so a bump is always a deliberate commit change.
 import { spawnSync } from 'node:child_process'
-import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const SOURCE_REPO = 'Erriccc/osborn'
-const SYNC_DIRS = ['agents', 'skills']
+export const SYNC_PATHS = ['.claude/agents', 'agent/plugin/agents', 'agent/plugin/skills', 'agent/plugin/.claude-plugin']
 export const isPin = (s) => /^[0-9a-f]{40}$/.test(s ?? '')
 
 /** Copy regular files from srcClaude/<dir> to destClaude/<dir>. Returns { copied, skipped }. */
@@ -40,45 +41,42 @@ function copyTree(src, dest, keep = () => true) {
   return { copied, skipped }
 }
 
-/** Replace destClaude/<dir> with the source's, for each synced dir. Returns the agent names loaded. */
-export function syncClaude(srcClaude, destClaude) {
+/** Replace destRoot/<path> with srcRoot/<path> for each synced path. Returns { copied, skipped, agents }. */
+export function syncPaths(srcRoot, destRoot) {
   const total = { copied: 0, skipped: 0 }
-  for (const d of SYNC_DIRS) {
-    const from = join(srcClaude, d)
+  for (const p of SYNC_PATHS) {
+    const from = join(srcRoot, p)
     if (!existsSync(from) || !lstatSync(from).isDirectory()) continue
-    rmSync(join(destClaude, d), { recursive: true, force: true })
-    const r = copyTree(from, join(destClaude, d))
+    rmSync(join(destRoot, p), { recursive: true, force: true })
+    const r = copyTree(from, join(destRoot, p))
     total.copied += r.copied
     total.skipped += r.skipped
   }
-  const agentsDir = join(destClaude, 'agents')
-  const agents = existsSync(agentsDir)
-    ? readdirSync(agentsDir).filter((f) => f.endsWith('.md')).map((f) => f.slice(0, -3)).sort()
-    : []
-  return { ...total, agents }
+  const names = (d) => (existsSync(join(destRoot, d)) ? readdirSync(join(destRoot, d)).filter((f) => f.endsWith('.md')).map((f) => f.slice(0, -3)) : [])
+  return { ...total, agents: [...new Set([...names('.claude/agents'), ...names('agent/plugin/agents')])].sort() }
 }
 
-/** Replace destRoot/agent/src/prompts with the source's *.md files. */
-export function syncPrompts(srcRoot, destRoot) {
-  const from = join(srcRoot, 'agent', 'src', 'prompts')
-  if (!existsSync(from) || !lstatSync(from).isDirectory()) return { copied: 0, skipped: 0 }
-  const to = join(destRoot, 'agent', 'src', 'prompts')
-  rmSync(to, { recursive: true, force: true })
-  return copyTree(from, to, (f) => f.endsWith('.md'))
-}
-
-/** Refuse when the worker tracks any synced path (the sync would delete its files); else keep the copies out of git. */
+/** Refuse when the worker tracks a synced path or reaches one through a symlink; else keep the copies out of git. */
 export function protectWorker(destRoot) {
-  const paths = ['.claude/agents', '.claude/skills', 'agent/src/prompts']
-  const ls = spawnSync('git', ['-C', destRoot, 'ls-files', '--', ...paths], { encoding: 'utf8' })
-  if (ls.status === 0 && ls.stdout.trim()) {
+  const ls = spawnSync('git', ['-C', destRoot, 'ls-files', '--', ...SYNC_PATHS], { encoding: 'utf8' })
+  if (ls.status !== 0) throw new Error('the worker folder is not a git checkout')
+  if (ls.stdout.trim()) {
     throw new Error(`the worker repo already tracks ${ls.stdout.trim().split('\n')[0]} (and maybe more); refusing to replace tracked files`)
+  }
+  for (const p of SYNC_PATHS) {
+    let cur = destRoot
+    for (const part of p.split('/')) {
+      cur = join(cur, part)
+      if (existsSync(cur) && lstatSync(cur).isSymbolicLink()) throw new Error(`${p} goes through a symlink; refusing`)
+    }
   }
   const gd = spawnSync('git', ['-C', destRoot, 'rev-parse', '--git-path', 'info/exclude'], { encoding: 'utf8' })
   if (gd.status !== 0) return
   const file = resolve(destRoot, gd.stdout.trim())
   mkdirSync(dirname(file), { recursive: true })
-  appendFileSync(file, paths.map((x) => `/${x}/\n`).join(''))
+  const have = existsSync(file) ? readFileSync(file, 'utf8').split('\n') : []
+  const add = SYNC_PATHS.map((x) => `/${x}/`).filter((l) => !have.includes(l))
+  if (add.length) appendFileSync(file, add.join('\n') + '\n')
 }
 
 function main() {
@@ -98,10 +96,7 @@ function main() {
     const ex = spawnSync('tar', ['-xzf', tgz, '-C', out, '--strip-components=1', '--no-same-owner', '--no-same-permissions'], { stdio: 'inherit' })
     if (ex.status !== 0) throw new Error('extract failed')
     protectWorker(dest)
-    const r = syncClaude(join(out, '.claude'), join(dest, '.claude'))
-    const p = syncPrompts(out, dest)
-    r.copied += p.copied
-    r.skipped += p.skipped
+    const r = syncPaths(out, dest)
     console.log(`worker-sync: pin ${pin}`)
     console.log(`worker-sync: ${r.copied} files copied, ${r.skipped} entries skipped`)
     console.log(`worker-sync: roles loaded: ${r.agents.join(', ')}`)
