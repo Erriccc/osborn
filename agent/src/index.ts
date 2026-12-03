@@ -9,7 +9,7 @@ import { voice, initializeLogger, type Agent } from '@livekit/agents'
 import { CloudTurnDetector } from './turn-detector-shim.js'
 import { SayPacer } from './say-pacer.js'
 import { speechRecord, appendSpeechRecord, type SpeechOutcome, type SpeechParts } from './speech-record.js'
-import { staleIdOnConsume, isStaleBlock, heardSlice, playedSeconds, expiredChars, isExpired, ReplayScheduler, takePending, putBack, settleAfterSay, expireDecision, foldsIntoCut, appendBlock, partitionForReplay, liveBlocks, joinBlocks, totalChars, type SuppressedBlock } from './stale-turn.js'
+import { staleIdOnConsume, isStaleBlock, heardSlice, playedSeconds, expiredChars, isExpired, ReplayScheduler, takePending, putBack, settleAfterSay, expireDecision, foldsIntoCut, appendBlock, partitionForReplay, liveBlocks, joinBlocks, totalChars, UnheardGap, type SuppressedBlock } from './stale-turn.js'
 import {
   Room, RoomEvent, RemoteParticipant, LocalParticipant, DisconnectReason, ParticipantKind,
 } from '@livekit/rtc-node'
@@ -74,7 +74,7 @@ import { makeOfferer } from './loops-offer.js'
 import { decideNextSession, planSwitch, resolveSessionCwd, keepNonConversationItems, recoverySessionId as pickRecoverySessionId, warmParkKey, sessionMessagesDir, createSwitchGuard, scanSlugCwd, connectWorkingDir } from './session-switch.js'
 import { confirmGate, dryRunKey, REWIND_PREVIEW_TTL_MS, type RewindPreviewed } from './rewind-confirm.js'
 import { createSmitheryProxy, destroySmitheryProxy, parseSmitheryUrl, isSmitheryUrl, SmitheryAuthorizationError } from './smithery-proxy.js'
-import { DIRECT_MODE_PROMPT, PHONE_PERMISSION_DENIED, getSpokeReport, getUndeliveredNote, getInterruptedWorkNote, getNoiseCancelNote, getDroppedUnspokenNote } from './prompts.js'
+import { DIRECT_MODE_PROMPT, PHONE_PERMISSION_DENIED, getSpokeReport, getUndeliveredNote, getInterruptedWorkNote, getNoiseCancelNote, getDroppedUnspokenNote, getUnheardGapNote } from './prompts.js'
 import { MCP_CATALOG, readApprovalMode, isProjectMode, projectModeOf, writeApprovalMode, writeProjectMode, writeCrossProjectRecall, isRepoSlug } from './config.js'
 import { launchLibraryOnSessionEnd, launchLibrarySweep, librarySweepHealth, setLibraryLiveSessions, isContentLensEnabled, launchLoopsFlush, flushLastSessionThenExit } from './content/lens-launch.js'
 import { hasContentModelKey } from './content/content-llm.js'
@@ -87,7 +87,7 @@ import { sessionListEntry, cleanHistoryRows, userEchoText, TypedEchoTracker, Cli
 import { getRecallClient } from './recall-client.js'
 import { synthMeetingAudio, selectMeetingTtsProviders, isSonioxLimit } from './meeting-tts.js'
 import { MeetingTranscriptPoller } from './meeting-transcript-poller.js'
-import { envWholeNumber, missingRequiredEnv, parseAecWarmupMs, parseInterruptionMode } from './env-keys.js'
+import { envFlagOn, envWholeNumber, missingRequiredEnv, parseAecWarmupMs, parseInterruptionMode } from './env-keys.js'
 import { armPermissionPush, handleWatchAck, setWatchResultHandler, osbornFrontendUrl, notifyPhone, isWatchBridgeEnabled, phonePushPending, settlePermissionPush } from './pushover.js'
 import { startWatchGateway } from './watch-gateway.js'
 import { noiseGate, isShhCue } from './noise-gate.js'
@@ -105,7 +105,7 @@ import { llm } from '@livekit/agents'
 import { z } from 'zod'
 import { closeSessionBounded } from './lib/settle-within.js'
 import { markTranscript, markReplay, markUserState, markSay, markAudio } from './turn-timing.js'
-import { speechTimeline } from './speech-timeline.js'
+import { speechTimeline, speechTimelineHold } from './speech-timeline.js'
 
 // ============================================================
 // PIPELINE MODE: STT (Deepgram) → Claude Agent SDK → TTS
@@ -3320,8 +3320,8 @@ async function main() {
 
   // At the slot cap the instruction is kept in the TARGET project's own ledger (#378), so it files to that project's repo, never the hub's.
   const keepQueued = (sessionId: string, cwd: string, instruction: string, project: string, typed = false): string =>
-    appendQueuedLoop(sessionId, cwd, instruction, project, { typed }) && (queuedOfferer.add(project, instruction), true) ? ` It is saved as a queued item for ${project}; it has not started.` : ''
-  // A freed slot offers ONE item this process queued to the hub (#378), never a ledger's; it never starts one on its own.
+    appendQueuedLoop(sessionId, cwd, instruction, project, { typed }) && (queuedOfferer.add(project, instruction, typed), true) ? ` It is saved as a queued item for ${project}; it has not started.` : ''
+  // A freed slot offers ONE item this process queued to the hub (#378), never a ledger's; it starts one on its own only through the opt-in backlog loop below.
   const queuedOfferer = makeOfferer({
     hubIdle: () => (currentLLM as any)?.busyState?.()?.idle ?? true,
   })
@@ -3434,13 +3434,17 @@ async function main() {
   // agent is idle and listening and the user is quiet, as one bounded [NOTIFICATION]. Never interrupts, never
   // gates anything (busyState does not read the ledger), expired rows are dropped.
   const ledgerStartedAt = Date.now()  // a result from before this agent process started is never surfaced
+  const NOTICE_GAP_MS = 20_000  // between an unprompted notice and the next
+  let lastUnheardAt = 0  // the unheard-text restatement holds work notices off too
   const noticeTimes: number[] = []  // notices sent by this process, across session switches
+  // A person is in the room, the agent is listening, the user is quiet, nothing is queued to speak, no meeting.
+  const hubQuiet = (): boolean =>
+    !!currentLLM && !!activeRoom && peopleIn(activeRoom) > 0 && !activeMeetingBotId
+    && agentState === 'listening' && userState !== 'speaking' && !haikuInFlight && !isProcessingQueue && voiceQueue.length === 0
+  const hubIdle = (): boolean => hubQuiet() && ((currentLLM as any).busyState?.()?.idle ?? false)
   function surfaceUndelivered(): void {
     try {
-      if (!workLedgerEnabled() || !currentLLM || !activeRoom || peopleIn(activeRoom) === 0) return
-      if (agentState !== 'listening' || userState === 'speaking' || haikuInFlight || isProcessingQueue || voiceQueue.length > 0) return
-      if (activeMeetingBotId) return
-      if (!((currentLLM as any).busyState?.()?.idle ?? false)) return
+      if (!workLedgerEnabled() || !hubIdle()) return
       // An id handed over that was never followed by speech stays open (and may be surfaced again, twice at most);
       // aged out only here, once the agent is idle, so a long silent tool run does not lose it.
       for (const [id, at] of workSpoken) if (Date.now() - at > 90_000) workSpoken.delete(id)
@@ -3453,7 +3457,7 @@ async function main() {
       for (const id of expiredWork(records, now)) currentLLM.recordWork?.({ kind: 'work_dropped', id, reason: 'ttl' })
       const spoken = currentLLM.recentSpoken?.() ?? []
       for (const d of staleWork(records, now, { sinceMs: ledgerStartedAt, spoken })) currentLLM.recordWork?.({ kind: 'work_dropped', id: d.id, reason: d.reason })
-      if (noticeThrottled(records, now, noticeTimes)) return
+      if (noticeThrottled(records, now, noticeTimes) || now - lastUnheardAt < NOTICE_GAP_MS) return
       // Work an earlier process opened with no result died with the restart: closed as interrupted and told once (first).
       const cut = interruptedWork(records, now, ledgerStartedAt)
       const rows = cut.length ? [] : pendingDeliveries(records, now, { sinceMs: ledgerStartedAt, spoken })
@@ -3467,7 +3471,21 @@ async function main() {
       currentLLM.chat({ chatCtx: ctx })
     } catch (err) { console.warn(`⚠️ Undelivered work surfacing failed: ${(err as Error).message}`) }
   }
-  setInterval(surfaceUndelivered, 15_000).unref()
+  // Reply text that aged out unspoken (#612) is restated once in a quiet gap, never over the user, at most one per 2 minutes.
+  function surfaceUnheard(): void {
+    try {
+      if (!speechTimelineHold() || !hubIdle()) return
+      if (noticeTimes.length && Date.now() - noticeTimes[noticeTimes.length - 1] < NOTICE_GAP_MS) return
+      const text = unheardGap.take(Date.now())
+      if (!text) return
+      lastUnheardAt = Date.now()
+      droppedUnspokenChars = Math.max(0, droppedUnspokenChars - unheardGap.takenChars)  // told here: the next user turn's dropped-text note must not count it again
+      const ctx = new llm.ChatContext()
+      ctx.addMessage({ role: 'user', content: getUnheardGapNote(text) })
+      currentLLM.chat({ chatCtx: ctx })
+    } catch (err) { console.warn(`⚠️ Unheard-text surfacing failed: ${(err as Error).message}`) }
+  }
+  setInterval(() => { surfaceUndelivered(); surfaceUnheard() }, 15_000).unref()
 
   // The hub's `dispatch` tool (dispatch.ts, dispatch-tool.ts): an in-process MCP tool, so a call is structured
   // input that the permission dialog describes as it will run. Not in allowedTools, so canUseTool and the
@@ -3486,6 +3504,34 @@ async function main() {
     return sent.ok ? `Sent to ${pick.project}. Its result comes back as a notification.` : `Not sent: ${sent.error}`
   }
   const hubTools = dispatchServers(dispatchByName)
+
+  // Backlog loop (#462), opt-in: OSBORN_BACKLOG_LOOP=on AND approval mode allow-all (the user already let tools run
+  // without asking; a dispatch is an MCP call, so ask / auto-review never get here). Sends the next item this process
+  // itself queued at the cap (never a ledger's: any agent can write those), user's own first (orderForDispatch), when
+  // the hub is idle and the user quiet; one per 10 minutes, 3 per hour. Never during a phone call or on a brain parked
+  // after one. The result comes back as the usual spoke report.
+  const loopSentAt: number[] = []
+  function runBacklogLoop(): void {
+    try {
+      if (!envFlagOn(process.env.OSBORN_BACKLOG_LOOP) || !hubQuiet()) return
+      if (inPhoneRoom() || (phoneParkedBrain && currentLLM === phoneParkedBrain)) return
+      const now = Date.now()
+      if (noticeThrottled([], now, loopSentAt, { gapMs: 10 * 60 * 1000, perHour: 3 })) return
+      // The approval mode decides, as for any tool call (an MCP call is a high tier: only allow-all approves it).
+      const auto = autoApproval(approvalMode, 'mcp__dispatch__send', {}, (currentLLM as any)?.workingDirectory)
+      if (!auto.approve) return
+      const next = queuedOfferer.takeForLoop()
+      if (!next) return
+      const input = { project: next.project, instruction: next.instruction }
+      loopSentAt.push(now)
+      void sendToFrontend({ type: 'permission_auto_approved', requestId: `backlog-loop-${now}`, toolName: 'mcp__dispatch__send', input, description: `Backlog loop sent a queued item to ${next.project}`, diff: '', mode: approvalMode, tier: auto.tier })
+      void dispatchByName(next.project, next.instruction).then((r) => {
+        console.log(`🔁 [BACKLOG-LOOP] ${next.project}: ${r}`)
+        if (r.startsWith('Not sent')) void sendToFrontend({ type: 'system', text: `Backlog loop: ${r}` })
+      })
+    } catch (err) { console.warn(`⚠️ Backlog loop failed: ${(err as Error).message}`) }
+  }
+  setInterval(runBacklogLoop, 30_000).unref()
 
   let localParticipant: LocalParticipant | null = null
   let agentState = 'initializing'
@@ -4188,7 +4234,8 @@ async function main() {
   // Turns the user cut off: their later tts_say blocks are dropped (#456)
   let staleTurnId: string | null = null
   let bargeInPausedAt: number | null = null  // diagnostic (#483): an overlap paused the agent's audio; set until it resumes or the turn hard-interrupts
-  let droppedUnspokenChars = 0  // chars of buffered reply text that expired unspoken; the next turn is told once
+  const unheardGap = new UnheardGap()
+  let droppedUnspokenChars = 0 // chars of buffered reply text that expired unspoken; the next turn is told once
 
   // Last interruption context — gathered at interrupt time, consumed when user's message arrives
   let lastInterruption: {
@@ -4289,6 +4336,8 @@ async function main() {
   type SayItem = { text: string; messageId?: string; chunkIndex?: number; speed?: number; retired?: (id: string) => boolean }
   // Turns a barge-in cut off: their unsent chunks stay in the next prompt but are never replayed aloud.
   const cutTurnIds = new Set<string>()
+  /** A block of a turn the user cut off or that was retired (#456): never spoken, never counted as unheard. */
+  const isCutBlock = (id?: string) => (!!id && cutTurnIds.has(id)) || isStaleBlock(staleTurnId, id, (t) => !!currentLLM?.isRetiredTurnId(t))
   let currentTts: any = null
   const sayPacer = new SayPacer<SayItem>()
   let sayPumpTimer: NodeJS.Timeout | null = null
@@ -4314,7 +4363,14 @@ async function main() {
   /** Buffered blocks past the max age will never be spoken: counted for the next turn's note and recorded as stale. */
   function dropExpired(blocks: SuppressedBlock[], now: number) {
     droppedUnspokenChars += expiredChars(blocks, now)
-    for (const b of blocks) if (isExpired(b.at, now)) recordSpeech('stale', { messageId: b.turnId, unheard: b.text })
+    const heardNever: string[] = []
+    let rawChars = 0
+    for (const b of blocks) {
+      if (!isExpired(b.at, now)) continue
+      recordSpeech('stale', { messageId: b.turnId, unheard: b.text })
+      if (!isCutBlock(b.turnId)) { heardNever.push(b.text); rawChars += b.text.length }
+    }
+    if (heardNever.length) unheardGap.add(heardNever.join(' '), now, rawChars)
   }
   /** A late block from a turn the user already cut off (#456): dropped, never buffered, or the 1.2s replay could still speak it. */
   function staleSay(d: SayItem): boolean {
@@ -4492,7 +4548,7 @@ async function main() {
     if (!blocks.length || !currentSession) return
     // Blocks of a turn the user cut off (a phone "stop that" interrupts without a new turn) are never spoken, but stay buffered so the next prompt still carries them; expired ones go.
     const now = Date.now()
-    const { speak, keep, expired } = partitionForReplay(blocks, now, (id) => !!id && cutTurnIds.has(id) || isStaleBlock(staleTurnId, id, (t) => !!currentLLM?.isRetiredTurnId(t)))
+    const { speak, keep, expired } = partitionForReplay(blocks, now, isCutBlock)
     lastInterruption = rest && { ...rest, suppressedBlocks: keep }
     dropExpired(blocks, now)
     if (expired) console.log(`🤐 [suppressed] REPLAY EXPIRED ${expired} block(s) older than 60s`)
@@ -4552,7 +4608,7 @@ async function main() {
   function clearInterruption(why: string, reset = false) {
     if (reset) {
       for (const b of lastInterruption?.suppressedBlocks ?? []) recordSpeech('stale', { messageId: b.turnId, unheard: b.text })
-      droppedUnspokenChars = 0; bargeInPausedAt = null
+      droppedUnspokenChars = 0; bargeInPausedAt = null; unheardGap.clear()
     }
     else if (lastInterruption?.suppressedBlocks.length) dropExpired(lastInterruption.suppressedBlocks, Date.now())
     if (lastInterruption?.suppressedBlocks.length) console.warn(`🤐 [suppressed] DISCARDED ${totalChars(lastInterruption.suppressedBlocks)} chars unspoken (${why}, agent: ${agentState}, user: ${userState})`)
@@ -4568,6 +4624,7 @@ async function main() {
   const getAndConsumeClientNotes = () => {
     const dropped = droppedUnspokenChars
     droppedUnspokenChars = 0
+    unheardGap.clear()  // this turn's note covers it
     return [clientNotes.drain(), dropped ? getDroppedUnspokenNote(dropped) : ''].filter(Boolean).join('\n')
   }
 
@@ -4596,6 +4653,7 @@ async function main() {
       heardIsEstimate: heard && !!lastInterruption.heardIsEstimate,
       heardNothing: heard && !!lastInterruption.heardNothing,
     }
+    unheardGap.clear()  // the user's turn carries it now
     staleTurnId = staleIdOnConsume(heard ? lastInterruption : null, staleTurnId)
     if (ctx.suppressedText) console.log(`🤐 [suppressed] CONSUMED ${ctx.suppressedText.length} chars by chat() (may not reach the prompt if the turn text was empty)`)
     lastInterruption = null

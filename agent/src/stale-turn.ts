@@ -213,3 +213,38 @@ export function putBack<T extends Buffered>(li: T | null, blocks: SuppressedBloc
   const merged = [...live, ...li.suppressedBlocks].sort((a, b) => a.at - b.at)  // stable: equal times keep put-back first
   return { ...li, suppressedBlocks: merged }  // timestamp is the heard context's own age: blocks never shift it
 }
+
+/**
+ * Unheard reply text to bring back during a quiet gap (#612). Reply text that aged out unspoken (the user was talking
+ * for its whole life, so it never played) is kept here for a while; when the agent is idle and the user quiet,
+ * `take` hands it back once so the agent can restate it. Pure: the caller owns the clock and the idle checks.
+ * The note clips the text (`getUnheardGapNote`), so only the newest pass is kept.
+ */
+const UNHEARD_MAX_AGE_MS = 10 * 60_000
+const UNHEARD_MIN_GAP_MS = 2 * 60_000
+
+export class UnheardGap {
+  #item: { text: string; at: number; chars: number } | null = null
+  /** Raw buffered characters behind the text last handed out, to take off the dropped-text count. */
+  takenChars = 0
+  #lastTakeAt = 0
+
+  add(text: string, at: number, chars = String(text || '').length): void {
+    const t = String(text || '').replace(/\s+/g, ' ').trim()
+    if (t) this.#item = { text: t, at, chars }
+  }
+
+  clear(): void { this.#item = null }
+
+  /** The text to restate, or null: nothing left after the age limit, or the last take was under two minutes ago (the text is kept). */
+  take(now: number): string | null {
+    if (this.#item && now - this.#item.at > UNHEARD_MAX_AGE_MS) this.#item = null
+    if (!this.#item) return null
+    if (this.#lastTakeAt && now - this.#lastTakeAt < UNHEARD_MIN_GAP_MS) return null
+    const text = this.#item.text
+    this.takenChars = this.#item.chars
+    this.#item = null
+    this.#lastTakeAt = now
+    return text
+  }
+}

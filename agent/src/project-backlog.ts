@@ -10,7 +10,7 @@
  * prompts are never backlog items.
  */
 import { statSync } from 'node:fs'
-import { appendLoopRecord, foldLoops, loopKey, projectLedgers, readLoopRecordsAt, type BacklogHandler, type LoopItem, type LoopKind, type LoopRecord } from './loops-ledger.js'
+import { appendLoopRecord, foldLoops, isParkedId, loopKey, projectLedgers, readLoopRecordsAt, type BacklogHandler, type LoopItem, type LoopKind, type LoopRecord } from './loops-ledger.js'
 
 type BacklogState = 'open' | 'in_progress' | 'done' | 'dismissed'
 const BACKLOG_STATES: BacklogState[] = ['open', 'in_progress', 'done', 'dismissed']
@@ -44,7 +44,7 @@ function rowsOf(records: LoopRecord[]): Array<{ item: LoopItem; state: BacklogSt
   const out: Array<{ item: LoopItem; state: BacklogState; handler?: BacklogHandler }> = []
   for (const item of foldLoops(records).values()) {
     // Delegated work is tracked for delivery (work ledger), not a backlog entry; a sub-agent run is its own record.
-    if (!item.fg || !item.text || item.kind.startsWith('work_') || item.kind.startsWith('dispatch_')) continue
+    if (!item.fg || !item.text || item.kind.startsWith('work_') || item.kind.startsWith('dispatch_') || isParkedId(item.id)) continue
     const m = moved.get(item.id)
     let state: BacklogState = item.open ? 'open' : 'done'
     let handler: BacklogHandler | undefined
@@ -84,6 +84,20 @@ export function mergeBacklog(ledgers: LoopRecord[][]): BacklogItem[] {
     }
   }
   return [...byKey.values()].sort((a, b) => LIST_ORDER[a.state] - LIST_ORDER[b.state] || b.at.localeCompare(a.at) || a.key.localeCompare(b.key))
+}
+
+/**
+ * Order a batch handed out at once (#462): the user's own asks first, then the oldest. Stable and pure. (Every caller
+ * hands out one kind of work, so there is no local-before-outbound rank.)
+ */
+export function orderForDispatch<T extends { source?: 'explicit' | 'inferred'; at?: string }>(batch: T[]): T[] {
+  return batch
+    .map((b, i) => ({ b, i }))
+    .sort((x, y) =>
+      (x.b.source === 'explicit' ? 0 : 1) - (y.b.source === 'explicit' ? 0 : 1)
+      || (x.b.at ?? '').localeCompare(y.b.at ?? '')
+      || x.i - y.i)
+    .map((x) => x.b)
 }
 
 /** The newest session ledgers of a project: a long-lived folder is read in bounded time on the HTTP handler. */
