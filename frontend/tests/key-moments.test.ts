@@ -81,4 +81,6 @@ assert.ok(!decodeClip(encodeClip([{ rowId: 's', kind: 'decision', label: "let's 
 const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url')
 for (const bad of ['', '%%%', 'not-base64!!', b64({ a: 1 }), b64('x'), b64([['nope', 'x', 0]]), b64([['file', 5, 0]]), b64([null, 3, ['file']])]) assert.deepEqual(decodeClip(bad), [], bad)
 assert.deepEqual(decodeClip(b64([['file', 'ok', 'NaN'], ['bogus', 'x', 0]])), [{ kind: 'file', label: 'ok', at: 0 }])
+const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url')
+assert.equal(decodeClip(b64([['result', 'x', 9e15]]))[0].at, 0)
 console.log('key-moments clip: ok')

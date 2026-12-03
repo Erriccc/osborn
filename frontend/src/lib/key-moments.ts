@@ -7,7 +7,8 @@ import { userBubbleText, echoMatchKey } from './chat-echo'
 import { redactSecrets } from './redactSecrets'
 import { norm } from './claude-output'
 
-export type MomentKind = 'verdict' | 'blocked' | 'result' | 'file' | 'decision' | 'compaction'
+export const MOMENT_KINDS = ['verdict', 'blocked', 'result', 'file', 'decision', 'compaction'] as const
+export type MomentKind = typeof MOMENT_KINDS[number]
 
 export interface KeyMoment {
   /** The chat row's id: the rail scrolls to `[data-row-id=<rowId>]`. */
@@ -19,8 +20,12 @@ export interface KeyMoment {
   pos: number
 }
 
-const KIND_TITLE: Record<MomentKind, string> = {
+export const KIND_TITLE: Record<MomentKind, string> = {
   verdict: 'Verdict', blocked: 'Blocked', result: 'Result', file: 'File', decision: 'Decision', compaction: 'Compacted',
+}
+export const KIND_DOT: Record<MomentKind, string> = {
+  verdict: 'bg-emerald-400', blocked: 'bg-red-400', result: 'bg-sky-400',
+  file: 'bg-amber-400', decision: 'bg-violet-400', compaction: 'bg-gray-400',
 }
 
 // A short spoken or typed commitment: "let's go with B", "ship it", "I decided ...".
@@ -35,7 +40,8 @@ const oneLine = (s: string) => norm(redactSecrets(s))
 const isTop = (k: MomentKind) => k === 'verdict' || k === 'blocked'
 /** One moment as a line: the rail's tooltip and a line of the post. */
 export const momentLine = (m: KeyMoment) => `${KIND_TITLE[m.kind]}: ${m.label}`
-const clip = (s: string) => clipTo(oneLine(s), MAX_LABEL)
+/** A label: redacted, one line, at most MAX_LABEL characters. */
+export const clip = (s: string) => clipTo(oneLine(s), MAX_LABEL)
 
 function classify(m: ChatMessage): { kind: MomentKind; label: string } | null {
   if (m.steward) return { kind: m.steward.verdict === 'BLOCK' ? 'blocked' : 'verdict', label: `${m.steward.verdict}: ${clip(m.steward.summary || '')}`.replace(/: $/, '') }

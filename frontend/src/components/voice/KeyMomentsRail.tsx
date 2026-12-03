@@ -5,12 +5,9 @@ import CopyButton from '@/components/CopyButton'
 import { clip } from '@/lib/outputs-model'
 import { clipUrl } from '@/lib/moment-clip'
 import type { ChatMessage } from './shared'
-import { checkpointAt, deriveMoments, momentLine, momentsMarkdown, momentsPost, postIntentUrl, stepMoment, thinForRail, type FileRestoreState, type KeyMoment, type MomentKind, type PromptCheckpoint } from '@/lib/key-moments'
+import { KIND_DOT, checkpointAt, deriveMoments, momentLine, momentsMarkdown, momentsPost, postIntentUrl, stepMoment, thinForRail, type FileRestoreState, type KeyMoment, type PromptCheckpoint } from '@/lib/key-moments'
 
-const DOT: Record<MomentKind, string> = {
-  verdict: 'bg-emerald-400', blocked: 'bg-red-400', result: 'bg-sky-400',
-  file: 'bg-amber-400', decision: 'bg-violet-400', compaction: 'bg-gray-400',
-}
+const copyBtn = 'pointer-events-auto mb-1 text-[10px] leading-none text-gray-400 hover:text-ink min-h-5 min-w-5'
 
 type RestoreStep = (step: 'preview' | 'confirm' | 'close', checkpointId: string) => void
 
@@ -79,9 +76,9 @@ export function KeyMomentsRail({ rows, scrollRef, replayAt, onReplay, promptChec
     )}
     <div className="absolute right-1 top-44 bottom-4 w-5 z-10 hidden lg:flex flex-col items-center pointer-events-none" aria-label="Key moments">
       <CopyButton text={markdown} label="⧉" copiedLabel="✓" title="Copy key moments"
-        className="pointer-events-auto mb-1 text-[10px] leading-none text-gray-400 hover:text-ink min-h-5 min-w-5" />
+        className={copyBtn} />
       {link && <CopyButton text={link} label="▶" copiedLabel="✓" title="Copy a link to a short clip of these key moments (anyone with it can watch, no sign-in)"
-        className="pointer-events-auto mb-1 text-[10px] leading-none text-gray-400 hover:text-ink min-h-5 min-w-5" />}
+        className={copyBtn} />}
       <button onClick={() => onReplay(replayAt ? null : rows[rows.length - 1]?.id ?? null)} aria-pressed={!!replayAt}
         title={replayAt ? 'Back to live' : 'Replay: click a mark to see the conversation up to it'} aria-label="Replay key moments"
         className={`pointer-events-auto mb-1 text-[10px] leading-none min-h-5 min-w-5 ${replayAt ? 'text-amber-400' : 'text-gray-400 hover:text-ink'}`}>⏮</button>
@@ -94,7 +91,7 @@ export function KeyMomentsRail({ rows, scrollRef, replayAt, onReplay, promptChec
           <button key={m.rowId} onClick={() => jump(m)} title={momentLine(m)} aria-label={momentLine(m)}
             style={{ top: `${m.pos * 100}%` }}
             className="pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 left-1/2 w-5 h-5 flex items-center justify-center group">
-            <span className={`w-2 h-2 rounded-full ${m.rowId === replayAt ? 'ring-2 ring-amber-400 ' : ''}${DOT[m.kind]} group-hover:scale-150 transition-transform`} />
+            <span className={`w-2 h-2 rounded-full ${m.rowId === replayAt ? 'ring-2 ring-amber-400 ' : ''}${KIND_DOT[m.kind]} group-hover:scale-150 transition-transform`} />
           </button>
         ))}
       </div>

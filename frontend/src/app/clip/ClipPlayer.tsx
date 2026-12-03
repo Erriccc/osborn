@@ -2,10 +2,8 @@
 
 import { useEffect, useState } from 'react'
 import { decodeClip, type ClipMoment } from '@/lib/moment-clip'
-import type { MomentKind } from '@/lib/key-moments'
+import { KIND_DOT, KIND_TITLE } from '@/lib/key-moments'
 
-const TITLE: Record<MomentKind, string> = { verdict: 'Verdict', blocked: 'Blocked', result: 'Result', file: 'File', decision: 'Decision', compaction: 'Compacted' }
-const DOT: Record<MomentKind, string> = { verdict: 'bg-emerald-400', blocked: 'bg-red-400', result: 'bg-sky-400', file: 'bg-amber-400', decision: 'bg-violet-400', compaction: 'bg-gray-400' }
 const STEP_MS = 1600
 
 /** Plays the moments one by one; with reduced motion, or on Skip to end, shows them all. */
@@ -44,8 +42,8 @@ export default function ClipPlayer() {
       <ol className="relative border-l border-[var(--border-subtle)] ml-2 space-y-4" aria-live="polite">
         {moments.slice(0, shown).map((m, i) => (
           <li key={i} className="pl-5 relative">
-            <span className={`absolute -left-[5px] top-1.5 w-2.5 h-2.5 rounded-full ${DOT[m.kind]}`} />
-            <div className="text-[11px] uppercase tracking-wide text-[var(--text-muted)]">{TITLE[m.kind]}{m.at > 0 ? ` · ${new Date(m.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}</div>
+            <span className={`absolute -left-[5px] top-1.5 w-2.5 h-2.5 rounded-full ${KIND_DOT[m.kind]}`} />
+            <div className="text-[11px] uppercase tracking-wide text-[var(--text-muted)]">{KIND_TITLE[m.kind]}{m.at > 0 ? ` · ${new Date(m.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}</div>
             <div className="text-[15px] text-[var(--text-primary)]">{m.label}</div>
           </li>
         ))}
