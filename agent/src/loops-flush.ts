@@ -115,9 +115,11 @@ export async function flushSession(sessionId: string, cwd: string, deps: FlushDe
       const decisions = await (deps.filer ?? runIssueFiler)(payload, known)
       if (!decisions) return { status: 'error', filed: 0, repo, via, detail: 'issue filer gave no usable answer' }
       const keep: FollowThroughItem[] = []
-      for (const d of decisions) {
+      // Payload order (the user's own asks first), so a small `room` never goes to an inferred item ahead of an explicit one.
+      const byDecision = new Map(decisions.map((d) => [d.key, d]))
+      for (const it of payload) {
+        const d = byDecision.get(it.key)!
         const id = byKey.get(d.key)!
-        const it = payload.find((p) => p.key === d.key)!
         // The user's own explicit ask is never judged away as noise: a skip of one files it like 'file'.
         if (d.action === 'skip' && it.source !== 'explicit') appendLoopRecord(sessionId, cwd, { kind: 'judged', id })
         // Not 'filed': the recap would tell the user it was filed, and the issue may be closed.

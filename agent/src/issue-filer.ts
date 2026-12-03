@@ -106,7 +106,7 @@ export async function runIssueFiler(
       body: JSON.stringify({ model: MODEL, max_tokens: MAX_TOKENS, system: getIssueFilerPrompt(), messages: [{ role: 'user', content: buildFilerInput(items, known) }] }),
       signal: AbortSignal.timeout(FILER_TIMEOUT_MS),
     })
-    if (r.status !== 200) return null
+    if (r.status !== 200) { console.warn(`[issue-filer] Anthropic answered HTTP ${r.status}; nothing filed this flush`); return null }
     const body: any = await r.json().catch(() => null)
     const text = Array.isArray(body?.content) ? body.content.filter((b: any) => b?.type === 'text').map((b: any) => b.text).join('') : ''
     return parseFilerReply(text, items, known)

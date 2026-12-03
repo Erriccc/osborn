@@ -156,4 +156,14 @@ await t('flush: an inferred item the filer skips is judged and never posted', as
   assert.equal(L.fileableLoops(recs).length, 0, 'never asked again')
 })
 
+await t('flush: with little room an explicit ask is filed before an inferred one, whatever order the model lists them', async () => {
+  const s6 = 's-room'
+  L.appendLoopRecord(s6, cwd, { kind: 'ask', id: L.loopIds.ask('inferred first'), text: 'inferred first', source: 'inferred', origin: 'user_mic', fg: true })
+  L.appendLoopRecord(s6, cwd, { kind: 'ask', id: L.loopIds.ask('explicit second'), text: 'explicit second', source: 'explicit', origin: 'user_mic', fg: true })
+  posted = []
+  // Cap 1 on a fresh UTC day: room is 1.
+  await flushSession(s6, cwd, deps({ filerCap: 1, now: Date.UTC(2026, 5, 9), filer: decide([{ key: key('inferred first'), action: 'file' }, { key: key('explicit second'), action: 'file' }]) }))
+  assert.deepEqual(posted[0].items.map((i: any) => i.text), ['explicit second'])
+})
+
 console.log(`${pass} passed`)
