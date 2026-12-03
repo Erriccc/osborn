@@ -9,6 +9,7 @@ import './boot-secrets.js'
 import { voice, initializeLogger, type Agent } from '@livekit/agents'
 import { CloudTurnDetector } from './turn-detector-shim.js'
 import { SayPacer } from './say-pacer.js'
+import { runTextTurn } from './text-turn.js'
 import { SpeechLead, formatSpeechLead, type LeadSummary } from './speech-lead.js'
 import { speechRecord, appendSpeechRecord, type SpeechOutcome, type SpeechParts } from './speech-record.js'
 import { staleIdOnConsume, isStaleBlock, heardSlice, playedSeconds, expiredChars, isExpired, ReplayScheduler, takePending, putBack, settleAfterSay, expireDecision, foldsIntoCut, appendBlock, partitionForReplay, liveBlocks, joinBlocks, totalChars, UnheardGap, type SuppressedBlock } from './stale-turn.js'
@@ -1335,6 +1336,28 @@ function startApiServer(workingDir: string, port: number): void {
           res.writeHead(400, { 'Content-Type': 'application/json' })
           res.end(JSON.stringify({ error: 'invalid JSON', details: (e as Error).message }))
         }
+      })
+      return
+    }
+
+    // POST /text-turn {text} -> {reply}: one read-only turn for a text channel (WhatsApp, #679). Owner's Bearer only.
+    if (req.method === 'POST' && url.pathname === '/text-turn') {
+      if (!syncToken || !bearerOk) { res.writeHead(401, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Unauthorized' })); return }
+      let body = ''
+      req.on('data', (chunk: Buffer) => { if (body.length < 20000) body += chunk.toString() })
+      req.on('end', () => {
+        void (async () => {
+          let text = ''
+          try { text = String(JSON.parse(body || '{}').text ?? '').trim() } catch { /* below */ }
+          if (!text) { res.writeHead(400, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'text required' })); return }
+          try {
+            const reply = await runTextTurn(text, projectDirHook?.() ?? workingDir)
+            res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ reply }))
+          } catch (e) {
+            console.warn(`[text-turn] failed: ${(e as Error).message}`)
+            res.writeHead(500, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'turn failed' }))
+          }
+        })()
       })
       return
     }
