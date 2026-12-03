@@ -1102,8 +1102,8 @@ function VoiceRoomInner({
         file,
         type,
         preview: type === 'file' ? undefined : URL.createObjectURL(file),
-        // Without Supabase nothing uploads; 'uploaded' (no URL) lets Send proceed on the local fallback.
-        uploadStatus: isSupabaseConfigured() ? 'pending' as const : 'uploaded' as const,
+        // Without Supabase nothing uploads: no status, so Send is not held and no "uploaded" tick shows.
+        uploadStatus: isSupabaseConfigured() ? 'pending' as const : undefined,
       }
     })
 
