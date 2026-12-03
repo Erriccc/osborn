@@ -81,12 +81,15 @@ assert.deepEqual(l.leftovers, [{ number: 23, title: 'Has leftovers', prs: [30], 
     44: [c('github-actions[bot]', 'Question for owner: automatic continuing stopped (x).\n\n<!-- agent-continue:stop -->', 2)],
     45: [c('Erriccc', 'wrong place', 1)],
   }
-  const lk = ledger({ items: its.map((i, k) => (k === 1 ? { ...i, body: 'Answers #40' } : i)), comments: cm, decided: decidedByDocs(['Design pass for #43.\n| (d) Hybrid (chosen) |']) })
+  const lk = ledger({ items: its.map((i, k) => (k === 1 ? { ...i, body: 'Answers #40' } : i)), comments: cm, decided: decidedByDocs(['Other options for #99.\n\nDesign pass for #43.\n| (d) Hybrid (chosen) |']) })
   assert.deepEqual(lk.waiting.map((w) => w.number), [42], 'answered on a linked issue and decided by a doc are retired; an unlinked comment is not an answer')
   assert.deepEqual(lk.notices.map((w) => w.number), [44], 'a workflow stop notice is its own list')
   assert.equal(isNotice(cm[44][0]), true)
   assert.equal(isNotice(cm[40][0]), false)
   assert.match(renderLedger({ ...lk, awaiting: [], leftovers: [] }, [], 'https://github.com/o/r', new Date(now)), /## Workflow notices \(1\)/)
+  // The ledger issue, a coordinator comment and a doc block without "(chosen)" retire nothing.
+  const bad = ledger({ items: [issue(40, 'Asked', 6), issue(41, 'Child', 5), issue(50, 'Ledger', 5)], skip: [50], comments: { 40: [cm[40][0]], 50: [c('Erriccc', 'see #40', 1)], 41: [c('github-actions[bot]', 'Children: #40', 2), c('Erriccc', 'ok', 1)] }, decided: decidedByDocs(['Pick for #40.\n\n(d) Hybrid (chosen) for #43']) })
+  assert.deepEqual(bad.waiting.map((w) => w.number), [40], 'ledger issue, bot lists and other doc blocks are not answers')
   const later = ledger({ items: its.slice(0, 2).map((i, k) => (k === 1 ? { ...i, body: 'Answers #40' } : i)), comments: { 40: [c('Erriccc', 'old answer', 5), ...cm[40]], 41: [c('Erriccc', 'before the question', 5)] } })
   assert.deepEqual(later.waiting.map((w) => w.number), [40], 'an owner comment older than the question answers nothing')
 }

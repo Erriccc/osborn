@@ -167,8 +167,8 @@ export function linkGraph(texts: { number: number; text: string }[]): Map<number
   return g
 }
 
-/** Issue numbers a merged design doc names (`#n`) when it marks an option "(chosen)": that question is decided. */
-export const decidedByDocs = (docs: string[]): Set<number> => new Set(docs.filter((d) => /\(chosen\)/i.test(d)).flatMap((d) => refs(d)))
+/** Issue numbers named in the same blank-line block as a "(chosen)" option of a design doc: only that question is decided. */
+export const decidedByDocs = (docs: string[]): Set<number> => new Set(docs.flatMap((d) => d.split(/\n\s*\n/).filter((b) => /\(chosen\)/i.test(b)).flatMap((b) => refs(b))))
 
 /**
  * items: open issues AND PRs (the issues API shape: number, title, created_at, labels, pull_request?);
@@ -180,13 +180,14 @@ export function ledger({ items, openPrs = [] as any[], mergedPrs = [] as any[], 
   const live = items.filter((i) => !own.has(i.number))
   const waiting = []
   const notices = []
-  const graph = linkGraph([...items, ...mergedPrs].map((x) => ({ number: x.number, text: `${x.title ?? ''}\n${x.body ?? ''}` })).concat(
-    Object.entries(comments).flatMap(([n, cs]) => cs.filter((c) => c.user?.login === owner || isBot(c.user?.login)).map((c) => ({ number: +n, text: String(c.body ?? '') })))))
+  // Links come from item and merged-PR text, the owner's comments and question lines; never the ledger issue or other bot text (a coordinator comment lists children).
+  const graph = linkGraph([...live, ...mergedPrs].map((x) => ({ number: x.number, text: `${x.title ?? ''}\n${x.body ?? ''}` })).concat(
+    Object.entries(comments).filter(([n]) => !own.has(+n)).flatMap(([n, cs]) => cs.map((c) => ({ number: +n, text: c.user?.login === owner ? String(c.body ?? '') : isBot(c.user?.login) ? String(c.body ?? '').split('\n').filter((l) => l.includes(QUESTION)).join('\n') : '' })))))
   for (const i of live) {
     const q = openQuestion(comments[i.number] ?? [], owner)
     // An owner comment on a linked issue or PR after the question was asked is the answer (#946), as is a design doc that chose.
     const asked = q ? Date.parse(q.updated_at ?? q.created_at) : 0
-    const answered = !!q && (decided.has(i.number) || [...(graph.get(i.number) ?? [])].some((j) => (comments[j] ?? []).some((c) => c.user?.login === owner && Date.parse(c.created_at) >= asked)))
+    const answered = !!q && !isNotice(q) && (decided.has(i.number) || [...(graph.get(i.number) ?? [])].some((j) => (comments[j] ?? []).some((c) => c.user?.login === owner && Date.parse(c.created_at) >= asked)))
     const founder = labelNames(i).includes('needs:founder')
     if (!(q && !answered) && !founder) continue
     if (q && !answered && isNotice(q) && !founder) { notices.push({ number: i.number, title: i.title, pr: !!i.pull_request, since: q.created_at, question: quote(String(q.body).split('\n').find((l) => l.includes(QUESTION))?.replace(/^.*?Question for owner:/, '') ?? ''), needsFounder: false }); continue }
