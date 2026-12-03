@@ -3,3 +3,4 @@
 // module under panel/ and add one import line here. VoiceRoom.tsx and
 // RightPanel.tsx stay unchanged.
 import './OutputsTab'
+import './LiveTab'
