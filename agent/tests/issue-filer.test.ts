@@ -32,6 +32,8 @@ await t('cap: unset = 30; 0, off, junk or no API key = off; whole number overrid
   const K = { ANTHROPIC_API_KEY: 'sk-ant-test-0123456789' }
   assert.equal(F.filerDailyCap({ ...K }), 30)
   assert.equal(F.filerDailyCap({}), null)
+  assert.equal(F.filerDailyCap({ ...K, ANTHROPIC_BASE_URL: 'https://gateway.example.com' }), null)
+  assert.equal(F.filerDailyCap({ ...K, ANTHROPIC_BASE_URL: 'https://api.anthropic.com' }), 30)
   assert.equal(F.filerDailyCap({ ...K, OSBORN_ISSUE_FILER_DAILY_CAP: '0' }), null)
   assert.equal(F.filerDailyCap({ ...K, OSBORN_ISSUE_FILER_DAILY_CAP: 'off' }), null)
   assert.equal(F.filerDailyCap({ ...K, OSBORN_ISSUE_FILER_DAILY_CAP: '2.5' }), null)
