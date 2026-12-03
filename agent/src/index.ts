@@ -43,7 +43,7 @@ import { createRequire } from 'node:module'
 const __sdkVersionRequire = createRequire(import.meta.url)
 import { homedir, tmpdir, totalmem, freemem } from 'node:os'
 import { readDiskHealth } from './disk-health.js'
-import { scheduleDiskCleanup } from './disk-cleanup.js'
+import { runDiskCleanupLogged } from './disk-cleanup.js'
 import { PassThrough } from 'node:stream'
 import { createGunzip } from 'node:zlib'
 
@@ -3946,6 +3946,7 @@ async function main() {
     } catch (e) {
       console.warn('🧹 housekeeping failed:', e)
     }
+    void runDiskCleanupLogged() // idle checkouts; its own switch is OSBORN_DISK_CLEANUP=on, not the dry-run flag above
   }
   // PERF (sub-second-connect initiative): the BOOT run is always forced dry-run
   // (no active session yet) — it scans thousands of artifacts purely to LOG them,
@@ -3955,7 +3956,6 @@ async function main() {
   const firstHousekeeping = setTimeout(runHousekeeping, 60_000)
   firstHousekeeping.unref?.()
   setInterval(runHousekeeping, 6 * 60 * 60 * 1000)
-  scheduleDiskCleanup()
 
   // Claude auth code submission handler (set during OAuth flow, cleared after)
   let pendingAuthSubmitCode: ((code: string) => void) | null = null

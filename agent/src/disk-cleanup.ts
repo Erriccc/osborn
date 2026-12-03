@@ -1,4 +1,4 @@
-// Daily cleanup of idle checkouts on a cloud volume (#429). Dry run unless OSBORN_DISK_CLEANUP=on.
+// Cleanup of idle checkouts on a cloud volume (#429). Dry run unless OSBORN_DISK_CLEANUP=on.
 // Async throughout: git status on a large checkout and a recursive delete take seconds, and a blocked
 // event loop drops the live voice session's audio.
 import { execFile } from 'node:child_process'
@@ -106,18 +106,15 @@ export async function runDiskCleanup(opts: { apply: boolean; now?: number; git?:
   return report
 }
 
-/** Entry point for index.ts: Fly only; logs what it did or would do. */
-export function scheduleDiskCleanup(): void {
+/** Called from the housekeeping timer in index.ts: Fly only; logs what it did or would do. */
+export async function runDiskCleanupLogged(): Promise<void> {
   if (!process.env.FLY_APP_NAME) return
-  const run = async () => {
+  try {
     const apply = envFlagOn(process.env.OSBORN_DISK_CLEANUP)
     const r = await runDiskCleanup({ apply })
     if (r.deleted.length || r.wouldDelete.length) {
       console.log(`[disk-cleanup] ${apply ? 'deleted' : 'would delete (OSBORN_DISK_CLEANUP unset)'}: ${[...r.deleted, ...r.wouldDelete].join(', ')}`)
     }
     if (r.kept.length) console.log(`[disk-cleanup] kept: ${r.kept.map((k) => `${k.path} (${k.reason})`).join(', ')}`)
-  }
-  const safeRun = () => { run().catch((e) => console.warn('[disk-cleanup] failed:', e?.message || e)) }
-  setTimeout(safeRun, 5 * 60_000).unref()
-  setInterval(safeRun, DAY_MS).unref()
+  } catch (e: any) { console.warn('[disk-cleanup] failed:', e?.message || e) }
 }
