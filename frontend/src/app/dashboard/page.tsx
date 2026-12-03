@@ -1487,7 +1487,7 @@ export default function Dashboard() {
         {[
           machineIssue && { text: machineIssue, red: true },
           disk && {
-            text: `Your machine's disk is ${disk.pct}% full (${disk.freeGb} GB free).${disk.level === 'critical' ? ' Updates and new sessions can fail until space is freed.' : ''}`,
+            text: `Your machine's disk is ${disk.pct}% full (${disk.freeGb} GB free).${disk.level === 'critical' ? ' Updates can fail until space is freed.' : ''}`,
             red: disk.level === 'critical',
           },
         ].map((b) => b && (

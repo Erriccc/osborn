@@ -44,6 +44,10 @@ assert.equal(await keepReason(idle, Date.now(), git as any, claude), null)
 // A linked worktree lists its siblings; that alone must not keep it, and it is unregistered from its main checkout.
 const linked = checkout('linked', 20); rmSync(join(linked, '.git'), { recursive: true })
 writeFileSync(join(linked, '.git'), `gitdir: ${join(root, 'main', '.git', 'worktrees', 'linked')}\n`); old(join(linked, '.git'), 20); old(linked, 20)
+// Recent activity in the worktree's own gitdir (under the main checkout) counts as use.
+const gd = join(root, 'main', '.git', 'worktrees', 'linked'); mkdirSync(gd, { recursive: true }); writeFileSync(join(gd, 'HEAD'), 'x')
+assert.equal(await keepReason(linked, Date.now(), clean as any, claude), 'used recently')
+old(join(gd, 'HEAD'), 20); old(gd, 20)
 const sib = (c: string, a: string[]) => a[0] === 'worktree' && a[1] === 'list' ? 'worktree /a\n\nworktree /b\n' : clean(c, a)
 assert.equal(await keepReason(linked, Date.now(), sib as any, claude), null)
 assert.equal(await keepReason(idle, Date.now(), sib as any, claude), 'has linked worktrees')

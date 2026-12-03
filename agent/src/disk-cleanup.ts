@@ -5,7 +5,7 @@ import { execFile } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync, readlinkSync, statSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { envFlagOn } from './env-keys.js'
 import { DAY_MS } from './housekeeping.js'
@@ -36,7 +36,8 @@ function processCwds(): string[] {
 /** Newest sign of use: the folder, its .git state files, any top-level entry, or a saved session run in it. */
 function lastTouched(dir: string, claudeDir: string): number {
   let newest = mtime(dir)
-  for (const base of [dir, join(dir, '.git')]) {
+  // A linked worktree's HEAD and index live in its gitdir under the main checkout, not in <dir>/.git.
+  for (const base of [dir, join(dir, '.git'), linkedGit(dir)?.gitdir ?? '']) {
     try { for (const e of readdirSync(base)) newest = Math.max(newest, mtime(join(base, e))) } catch {}
   }
   // A session resumed later needs the folder: its history counts as use.
@@ -45,11 +46,13 @@ function lastTouched(dir: string, claudeDir: string): number {
   return newest
 }
 
-/** A linked worktree has a .git file naming <main>/.git/worktrees/<name>; returns the main checkout. */
-function linkedMain(dir: string): string | null {
+/** A linked worktree has a .git file naming <main>/.git/worktrees/<name>; returns that gitdir and the main checkout. */
+function linkedGit(dir: string): { gitdir: string; main: string } | null {
   try {
     const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(join(dir, '.git'), 'utf8'))
-    return m ? dirname(dirname(dirname(m[1].trim()))) : null
+    if (!m) return null
+    const gitdir = resolve(dir, m[1].trim()) // relative with worktree.useRelativePaths
+    return { gitdir, main: dirname(dirname(dirname(gitdir))) }
   } catch { return null }
 }
 
@@ -62,7 +65,7 @@ export async function keepReason(dir: string, now: number, git: Git = realGit, c
     if ((await git(dir, ['status', '--porcelain', '--untracked-files=normal'])).trim()) return 'uncommitted or untracked files'
     if ((await git(dir, ['stash', 'list'])).trim()) return 'has a stash'
     // A linked worktree itself lists its siblings; only a main checkout with linked ones is kept.
-    if (!linkedMain(dir) && (await git(dir, ['worktree', 'list', '--porcelain'])).split('\n').filter((l) => l.startsWith('worktree ')).length > 1) return 'has linked worktrees'
+    if (!linkedGit(dir) && (await git(dir, ['worktree', 'list', '--porcelain'])).split('\n').filter((l) => l.startsWith('worktree ')).length > 1) return 'has linked worktrees'
     // HEAD too: commits on a detached HEAD are on no branch.
     if ((await git(dir, ['log', '--branches', 'HEAD', '--not', '--remotes', '--oneline', '-1'])).trim()) return 'unpushed commits'
     // --untracked-files here too: with status.showUntrackedFiles=no git lists no ignored files either.
@@ -88,7 +91,7 @@ export async function runDiskCleanup(opts: { apply: boolean; now?: number; git?:
     if (!opts.apply) { report.wouldDelete.push(p); return }
     try {
       // A linked worktree is unregistered from its main checkout first, so that checkout keeps no dangling entry.
-      const main = linkedMain(p)
+      const main = linkedGit(p)?.main
       if (main) { try { await (opts.git ?? realGit)(main, ['worktree', 'remove', '--force', p]) } catch {} }
       await rm(p, { recursive: true, force: true }); report.deleted.push(p)
     } catch (e: any) { report.kept.push({ path: p, reason: `delete failed: ${e?.code || 'error'}` }) }
