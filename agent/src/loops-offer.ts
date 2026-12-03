@@ -34,8 +34,8 @@ export function makeOfferer(deps: { hubIdle: () => boolean; now?: () => number }
       if (!deps.hubIdle()) return null
       const t = now()
       for (const i of orderForDispatch([...items.values()])) {
-        if (!open(i)) { items.delete(i.k); continue }
         if (t - i.last < OFFER_REPEAT_MS) continue
+        if (!open(i)) { items.delete(i.k); continue }
         i.last = t
         if (++i.offers >= MAX_OFFERS) items.delete(i.k)
         return { project: i.project, instruction: i.instruction }

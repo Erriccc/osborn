@@ -3626,6 +3626,7 @@ async function main() {
       const auto = autoApproval(approvalMode, 'mcp__dispatch__send', {}, (currentLLM as any)?.workingDirectory)
       if (!auto.approve) return
       // Items wait because the cap was full: no free seat, no try spent (and no duplicate queued record).
+      // This also holds back an item whose own project already has an idle slot (dispatch would admit it at the cap): it waits for a free seat too.
       // (A slot can still fill during dispatchByName's awaits: rare; the item then goes back through keepQueued.)
       if (capError(slots.size, slots.max)) return
       const next = queuedOfferer.takeForLoop()
