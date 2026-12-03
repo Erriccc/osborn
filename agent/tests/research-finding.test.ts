@@ -1,0 +1,167 @@
+// Research finding writer: file + INDEX row, rewrite by id, secret refusal, invalid input,
+// path containment, and no network. Run: cd agent && npx tsx tests/research-finding.test.ts
+import assert from 'node:assert/strict'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve, sep } from 'node:path'
+import http from 'node:http'
+import https from 'node:https'
+import { writeFinding } from '../src/research-finding.js'
+
+let netCalls = 0
+const realFetch = globalThis.fetch
+const realHttpReq = http.request
+const realHttpsReq = https.request
+globalThis.fetch = (() => { netCalls++; throw new Error('network blocked') }) as any
+;(http as any).request = () => { netCalls++; throw new Error('network blocked') }
+;(https as any).request = () => { netCalls++; throw new Error('network blocked') }
+
+const dirs: string[] = []
+const tmp = () => { const d = mkdtempSync(join(tmpdir(), 'rf-')); dirs.push(d); return d }
+const count = (s: string, sub: string) => s.split(sub).length - 1
+
+try {
+  // happy path
+  {
+    const dir = tmp()
+    const r = writeFinding(dir, {
+      title: 'Cache Eviction Strategy', session: 'sess-123', date: '2026-01-02', id: 'cache-evict',
+      sources: ['https://example.com/a'], findings: 'LRU wins for this workload.', private: 'ask the founder about budget',
+    })
+    assert.equal(r.ok, true)
+    if (!r.ok) throw new Error('unreachable')
+    assert.ok(resolve(r.path) === r.path)
+    assert.equal(dirname(r.path), join(dir, 'docs', 'research'))
+    const name = r.path.split(sep).pop()!
+    assert.match(name, /^2026-01-02-.+\.md$/)
+    assert.equal(r.indexPath, join(dir, 'docs', 'research', 'INDEX.md'))
+    const body = readFileSync(r.path, 'utf8')
+    for (const s of ['title', 'date', 'session', 'fingerprint', 'visibility', 'status', 'sources']) {
+      assert.match(body, new RegExp(`^${s}:`, 'm'), `frontmatter ${s}`)
+    }
+    assert.match(body, /Cache Eviction Strategy/)
+    assert.match(body, /visibility:\s*"?private"?/)
+    assert.match(body, /status:\s*"?draft"?/)
+    assert.match(body, /sess-123/)
+    assert.match(body, /https:\/\/example\.com\/a/)
+    const fi = body.indexOf('## Findings'), pi = body.indexOf('## Private')
+    assert.ok(fi >= 0 && pi > fi)
+    assert.ok(body.indexOf('LRU wins') > fi && body.indexOf('LRU wins') < pi)
+    assert.ok(body.indexOf('ask the founder') > pi)
+    const idx = readFileSync(r.indexPath, 'utf8')
+    const rows = idx.split('\n').filter(l => l.includes(name))
+    assert.equal(rows.length, 1)
+    assert.ok(rows[0].trim().startsWith('|'))
+    assert.ok(rows[0].includes('Cache Eviction Strategy'))
+
+    // rewrite same id updates in place
+    const r2 = writeFinding(dir, {
+      title: 'Cache Eviction Strategy v2', session: 'sess-123', date: '2026-01-02', id: 'cache-evict',
+      findings: 'Actually ARC wins.',
+    })
+    assert.equal(r2.ok, true)
+    if (!r2.ok) throw new Error('unreachable')
+    assert.equal(r2.path, r.path)
+    const files = readdirSync(join(dir, 'docs', 'research')).filter(f => f !== 'INDEX.md')
+    assert.equal(files.length, 1)
+    const body2 = readFileSync(r.path, 'utf8')
+    assert.match(body2, /ARC wins/)
+    assert.doesNotMatch(body2, /LRU wins/)
+    const idx2 = readFileSync(r.indexPath, 'utf8')
+    assert.equal(count(idx2, name), 1)
+    assert.ok(idx2.includes('v2'))
+
+    // a different id adds a second row
+    const r3 = writeFinding(dir, { title: 'Other', session: 's', date: '2026-01-03', id: 'other', findings: 'x' })
+    assert.equal(r3.ok, true)
+    const idx3 = readFileSync(r.indexPath, 'utf8')
+    assert.equal(count(idx3, name), 1)
+    assert.ok(idx3.includes('Other'))
+  }
+
+  // defaults: today UTC, slug id, public visibility accepted
+  {
+    const dir = tmp()
+    const r = writeFinding(dir, { title: 'Hello World', session: 's', findings: 'f', visibility: 'public', status: 'final' })
+    assert.equal(r.ok, true)
+    if (!r.ok) throw new Error('unreachable')
+    const today = new Date().toISOString().slice(0, 10)
+    assert.ok(r.path.split(sep).pop()!.startsWith(today + '-'))
+    assert.match(readFileSync(r.path, 'utf8'), /visibility:\s*"?public"?/)
+    assert.match(readFileSync(r.path, 'utf8'), /status:\s*"?final"?/)
+  }
+
+  // secrets refused, nothing written
+  {
+    const alnum = (n: number) => 'aB3dE5gH7jK9mN1pQ3sT5vW7yZ2bC4dF6hJ8kL0mN2pQ4'.repeat(2).slice(0, n)
+    const cases: Array<[string, any]> = [
+      ['findings', { title: 't', session: 's', findings: `key sk-ant-api03-${alnum(40)} here` }],
+      ['private', { title: 't', session: 's', findings: 'ok', private: `ghp_${alnum(36)}` }],
+      ['title', { title: `ghp_${alnum(36)}`, session: 's', findings: 'ok' }],
+      ['sources', { title: 't', session: 's', findings: 'ok', sources: [`https://x.test/?k=sk-ant-api03-${alnum(40)}`] }],
+    ]
+    for (const [label, f] of cases) {
+      const dir = tmp()
+      const r: any = writeFinding(dir, f)
+      assert.equal(r.ok, false, label)
+      assert.equal(r.reason, 'secret', label)
+      assert.equal(existsSync(join(dir, 'docs', 'research')), false, `${label}: docs/research absent`)
+      assert.equal(readdirSync(dir).length, 0, `${label}: nothing created`)
+    }
+    // refused rewrite leaves the earlier file and INDEX untouched
+    const dir = tmp()
+    const ok: any = writeFinding(dir, { title: 'Keep', session: 's', date: '2026-02-02', id: 'k', findings: 'clean' })
+    assert.equal(ok.ok, true)
+    const before = readFileSync(ok.path, 'utf8'), idxBefore = readFileSync(ok.indexPath, 'utf8')
+    const bad: any = writeFinding(dir, { title: 'Keep', session: 's', date: '2026-02-02', id: 'k', findings: `ghp_${alnum(36)}` })
+    assert.equal(bad.ok, false)
+    assert.equal(readFileSync(ok.path, 'utf8'), before)
+    assert.equal(readFileSync(ok.indexPath, 'utf8'), idxBefore)
+  }
+
+  // invalid
+  for (const f of [
+    { title: '', session: 's', findings: 'x' },
+    { title: '   ', session: 's', findings: 'x' },
+    { title: 't', session: 's', findings: '' },
+    { title: 't', session: 's', findings: '  ' },
+  ]) {
+    const dir = tmp()
+    const r: any = writeFinding(dir, f as any)
+    assert.equal(r.ok, false)
+    assert.equal(r.reason, 'invalid')
+    assert.equal(existsSync(join(dir, 'docs')), false)
+  }
+
+  // path traversal stays inside projectDir
+  {
+    const parent = tmp()
+    const dir = join(parent, 'proj')
+    for (const f of [
+      { title: '../../etc/x', session: 's', findings: 'f' },
+      { title: 'ok', id: '../../../escape', session: 's', findings: 'f' },
+      { title: 'ok', id: '/abs/evil', session: 's', date: '2026-01-01', findings: 'f' },
+    ]) {
+      const r: any = writeFinding(dir, f)
+      if (r.ok) {
+        assert.ok(r.path.startsWith(join(dir, 'docs', 'research') + sep), r.path)
+        assert.ok(r.indexPath.startsWith(dir + sep))
+      } else {
+        assert.ok(['invalid', 'outside'].includes(r.reason))
+      }
+    }
+    const walk = (d: string): string[] => readdirSync(d, { withFileTypes: true })
+      .flatMap(e => e.isDirectory() ? walk(join(d, e.name)) : [join(d, e.name)])
+    for (const p of walk(parent)) assert.ok(p.startsWith(dir + sep), `escaped: ${p}`)
+    assert.equal(existsSync(join(parent, 'escape.md')), false)
+    assert.equal(existsSync(join(parent, 'etc')), false)
+  }
+
+  assert.equal(netCalls, 0, 'no network call')
+} finally {
+  globalThis.fetch = realFetch
+  ;(http as any).request = realHttpReq
+  ;(https as any).request = realHttpsReq
+  for (const d of dirs) rmSync(d, { recursive: true, force: true })
+}
+console.log('ok')
