@@ -1013,7 +1013,9 @@ function startApiServer(workingDir: string, port: number): void {
     if (req.method === 'GET' && url.pathname === '/credits') {
       // Donation credits (#570): the balance and per-donation ledger folded from the focused project's log (creditsFile, under $OSBORN_HOME). Read-only; nothing writes the log yet (no payment webhook).
       if (unauthorized() || storeRefused(true)) return
-      return reply(200, foldCredits(readCredits(projectDirHook?.() ?? workingDir)))
+      const { entries, refused } = readCredits(projectDirHook?.() ?? workingDir)
+      const state = foldCredits(entries)
+      return reply(200, refused ? { ...state, errors: [`credit log ${refused}`] } : state)
     }
 
     if (req.method === 'GET' && url.pathname === '/agents') {

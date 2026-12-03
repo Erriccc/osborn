@@ -8,12 +8,15 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { readRefusal } from './jsonl-sidecar.js'
 import { join } from 'node:path'
 import { isRepoSlug } from './config.js'
-import { safeText as text } from './dispatch.js'
+import { safeText } from './dispatch.js'
 import { stableJson } from './approval-policy.js'
 import { parseUserAgents, isRole, type CoreAgents } from './agent-store.js'
 import { COMMIT_SHA } from './store-catalog.js'
 import { storeName } from './store-name.js'
-import { posInt } from './lib/validate.js'
+import { posInt, HIDDEN_CHARS } from './lib/validate.js'
+
+/** Text a donor reads: also no zero-width, variation-selector or tag characters. */
+const text = (v: unknown, max: number): v is string => safeText(v, max) && v.replace(HIDDEN_CHARS, '') === v
 
 const PACKET_VERSION = 1
 const HASH = /^[0-9a-f]{64}$/
@@ -36,6 +39,8 @@ export function validatePacket(p: any, core: CoreAgents): string[] {
   const { agents, dropped } = parseUserAgents(rows, core)
   if (!Object.keys(agents).length) bad.push('agents must list at least one agent')
   for (const d of dropped) bad.push(`agent ${d.name}: ${d.reason}`)
+  // The hash covers the raw rows: a disabled row or a name that normalises differently must not ride along unreported.
+  for (const r of rows) if (r?.enabled !== undefined || storeName(r?.name) !== r?.name) bad.push(`agent ${JSON.stringify(r?.name)}: must not set enabled, and its name must be a-z, 0-9, -`)
   for (const r of rows) if (r?.role !== undefined && !isRole(r.role)) bad.push(`agent ${r?.name}: unknown role`)
   const chain = p.workflow?.chain
   if (!Array.isArray(chain) || !chain.length) bad.push('workflow.chain must list the agents in order')
@@ -46,7 +51,7 @@ export function validatePacket(p: any, core: CoreAgents): string[] {
   const v = p.provenance
   if (!text(v?.sender, 100) || !text(v?.project, 100) || !isRepoSlug(v?.repo)) bad.push('provenance needs sender, project and repo')
   if (!text(v?.summary, 1000)) bad.push('provenance.summary (what the donor sees before approving) is required')
-  if (p.provenance?.repo !== undefined && t?.repo !== v?.repo) bad.push('provenance.repo must match task.repo')
+  if (t?.repo !== v?.repo) bad.push('provenance.repo must match task.repo')
   return bad
 }
 

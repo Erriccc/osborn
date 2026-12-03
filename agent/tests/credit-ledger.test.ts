@@ -57,8 +57,10 @@ for (let t = 0; t < 300; t++) {
 // file reader skips torn lines and a missing file
 const dir = mkdtempSync(join(tmpdir(), 'credits-'))
 process.env.OSBORN_HOME = mkdtempSync(join(tmpdir(), 'credits-home-'))
-assert.deepEqual(readCredits(dir), [])
+assert.deepEqual(readCredits(dir).entries, [])
 mkdirSync(join(process.env.OSBORN_HOME, 'credits'))
 writeFileSync(creditsFile(dir), JSON.stringify(d('a', 5)) + '\n{torn\n')
-assert.equal(readCredits(dir).length, 1)
+assert.equal(readCredits(dir).entries.length, 1)
+writeFileSync(creditsFile(dir), 'x'.repeat(1_000_001))
+assert.equal(readCredits(dir).refused, 'too large')
 console.log('credit-ledger ok')

@@ -70,8 +70,9 @@ export function foldCredits(entries: CreditEntry[], opts: { perIssueCapCents?: n
 export const creditsFile = (dir: string): string =>
   join(ledgerDir(), 'credits', createHash('sha256').update(dir).digest('hex').slice(0, 16) + '.jsonl')
 
-/** The project's log; a torn or blank line is skipped, a non-regular file (a FIFO, /dev/zero) or one over 1 MB reads as empty. */
-export function readCredits(dir: string): CreditEntry[] {
+/** The project's log; a torn or blank line is skipped. A non-regular file (a FIFO, /dev/zero) or one over 1 MB is refused, and says why. */
+export function readCredits(dir: string): { entries: CreditEntry[]; refused?: string } {
   const path = creditsFile(dir)
-  return readRefusal(path, 1_000_000) ? [] : readJsonlLines(path) as CreditEntry[]
+  const refused = readRefusal(path, 1_000_000)
+  return refused ? { entries: [], refused } : { entries: readJsonlLines(path) as CreditEntry[] }
 }
