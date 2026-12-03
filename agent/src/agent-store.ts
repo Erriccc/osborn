@@ -149,7 +149,7 @@ function roleBehaviours(role: Role, isCore: boolean): string[] {
 export const AGENT_MODELS = ['inherit', 'sonnet', 'opus', 'haiku', 'fable'] as const
 export const isAgentModel = (m: unknown): m is string => typeof m === 'string' && ((AGENT_MODELS as readonly string[]).includes(m) || /^claude-/.test(m))
 /** Roles a cheap model may take over (#703). The reasoner, steward and reviewer are never routed away from Claude. */
-export const ROUTABLE_ROLES = ['writer', 'tester'] as const
+const ROUTABLE_ROLES = ['writer', 'tester'] as const
 
 /**
  * Parse OSBORN_ROLE_MODELS, e.g. `writer=deepseek/deepseek-v4.1-flash-1017,tester=deepseek/deepseek-v4.1-flash-1017`.
@@ -163,13 +163,6 @@ export function parseRoleModels(raw: unknown): Partial<Record<Role, string>> {
     if ((ROUTABLE_ROLES as readonly string[]).includes(role) && /^[A-Za-z0-9][A-Za-z0-9._\/:~-]{0,100}$/.test(id || '')) out[role as Role] = id
   }
   return out
-}
-
-/** True when ANTHROPIC_BASE_URL is unset or names api.anthropic.com (any path); an unparsable value counts as a gateway. */
-export function isAnthropicBase(base: string | undefined): boolean {
-  const b = base?.trim()
-  if (!b) return true
-  try { return new URL(b).hostname === 'api.anthropic.com' } catch { return false }
 }
 
 export const AGENT_LIMITS = { name: 40, description: 500, prompt: 20000 } as const
