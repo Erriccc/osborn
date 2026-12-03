@@ -64,27 +64,28 @@ function inGitCheckout(cwd: string): boolean {
 }
 
 /**
- * Where a project's follow-through goes: the cwd's own origin wins, then the project's linked repo (#685); a folder
+ * Where a project's follow-through goes: the project's linked repo (#685) wins, then the cwd's own origin (public projects only, #841); a folder
  * with neither falls back to the configured default (validated by the route, whose refusal the worker logs). The
  * default applies only outside a git checkout; an explicit link applies to any folder with no github.com origin.
  */
 export function filingRepo(cwd: string, deps: FlushDeps = {}): { repo?: string; via?: 'origin' | 'link' | 'default' } {
   const origin = (deps.repoFor ?? repoFromCwd)(cwd)
   const linked = (deps.linkedRepo ?? readProjectLink)(cwd)
-  // An origin files only once the user confirmed the project's link (#841); until then nothing files (see `filingOffer`).
-  if (origin) return linked ? { repo: origin, via: 'origin' } : {}
+  // The user's confirmed link wins, even over the origin (#841). A public project with no link already chose to file
+  // (the Privacy chip, an earlier release), so its origin files; an origin never files before either (see `filingOffer`).
   if (linked) return { repo: linked, via: 'link' }
+  if (origin) return (deps.publicSince ?? readPublicSince)(cwd) ? { repo: origin, via: 'origin' } : {}
   const fallback = inGitCheckout(cwd) ? undefined : deps.defaultRepo ?? (process.env.OSBORN_FOLLOW_THROUGH_DEFAULT_REPO?.trim() || undefined)
   return fallback ? { repo: fallback, via: 'default' } : {}
 }
 
 /**
  * The one-time "file this project's items to <repo>?" offer (#841): the cwd's github.com origin when the project has
- * no stored link; a linked project is never offered another repo. Pure: nothing sends it to a client yet.
- * An origin files only after the link is saved (`filingRepo`), so the yes is `POST /project-filing {repo}`; no yes, no filing.
+ * no stored link and is not yet public; a linked project is never offered another repo. Served by `filingState` as `offer`.
+ * An origin files only after a link is saved or the project is public (`filingRepo`), so the yes is `POST /project-filing {repo}`; no yes, no filing.
  */
 export function filingOffer(cwd: string, deps: FlushDeps = {}): string | undefined {
-  if ((deps.linkedRepo ?? readProjectLink)(cwd)) return undefined
+  if ((deps.linkedRepo ?? readProjectLink)(cwd) || (deps.publicSince ?? readPublicSince)(cwd)) return undefined
   return (deps.repoFor ?? repoFromCwd)(cwd)
 }
 

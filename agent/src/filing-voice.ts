@@ -64,8 +64,6 @@ const projectName = (dir: string) => dir.split('/').filter(Boolean).pop() || dir
 export function planFiling(cmd: FilingCommand, state: { on: boolean; repo?: string; via?: 'origin' | 'link' | 'default' }, dir: string): { say: string; pending?: FilingPending } {
   const name = projectName(dir)
   if (cmd.kind === 'link') {
-    // A folder with its own github.com origin files to the origin, so a link would never be used (filingRepo).
-    if (state.via === 'origin' && state.repo) return { say: `The ${name} project's own GitHub origin, ${state.repo}, always wins, so a link would not be used. Nothing changed.` }
     return { say: `Link the ${name} project to ${cmd.repo} and turn filing on? Follow-through items will be filed there as GitHub issues. ${PUBLIC_MODE_NOTE} Say yes to confirm.`, pending: { kind: 'link', repo: cmd.repo } }
   }
   if (cmd.kind === 'on') {

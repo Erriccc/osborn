@@ -22,10 +22,9 @@ assert.ok(link.say.includes('proj') && link.say.includes('a/b'))
 assert.deepEqual(link.pending, { kind: 'link', repo: 'a/b' })
 
 assert.ok(link.say.includes(PUBLIC_MODE_NOTE))
-// A folder with its own origin files there, so a link is refused.
+// A link to another repo wins over the folder's own origin, so it is read back.
 const orig = planFiling({ kind: 'link', repo: 'a/b' }, { on: true, repo: 'x/y', via: 'origin' }, '/w/p')
-assert.equal(orig.pending, undefined)
-assert.match(orig.say, /x\/y/)
+assert.deepEqual(orig.pending, { kind: 'link', repo: 'a/b' })
 
 // On with no repo asks for one and changes nothing.
 const on = planFiling({ kind: 'on' }, { on: false }, '/w/p')
