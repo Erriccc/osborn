@@ -7,6 +7,7 @@
 // its start, at the hook's start (default 900 ms); past it the turn goes on without it (a
 // synchronous store read already running finishes first; reads after the cap fail fast). Target
 // p95 added wait: 300 ms or less (logged as `[prepass] ... addedMs`).
+import { parseJsonLoose } from './content/content-llm.js'
 import { redactSecrets } from './content/secret-rules.js'
 import { envFlagOn } from './env-keys.js'
 import { getPrepassPlanPrompt, getPrepassContextBlock } from './prompts.js'
@@ -21,23 +22,19 @@ export const prepassEnabled = (): boolean => envFlagOn(process.env.OSBORN_PREPAS
 
 /** Parse the planner's text into clean queries. Pure; tolerant of fenced or chatty output. */
 function parsePlan(raw: string): string[] {
-  const m = String(raw ?? '').match(/\[[\s\S]*\]/)
-  if (!m) return []
-  try {
-    const arr = JSON.parse(m[0])
-    if (!Array.isArray(arr)) return []
-    const seen = new Set<string>()
-    const out: string[] = []
-    for (const q of arr) {
-      if (typeof q !== 'string') continue
-      const s = q.replace(/\s+/g, ' ').trim().slice(0, 120)
-      if (s.length < 3 || seen.has(s.toLowerCase())) continue
-      seen.add(s.toLowerCase())
-      out.push(s)
-      if (out.length >= PREPASS_MAX_QUERIES) break
-    }
-    return out
-  } catch { return [] }
+  const arr = parseJsonLoose(raw)
+  if (!Array.isArray(arr)) return []
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const q of arr) {
+    if (typeof q !== 'string') continue
+    const s = q.replace(/\s+/g, ' ').trim().slice(0, 120)
+    if (s.length < 3 || seen.has(s.toLowerCase())) continue
+    seen.add(s.toLowerCase())
+    out.push(s)
+    if (out.length >= PREPASS_MAX_QUERIES) break
+  }
+  return out
 }
 
 /** Default planner: the pipeline fast brain's model. Only the user's message leaves; no memory content does. */
