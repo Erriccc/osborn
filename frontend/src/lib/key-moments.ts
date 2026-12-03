@@ -95,3 +95,17 @@ export function momentsPost(moments: KeyMoment[]): string {
 }
 
 export const postIntentUrl = (text: string) => `https://x.com/intent/post?text=${encodeURIComponent(text)}`
+
+/** The rows up to and including `rowId`: the conversation as it stood at that moment. The whole list when the row is gone. */
+export function replayRows<T extends { id: string }>(rows: T[], rowId: string): T[] {
+  const i = rows.findIndex(r => r.id === rowId)
+  return i < 0 ? rows : rows.slice(0, i + 1)
+}
+
+/** The moment before (-1) or after (+1) `rowId`; null at either end. From a row that is no moment, the nearest one in that direction. */
+export function stepMoment(moments: KeyMoment[], rows: { id: string }[], rowId: string, dir: 1 | -1): KeyMoment | null {
+  const at = rows.findIndex(r => r.id === rowId)
+  const idx = (m: KeyMoment) => rows.findIndex(r => r.id === m.rowId)
+  const ok = moments.filter(m => (dir > 0 ? idx(m) > at : idx(m) < at))
+  return (dir > 0 ? ok[0] : ok[ok.length - 1]) ?? null
+}

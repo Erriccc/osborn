@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { deriveMoments, momentsMarkdown, momentsPost, postIntentUrl, thinForRail } from '../src/lib/key-moments'
+import { replayRows, stepMoment, deriveMoments, momentsMarkdown, momentsPost, postIntentUrl, thinForRail } from '../src/lib/key-moments'
 import type { ChatMessage } from '../src/components/voice/shared'
 
 const row = (id: string, extra: Partial<ChatMessage>, t = 0): ChatMessage =>
@@ -38,3 +38,12 @@ assert.ok(postIntentUrl('a b\nc').startsWith('https://x.com/intent/post?text=a%2
 assert.ok(!deriveMoments([row('s', { role: 'user', content: "let's go with key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789" })])[0].label.includes('abcdefghijkl'))
 for (const t of ["No problem, let's go with B", "I'm not sure about A; let's go with B"]) assert.equal(deriveMoments([row('p', { role: 'user', content: t })]).length, 1, t)
 console.log('key-moments: ok')
+
+assert.deepEqual(replayRows(msgs, 'c').map(x => x.id), ['a', 'b', 'c'])
+assert.equal(replayRows(msgs, 'zz').length, msgs.length)
+assert.equal(stepMoment(m, msgs, 'c', -1)?.rowId, 'b')
+assert.equal(stepMoment(m, msgs, 'c', 1)?.rowId, 'd')
+assert.equal(stepMoment(m, msgs, 'a', -1), null)
+assert.equal(stepMoment(m, msgs, 'h', 1), null)
+assert.equal(stepMoment(m, msgs, 'e', -1)?.rowId, 'd')
+console.log('key-moments replay: ok')
