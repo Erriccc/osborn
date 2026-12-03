@@ -1802,12 +1802,12 @@ export function getScreenFrameCapNote(cap: 'share' | 'session'): string {
   return `<system-reminder>\nThe user's screen share is live but the limit of screen frames is reached, so no frame is attached to this turn. Tell the user once, in one short sentence, that you cannot see the screen any more and that ${fresh}. Do not describe the screen from an earlier frame.\n</system-reminder>`
 }
 
-/** The next turn after buffered unspoken reply text expired: the user never heard it. */
 /** A client-notice line: the user restored project files to an earlier prompt (#779). `names`: the files, already made safe. */
 export function getFilesRestoredNote(names: string): string {
   return `[files-restored] The user restored project files to an earlier prompt, so edits made after it are gone${names ? ` (files changed back: ${names})` : ''}. Re-read a file before relying on what you wrote earlier.`
 }
 
+/** The next turn after buffered unspoken reply text expired: the user never heard it. */
 export function getDroppedUnspokenNote(chars: number): string {
   return `<system-reminder>
 [CONTEXT] A reply of about ${chars} characters that you wrote aged out before it was spoken. The user did not hear it. If it still matters to what they say now, say it again briefly; otherwise ignore this.
