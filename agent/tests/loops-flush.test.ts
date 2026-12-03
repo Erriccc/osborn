@@ -32,7 +32,7 @@ const routeStub = (mode: 'ok' | 'fail' = 'ok') => (async (_url: string, init: an
     : { key: i.key, action: 'held' })
   return new Response(JSON.stringify({ results }), { status: 200 })
 }) as unknown as typeof fetch
-const deps = (extra: any = {}) => ({ publicSince: () => '2000-01-01T00:00:00.000Z', syncToken: 'tok-0123456789abcdef', frontendUrl: 'https://f', repoFor: () => 'o/r', fetchFn: routeStub(), ...extra })
+const deps = (extra: any = {}) => ({ publicSince: () => '2000-01-01T00:00:00.000Z', syncToken: 'tok-0123456789abcdef', frontendUrl: 'https://f', repoFor: () => 'o/r', fetchFn: routeStub(), filerCap: null, ...extra })
 
 function seed(sid: string) {
   L.appendLoopRecord(sid, cwd, { kind: 'prompt', text: 'remind me to ship', origin: 'user_mic', fg: true })

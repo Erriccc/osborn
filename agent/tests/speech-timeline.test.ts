@@ -56,6 +56,10 @@ for (const v of ['on', '1', 'TRUE', 'yes', '']) assert.equal(speechTimelineHold(
   assert.equal(tl.onTurnCommit(2000), null)
   tl.onTranscript(6, 2500)
   assert.equal(tl.awaitingContinuation(2600), true, 'a new commit opens a new window')
+  // #720: speech queued but not yet playing gates only the interim stamp, never the continuation (#581)
+  const q = new SpeechTimeline()
+  q.onTurnCommit(0); q.onTranscript(5, 500, false, true)
+  assert.equal(q.awaitingContinuation(600), true, 'queued speech is not the agent speaking')
 }
 // a normal follow-up turn is not a continuation: after the window, or after the agent replied
 {
@@ -205,6 +209,26 @@ assert.equal(steersTurn(getNoiseCancelNote(true)), false); assert.equal(steersTu
   assert.equal(truncatedInput(done + ', thank you.'), null, 'a sentence may end on "you"')
   assert.equal(truncatedInput('[time: 2026-11-28 10:00 local] ' + long), null, 'a typed turn is never flagged')
   assert.equal(truncatedInput('[SYSTEM] ' + long), null, 'an injected note is never flagged')
+}
+{
+  // #720: an interim stamps the quiet window unless it is empty or the agent's own echo; a final clears it
+  const st = new SpeechTimeline()
+  assert.equal(st.interimRecent(5000, true), false, 'no transcript yet')
+  st.onTranscript(3, 1000)
+  assert.equal(st.interimRecent(2199, true), true, 'inside the window')
+  assert.equal(st.interimRecent(2200, true), false, 'window over')
+  assert.equal(st.interimRecent(1500, false), false, 'kill switch off: never holds')
+  st.onTranscript(0, 3000)
+  st.onTranscript(2, 3000)
+  assert.equal(st.interimRecent(3100, true), false, 'empty and 1-2 word interims do not stamp')
+  st.onTranscript(3, 3000, false, true)
+  assert.equal(st.interimRecent(3100, true), false, 'while the agent speaks an interim is echo: no stamp')
+  st.onTranscript(3, 4000)
+  assert.equal(st.interimRecent(4100, true), true, 'three words stamp while the agent is quiet')
+  st.onTranscript(5, 4200, true)
+  assert.equal(st.interimRecent(4300, true), false, 'a final clears the stamp')
+  st.onTranscript(3, 5000); st.reset()
+  assert.equal(st.interimRecent(5100, true), false, 'reset clears the stamp')
 }
 console.log('speech-timeline: ok')
 process.exit(0)
