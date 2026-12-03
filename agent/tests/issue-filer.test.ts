@@ -184,4 +184,25 @@ await t('flush: with little room an explicit ask is filed before an inferred one
   assert.deepEqual(posted[0].items.map((i: any) => i.text), ['explicit second'])
 })
 
+await t('flush: with no usable key it says so and never fetches the known issues', async () => {
+  const s7 = 's-nokey'
+  L.appendLoopRecord(s7, cwd, { kind: 'ask', id: L.loopIds.ask('needs a key'), text: 'needs a key', source: 'explicit', origin: 'user_mic', fg: true })
+  const saved = { k: process.env.ANTHROPIC_API_KEY, b: process.env.ANTHROPIC_BASE_URL }
+  let fetched = 0
+  try {
+    delete process.env.ANTHROPIC_API_KEY; delete process.env.ANTHROPIC_BASE_URL
+    const counting = (async () => { fetched++; return new Response('{}', { status: 200 }) }) as unknown as typeof fetch
+    const r = await flushSession(s7, cwd, deps({ fetchFn: counting, now: Date.UTC(2026, 5, 20) }))
+    assert.equal(r.status, 'error')
+    assert.match(String((r as any).detail), /ANTHROPIC_API_KEY/)
+    assert.equal(fetched, 0)
+    process.env.ANTHROPIC_API_KEY = 'sk-ant-test-0123456789'; process.env.ANTHROPIC_BASE_URL = 'https://gateway.example.com'
+    assert.equal((await flushSession(s7, cwd, deps({ fetchFn: counting, now: Date.UTC(2026, 5, 20) }))).status, 'error', 'a gateway URL gets no key')
+    assert.equal(fetched, 0)
+  } finally {
+    if (saved.k === undefined) delete process.env.ANTHROPIC_API_KEY; else process.env.ANTHROPIC_API_KEY = saved.k
+    if (saved.b === undefined) delete process.env.ANTHROPIC_BASE_URL; else process.env.ANTHROPIC_BASE_URL = saved.b
+  }
+})
+
 console.log(`${pass} passed`)

@@ -11,7 +11,7 @@ import { existsSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { acquireLock, releaseLock } from './content/lens-paths.js'
 import { fetchKnownIssues, postFollowThrough, type FollowThroughItem } from './follow-through-client.js'
-import { addFiledToday, filedToday, filerDailyCap, runIssueFiler } from './issue-filer.js'
+import { addFiledToday, filedToday, filerApiKey, filerDailyCap, runIssueFiler } from './issue-filer.js'
 import {
   LOOPS_LOCK, LOOPS_LOCK_TTL_MS, appendLoopRecord, fileableLoops, getLoopsPath, loopKey, readLoopRecords, repoFromCwd,
 } from './loops-ledger.js'
@@ -110,6 +110,8 @@ export async function flushSession(sessionId: string, cwd: string, deps: FlushDe
     if (cap) {
       const room = cap - filedToday(deps.now)
       if (room <= 0) return { status: 'capped', filed: 0, repo, via }
+      // No usable key: say so before the known-issues fetch, which could not help.
+      if (!deps.filer && !filerApiKey()) { console.warn('[issue-filer] no ANTHROPIC_API_KEY for api.anthropic.com; nothing filed, items stay open'); return { status: 'error', filed: 0, repo, via, detail: 'issue filer has no usable ANTHROPIC_API_KEY' } }
       let knownDetail: string | undefined
       const known = await fetchKnownIssues(frontendUrl, syncToken, repo, deps.fetchFn, undefined, (d) => { knownDetail = d })
       if (!known) return { status: 'error', filed: 0, repo, via, detail: knownDetail ? `known issues unreadable: ${knownDetail}` : 'known issues unreadable' }

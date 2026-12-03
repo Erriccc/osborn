@@ -88,14 +88,18 @@ export function parseFilerReply(text: string, items: FilerItem[], known: KnownIs
   return [...out.values()]
 }
 
+/** The key the filer may send to api.anthropic.com. A gateway's key is never sent there: with a non-Anthropic ANTHROPIC_BASE_URL set there is none, and nothing is filed. */
+export function filerApiKey(env: NodeJS.ProcessEnv = process.env): string {
+  const base = env.ANTHROPIC_BASE_URL?.trim()
+  return base && !/^https:\/\/api\.anthropic\.com\/?$/.test(base) ? '' : cleanEnvKey(env.ANTHROPIC_API_KEY)
+}
+
 /** One model call. Null on any failure (no key, HTTP error, bad reply): the items stay open for the next flush. */
 export async function runIssueFiler(
   items: FilerItem[], known: KnownIssue[],
   opts: { apiKey?: string; fetchFn?: typeof fetch } = {},
 ): Promise<FilerDecision[] | null> {
-  // A gateway's key is never sent to api.anthropic.com: with one set, the filer has no key and nothing is filed.
-  const base = process.env.ANTHROPIC_BASE_URL?.trim()
-  const apiKey = opts.apiKey ?? (base && !/^https:\/\/api\.anthropic\.com\/?$/.test(base) ? '' : cleanEnvKey(process.env.ANTHROPIC_API_KEY))
+  const apiKey = opts.apiKey ?? filerApiKey()
   if (!items.length) return null
   if (!apiKey) { console.warn('[issue-filer] no ANTHROPIC_API_KEY for api.anthropic.com; nothing filed, items stay open'); return null }
   try {
