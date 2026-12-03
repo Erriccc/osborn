@@ -1,4 +1,4 @@
-// Pure rules for sign-in errors (EmailOtpLogin; NETWORK_MESSAGE/isNetwork also github-signin). EMAIL_RE is also used by session sharing.
+// Pure rules for sign-in errors (EmailOtpLogin, GitHubSignInButton). EMAIL_RE is also used by session sharing.
 // Supabase allows one OTP email per address every 60 seconds by default.
 const RESEND_COOLDOWN_MS = 60_000
 
@@ -7,9 +7,12 @@ export const INVALID_EMAIL_MESSAGE = 'Enter a valid email'
 const CODE_REJECTED_MESSAGE = 'That code did not work. Codes expire, and a new request replaces the old one.'
 const VERIFY_FAILED_MESSAGE = 'Could not check the code. Try again.'
 const CODE_LIMIT_MESSAGE = 'Too many codes requested. Try again later.'
-export const NETWORK_MESSAGE = 'Could not reach the server. Check your connection and try again.'
+const NETWORK_MESSAGE = 'Could not reach the server. Check your connection and try again.'
+const OAUTH_FAILED_MESSAGE = 'Sign-in did not finish. Try again, or use an email code.'
+const OAUTH_DENIED_MESSAGE = 'Sign-in was cancelled. Try again, or use an email code.'
+const OAUTH_NO_EMAIL_MESSAGE = 'The sign-in provider did not share an email address. Use an email code instead.'
 
-export type AuthErr = { status?: number; code?: string; name?: string; message?: string } | null | undefined
+type AuthErr = { status?: number; code?: string; name?: string; message?: string } | null | undefined
 
 /** Whole seconds left before a resend is allowed (0 = allowed now). */
 export function cooldownSecondsLeft(sentAt: number | null, now: number): number {
@@ -30,7 +33,7 @@ export function resendLabel(secondsLeft: number, sending: boolean): string {
 /** Email shape: one @, no spaces, a dot in the domain (stricter than the browser's check, which accepts `a@b`). */
 export const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/
 
-export const isNetwork = (e: NonNullable<AuthErr>) => e.name === 'AuthRetryableFetchError' || /failed to fetch/i.test(e.message ?? '')
+const isNetwork = (e: NonNullable<AuthErr>) => e.name === 'AuthRetryableFetchError' || /failed to fetch/i.test(e.message ?? '')
 
 /** Plain-words message for a failed send, never the raw provider string. `waitSeconds` is the server's wait, if it gave one. */
 export function otpSendError(err: AuthErr, kind: 'first' | 'resend'): { message: string; waitSeconds: number | null } {
@@ -66,4 +69,17 @@ export function otpVerifyError(err: AuthErr): string {
   if (isWrongCodeError(err)) return CODE_REJECTED_MESSAGE
   if (isNetwork(err)) return NETWORK_MESSAGE
   return VERIFY_FAILED_MESSAGE
+}
+
+/** Message for an error from starting an OAuth sign-in (`signInWithOAuth`). */
+export function oauthStartError(err: AuthErr): string {
+  return err && isNetwork(err) ? NETWORK_MESSAGE : OAUTH_FAILED_MESSAGE
+}
+
+/** Message for the `error` / `error_description` the provider or Supabase put on the way back (or the callback's own `error=auth`), else null. */
+export function signInReturnError(error: string | null | undefined, description?: string | null): string | null {
+  if (!error) return null
+  if (error === 'access_denied') return OAUTH_DENIED_MESSAGE
+  if (/email/i.test(description ?? '')) return OAUTH_NO_EMAIL_MESSAGE
+  return OAUTH_FAILED_MESSAGE
 }

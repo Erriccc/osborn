@@ -3,8 +3,7 @@ import { createServerClient } from '@supabase/ssr'
 import { cookies, headers } from 'next/headers'
 // Redirecting to the internal container URL would drop the user on a broken page.
 import { getPublicOrigin } from '@/lib/public-origin'
-import { sameSitePath } from '@/lib/signin-href'
-import { loginErrorPath } from '@/lib/github-signin'
+import { loginErrorPath, sameSitePath } from '@/lib/signin-href'
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url)
