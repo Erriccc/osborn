@@ -3516,7 +3516,10 @@ async function main() {
         console.log(`🔁 [BACKLOG-LOOP] ${next.project}: ${r}`)
         if (r.startsWith('Not sent')) void sendToFrontend({ type: 'system', text: `Backlog loop: ${r}` })
         else void sendToFrontend({ type: 'permission_auto_approved', requestId: `backlog-loop-${now}`, toolName: 'mcp__dispatch__send', input, description: `Backlog loop sent a queued item to ${next.project}`, diff: '', mode: approvalMode, tier: auto.tier })
-      }).catch((err) => console.warn(`⚠️ Backlog loop dispatch failed: ${(err as Error).message}`))
+      }).catch((err) => {
+        console.warn(`⚠️ Backlog loop dispatch failed: ${(err as Error).message}`)
+        void sendToFrontend({ type: 'system', text: `Backlog loop: not sent to ${next.project}` })
+      })
     } catch (err) { console.warn(`⚠️ Backlog loop failed: ${(err as Error).message}`) }
   }
   setInterval(runBacklogLoop, 30_000).unref()

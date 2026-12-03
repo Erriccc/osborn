@@ -48,8 +48,8 @@ export function makeOfferer(deps: { hubIdle: () => boolean; now?: () => number; 
     takeForLoop(): { project: string; instruction: string } | null {
       if (!deps.hubIdle()) return null
       for (const i of orderForDispatch([...items.values()])) {
-        if (!open(i)) { items.delete(i.k); continue }
         if (i.tries >= MAX_LOOP_TRIES) continue
+        if (!open(i)) { items.delete(i.k); continue }
         i.tries++
         i.last = now()  // in flight: not offered to the hub for an hour meanwhile (a "yes" there would send it twice)
         return { project: i.project, instruction: i.instruction }
