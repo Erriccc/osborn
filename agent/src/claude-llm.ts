@@ -141,8 +141,9 @@ async function buildRecallInjection(sessionId: string | null, workingDir: string
  *  Only the user's own words (cleanTurnText: no injected blocks or session tail, secrets redacted) reach the planner; control turns get none. */
 async function buildPrepassInjection(sessionId: string | null, workingDir: string | undefined, prompt: string, skipIds?: Promise<Set<number>>): Promise<PrepassResult | null> {
   try {
+    if (!prepassEnabled() || !RECALL_ENABLED() || !sessionId || !workingDir) return null
     const said = cleanTurnText(prompt, 'user')
-    if (!said || !prepassEnabled() || !RECALL_ENABLED() || !sessionId || !workingDir || !storeExists(sessionId, workingDir)) return null
+    if (!said || !storeExists(sessionId, workingDir)) return null
     const embed = await queryEmbedder()
     const db = openStore(getStorePath(sessionId, workingDir), { readonly: true })
     try {
