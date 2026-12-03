@@ -67,6 +67,8 @@ export const CONTROL_MESSAGE_TYPES: ReadonlySet<string> = new Set([
   // The built-in agents' prompts, for Fork (the same data GET /agents keeps behind the token).
   'get_agent_prompt',
   'noise_cancel',
+  // What the user is watching (#836): changes when the agent speaks, so controller-only.
+  'user_attention',
   'gate_send_anyway',
   'stop_dispatch',
   'join_meeting',
