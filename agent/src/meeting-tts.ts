@@ -43,6 +43,11 @@ export const SONIOX_TIMEOUT_MS = 8000
 export const TOTAL_DEADLINE_MS = 11000
 /** Below this much time left, the next provider is not tried: a few ms cannot synthesize anything. */
 export const MIN_ATTEMPT_MS = 50
+/** At capacity (#670): meeting requests to Soniox queue behind this many in flight, and a 429 is retried after a
+ *  short wait, for at most SONIOX_QUEUE_MS from the start, so OpenAI keeps the rest of the budget. */
+export const SONIOX_MAX_INFLIGHT = 2
+export const SONIOX_QUEUE_MS = 5000
+export const SONIOX_RETRY_DELAY_MS = 400
 // Fallbacks when the pipeline TTS is not Soniox (mirrors config.ts defaults).
 const SONIOX_DEFAULT_MODEL = 'tts-rt-v1'
 const SONIOX_DEFAULT_VOICE = 'Victoria'
@@ -132,7 +137,47 @@ function buildRequest(provider: MeetingTtsProvider, text: string, env: NodeJS.Pr
   }
 }
 
-async function tryProvider(req: ProviderRequest, timeoutMs: number, f: typeof fetch): Promise<Buffer | null> {
+const LIMITED = Symbol('limited')
+
+let sonioxInflight = 0
+const sonioxWaiters: Array<() => void> = []
+
+/** Wait for a Soniox slot (FIFO). Resolves false when `ms` ran out first, leaving no slot held. */
+function acquireSonioxSlot(ms: number): Promise<boolean> {
+  if (sonioxInflight < SONIOX_MAX_INFLIGHT) { sonioxInflight++; return Promise.resolve(true) }
+  return new Promise((resolve) => {
+    const grant = () => { clearTimeout(timer); resolve(true) } // the releaser hands its slot over
+    const timer = setTimeout(() => { const i = sonioxWaiters.indexOf(grant); if (i >= 0) sonioxWaiters.splice(i, 1); resolve(false) }, Math.max(0, ms))
+    sonioxWaiters.push(grant)
+  })
+}
+
+function releaseSonioxSlot(): void {
+  const next = sonioxWaiters.shift()
+  if (next) next()
+  else sonioxInflight--
+}
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
+
+/** Soniox with a queue: waits for a free slot, and on a limit answer waits and tries again until `queueUntil`. */
+async function trySonioxQueued(req: ProviderRequest, deadline: number, queueUntil: number, f: typeof fetch): Promise<Buffer | null> {
+  for (;;) {
+    if (!(await acquireSonioxSlot(queueUntil - Date.now()))) { console.warn('⚠️ meeting tts soniox: no free stream in time'); return null }
+    let out: Buffer | null | typeof LIMITED
+    try {
+      const remaining = deadline - Date.now()
+      if (remaining < MIN_ATTEMPT_MS) return null
+      out = await tryProvider(req, Math.min(SONIOX_TIMEOUT_MS, remaining), f)
+    } finally { releaseSonioxSlot() }
+    if (out !== LIMITED) return out
+    if (queueUntil - Date.now() <= SONIOX_RETRY_DELAY_MS + MIN_ATTEMPT_MS) return null
+    console.warn(`⚠️ meeting tts soniox at capacity: retrying in ${SONIOX_RETRY_DELAY_MS}ms`)
+    await sleep(SONIOX_RETRY_DELAY_MS)
+  }
+}
+
+async function tryProvider(req: ProviderRequest, timeoutMs: number, f: typeof fetch): Promise<Buffer | null | typeof LIMITED> {
   const t0 = Date.now()
   try {
     const r = await f(req.url, {
@@ -143,8 +188,9 @@ async function tryProvider(req: ProviderRequest, timeoutMs: number, f: typeof fe
     })
     if (!r.ok) {
       const e = await r.text().catch(() => '')
-      console.warn(`⚠️ meeting tts ${req.label} ${r.status}${isSonioxLimit(req.label, r.status) ? ' RATE/STREAM LIMIT' : ''}: ${e.slice(0, 160)}`)
-      return null
+      const limited = isSonioxLimit(req.label, r.status, e)
+      console.warn(`⚠️ meeting tts ${req.label} ${r.status}${limited ? ' RATE/STREAM LIMIT' : ''}: ${e.slice(0, 160)}`)
+      return limited ? LIMITED : null
     }
     const buf = Buffer.from(await r.arrayBuffer())
     if (buf.length === 0) { console.warn(`⚠️ meeting tts ${req.label}: empty body`); return null }
@@ -179,13 +225,16 @@ export async function synthMeetingAudio(text: string, opts: SynthOptions = {}): 
     return null
   }
   const voiceTarget = opts.voice ? voiceOverrideTarget(opts.voice) : null
-  const deadline = Date.now() + (opts.deadlineMs ?? TOTAL_DEADLINE_MS)
+  const start = Date.now()
+  const deadline = start + (opts.deadlineMs ?? TOTAL_DEADLINE_MS)
+  const queueUntil = Math.min(start + SONIOX_QUEUE_MS, deadline)
   for (const provider of order) {
     const remaining = deadline - Date.now()
     if (remaining < MIN_ATTEMPT_MS) { console.warn(`⚠️ meeting tts: deadline reached before ${provider}`); break }
-    const timeoutMs = provider === 'soniox' ? Math.min(SONIOX_TIMEOUT_MS, remaining) : remaining
     const req = buildRequest(provider, input, env, voiceTarget === provider ? opts.voice : undefined)
-    const audio = await tryProvider(req, timeoutMs, f)
+    const audio = provider === 'soniox'
+      ? await trySonioxQueued(req, deadline, queueUntil, f)
+      : (await tryProvider(req, remaining, f)) as Buffer | null
     if (audio) return { audio, contentType: MEETING_AUDIO_CONTENT_TYPE, format: 'mp3', provider }
   }
   return null

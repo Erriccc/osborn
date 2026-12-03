@@ -348,8 +348,9 @@ t('provider: rejoin, queue and foreground are wired', () => {
   const check = provider.slice(provider.indexOf('const checkRoom = useCallback'), provider.indexOf('}, [rejoin, dropRoom, flushQueuedText, giveUpQueuedText])'))
   ok(check.includes('roomVerdict(') && check.includes('agentInRoom(room)'), 'checkRoom asks roomVerdict with identity-based presence')
   ok(!/connectedRef\.current/.test(provider), 'no gate on the provider `connected` flag')
-  ok(provider.includes("checkRoom(chatRef.current?.room ?? null, '[foreground]"), 'foreground asks checkRoom')
-  ok(!provider.includes('RoomHandle') && !provider.includes('liveRoom'), 'no second room handle in the provider')
+  ok(provider.includes("checkRoom(chatRef.current?.room ?? liveRoomRef.current, '[foreground]"), 'foreground asks checkRoom')
+  // Off /chat (#831) no chat is mounted: the shell's tracker supplies the room, only as the foreground check's fallback.
+  ok(!provider.includes('RoomHandle') && (provider.match(/liveRoomRef\.current/g) || []).length === 1, 'the room comes from the chat; the tracker ref is only its fallback')
   const rejoin = provider.slice(provider.indexOf('const rejoin = useCallback'), provider.indexOf('}, [connect, dropRoom])'))
   ok(/mode === 'remount'\) dropRoom\(\)/.test(rejoin) && rejoin.includes('setRejoining(true)') && rejoin.includes('connect()'), 'remount drops the room; in place keeps the chat')
   ok(!rejoin.includes('setConnected(false)'), 'an in-place rejoin keeps the chat (and the draft) mounted')
@@ -377,8 +378,8 @@ t('page: the rejoin overlay covers the call controls without unmounting the chat
 t('remount: the seed is sent once and the chat mounts into the live session', () => {
   ok(/const seedSent = useRef\(false\)/.test(provider) && provider.includes('    seedSent,'), 'seed-sent lives in the provider')
   ok(/const seedSentRef = seedSent \?\? localSeedSent/.test(voiceRoom) && voiceRoom.includes('seedSent={seedSent}'), 'VoiceRoom uses the provider flag')
-  const getter = provider.slice(provider.indexOf('const liveSessionId = useCallback'), provider.indexOf('}, [preSelectedSessionId])', provider.indexOf('const liveSessionId = useCallback')))
-  ok(getter.includes('sessionParamsFromSearch(window.location.search).sessionId') && getter.includes('live || preSelectedSessionId'), 'live URL session, else the launch value')
+  const getter = provider.slice(provider.indexOf('const liveSessionId = useCallback'), provider.indexOf('}, [preSelectedSessionId, chatSearch])', provider.indexOf('const liveSessionId = useCallback')))
+  ok(getter.includes('sessionParamsFromSearch(chatSearch()).sessionId') && getter.includes('live || preSelectedSessionId'), 'live URL session, else the launch value')
   ok(provider.includes('const connectSessionId = liveSessionId()'), 'connect() resumes the same session')
   ok(voiceRoom.includes('const [preSelectedSessionId] = useState(liveSessionId)'), 'each chat mount reads the live session once')
   ok(!/useChatSession\(\)[^;]*\bpreSelectedSessionId\b/.test(voiceRoom.slice(voiceRoom.indexOf('export default function VoiceRoom'))), 'not the launch value')
