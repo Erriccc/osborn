@@ -131,4 +131,14 @@ await t('duck restore: short burst at once, sustained speech holds the quiet win
   assert.equal(duckRestoreMs(null), USER_QUIET_MS, 'onset not seen: hold')
 })
 
+await t('browser duck uses the same numbers as the agent duck (#720)', async () => {
+  const { readFileSync } = await import('node:fs')
+  const { duckRestoreMs } = await import('../src/duck.js')
+  const src = readFileSync(new URL('../../frontend/src/components/VoiceRoom.tsx', import.meta.url), 'utf8')
+  const num = (name: string) => Number(new RegExp(`const ${name} = (\\d+)`).exec(src)?.[1])
+  assert.equal(num('SUSTAINED_MS'), 600, 'burst threshold')
+  assert.equal(num('QUIET_HOLD_MS'), duckRestoreMs(600), 'sustained hold')
+  assert.equal(num('FALSE_TRIGGER_HOLD_MS'), duckRestoreMs(599), 'short-burst restore')
+})
+
 console.log(`\n${pass} passed${process.exitCode ? ', some FAILED' : ''}`)

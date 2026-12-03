@@ -38,9 +38,9 @@ export class SpeechTimeline {
    * newest commit and before the agent has spoken since it (later speech is a new turn, not the rest
    * of the thought); never under 3 words or while the agent speaks (its own echo).
    */
-  onTranscript(words: number, now = Date.now(), isFinal = false, agentSpeaking = this.#agentSpeaking): void {
+  onTranscript(words: number, now = Date.now(), isFinal = false, speechQueuedOrPlaying = this.#agentSpeaking): void {
     if (isFinal) this.#lastInterimAt = 0
-    else if (countsAsSpeech(words, agentSpeaking)) this.#lastInterimAt = now  // agentSpeaking (queued or playing speech) gates only the interim stamp
+    else if (countsAsSpeech(words, speechQueuedOrPlaying)) this.#lastInterimAt = now  // speechQueuedOrPlaying (index.ts agentSpeaking(): handles or state) gates only the interim stamp
     if (!countsAsSpeech(words, this.#agentSpeaking) || this.#answered || this.#lastTurnCommitAt === null) return
     const since = now - this.#lastTurnCommitAt
     if (since > 0 && since < CONTINUATION_WINDOW_MS) this.#spokeAfterAt = now
