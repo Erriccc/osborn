@@ -36,6 +36,8 @@ assert.equal(parseClaim(['claim: bot s1 2026-12-03T18:00:00Z', 'claim: bot s1 20
 assert.equal(parseClaim(['claim: bot s1 2026-12-03T18:00:00'], now), null)
 assert.equal(parseClaim(['claim: bot s1'], now), null)
 assert.equal(parseClaim(undefined, now), null)
+assert.equal(parseClaim(['claim: bot s1 2026-12-03T18:00:00Z.'], now)?.expires, '2026-12-03T18:00:00Z')
+assert.equal(buildFeed([it(1, { labels: ['q:claimed'] })], [{ repos: ['a/b'] }], now)[0].claim?.agent, 'autopilot')
 assert.equal(buildFeed([it(1, { comments: ['claim: bot s1 2026-12-04T00:00:00Z'] })], [{ repos: ['a/b'] }], now)[0].claim?.agent, 'bot')
 
 console.log('feed tests passed')

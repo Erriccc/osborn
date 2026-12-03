@@ -1,8 +1,12 @@
 /**
  * Feed of open issues and PRs for subscribed developers (#568, slice of #562). A view, never a store: the caller passes
  * items just read from GitHub (`checkedAt`) and this folds them against subscriptions. An item that is not open, or whose
- * state was read more than `FEED_MAX_AGE_MS` ago, is dropped, so a merge leaves the feed within a minute of the next read.
+ * state was read more than `FEED_MAX_AGE_MS` ago, is dropped; a merge leaves the feed once the caller re-reads GitHub.
+ * Claims come from `claim:` comment lines and the `q:claimed` label. Not wired yet: the GitHub reader and the route that
+ * serves it are the next part of #568 (needs #563 for streamer and #564 for topics).
  */
+import { parseClaim as parseClaimLine } from './claim.js'
+
 export const FEED_MAX_AGE_MS = 60_000
 
 export interface FeedItem {
@@ -22,6 +26,7 @@ export interface FeedItem {
   fundedCents?: number
   /** Comment bodies, oldest first; the newest `claim:` line counts. */
   comments?: string[]
+  labels?: string[]
 }
 
 export interface Subscription {
@@ -36,15 +41,11 @@ export interface Claim { agent: string; session: string; expires: string }
 
 const norm = (s: string) => s.trim().toLowerCase()
 
-/** The newest `claim: <agent> <session> <expiry-iso>` line (docs/issue-flow.md); a malformed or expired one is no claim. */
+/** The newest `claim:` line (docs/issue-flow.md); a malformed or expired one is no claim. */
 export function parseClaim(comments: string[] | undefined, now: number): Claim | null {
   for (let i = (comments?.length ?? 0) - 1; i >= 0; i--) {
-    for (const line of String(comments![i]).split('\n').reverse()) {
-      const m = /^\s*claim:\s*(\S+)\s+(\S+)\s+(\S+)\s*$/i.exec(line)
-      if (!m) continue
-      const t = Date.parse(m[3])
-      return Number.isFinite(t) && /(Z|[+-]\d\d:?\d\d)$/i.test(m[3]) && t > now ? { agent: m[1], session: m[2], expires: m[3] } : null
-    }
+    const c = parseClaimLine(String(comments![i]))
+    if (c) return c.ms > now ? { agent: c.agent, session: c.session, expires: c.expiry } : null
   }
   return null
 }
@@ -72,7 +73,7 @@ export function buildFeed(items: FeedItem[], subs: Subscription[], now: number, 
     const key = `${item.kind}:${norm(item.repo)}#${item.number}`
     const prev = seen.get(key)
     if (prev) { prev.matched = [...new Set([...prev.matched, ...matched])]; continue }
-    seen.set(key, { ...item, claim: parseClaim(item.comments, now), matched })
+    seen.set(key, { ...item, claim: parseClaim(item.comments, now) ?? (item.labels?.includes('q:claimed') ? { agent: 'autopilot', session: '', expires: '' } : null), matched })
   }
   const time = (e: FeedEntry) => Date.parse(e.createdAt) || 0
   return [...seen.values()].sort((a, b) =>
