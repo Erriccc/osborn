@@ -1,8 +1,9 @@
 -- Limit osborn-storage to what the app writes: chat attachments (images, videos,
--- documents and code files), Notes attachments (any file the user picks, so the
--- common document, archive and audio types, with the alternate names Windows and
--- older browsers give them, e.g. application/x-zip-compressed for .zip), agent session artifacts (text,
--- markdown, html, json), favorites (json) and bug-report logs (text/plain).
+-- documents and code files), Notes attachments (the common document, archive, audio
+-- and font types, with the alternate names Windows and older browsers give them, e.g.
+-- application/x-zip-compressed for .zip; a Notes file of any other typed format, such
+-- as an .exe, is refused by design), agent session artifacts (text, markdown, html,
+-- json), favorites (json) and bug-report logs (text/plain).
 -- application/octet-stream stays because browsers send no type for many code files
 -- (.go, .tsx ...), video/* covers .ts files that browsers type as video, and
 -- application/rls-services+xml is what /etc/mime.types (Firefox on Linux) gives .rs.
@@ -13,6 +14,9 @@ update storage.buckets
      'image/*',
      'video/*',
      'audio/*',
+     'font/*',
+     'message/rfc822',
+     'application/postscript',
      'text/*',
      'application/json',
      'application/pdf',
