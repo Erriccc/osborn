@@ -8,7 +8,7 @@ import { join } from 'node:path'
 process.env.OSBORN_EMBED = '0'
 const { openStore } = await import('../src/session-store.js')
 const { hotPaths, formatHotPaths } = await import('../src/hot-paths.js')
-const { replay, scoreCase, formatReplay, validateCases } = await import('../src/eval-replay.js')
+const { replay, scoreCase, formatReplay, validateCases } = await import('../evals/replay.js')
 
 // ── fixture store ──
 const db = openStore(join(mkdtempSync(join(tmpdir(), 'osborn-hot-')), 'session.db'))

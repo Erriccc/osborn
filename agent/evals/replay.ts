@@ -1,5 +1,5 @@
 /**
- * eval-replay.ts: replay a prompt change against the frozen failure set (#846, part of #379).
+ * replay.ts: replay a prompt change against the frozen failure set (#846, part of #379).
  * Each case is one redacted turn that went wrong, with regex checks for the right and wrong answer. A responder
  * (a model call in the CLI, a stub in tests) answers each case under a prompt; `replay` scores before and after.
  */

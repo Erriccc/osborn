@@ -5,9 +5,7 @@
  */
 import type Database from 'better-sqlite3'
 import { rowInScope } from './session-store.js'
-
-/** Tools that start a sub-agent. */
-export const DELEGATION_TOOLS = new Set(['Task', 'Agent'])
+import { DELEGATION_CALLS } from './dispatch.js'
 
 export interface HotCount { name: string; count: number }
 export interface HotPaths {
@@ -18,8 +16,19 @@ export interface HotPaths {
   delegations: number
 }
 
-const rank = (m: Map<string, number>, top: number): HotCount[] =>
+export const rank = (m: Map<string, number>, top: number): HotCount[] =>
   [...m].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)).slice(0, top)
+
+/** Sum several stores' results; each part must be computed with `top: Infinity` so nothing is cut before the sum. */
+export function mergeHotPaths(parts: HotPaths[], top = 10): HotPaths {
+  const add = (pick: (p: HotPaths) => HotCount[]) => {
+    const m = new Map<string, number>()
+    for (const x of parts.flatMap(pick)) m.set(x.name, (m.get(x.name) ?? 0) + x.count)
+    return rank(m, top)
+  }
+  const n = (f: (p: HotPaths) => number) => parts.reduce((a, p) => a + f(p), 0)
+  return { toolCalls: n(p => p.toolCalls), delegations: n(p => p.delegations), subAgentRuns: n(p => p.subAgentRuns), tools: add(p => p.tools), pairs: add(p => p.pairs) }
+}
 
 /** `scope` is a project dir: rows recorded outside it are left out (recallScope's rule). */
 export function hotPaths(db: Database.Database, opts: { top?: number; scope?: string } = {}): HotPaths {
@@ -31,7 +40,7 @@ export function hotPaths(db: Database.Database, opts: { top?: number; scope?: st
     if (!rowInScope(r.cwd, opts.scope)) continue
     toolCalls++
     tools.set(r.tool_name, (tools.get(r.tool_name) ?? 0) + 1)
-    if (DELEGATION_TOOLS.has(r.tool_name)) delegations++
+    if (DELEGATION_CALLS.has(r.tool_name)) delegations++
     if (r.source !== 'main') subs.add(r.source)
     if (r.source === prevSource) { const k = `${prevTool} → ${r.tool_name}`; pairs.set(k, (pairs.get(k) ?? 0) + 1) }
     prevSource = r.source; prevTool = r.tool_name
