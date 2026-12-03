@@ -287,10 +287,6 @@ export function closeCandidates(openIssues: any[], merged: { number: number; clo
   return [...by].sort((a, b) => a[0] - b[0]).map(([n, prs]) => ({ number: n, title: open.get(n).title, prs }))
 }
 
-/** Where an agent run may push for its PR: the open PR, a follow-up branch off main if it merged, nowhere if it closed. */
-export const pushTarget = (pr: { state?: string; merged?: boolean; merged_at?: string | null; mergedAt?: string | null }) =>
-  pr.merged || pr.merged_at || pr.mergedAt || /^merged$/i.test(String(pr.state)) ? 'followup' : /^open$/i.test(String(pr.state ?? 'open')) ? 'push' : 'none'
-
 const STALE_MARK = /<!-- stale-sweep (.*?) -->/
 const SHA = /^[0-9a-f]{40}$/
 /**
@@ -379,7 +375,7 @@ export const staleActionLines = (actions: { action: string; pr: number; sha: str
  * created_at,updated_at} for the PR's branch and its issue-agent dispatches. Rules: merged or closed -> skipped; human
  * touch -> listed; active in the last 24h, a run in progress or an open owner question -> nothing; conflict -> rework on
  * fresh main; behind main at the head of the owner's queue (oldest non-draft PR with green required checks) ->
- * update-branch; else restart. The same head and signature as the last dispatch (or as the PR it replaced) -> no
+ * update-branch; green with nothing failing -> nothing (it waits on the merge); else restart. The same head and signature as the last dispatch (or as the PR it replaced) -> no
  * dispatch, listed under Waiting on you, once that dispatch's run exists (a run titled "<kind> pr-<n> " after it, not
  * cancelled; recorded as ran so it holds after the run list window); with no run it is dispatched once more, then
  * listed as "dispatch did not start". An owner /agent since that dispatch or a new head clears it. An agent PR whose body has a
@@ -389,7 +385,7 @@ export const staleActionLines = (actions: { action: string; pr: number; sha: str
  * act=false plans nothing new.
  */
 export function planStale({ prs, marker = {} as Record<string, StaleEntry>, comments = {} as Record<number, any[]>, waiting = new Set<number>(), now = Date.now(), owner = OWNER, act = true }) {
-  const live = prs.filter((p) => pushTarget(p) === 'push')
+  const live = prs.filter((p) => /^open$/i.test(String(p.state ?? 'open')))
   const queueHead = [...live].filter((p) => !p.draft && p.green).sort((a, b) => ms(a.created_at) - ms(b.created_at))[0]?.number
   const pred = predecessors(live, comments)
   const actions: { action: 'restart' | 'rework' | 'update' | 'supersede'; pr: number; sha: string; attempt: number }[] = []

@@ -4,7 +4,7 @@ import { readFileSync, mkdtempSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import {
-  planStale, staleActionLines, humanTouch, pushTarget, staleMarker, readStaleMarker, checkStates, failingChecks, checksGreen,
+  planStale, staleActionLines, humanTouch, staleMarker, readStaleMarker, checkStates, failingChecks, checksGreen,
   linkedIssue, closeCandidates, renderLedger, LEDGER_MARKER,
 } from '../../scripts/issue-sweep.js'
 
@@ -32,7 +32,7 @@ assert.deepEqual(conflict.marker['50'], { sha: H('a'), sig: 'conflict', at: new 
 assert.deepEqual(conflict.acted, [{ number: 50, title: 'PR 50', action: 'rework', sig: 'conflict' }])
 assert.equal(staleActionLines(conflict.actions), `rework 50 ${H('a')} 2`)
 
-// Head of the owner's queue (oldest non-draft, green) and behind main -> update-branch; behind but not the head -> restart.
+// Head of the owner's queue (oldest non-draft, green) and behind main -> update-branch; a green PR behind but not the head waits on the merge.
 const q = plan([spr(61, { green: true, behindBy: 3 }), spr(60, { green: true, behindBy: 3, created_at: ago(200) }), spr(59, { draft: true, green: true, created_at: ago(300) })])
 assert.deepEqual(acts(q).sort(), [[60, 'update']], 'a green PR with nothing failing waits on the merge, only the queue head is updated')
 assert.equal(q.marker['60'].sig, 'behind main')
@@ -117,13 +117,8 @@ assert.deepEqual(plan([spr(90, { conflict: true, agent: false })]).actions, [], 
 assert.deepEqual(plan([spr(90, { conflict: null })]).actions, [], 'mergeability not computed yet')
 assert.equal(plan([spr(90, { conflict: true, commits: [commit(25)] })]).actions.length, 1, 'just over 24h acts')
 
-// Merged or closed PRs are skipped; where an agent run may push.
+// Merged or closed PRs are skipped.
 assert.deepEqual(plan([spr(91, { conflict: true, state: 'merged' }), spr(92, { conflict: true, state: 'closed' })]).actions, [])
-assert.equal(pushTarget({ state: 'OPEN', mergedAt: null }), 'push')
-assert.equal(pushTarget({ state: 'MERGED', mergedAt: ago(1) }), 'followup')
-assert.equal(pushTarget({ state: 'closed', merged: true }), 'followup')
-assert.equal(pushTarget({ state: 'closed', merged_at: ago(1) }), 'followup')
-assert.equal(pushTarget({ state: 'CLOSED', mergedAt: null }), 'none')
 
 // A merge-triggered run (act=false) dispatches nothing and keeps the marker as it was, but still lists stops.
 const quiet = plan([spr(50, { conflict: true, headSha: H('b') }), spr(51, { conflict: true, runs: [titled('Rework', 51, 28)] })], { marker: { ...m50, 51: { ...m50[50] } }, act: false })
