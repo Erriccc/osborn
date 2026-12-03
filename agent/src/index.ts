@@ -87,7 +87,7 @@ import { sessionListEntry, cleanHistoryRows, userEchoText, TypedEchoTracker, Cli
 import { getRecallClient } from './recall-client.js'
 import { synthMeetingAudio, selectMeetingTtsProviders, isSonioxLimit } from './meeting-tts.js'
 import { MeetingTranscriptPoller } from './meeting-transcript-poller.js'
-import { envWholeNumber, missingRequiredEnv, parseAecWarmupMs, parseInterruptionMode } from './env-keys.js'
+import { envFlagOn, envWholeNumber, missingRequiredEnv, parseAecWarmupMs, parseInterruptionMode } from './env-keys.js'
 import { armPermissionPush, handleWatchAck, setWatchResultHandler, osbornFrontendUrl, notifyPhone, isWatchBridgeEnabled, phonePushPending, settlePermissionPush } from './pushover.js'
 import { startWatchGateway } from './watch-gateway.js'
 import { noiseGate, isShhCue } from './noise-gate.js'
@@ -3320,7 +3320,7 @@ async function main() {
 
   // At the slot cap the instruction is kept in the TARGET project's own ledger (#378), so it files to that project's repo, never the hub's.
   const keepQueued = (sessionId: string, cwd: string, instruction: string, project: string, typed = false): string =>
-    appendQueuedLoop(sessionId, cwd, instruction, project, { typed }) && (queuedOfferer.add(project, instruction), true) ? ` It is saved as a queued item for ${project}; it has not started.` : ''
+    appendQueuedLoop(sessionId, cwd, instruction, project, { typed }) && (queuedOfferer.add(project, instruction, typed), true) ? ` It is saved as a queued item for ${project}; it has not started.` : ''
   // A freed slot offers ONE item this process queued to the hub (#378), never a ledger's; it never starts one on its own.
   const queuedOfferer = makeOfferer({
     hubIdle: () => (currentLLM as any)?.busyState?.()?.idle ?? true,
@@ -3486,6 +3486,27 @@ async function main() {
     return sent.ok ? `Sent to ${pick.project}. Its result comes back as a notification.` : `Not sent: ${sent.error}`
   }
   const hubTools = dispatchServers(dispatchByName)
+
+  // Backlog loop (#462), opt-in: OSBORN_BACKLOG_LOOP=on AND approval mode allow-all (the user already let tools run
+  // without asking; a dispatch is an MCP call, so ask / auto-review never get here). Sends the next item this process
+  // itself queued at the cap (never a ledger's: any agent can write those), user's own first (orderForDispatch), when
+  // the hub is idle and the user quiet; one per 10 minutes, 3 per hour. The result comes back as the usual spoke report.
+  const loopSentAt: number[] = []
+  function runBacklogLoop(): void {
+    try {
+      if (!envFlagOn(process.env.OSBORN_BACKLOG_LOOP) || approvalMode !== 'allow-all') return
+      if (!currentLLM || !activeRoom || peopleIn(activeRoom) === 0 || activeMeetingBotId) return
+      if (agentState !== 'listening' || userState === 'speaking' || haikuInFlight || isProcessingQueue || voiceQueue.length > 0) return
+      const now = Date.now()
+      while (loopSentAt.length && now - loopSentAt[0] > 60 * 60 * 1000) loopSentAt.shift()
+      if (loopSentAt.length >= 3 || (loopSentAt.length && now - loopSentAt[loopSentAt.length - 1] < 10 * 60 * 1000)) return
+      const next = queuedOfferer.takeForLoop()
+      if (!next) return
+      loopSentAt.push(now)
+      void dispatchByName(next.project, next.instruction).then((r) => console.log(`🔁 [BACKLOG-LOOP] ${next.project}: ${r}`))
+    } catch (err) { console.warn(`⚠️ Backlog loop failed: ${(err as Error).message}`) }
+  }
+  setInterval(runBacklogLoop, 30_000).unref()
 
   let localParticipant: LocalParticipant | null = null
   let agentState = 'initializing'
