@@ -6,12 +6,12 @@
 import { buildFeed, type FeedEntry, type FeedItem, type Subscription } from './feed.js'
 import { CLAIMED_LABEL, labelNames, openPrRefs, liveBranchIssues } from './claim.js'
 import { isRepoSlug } from './config.js'
+import { list as listOf } from './store-catalog.js'
 import { RateLimited, type GhGet } from './repo-match.js'
 
 export const MAX_FEED_REPOS = 20
 
-const list = (v: string[] | string | null | undefined) =>
-  (Array.isArray(v) ? v : [v ?? '']).flatMap((s) => s.split(',')).map((s) => s.trim()).filter(Boolean)
+const list = (v: string[]) => v.flatMap((s) => listOf(s))
 
 /** Repos as owner/name only, deduped, capped. */
 export function parseFeedRepos(raw: string[]): string[] {

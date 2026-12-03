@@ -28,11 +28,11 @@ const gh: GhGet = async (path) => {
   if (path === '/repos/a/b') return { topics: ['voice'], language: 'TypeScript' }
   if (path.startsWith('/repos/a/b/issues?')) return [
     issue(1),
-    issue(2, { labels: [{ name: 'q:claimed' }] }),
-    issue(3, { labels: [{ name: 'q:claimed' }] }),
+    issue(2, { labels: [{ name: 'q:claimed' }], comments: 1 }),
+    issue(3, { labels: [{ name: 'q:claimed' }], comments: 1 }),
     issue(4),
     issue(5, { pull_request: {} }),
-    issue(6, { labels: [{ name: 'q:claimed' }] }),
+    issue(6, { labels: [{ name: 'q:claimed' }], comments: 1 }),
   ]
   if (path === '/repos/a/b/issues/2/comments?per_page=100') return [{ body: `claim: hub s1 ${future}` }]
   if (path === '/repos/a/b/issues/3/comments?per_page=100') return [{ body: 'claim: hub s2 2026-12-03T00:00:00Z' }]
