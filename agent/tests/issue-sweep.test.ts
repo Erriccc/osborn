@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { sweep, render, refs, parseClaim, ledger, renderLedger, refsOnly, notDone, findLedger, writeLedger, mergeOrder, planNotes, writeNotes, ciState, signedOff, MERGE_MARKER, quote, groupComments, openQuestion, continueDecision, ciPending, ownerCommentsToHandle, LEDGER_MARKER, LEDGER_TITLE,
+import { sweep, render, refs, parseClaim, ledger, renderLedger, refsOnly, notDone, findLedger, writeLedger, mergeOrder, isAgentPr, planNotes, writeNotes, ciState, signedOff, MERGE_MARKER, quote, groupComments, openQuestion, continueDecision, ciPending, ownerCommentsToHandle, LEDGER_MARKER, LEDGER_TITLE,
   linkedByMergedPrs, proofPosted, PROOF_MARKER } from '../../scripts/issue-sweep.js'
 
 const now = Date.parse('2026-11-24T00:00:00Z')
@@ -272,7 +272,7 @@ const bigMd = renderLedger(big, [[1, 2], [3, 4], [5, 6], [7, 8]], 'https://githu
 assert.ok(bigMd.indexOf('## Merge next') < bigMd.indexOf('Waiting on you'))
 assert.match(bigMd, /1\. \[#2\]\(https:\/\/github\.com\/o\/r\/pull\/2\) Base work: \*\*ready\*\*\.\n   Why here: /)
 assert.match(bigMd, /<details>\n<summary><b>Likely duplicates \(4\)<\/b><\/summary>/)
-assert.match(md, /Has leftovers\n\*\*waiting on you\*\*: comment `\/agent`/, 'no open PR is for #23')
+assert.match(md, /Has leftovers\n\*\*no open PR\*\*: comment `\/agent`/, 'no open PR is for #23')
 const lo = ledger({ items: [issue(23, 'Has leftovers', 4), { ...issue(40, 'Mentions only', 1), pull_request: {} }], openPrs: [pr(40, { body: '## What changed\n- [ ] #23 not started', head: { ref: 'auto/41-x', sha: 'q' } })], mergedPrs: [{ number: 30, body: 'Refs #23', merged_at: d(2) }], comments: { 23: [c('github-actions[bot]', 'Not done:\n- [ ] more', 1)] } })
 assert.equal(lo.leftovers[0].openPr, null, 'an open PR that only mentions the issue does not hold it')
 assert.equal(ledger({ items: [issue(23, 'Has leftovers', 4)], openPrs: [pr(40, { head: { ref: 'auto/23-x', sha: 'q' } })], mergedPrs: [{ number: 30, body: 'Refs #23', merged_at: d(2) }], comments: { 23: [c('github-actions[bot]', 'Not done:\n- [ ] more', 1)] } }).leftovers[0].openPr, 40, "the PR's own issue does")
@@ -287,6 +287,15 @@ assert.equal(signedOff('no verdict', { 'agent-review': 'pass' }, true), true)
 assert.equal(signedOff('no verdict', { 'agent-review': 'pass' }, false), false)
 assert.equal(mergeOrder({ openPrs: [pr(8, { body: '## What changed\nx' })], checks: { s8: green } })[0].mark, 'ready')
 assert.equal(mergeOrder({ openPrs: [pr(8, { body: '## What changed\nx', head: { ref: 'f', sha: 'x' } })], checks: { x: green } })[0].mark, 'not ready: no steward sign-off')
+// A fork's own '## Steward CLEAN' is not a sign-off; the agent's progress comment Not done list counts as open findings.
+const forkPr = pr(70, { head: { ref: 'auto/70-x', sha: 'f70', repo: { full_name: 'x/r' } }, base: { ref: 'main', repo: { full_name: 'o/r' } } })
+assert.equal(mergeOrder({ openPrs: [forkPr], checks: { f70: green } })[0].mark, 'not ready: fork, needs your review')
+const handoff = (body: string) => ({ 71: [c('osborn-voice-native[bot]', body, 1)] })
+assert.equal(mergeOrder({ openPrs: [pr(71)], checks: { s71: green }, comments: handoff('Not done:\n- [ ] [MINOR] a finding') })[0].mark, 'not ready: open findings in Not done')
+assert.equal(mergeOrder({ openPrs: [pr(71)], checks: { s71: green }, comments: handoff('Not done: nothing') })[0].mark, 'ready')
+assert.match(mergeOrder({ openPrs: [pr(72, { head: { ref: 'f', sha: 'n72' } })], checks: {} })[0].why, /no CI ran/)
+assert.deepEqual(refsOnly('Closes on proof #8\nCloses on proof: #9'), [9], 'the proof line needs its colon, as post-merge-check reads it')
+assert.ok(isAgentPr({ head: { ref: 'auto/5-x' }, base: {} }) && !isAgentPr({ head: { ref: 'feat/x' }, base: {} }) && !isAgentPr(forkPr))
 // A title with markdown characters is escaped once, where it is shown.
 const esc = ledger({ items: [{ ...issue(40, 'x', 1), pull_request: {} }], openPrs: [pr(40, { body: '## What changed\n- Fix [a] thing' })], comments: { 40: [c('github-actions[bot]', 'Question for owner: ok?', 1)] } })
 assert.equal(esc.waiting[0].title, 'Fix [a] thing')

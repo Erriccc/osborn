@@ -133,7 +133,7 @@ export function linkedIssue(pr: { head?: { ref?: string }; body?: string }): num
 const ownerAgents = (cs: any[], owner: string) => cs.filter((c) => c.user?.login === owner && String(c.body ?? '').startsWith('/agent'))
 
 /** `Refs #N` and `Closes on proof: #N` targets in a PR body (not Fixes/Closes/Resolves): merging leaves the issue open. */
-export const refsOnly = (body: string): number[] => targets(body, 'refs|closes on proof')
+export const refsOnly = (body: string): number[] => targets(body, 'refs|closes on proof(?=:)')
 
 /** Unticked `- [ ]` lines after the first "Not done" in a comment, up to its "Verify after deploy" list or an owner question (either may be bold or a heading) or the next `## ` heading. */
 export const notDone = (body: string): string[] => {
@@ -156,6 +156,10 @@ export const openQuestion = (comments: any[], owner = OWNER) => {
   return cs.slice(qi + 1).some((c) => c.user?.login === owner && Date.parse(c.created_at) >= asked) ? null : cs[qi]
 }
 
+/** An agent PR: its head is an `auto/<n>-*` branch of this repo (a fork's branch names are not this repo's). */
+export const isAgentPr = (p: { head?: { ref?: string; repo?: any }; base?: { repo?: any } }) =>
+  p.head?.repo?.full_name === p.base?.repo?.full_name && /^auto\/\d+-/.test(p.head?.ref ?? '')
+
 // ---- Merge order (#783): derived each run from PR links, CI and sign-off, never stored. ----
 export const MERGE_MARKER = '<!-- merge-order -->'
 export const stripComments = (s: string) => String(s ?? '').replace(/<!--[\s\S]*?-->/g, '')
@@ -174,7 +178,7 @@ export function claimedItems(body: string): string[] {
 const targets = (body: string, keywords: string): number[] => [...stripComments(body).matchAll(new RegExp(`\\b(?:${keywords}):?\\s+#(\\d+)\\b`, 'gi'))].map((m) => +m[1])
 /** `Depends on|Blocked by|Based on #N` targets: the PR must merge after those. */
 const dependsOn = (body: string) => targets(body, 'depends on|blocked by|based on|stacked on|builds on')
-/** The steward's one-line verdict in the PR body's "## Steward" section. For an agent PR a passing agent-review check on the head counts too: it is the steward and reviewer run fresh in CI, and the issue agent need not copy its verdict into the body. */
+/** The verdict text in the PR body's "## Steward" section (the author's word, not read from the head commit). For an agent PR a passing agent-review check on the head counts too: it is the steward and reviewer run fresh in CI, and the issue agent need not copy its verdict into the body. */
 export const signedOff = (body: string, st?: Record<string, string> | null, agent = false): boolean =>
   /\b(CLEAN|REFACTORED|BLOCK-resolved)\b/.test(bodySection(body, 'Steward')) || (agent && st?.['agent-review'] === 'pass')
 /** The backlog-ledger workflow's own jobs: a newer ledger run cancels an older one, so a cancelled one of these is not a failure. */
@@ -207,22 +211,27 @@ export function mergeOrder({ openPrs, items = [] as any[], comments = {} as Reco
     const stacked = headOf.get(p.base?.ref)
     if (stacked) deps.add(stacked)
     const blockedBy = [...deps].filter((n) => n !== p.number && open.has(n)).sort((a, b) => a - b)
-    const agent = same(p) && String(p.head?.ref ?? '').startsWith('auto/')
+    const agent = isAgentPr(p)
     // No checks at all on a non-agent PR means no CI workflow covers its paths; on an agent PR the head was just pushed and CI has not started.
     const ci = ((s) => s === 'none' && agent ? 'pending' : s)(ciState(checks[p.head?.sha]))
-    const signed = signedOff(p.body, checks[p.head?.sha], agent)
+    // A fork's own description is not a sign-off: it always needs the owner's review.
+    const signed = same(p) && signedOff(p.body, checks[p.head?.sha], agent)
+    // The agent keeps its Not done list in its progress comment (the newest workflow bot comment that has one), the PR body copy may lag.
+    const progress = [...(comments[p.number] ?? [])].filter((c) => isBot(c.user?.login) && String(c.body ?? '').includes('Not done') && !String(c.body).includes('<!-- agent-review -->'))
+      .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at)).pop()
+    const findings = notDone(p.body).length || (progress ? notDone(progress.body).length : 0)
     const issue = linkedIssue(p)
     // The agent asks on the issue (comment and needs:founder label), not on its PR.
     const asked = [p.number, issue].some((n) => n && (openQuestion(comments[n] ?? [], owner) || [...items, ...openPrs].some((i) => i.number === n && labelNames(i).includes('needs:founder'))))
     // CI and sign-off are judged first: the issue agent opens every PR as a draft, and a draft with green CI is one click from ready.
-    const why = ci === 'red' ? 'CI red' : ci === 'pending' ? 'CI running' : !signed ? 'no steward sign-off' : notDone(p.body).length ? 'open findings in Not done' : ''
+    const why = ci === 'red' ? 'CI red' : ci === 'pending' ? 'CI running' : !same(p) ? 'fork, needs your review' : !signed ? 'no steward sign-off' : findings ? 'open findings in Not done' : ''
     const mark = blockedBy.length ? `blocked by ${blockedBy.map((n) => `#${n}`).join(', ')}`
       : asked ? 'waiting on you'
       : why ? `not ready: ${why}${p.draft ? ' (draft)' : ''}`
       : p.draft ? 'draft: CI green and steward signed off, mark it ready' : 'ready'
     const group = mark === 'ready' ? 0 : /CI red|blocked|waiting|findings/.test(mark) ? 2 : 1
     const closes = [...new Set(closing.get(p.number) ?? [])]
-    return { number: p.number, title: p.title, line: plainLine(p), draft: !!p.draft, agent,
+    return { number: p.number, title: p.title, line: plainLine(p), draft: !!p.draft, agent, ci,
       created_at: p.created_at, mark, ready: mark === 'ready', group, blockedBy, closes, worksOn: issue && !closes.includes(issue) ? [issue] : [], unblocks: [] as number[] }
   })
   const byNum = new Map(entries.map((e) => [e.number, e]))
@@ -241,10 +250,10 @@ export function mergeOrder({ openPrs, items = [] as any[], comments = {} as Reco
   return order.map((e, i) => ({ ...e, position: i + 1, total: order.length, why: whyHere(e, reach(e.number).size) }))
 }
 const refList = (a: number[]) => a.map((n) => `#${n}`).join(', ')
-const whyHere = (e: { ready: boolean; mark: string; blockedBy: number[]; unblocks: number[]; closes: number[]; worksOn: number[] }, reach: number) => {
+const whyHere = (e: { ci?: string; ready: boolean; mark: string; blockedBy: number[]; unblocks: number[]; closes: number[]; worksOn: number[] }, reach: number) => {
   const parts = [] as string[]
   if (e.blockedBy.length) parts.push(`merges after ${refList(e.blockedBy)}`)
-  else if (e.ready) parts.push('CI green and steward signed off')
+  else if (e.ready) parts.push(`${e.ci === 'green' ? 'CI green' : 'no CI ran'} and steward verdict in the PR body or agent-review passed`)
   else parts.push(e.mark.replace('not ready: ', ''))
   if (e.unblocks.length) parts.push(`unblocks ${refList(e.unblocks)}${reach > e.unblocks.length ? ` and ${reach - e.unblocks.length} more` : ''}`)
   if (e.closes.length) parts.push(`closes ${refList(e.closes)}`)
@@ -322,7 +331,7 @@ export function renderLedger(l, duplicates: number[][], url = `https://github.co
   const close = (l.close ?? []).map((c) => `- ${link(c.number)} ${t(c.title)}: ${[...c.prs.map((p) => `${p.how} in ${link(p.pr, true)}`), ...(c.proof ? ['proof posted'] : [])].join(', ')}`)
   const verb = { restart: 'restarted', rework: 'sent to redo on fresh main', update: 'updated from main', supersede: 'closed' }
   const acted = (l.acted ?? []).map((a) => `- ${link(a.number, true)} ${t(a.title)}: ${verb[a.action] ?? a.action} (${quote(a.sig)})`)
-  const left = l.leftovers.map((x) => `### ${link(x.number)} ${t(x.title)}\n${x.openPr ? `**blocked by ${link(x.openPr, true)}** (open PR)` : '**waiting on you**: comment `/agent` on the issue to continue'}. Merged with Refs: ${x.prs.map((n) => link(n, true)).join(', ')}\n${x.items.map((s) => `- [ ] ${s}`).join('\n')}`)
+  const left = l.leftovers.map((x) => `### ${link(x.number)} ${t(x.title)}\n${x.openPr ? `**blocked by ${link(x.openPr, true)}** (open PR)` : '**no open PR**: comment `/agent` on the issue to continue'}. Merged with Refs: ${x.prs.map((n) => link(n, true)).join(', ')}\n${x.items.map((s) => `- [ ] ${s}`).join('\n')}`)
   const dupes = duplicates.map((g) => `- ${g.map((n) => link(n)).join(' ')}`)
   // A long section folds so the issue reads on a phone; the count stays in its header.
   const sec = (h: string, a: string[]) => a.length > 3
@@ -725,7 +734,7 @@ function staleFacts(openPrs: any[], states: Record<string, Record<string, string
     .flatMap((p) => p.workflow_runs ?? [])
   const run = (r) => ({ event: r.event, actor: r.actor?.login, status: r.status, conclusion: r.conclusion, title: r.display_title, created_at: r.created_at, updated_at: r.updated_at })
   return openPrs.map((p) => {
-    const agent = isBot(p.user?.login) && linkedIssue({ head: { ref: p.head?.ref } }) !== null
+    const agent = isBot(p.user?.login) && isAgentPr(p)
     const base = { number: p.number, title: p.title, body: p.body, created_at: p.created_at, draft: !!p.draft, state: p.state, agent, headSha: p.head?.sha, headRef: p.head?.ref }
     if (p.draft && !agent) return base
     const st = states[p.head.sha]
