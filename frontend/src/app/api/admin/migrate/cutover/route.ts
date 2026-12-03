@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { getOrgSlug } from '@/lib/machines'
+import { findUserSandbox, getOrgSlug } from '@/lib/machines'
 import { serviceClient } from '@/lib/sandbox-claims'
 import { requireAdmin, AdminAuthError } from '@/lib/admin'
 import {
@@ -21,7 +21,7 @@ import {
  * Body: { action: 'backup' | 'plan' | 'commit' | 'restore', backup?, namemap?, expectOrg? }.
  * backup returns the instances and machine_pool rows (the admin keeps them, HMAC-signed); plan is a dry run; commit
  * refuses without a valid backup or while the running deploy still serves the old org
- * (the deploy's org, FLY_ORG_SLUG else 'personal', must equal expectOrg); restore re-applies the backup. Admin only.
+ * (the deploy's org, FLY_ORG_SLUG else 'personal', must equal expectOrg, and its token must find the first planned machine); restore re-applies the backup. Admin only.
  * The backup hash is keyed with SUPABASE_SERVICE_ROLE_KEY: rotating it invalidates a kept backup.
  */
 export async function POST(req: Request) {
@@ -76,7 +76,11 @@ export async function POST(req: Request) {
           secret,
           namemap,
           store,
-          deployLive: async () => !!expect && getOrgSlug() === expect,
+          deployLive: async (items) => {
+            if (!expect || getOrgSlug() !== expect) return false
+            // The slug alone passes with the new slug and the old token: the token must also see a planned machine.
+            return items.length === 0 || (await findUserSandbox(items[0].userId, items[0].to)) !== null
+          },
         })
         return NextResponse.json({ ...result, cutoverAt: new Date().toISOString() })
       }

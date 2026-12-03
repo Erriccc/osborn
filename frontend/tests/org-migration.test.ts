@@ -51,6 +51,10 @@ const live = async () => true
   // refuses while the new deploy is not live
   await assert.rejects(commitCutover({ backup, secret: SECRET, namemap: nm, store: a.store, deployLive: async () => false, sleep }), (e: any) => e.code === 'not-live')
   assert.equal(a.writes.length, 0)
+  // deployLive is handed the planned items, so the route can check the token against the first planned machine
+  let seen: string[] = []
+  await assert.rejects(commitCutover({ backup, secret: SECRET, namemap: nm, store: a.store, deployLive: async (items) => { seen = items.map((x) => x.to); return false }, sleep }), (e: any) => e.code === 'not-live')
+  assert.ok(seen.length > 0 && a.writes.length === 0)
 
   // refuses a backup that lacks a live row
   const stale = makeBackup(rows().slice(1), poolRows(), SECRET)

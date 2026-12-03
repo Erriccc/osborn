@@ -26,11 +26,14 @@ async function post(path: string, body: unknown): Promise<{ ok: boolean; status:
 
 const KEEP = 'osborn-migrate-org'
 
-/** migrate.py writes `src dst` per line; JSON is accepted too. */
+/** migrate.py writes `src dst` per line (its nm_load reads them); JSON is accepted too. */
 function parseNamemap(raw: string): NameMap {
   const text = raw.trim()
   if (text.startsWith('{')) {
-    try { return JSON.parse(text) } catch {}
+    try {
+      const j = JSON.parse(text)
+      return Object.fromEntries(Object.entries(j).filter(([, v]) => typeof v === 'string')) as NameMap
+    } catch {}
   }
   const map: NameMap = {}
   for (const line of text.split('\n')) {
@@ -69,6 +72,11 @@ export default function MigrateOrg() {
     if (backup || cutoverAt) localStorage.setItem(KEEP, JSON.stringify({ backup, cutoverAt }))
   }, [backup, cutoverAt])
 
+  function dropBackup() {
+    setBackup(null)
+    localStorage.removeItem(KEEP)
+  }
+
   const set = (id: StepId, s: StepState) => setStates((m) => ({ ...m, [id]: s }))
   const phaseOf = (id: StepId): Phase => states[id]?.phase ?? 'idle'
 
@@ -82,6 +90,7 @@ export default function MigrateOrg() {
       } else if (id === 'cutover') {
         // A retry keeps the first backup: a new one would capture half-switched rows.
         let kept: Backup | null = backup
+        const fresh = !kept
         if (!kept) {
           const b = await post('/api/admin/migrate/cutover', { action: 'backup' })
           if (!b.ok) throw new Error(b.data?.error || `Backup failed (HTTP ${b.status})`)
@@ -94,26 +103,30 @@ export default function MigrateOrg() {
         const pools = plan.data.pool?.length ?? 0
         const skipped = plan.data.skipped?.length ?? 0
         if (!window.confirm(`Backed up ${kept.rows.length} rows. Flip ${n} users and ${pools} pool rows${skipped ? ` (${skipped} skipped: no new name)` : ''} to the new org?`)) {
-          set(id, { phase: 'idle', msg: 'Backup kept, nothing flipped' })
+          // A backup taken just now guards nothing yet; one from an earlier run may be the only rollback.
+          if (fresh) dropBackup()
+          set(id, { phase: 'idle', msg: fresh ? 'Nothing flipped' : 'Backup kept, nothing flipped' })
           return
         }
         const c = await post('/api/admin/migrate/cutover', { action: 'commit', backup: kept, namemap, expectOrg })
         if (!c.ok) {
-          // The backup stays: after a partial flip it is the only rollback. Restore it, then the next run takes a new one.
+          // A mismatch means the backup is stale; a fresh backup refused before any write is spent. Any other failure may follow a partial flip, so the backup stays.
+          const code = c.status === 409 ? c.data?.code : null
+          if (code === 'backup-mismatch' || (fresh && (code === 'no-backup' || code === 'not-live'))) dropBackup()
           throw new Error(c.data?.error || `Cutover failed (HTTP ${c.status})`)
         }
-        setCutoverAt(c.data.cutoverAt)
-        set(id, { phase: 'done', msg: `${c.data.applied.length} flipped, ${c.data.repaired.length} repaired` })
+        setCutoverAt((prev) => prev ?? c.data.cutoverAt)
+        set(id, { phase: 'done', msg: `${c.data.applied.length} flipped, ${c.data.repaired.length} repaired, ${c.data.pool} pool rows` })
       } else {
         const r = await post(`/api/admin/migrate/${id}`, { srcToken, dstToken, namemap })
         if (r.status === 404) {
+          if (id === 'delete') {
+            set(id, { phase: 'idle', msg: 'Not available on this build; delete the old org outside the app' })
+            return
+          }
           // No route on this build (#862): let the admin record that migrate.py did the step, so the later gates can open.
           if (!window.confirm(`${step.title} has no route on this build. Did you already run it with migrate.py? Mark it done?`)) {
             set(id, { phase: 'idle', msg: 'Not available on this build yet' })
-            return
-          }
-          if (id === 'delete') {
-            set(id, { phase: 'idle', msg: 'Not available on this build; delete the old org outside the app' })
             return
           }
           if (Object.keys(namemap).length === 0) {
@@ -138,9 +151,8 @@ export default function MigrateOrg() {
     const r = await post('/api/admin/migrate/cutover', { action: 'restore', backup })
     if (r.ok) {
       // A rolled-back cutover must not open the delete gate or keep a spent backup.
-      setBackup(null)
+      dropBackup()
       setCutoverAt(null)
-      localStorage.removeItem(KEEP)
     }
     set('cutover', { phase: r.ok ? 'idle' : 'error', msg: r.ok ? `Restored ${r.data.restored} rows` : r.data?.error || 'Restore failed' })
   }
@@ -226,7 +238,7 @@ export default function MigrateOrg() {
             })}
           </ol>
 
-          {backup && (
+          {backup && !gate.open && (
             <div className="flex flex-wrap items-center gap-3 text-[12px] text-[var(--text-secondary)]">
               <span>Row backup taken {new Date(backup.takenAt).toLocaleString()} ({backup.rows.length} rows)</span>
               <button onClick={restore} className="h-11 px-4 rounded-lg text-[var(--voice-error)] font-medium hover:bg-[var(--surface-raised)] transition-colors">

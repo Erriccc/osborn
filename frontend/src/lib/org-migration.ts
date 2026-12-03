@@ -1,4 +1,5 @@
 import { createHmac } from 'node:crypto'
+import { sameBytes } from './standard-webhook'
 
 /**
  * org-migration.ts — the pure half of the admin "Migrate org" flow (#863, #507).
@@ -10,8 +11,8 @@ import { createHmac } from 'node:crypto'
  * refuses to run without a backup that covers every row it would touch, and
  * without proof the new deploy is live. The flip covers instances and
  * machine_pool, as .claude/skills/org-migration/scripts/migrate.py (the
- * reference tool) does; its naming rule is copied in resolveDstApp below, so
- * change both together. The backup hash is an HMAC under a server secret.
+ * reference tool) does; resolveDstApp and rowDefaults below copy its resolve() and
+ * PATCH defaults (and MigrateOrg.tsx parseNamemap its nm_load), so change them together. The backup hash is an HMAC under a server secret.
  */
 
 export type InstanceRow = {
@@ -84,14 +85,14 @@ export function makeBackup(rows: InstanceRow[], pool: PoolRow[], secret: string,
 
 /** True only for a non-empty backup whose HMAC matches its rows (so the client cannot forge one). */
 export function backupIsValid(b: Backup | null | undefined, secret: string): b is Backup {
-  return !!b && Array.isArray(b.rows) && Array.isArray(b.pool) && b.rows.length > 0 && typeof b.hash === 'string' && b.hash === hashBackup(b.rows, b.pool, secret)
+  return !!b && Array.isArray(b.rows) && Array.isArray(b.pool) && b.rows.length > 0 && typeof b.hash === 'string' && sameBytes(Buffer.from(b.hash), Buffer.from(hashBackup(b.rows, b.pool, secret)))
 }
 
 export type CutoverPlanItem = { userId: string; from: string; to: string; patch: RowPatch }
 export type PoolPlanItem = { id: PoolRow['id']; from: string; to: string }
 
-function rowDefaults(r: InstanceRow) {
-  return { instance_type: r.instance_type || 'cloud', sandbox_status: r.sandbox_status || 'stopped', status: r.status || 'stopped' }
+function rowDefaults(r: InstanceRow, instanceType = r.instance_type || 'cloud') {
+  return { instance_type: instanceType, sandbox_status: r.sandbox_status || 'stopped', status: r.status || 'stopped' }
 }
 
 /** What the flip would write, from the backup alone (never from live rows, which may be cleared). */
@@ -112,7 +113,7 @@ export function planCutover(backup: Backup, namemap: NameMap): { items: CutoverP
         sandbox_id: to,
         server_url: swap(r.server_url),
         sandbox_url: swap(r.sandbox_url),
-        ...rowDefaults({ ...r, instance_type: 'cloud' }),
+        ...rowDefaults(r, 'cloud'),
       },
     })
   }
@@ -134,8 +135,8 @@ export type CommitOptions = {
   secret: string
   namemap: NameMap
   store: CutoverStore
-  /** True when the running deploy already serves the destination org (its own FLY_ORG_SLUG is the new org). */
-  deployLive: () => Promise<boolean>
+  /** True when the running deploy already serves the destination org (its org slug is the new one and its token finds the first planned machine). */
+  deployLive: (items: CutoverPlanItem[]) => Promise<boolean>
   /** Consecutive clean re-reads required before reporting done. */
   stableReads?: number
   maxRounds?: number
@@ -156,8 +157,8 @@ export async function commitCutover(o: CommitOptions): Promise<CommitResult> {
     const b = backup.rows.find((x) => x.user_id === r.user_id)
     return !b || (b.sandbox_id !== r.sandbox_id && planned.get(r.user_id) !== r.sandbox_id)
   })
-  if (uncovered.length) throw new CutoverRefusal('backup-mismatch', `Backup no longer matches ${uncovered.length} row(s); restore it, then take a new one`)
-  if (!(await o.deployLive())) throw new CutoverRefusal('not-live', 'The new deploy is not serving yet; flipping rows now would wipe them')
+  if (uncovered.length) throw new CutoverRefusal('backup-mismatch', `Backup no longer matches ${uncovered.length} row(s); take a new one`)
+  if (!(await o.deployLive(items))) throw new CutoverRefusal('not-live', 'The new deploy is not serving yet; flipping rows now would wipe them')
 
   const sleep = o.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)))
   const need = o.stableReads ?? 3
