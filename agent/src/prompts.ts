@@ -544,7 +544,7 @@ export function loadAgentDef(name: string): { description: string; tools: string
 /** Pushed to the orchestrator when an agent with a verifier chain finishes
  *  (prompts/chain-after-<role>.md; {{agent}} = the agent that finished, a fork included). */
 export function getChainReminder(role: string, agent: string = role): string | null {
-  try { return readFileSync(join(PROMPTS_FILE_DIR, `chain-after-${role}.md`), 'utf-8').trim().replaceAll('{{agent}}', agent) || null } catch { return null }
+  try { return readFileSync(join(PROMPTS_FILE_DIR, `chain-after-${role}.md`), 'utf-8').replace(/^---\n[\s\S]*?\n---\n/, '').trim().replaceAll('{{agent}}', agent) || null } catch { return null }
 }
 
 /** The pipeline fast brain's system prompt (pipeline-fastbrain.ts). Static: the providers cache by prefix. */
