@@ -12,3 +12,15 @@ export const safeText = (v: unknown, max: number): v is string =>
 
 /** Control, bidi, zero-width, variation-selector and tag characters: text that can hide from a reader. */
 export const HIDDEN_CHARS = new RegExp(`(?:${CONTROL_OR_BIDI.source})|[\\u00ad\\u061c\\u180e\\u200b-\\u200d\\u2060\\ufe00-\\ufe0f\\ufeff\\ufff9-\\ufffb\\u{E0000}-\\u{E007F}\\u{E0100}-\\u{E01EF}]`, 'gu')
+
+/** JSON with sorted keys, so the same input always gives the same key or hash. */
+export function stableJson(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(stableJson).join(',')}]`
+  if (v && typeof v === 'object') {
+    return `{${Object.keys(v as object).sort().map((k) => `${JSON.stringify(k)}:${stableJson((v as Record<string, unknown>)[k])}`).join(',')}}`
+  }
+  return JSON.stringify(v) ?? 'null'
+}
+
+/** A full lowercase git commit sha (also keeps a hand-edited sha out of URLs and git's argv). */
+export const COMMIT_SHA = /^[0-9a-f]{40}$/

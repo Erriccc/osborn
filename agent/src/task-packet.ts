@@ -8,11 +8,9 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { readRefusal } from './jsonl-sidecar.js'
 import { join } from 'node:path'
 import { isRepoSlug } from './config.js'
-import { stableJson } from './approval-policy.js'
 import { parseUserAgents, isRole, type CoreAgents } from './agent-store.js'
-import { COMMIT_SHA } from './store-catalog.js'
 import { storeName } from './store-name.js'
-import { posInt, safeText, HIDDEN_CHARS } from './lib/validate.js'
+import { posInt, safeText, HIDDEN_CHARS, stableJson, COMMIT_SHA } from './lib/validate.js'
 
 /** Text a donor reads: also no zero-width, variation-selector or tag characters. */
 const text = (v: unknown, max: number): v is string => safeText(v, max) && v.replace(HIDDEN_CHARS, '') === v
