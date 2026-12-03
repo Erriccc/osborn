@@ -5,7 +5,7 @@
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { REPO } from '../frontend/src/lib/github-issue-mirror.js'
-import { BOT, claimedItems, gh, ghSend, quote, stripComments } from './issue-sweep.js'
+import { BOT, claimedItems, gh, ghSend, linkedIssue, quote, stripComments } from './issue-sweep.js'
 
 export const SITE = 'https://www.voice-native.com'
 export const ENGINE = (process.env.OSBORN_ENGINE_URL || 'https://osborn-voice-e2e-k.fly.dev/control').replace(/\/+$/, '')
@@ -44,13 +44,6 @@ const hasMarker = (n: number, marker: string) =>
   gh(`repos/${REPO}/issues/${n}/comments?per_page=100`).some((c) => c.user?.login === BOT && String(c.body ?? '').includes(marker))
 
 /** The issue a PR works on: its auto/<n>-* branch, else the first Fixes|Closes|Resolves|Refs #n (as agent-ci-retry and the prompt). */
-export function linkedIssue(pr: { head?: { ref?: string }; body?: string }): number | null {
-  const b = /^auto\/(\d+)-/.exec(pr.head?.ref ?? '')
-  if (b) return +b[1]
-  const m = /\b(?:Fixes|Closes|Resolves|Refs):?\s+#(\d+)\b/i.exec(pr.body ?? '')
-  return m ? +m[1] : null
-}
-
 export function proofComment(pr: { number: number; head?: { ref?: string }; body?: string }, files: string[]) {
   const issue = linkedIssue(pr)
   const claims = claimedItems(pr.body ?? '')

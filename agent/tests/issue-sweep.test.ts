@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { sweep, render, refs, parseClaim, ledger, renderLedger, refsOnly, notDone, findLedger, writeLedger, mergeOrder, mergeNote, planNotes, writeNotes, ciState, signedOff, MERGE_MARKER, quote, groupComments, openQuestion, continueDecision, MAX_CONTINUES, LEDGER_MARKER, LEDGER_TITLE } from '../../scripts/issue-sweep.js'
+import { sweep, render, refs, parseClaim, ledger, renderLedger, refsOnly, notDone, findLedger, writeLedger, mergeOrder, planNotes, writeNotes, ciState, signedOff, MERGE_MARKER, quote, groupComments, openQuestion, continueDecision, MAX_CONTINUES, LEDGER_MARKER, LEDGER_TITLE } from '../../scripts/issue-sweep.js'
 
 const now = Date.parse('2026-11-24T00:00:00Z')
 const d = (n: number) => new Date(now - n * 864e5).toISOString()
@@ -161,9 +161,9 @@ const prs3 = [
 ]
 const checks7 = { s1: green, s2: green, s3: green, s4: green, s5: green, s6: [run(null, 'in_progress')], s7: green }
 const o = mergeOrder({ openPrs: prs3, checks: checks7 })
-assert.deepEqual(o.map((e) => e.number), [2, 1, 6, 4, 3, 5, 7], 'ready first, the PR that unblocks most (2: PR 3 + two issues) before 1; then CI running (6 unblocks 7) and no sign-off; blocked, draft and waiting PRs last, never before what they wait on')
-assert.deepEqual(o.map((e) => e.mark), ['ready', 'ready', 'not ready: CI running', 'not ready: no steward sign-off', 'blocked by #2', 'not ready: draft', 'blocked by #6'])
-assert.equal(o[4].blockedBy[0], 2)
+assert.deepEqual(o.map((e) => e.number), [2, 1, 6, 4, 5, 3, 7], 'ready first, the PR that unblocks most (2: PR 3 + two issues) before 1; then CI running (6 unblocks 7), no sign-off and a green draft; blocked PRs last, never before what they wait on')
+assert.deepEqual(o.map((e) => e.mark), ['ready', 'ready', 'not ready: CI running', 'not ready: no steward sign-off', 'draft: CI green and steward signed off, mark it ready', 'blocked by #2', 'blocked by #6'])
+assert.equal(o[5].blockedBy[0], 2)
 assert.deepEqual(o[0].unblocks, [3])
 assert.match(o[0].why, /unblocks #3; closes #51, #52/)
 assert.equal(o[0].line, 'Base work')
@@ -183,14 +183,14 @@ assert.equal(signedOff('## Steward\nBLOCK-resolved: x'), true)
 assert.equal(signedOff('## Steward\n<!-- CLEAN | REFACTORED -->'), false, 'the template comment is not a verdict')
 // Same order again: nothing to write. Agent PRs only: a fork-style branch gets no note.
 const notes = planNotes(o, {})
-assert.deepEqual(notes.map((n) => [n.pr, n.action]), [[2, 'create'], [1, 'create'], [6, 'create'], [4, 'create'], [3, 'create'], [5, 'create'], [7, 'create']])
+assert.deepEqual(notes.map((n) => [n.pr, n.action]), [[2, 'create'], [1, 'create'], [6, 'create'], [4, 'create'], [5, 'create'], [3, 'create'], [7, 'create']])
 assert.deepEqual(planNotes(mergeOrder({ openPrs: [pr(12, { head: { ref: 'feature', sha: 'z' } })] }), {}), [])
 assert.match(notes[0].body, /^<!-- merge-order -->\n\n\*\*Merge order: 1 of 7 open PRs\. Status: ready\.\*\*/)
 const existing = (n: number, body: string, who = 'github-actions[bot]', id = 500 + n) => ({ id, user: { login: who }, body, created_at: d(1) })
 const cm = { 2: [existing(2, notes[0].body)], 3: [existing(3, 'stale ' + MERGE_MARKER)], 1: [existing(1, notes[1].body, 'stranger')], 6: [existing(6, notes[2].body), existing(6, 'dup ' + MERGE_MARKER, 'github-actions[bot]', 999)] }
 const again = planNotes(o, cm)
 assert.ok(!again.some((n) => n.pr === 2 || n.pr === 6), 'unchanged note: no write')
-assert.deepEqual(again.find((n) => n.pr === 3), { pr: 3, action: 'update', id: 503, body: notes[4].body }, 'a changed note edits the same comment')
+assert.deepEqual(again.find((n) => n.pr === 3), { pr: 3, action: 'update', id: 503, body: notes[5].body }, 'a changed note edits the same comment')
 assert.equal(again.find((n) => n.pr === 1)!.action, 'create', "a stranger's look-alike is not ours")
 const sent: any[] = []
 assert.match(writeNotes(again, (m, path, b: any) => { sent.push([m, path]); return {} }), /4 created, 1 updated/)
@@ -202,5 +202,13 @@ const bigMd = renderLedger(big, [[1, 2], [3, 4], [5, 6], [7, 8]], 'https://githu
 assert.ok(bigMd.indexOf('## Merge next') < bigMd.indexOf('Waiting on you'))
 assert.match(bigMd, /1\. \[#2\]\(https:\/\/github\.com\/o\/r\/pull\/2\) Base work: \*\*ready\*\*\.\n   Why here: /)
 assert.match(bigMd, /<details>\n<summary><b>Likely duplicates \(4\)<\/b><\/summary>/)
-assert.match(md, /\*\*waiting on you\*\*: comment `\/agent`|\*\*blocked by/)
+assert.match(md, /Has leftovers\n\*\*waiting on you\*\*: comment `\/agent`/, 'no open PR is for #23')
+const lo = ledger({ items: [issue(23, 'Has leftovers', 4), { ...issue(40, 'Mentions only', 1), pull_request: {} }], openPrs: [pr(40, { body: '## What changed\n- [ ] #23 not started', head: { ref: 'auto/41-x', sha: 'q' } })], mergedPrs: [{ number: 30, body: 'Refs #23', merged_at: d(2) }], comments: { 23: [c('github-actions[bot]', 'Not done:\n- [ ] more', 1)] } })
+assert.equal(lo.leftovers[0].openPr, null, 'an open PR that only mentions the issue does not hold it')
+assert.equal(ledger({ items: [issue(23, 'Has leftovers', 4)], openPrs: [pr(40, { head: { ref: 'auto/23-x', sha: 'q' } })], mergedPrs: [{ number: 30, body: 'Refs #23', merged_at: d(2) }], comments: { 23: [c('github-actions[bot]', 'Not done:\n- [ ] more', 1)] } }).leftovers[0].openPr, 40, "the PR's own issue does")
+// A draft (the issue agent opens every PR as one) is judged on CI and sign-off first; a cancelled run is not a failure.
+assert.equal(mergeOrder({ openPrs: [pr(8, { draft: true })], checks: { s8: [run('failure')] } })[0].mark, 'not ready: CI red (draft)')
+assert.equal(ciState([run('success'), run('cancelled')]), 'green')
+assert.equal(mergeOrder({ openPrs: [pr(8, { labels: [{ name: 'needs:founder' }] })], checks: { s8: green } })[0].mark, 'waiting on you')
+assert.deepEqual(mergeOrder({ openPrs: [pr(8, { body: '## Steward\nCLEAN\nRefs #70' }), pr(9, { head: { ref: 'f', sha: 'x' }, body: '## Steward\nCLEAN\nFixes #71' })], checks: { s8: green, x: green } }).map((e) => [e.number, e.worksOn, e.closes]), [[8, [8], []], [9, [], [71]]], 'a Fixes counts as closing; the issue a PR is for counts as unblocked work')
 console.log('issue-sweep ok')
