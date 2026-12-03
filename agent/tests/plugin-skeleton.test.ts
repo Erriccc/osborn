@@ -6,10 +6,9 @@ import { PLUGIN_DIR, OSBORN_PLUGINS, coreSkillNames } from '../src/agent-store.j
 
 const agentDir = join(PLUGIN_DIR, '..')
 const manifest = JSON.parse(readFileSync(join(PLUGIN_DIR, '.claude-plugin', 'plugin.json'), 'utf8'))
-const pkg = JSON.parse(readFileSync(join(agentDir, 'package.json'), 'utf8'))
 
 assert.equal(manifest.name, 'osborn')
-assert.equal(manifest.version, pkg.version, 'plugin.json version must equal agent/package.json (bump both)')
+assert.equal('version' in manifest, false, 'plugin.json has no version: agent/package.json is the only one, nothing extra to bump')
 assert.deepEqual(OSBORN_PLUGINS, [{ type: 'local', path: PLUGIN_DIR }])
 assert.equal(existsSync(join(agentDir, '.claude', 'skills')), false, 'skills live only in agent/plugin/skills, or they show twice')
 
