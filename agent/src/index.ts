@@ -1008,7 +1008,7 @@ function startApiServer(workingDir: string, port: number): void {
     }
 
     if (req.method === 'GET' && url.pathname === '/feed') {
-      // Open issues and PRs of the focused project's repo (its filing repo: origin, else the linked one, else `OSBORN_FOLLOW_THROUGH_DEFAULT_REPO`) plus any `repo` in the query, matching the query's subscription (#568): topic, repo, language, streamer; order=funded. Read from GitHub on each call, nothing stored. Same gate as /match/repos.
+      // Open issues and PRs of the focused project's repo (its filing repo: origin, else the linked one, else `OSBORN_FOLLOW_THROUGH_DEFAULT_REPO`) plus any `repo` in the query, matching the query's subscription (#568): topic, repo, language; streamer and order=funded match nothing until #563 and #570 supply the data. Read from GitHub on each call, nothing stored. Same gate as /match/repos.
       if (unauthorized() || storeRefused(true)) return
       const projectRepo = filingRepo(projectDirHook?.() ?? workingDir).repo
       const repos = parseFeedRepos([projectRepo ?? '', ...url.searchParams.getAll('repo')])

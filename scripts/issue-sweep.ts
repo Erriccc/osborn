@@ -26,7 +26,7 @@ const jaccard = (a, b) => {
 const claimed = (i) => labelNames(i).includes(CLAIMED_LABEL)
 
 /** issues: open issues (no PRs); prs: merged PRs {number,title,body}; comments: {[issue#]: [{body,created_at}]}; branches: branch names */
-export function sweep({ issues, prs, openPrs = [] as any[], branches = [] as string[], comments = {}, config = {} as { parked?: number[]; founderDecision?: number[] }, now = Date.now(), dupThreshold = 0.5 }) {
+export function sweep({ issues, prs, openPrs = [] as any[], branches = [] as string[], closedRefs = [] as (string | undefined)[], comments = {}, config = {} as { parked?: number[]; founderDecision?: number[] }, now = Date.now(), dupThreshold = 0.5 }) {
   const skip = skipSet(config)
   const open = issues.filter((i) => !skip.has(i.number))
   const age = (i) => (now - Date.parse(i.created_at)) / DAY
@@ -42,7 +42,7 @@ export function sweep({ issues, prs, openPrs = [] as any[], branches = [] as str
   const openRef = openPrRefs(openPrs)
   const note = (i) => labelNames(i).includes(FOLLOW_THROUGH_LABEL)
   // The autopilot network claims with the label plus an auto/<n>-* branch or an open PR, no comment.
-  const onBranch = liveBranchIssues(branches, [])
+  const onBranch = liveBranchIssues(branches, closedRefs)
   const expiredClaims = []
   for (const i of open.filter(claimed)) {
     const { expired } = claimState({ bodies: (comments[i.number] ?? []).map((c) => c.body), labelled: true, openPr: openRef.has(i.number), branch: onBranch.has(i.number), now })
@@ -73,7 +73,7 @@ export function render(r) {
     `## Expired claims\n${r.expiredClaims.length ? r.expiredClaims.map((c) => `- #${c.number} ${c.agent ?? ''} ${c.expiry ?? c.reason}`).join('\n') : 'none'}`,
     `## Open but mentioned by a merged PR (candidates to close, not closed)\n${r.closeCandidates.length ? r.closeCandidates.map((c) => `- #${c.number} (PR #${c.pr})`).join('\n') : 'none'}`,
     `## Likely duplicates\n${r.duplicates.length ? r.duplicates.map((g) => `- ${list(g)}`).join('\n') : 'none'}`,
-    `## Unclaimed (no q:claimed label, no open PR mentions it)\n${list(r.unclaimed)}`,
+    `## Unclaimed (no q:claimed label, no open PR mentions it or branches from it)\n${list(r.unclaimed)}`,
     `## Claimable by the hourly loop and Muse (no q:claimed label, open over 24h)\n${list(r.claimable)}`,
     `## Stale 7d+\n${list(r.stale7d)}`,
     `## No label\n${list(r.unlabelled)}`,
@@ -633,9 +633,9 @@ else if (isMain) {
   const closedPrs = gh(`repos/${REPO}/pulls?state=closed&per_page=100`)
   const prs = closedPrs.filter((p) => p.merged_at)
   const openPrs = gh(`repos/${REPO}/pulls?state=open&per_page=100`)
-  // A branch whose PR is closed or merged is no longer a claim (the repo does not delete branches on merge).
-  const done = new Set(closedPrs.map((p) => p.head?.ref))
-  const branches = gh(`repos/${REPO}/branches?per_page=100`).map((b) => b.name).filter((n) => !done.has(n))
+  // A branch whose PR is closed or merged is no longer a claim (the repo does not delete branches on merge); sweep() applies it.
+  const closedRefs = closedPrs.map((p) => p.head?.ref)
+  const branches = gh(`repos/${REPO}/branches?per_page=100`).map((b) => b.name)
   const ledgerMode = process.argv.includes('--ledger')
   let comments = {}
   // The ledger reads every open issue's and PR's comments (questions, Not done lists) in one paginated call since the
@@ -646,12 +646,12 @@ else if (isMain) {
   } else for (const i of issues.filter((x) => x.comments && claimed(x)))
     comments[i.number] = gh(`repos/${REPO}/issues/${i.number}/comments?per_page=100`)
   if (!ledgerMode) {
-    const r = sweep({ issues, prs, openPrs, branches, comments, config })
+    const r = sweep({ issues, prs, openPrs, branches, closedRefs, comments, config })
     console.log(process.argv.includes('--json') ? JSON.stringify(r, null, 2) : render(r))
   } else {
     const self = findLedger(issues)
     const skip = self ? [self.number] : []
-    const r = sweep({ issues: issues.filter((i) => !skip.includes(i.number)), prs, openPrs, branches, comments, config })
+    const r = sweep({ issues: issues.filter((i) => !skip.includes(i.number)), prs, openPrs, branches, closedRefs, comments, config })
     const l: any = ledger({ items, openPrs, mergedPrs: prs, comments, skip })
     const closing = closingRefs()
     l.close = linkedByMergedPrs(items.filter((i) => !skip.includes(i.number)), prs.map((p) => ({ number: p.number, body: p.body, closing: closing.get(p.number) ?? [] })), comments)

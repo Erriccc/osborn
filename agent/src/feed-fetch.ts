@@ -44,7 +44,7 @@ export async function readRepoItems(gh: GhGet, repo: string, now: number): Promi
   const items = await Promise.all(issues.map(async (i: any): Promise<FeedItem> => {
     const labels = labelNames(i)
     // A claim comment counts only on a labelled item (claimState), so only those are read.
-    const comments = labels.includes(CLAIMED_LABEL) ? await gh(`/repos/${repo}/issues/${i.number}/comments?per_page=100`) : null
+    const comments = labels.includes(CLAIMED_LABEL) && i.comments > 0 ? await gh(`/repos/${repo}/issues/${i.number}/comments?per_page=100`) : null
     const isPr = !!i.pull_request
     return {
       kind: isPr ? 'pr' : 'issue', repo, number: i.number, title: String(i.title ?? ''), url: String(i.html_url ?? ''),
@@ -64,7 +64,7 @@ export async function readFeed(gh: GhGet, repos: string[], subs: Subscription[],
   const errors: string[] = []
   const read = await Promise.all(repos.map(async (repo) => {
     try { return await readRepoItems(gh, repo, now) } catch (e) {
-      errors.push(`${repo}: ${e instanceof RateLimited ? 'GitHub rate limit reached; set GITHUB_TOKEN for more' : e instanceof Error ? e.message : String(e)}`)
+      errors.push(`${repo}: ${e instanceof RateLimited ? `${e.message}; set GITHUB_TOKEN for more` : e instanceof Error ? e.message : String(e)}`)
       return []
     }
   }))
