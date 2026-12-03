@@ -5,10 +5,9 @@
  * records which, so each donation shows where its credit went. Amounts are whole US cents.
  */
 import { createHash } from 'node:crypto'
-import { statSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { readJsonlLines } from './jsonl-sidecar.js'
+import { readJsonlLines, readRefusal } from './jsonl-sidecar.js'
+import { ledgerDir } from './content/content-llm.js'
 
 export type CreditEntry =
   | { kind: 'donate'; id: string; at: string; donor: string; cents: number; ref: string }
@@ -69,11 +68,10 @@ export function foldCredits(entries: CreditEntry[], opts: { perIssueCapCents?: n
 
 /** Where a project's log lives: machine-side, keyed by the project dir. */
 export const creditsFile = (dir: string): string =>
-  join((process.env.OSBORN_HOME || '').trim() || join(homedir(), '.osborn'), 'credits', createHash('sha256').update(dir).digest('hex').slice(0, 16) + '.jsonl')
+  join(ledgerDir(), 'credits', createHash('sha256').update(dir).digest('hex').slice(0, 16) + '.jsonl')
 
 /** The project's log; a torn or blank line is skipped, a non-regular file (a FIFO, /dev/zero) or one over 1 MB reads as empty. */
 export function readCredits(dir: string): CreditEntry[] {
   const path = creditsFile(dir)
-  try { const st = statSync(path); if (!st.isFile() || st.size > 1_000_000) return [] } catch { return [] }
-  return readJsonlLines(path) as CreditEntry[]
+  return readRefusal(path, 1_000_000) ? [] : readJsonlLines(path) as CreditEntry[]
 }

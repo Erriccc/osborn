@@ -4,7 +4,8 @@
  * Agents are stored-agent rows (`parseUserAgents`), so a packet cannot override a built-in agent.
  */
 import { createHash } from 'node:crypto'
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
+import { readRefusal } from './jsonl-sidecar.js'
 import { join } from 'node:path'
 import { isRepoSlug } from './config.js'
 import { safeText as text } from './dispatch.js'
@@ -62,13 +63,9 @@ export function listPackets(dir: string, core: CoreAgents): PacketListing[] {
   return names.filter((f) => f.endsWith('.json')).sort().map((file) => {
     const path = join(root, file)
     let p: any, raw: string
-    try {
-      const st = statSync(path)
-      // A FIFO or device (a symlink to /dev/zero) would block or never end the synchronous read.
-      if (!st.isFile()) return { file, errors: ['not a regular file'] }
-      if (st.size > MAX_BYTES) return { file, errors: ['larger than 200 KB'] }
-      raw = readFileSync(path, 'utf8')
-    } catch { return { file, errors: ['unreadable'] } }
+    const refused = readRefusal(path, MAX_BYTES)
+    if (refused) return { file, errors: [refused === 'too large' ? 'larger than 200 KB' : refused] }
+    try { raw = readFileSync(path, 'utf8') } catch { return { file, errors: ['unreadable'] } }
     try { p = JSON.parse(raw) } catch { return { file, errors: ['not valid JSON'] } }
     const errors = validatePacket(p, core)
     return errors.length ? { file, errors } : { file, hash: packetHash(p), summary: p.provenance.summary, repo: p.task.repo, issues: p.task.issues, errors }

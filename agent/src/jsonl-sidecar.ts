@@ -6,7 +6,7 @@
  * line that does not parse. Appends check the last byte first and start a fresh
  * line when it is not '\n', so the next good record never glues onto a torn one.
  */
-import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync } from 'node:fs'
+import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, statSync } from 'node:fs'
 import { dirname } from 'node:path'
 
 function endsWithNewline(path: string): boolean {
@@ -30,6 +30,14 @@ export function appendJsonlLine(path: string, line: string): void {
   mkdirSync(dirname(path), { recursive: true })
   const lead = existsSync(path) && !endsWithNewline(path) ? '\n' : ''
   appendFileSync(path, lead + line + '\n', 'utf-8')
+}
+
+/** Why `path` must not be read synchronously (a FIFO or device such as /dev/zero would block or never end), or null. */
+export function readRefusal(path: string, maxBytes: number): 'unreadable' | 'not a regular file' | 'too large' | null {
+  try {
+    const st = statSync(path)
+    return !st.isFile() ? 'not a regular file' : st.size > maxBytes ? 'too large' : null
+  } catch { return 'unreadable' }
 }
 
 /** Every line of `path` that parses as JSON, in file order. Missing file → []. Blank or torn lines are skipped. */
