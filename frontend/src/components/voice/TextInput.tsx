@@ -1,7 +1,7 @@
 'use client'
 
 import React, { useState, useRef } from 'react'
-import { VIDEO_EXTS } from '@/lib/attachments'
+import { VIDEO_ACCEPT, VIDEO_EXTS } from '@/lib/attachments'
 
 export interface AttachedFile {
   file: File
@@ -18,7 +18,7 @@ const statusBorder = (af: AttachedFile) =>
   af.uploadStatus === 'error' ? 'border-red-500' : 'border-gray-700'
 
 // The picker's file types; a drop is filtered by the same list.
-const ACCEPT = 'image/*,video/*,.mp4,.mov,.webm,.m4v,.pdf,.txt,.md,.json,.ts,.tsx,.js,.jsx,.py,.go,.rs,.java,.c,.cpp,.h'
+const ACCEPT = `image/*,video/*,${VIDEO_ACCEPT},.pdf,.txt,.md,.json,.ts,.tsx,.js,.jsx,.py,.go,.rs,.java,.c,.cpp,.h`
 const accepts = (f: File) => ACCEPT.split(',').some((a) =>
   a.endsWith('/*') ? f.type.startsWith(a.slice(0, -1)) : f.name.toLowerCase().endsWith(a))
 
