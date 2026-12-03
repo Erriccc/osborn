@@ -6,6 +6,7 @@ import { existsSync, readdirSync, statSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
+import { envFlagOn } from './env-keys.js'
 
 const DAY = 86_400_000
 const CHECKOUT_IDLE_MS = 14 * DAY
@@ -86,7 +87,7 @@ export async function runDiskCleanup(opts: { apply: boolean; now?: number; git?:
 export function scheduleDiskCleanup(): void {
   if (!process.env.FLY_APP_NAME) return
   const run = async () => {
-    const apply = /^(on|1|true)$/i.test(process.env.OSBORN_DISK_CLEANUP || '')
+    const apply = envFlagOn(process.env.OSBORN_DISK_CLEANUP)
     const r = await runDiskCleanup({ apply })
     if (r.deleted.length || r.wouldDelete.length) {
       console.log(`[disk-cleanup] ${apply ? 'deleted' : 'would delete (OSBORN_DISK_CLEANUP unset)'}: ${[...r.deleted, ...r.wouldDelete].join(', ')}`)
