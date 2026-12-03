@@ -22,14 +22,14 @@ function RestorePanel({ checkpointId, prompt, state, onStep }: { checkpointId: s
       {mine?.phase === 'previewing' && <span>Checking what would change…</span>}
       {mine?.phase === 'restoring' && <span>Restoring files…</span>}
       {mine?.phase === 'confirm' && (<div>
-        <div className="mb-1">{mine.files?.length ? <>Restoring to before “{prompt}” changes {mine.files.length} file{mine.files.length === 1 ? '' : 's'} (+{mine.insertions ?? 0} −{mine.deletions ?? 0}). It cannot be undone.</> : `No files changed since “${prompt}”. Nothing to restore.`}</div>
+        <div className="mb-1">{mine.files?.length ? <>Restoring to before “{prompt}” changes {mine.files.length} file{mine.files.length === 1 ? '' : 's'} (+{mine.insertions ?? 0} −{mine.deletions ?? 0}). Changes made by shell commands are not restored. It cannot be undone.</> : `No files changed since “${prompt}”. Nothing to restore.`}</div>
         {!!mine.files?.length && <ul className="mb-1 max-h-24 overflow-y-auto font-mono text-[11px] text-gray-400">{mine.files.map(f => <li key={f} className="truncate">{f}</li>)}</ul>}
         <div className="flex gap-2">
           {!!mine.files?.length && <button onClick={() => onStep('confirm', checkpointId)} className="px-2 py-0.5 rounded-full bg-red-500/80 text-white font-semibold hover:bg-red-500">Restore these files</button>}
           <button onClick={() => onStep('close', checkpointId)} className={btn}>Cancel</button>
         </div>
       </div>)}
-      {mine?.phase === 'done' && <div className="flex items-center gap-2"><span>Restore finished (linked files are not restored). The chat is unchanged and the agent is not told, so mention it in your next message.</span><button onClick={() => onStep('close', checkpointId)} className={btn}>Close</button></div>}
+      {mine?.phase === 'done' && <div className="flex items-center gap-2"><span>Restore finished (changes made by shell commands are not restored). The chat is unchanged and the agent is not told, so mention it in your next message.</span><button onClick={() => onStep('close', checkpointId)} className={btn}>Close</button></div>}
       {mine?.phase === 'error' && <div className="flex items-center gap-2"><span className="text-red-400">{mine.error}</span><button onClick={() => onStep('close', checkpointId)} className={btn}>Close</button></div>}
     </div>
   )
