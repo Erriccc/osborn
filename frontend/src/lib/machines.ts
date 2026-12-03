@@ -768,20 +768,17 @@ export async function stopMachineCold(sandboxId: string): Promise<boolean> {
  */
 export async function growVolume(sandboxId: string): Promise<{ grew: boolean; fromGb?: number; toGb?: number; reason?: string }> {
   const appName = sandboxId
-  let pct: number | null = null
-  try {
-    const res = await fetch(`https://${appName}.fly.dev/health`, { signal: AbortSignal.timeout(5000) })
-    if (res.ok) pct = ((await res.json()) as { disk?: { pct?: number } }).disk?.pct ?? null
-  } catch { /* unreadable: no grow */ }
-  if (pct === null) return { grew: false, reason: 'no_disk_reading' }
+  const { disk } = await readOsbornHealth(sandboxId)
+  if (!disk) return { grew: false, reason: 'no_disk_reading' }
   try {
     const vols = await api<{ id: string; size_gb: number }[]>('GET', `/v1/apps/${appName}/volumes`)
     const vol = vols?.[0]
-    const plan = planVolumeGrow(vol?.size_gb, pct)
-    if (!vol || !plan.grow) return { grew: false, reason: plan.grow ? 'no_volume' : plan.reason }
+    if (!vol) return { grew: false, reason: 'no_volume' }
+    const plan = planVolumeGrow(vol.size_gb, disk.pct, disk.totalGb)
+    if (!plan.grow) return { grew: false, reason: plan.reason }
     await api('PUT', `/v1/apps/${appName}/volumes/${vol.id}/extend`, { size_gb: plan.toGb })
     // Cost event: one line per extension so the owner can see every grow.
-    console.warn(`[machines] volume grown ${plan.fromGb} -> ${plan.toGb} GB on ${appName} (${pct}% full)`)
+    console.warn(`[machines] volume grown ${plan.fromGb} -> ${plan.toGb} GB on ${appName} (${disk.pct}% full)`)
     return { grew: true, fromGb: plan.fromGb, toGb: plan.toGb }
   } catch (err) {
     console.warn(`[machines] growVolume failed on ${appName}: ${(err as Error).message}`)
@@ -1006,10 +1003,10 @@ export async function readInstalledOsbornVersion(sandboxId: string): Promise<str
 }
 
 /**
- * The running agent's /health: its version (null when unreachable, see below)
- * and the entrypoint's last volume sync outcome (null on older agents).
+ * The running agent's /health: its version (null when unreachable, see below),
+ * the entrypoint's last volume sync outcome and its volume fullness (null on older agents).
  */
-export async function readOsbornHealth(sandboxId: string): Promise<{ version: string | null; volumeSync: VolumeSyncStatus | null }> {
+export async function readOsbornHealth(sandboxId: string): Promise<{ version: string | null; volumeSync: VolumeSyncStatus | null; disk: { pct: number; totalGb: number } | null }> {
   const appName = sandboxId
   const previewUrl = `https://${appName}.fly.dev`
 
@@ -1026,14 +1023,15 @@ export async function readOsbornHealth(sandboxId: string): Promise<{ version: st
       signal: AbortSignal.timeout(5000),
     })
     if (res.ok) {
-      const data = (await res.json()) as { version?: string; volumeSync?: VolumeSyncStatus | null }
-      return { version: data.version || null, volumeSync: data.volumeSync ?? null }
+      const data = (await res.json()) as { version?: string; volumeSync?: VolumeSyncStatus | null; disk?: { pct?: number; totalGb?: number } }
+      const disk = typeof data.disk?.pct === 'number' && typeof data.disk?.totalGb === 'number' ? { pct: data.disk.pct, totalGb: data.disk.totalGb } : null
+      return { version: data.version || null, volumeSync: data.volumeSync ?? null, disk }
     }
   } catch {
     // /health unreachable → unknown
   }
 
-  return { version: null, volumeSync: null }
+  return { version: null, volumeSync: null, disk: null }
 }
 
 // Per-sandbox in-flight lock for updateOsborn.

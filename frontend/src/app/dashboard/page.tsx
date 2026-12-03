@@ -33,6 +33,7 @@ import { signInHere, signInHref } from '@/lib/signin-href'
 import Link from 'next/link'
 import { clearSignOutLocalState } from '@/lib/transcript-cache'
 import { pollVerifyUpdate } from '@/lib/verify-update'
+import { GROW_AT_PCT } from '@/lib/volume-grow'
 
 interface SessionInfo {
   sessionId: string
@@ -438,7 +439,7 @@ export default function Dashboard() {
       .then((d) => {
         setDisk(d?.disk && d.disk.level !== 'ok' ? d.disk : null)
         // Auto-grow (#429): the server re-reads /health itself and caps the size; once per page load.
-        if (d?.disk?.pct >= 85 && sandboxId && !diskGrowAsked.current) {
+        if (d?.disk?.pct >= GROW_AT_PCT && sandboxId && !diskGrowAsked.current) {
           diskGrowAsked.current = true
           fetch('/api/sandbox', {
             method: 'POST',
