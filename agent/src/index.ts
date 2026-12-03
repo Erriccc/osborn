@@ -43,6 +43,7 @@ import { createRequire } from 'node:module'
 const __sdkVersionRequire = createRequire(import.meta.url)
 import { homedir, tmpdir, totalmem, freemem } from 'node:os'
 import { readDiskHealth } from './disk-health.js'
+import { scheduleDiskCleanup } from './disk-cleanup.js'
 import { PassThrough } from 'node:stream'
 import { createGunzip } from 'node:zlib'
 
@@ -2248,6 +2249,7 @@ function startApiServer(workingDir: string, port: number): void {
   }
   cleanStaleUploadDirs()
   setInterval(cleanStaleUploadDirs, 10 * 60 * 1000)
+  scheduleDiskCleanup()
 
 
 
