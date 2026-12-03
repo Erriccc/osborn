@@ -20,7 +20,7 @@ export default function ClipPage() {
       </header>
       <div className="max-w-2xl w-full mx-auto px-5 py-10 flex-1">
         <h1 className="font-display text-2xl text-[var(--text-primary)] mb-1">Key moments</h1>
-        <p className="text-sm text-[var(--text-muted)] mb-6">The turning points of a conversation with Osborn, in order.</p>
+        <p className="text-sm text-[var(--text-muted)] mb-6">The turning points of a conversation with Osborn, in order. The text comes from the link and is not verified by Voice Native.</p>
         <ClipPlayer />
       </div>
     </main>
