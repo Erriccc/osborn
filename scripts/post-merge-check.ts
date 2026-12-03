@@ -7,8 +7,6 @@ import { fileURLToPath } from 'node:url'
 import { REPO } from '../frontend/src/lib/github-issue-mirror.js'
 import { BOT, claimedItems, gh, ghSend, quote, stripComments } from './issue-sweep.js'
 
-export { claimedItems }
-
 export const SITE = 'https://www.voice-native.com'
 export const ENGINE = (process.env.OSBORN_ENGINE_URL || 'https://osborn-voice-e2e-k.fly.dev/control').replace(/\/+$/, '')
 export const PROOF_MARKER = '<!-- post-merge-proof -->'

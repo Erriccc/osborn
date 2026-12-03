@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { parseLiveChecks, liveCheckRefusal, liveEligible, linkedIssue, claimedItems, proofComment, actEvidenceVerdict, runLive, PROOF_MARKER, LIVE_MARKER, SITE } from '../../scripts/post-merge-check.js'
+import { parseLiveChecks, liveCheckRefusal, liveEligible, linkedIssue, proofComment, actEvidenceVerdict, runLive, PROOF_MARKER, LIVE_MARKER, SITE } from '../../scripts/post-merge-check.js'
+import { claimedItems } from '../../scripts/issue-sweep.js'
 
 const body = [
   '## What changed',

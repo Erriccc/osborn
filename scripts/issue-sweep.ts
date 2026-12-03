@@ -140,7 +140,7 @@ export const openQuestion = (comments: any[], owner = OWNER) => {
 export const MERGE_MARKER = '<!-- merge-order -->'
 export const stripComments = (s: string) => String(s ?? '').replace(/<!--[\s\S]*?-->/g, '')
 /** Text under a `## <name>` heading of a PR body, template comments removed. */
-export const bodySection = (body: string, name: string): string => {
+const bodySection = (body: string, name: string): string => {
   const m = new RegExp(`^##[ \\t]*${name}[ \\t]*$([\\s\\S]*?)(?=^##[ \\t]|(?![\\s\\S]))`, 'im').exec(stripComments(body))
   return m ? m[1].trim() : ''
 }
@@ -151,9 +151,9 @@ export function claimedItems(body: string): string[] {
   return bullets.length ? bullets : lines
 }
 /** `Fixes|Closes|Resolves #N` targets. */
-export const closes = (body: string): number[] => [...String(body ?? '').matchAll(/\b(?:fix(?:es|ed)?|close[sd]?|resolve[sd]?):?\s+#(\d+)\b/gi)].map((m) => +m[1])
+const closes = (body: string): number[] => [...String(body ?? '').matchAll(/\b(?:fix(?:es|ed)?|close[sd]?|resolve[sd]?):?\s+#(\d+)\b/gi)].map((m) => +m[1])
 /** `Depends on|Blocked by|Based on #N` targets: the PR must merge after those. */
-export const dependsOn = (body: string): number[] => [...String(body ?? '').matchAll(/\b(?:depends on|blocked by|based on|stacked on|builds on):?\s+#(\d+)\b/gi)].map((m) => +m[1])
+const dependsOn = (body: string): number[] => [...String(body ?? '').matchAll(/\b(?:depends on|blocked by|based on|stacked on|builds on):?\s+#(\d+)\b/gi)].map((m) => +m[1])
 /** The steward's one-line verdict in the PR body's "## Steward" section. */
 export const signedOff = (body: string): boolean => /\b(CLEAN|REFACTORED|BLOCK-resolved)\b/.test(bodySection(body, 'Steward'))
 /** red | pending | green | none, from the head commit's check runs. */
@@ -163,7 +163,7 @@ export const ciState = (runs: any[] = []): 'red' | 'pending' | 'green' | 'none' 
   return runs.some((r) => r.status !== 'completed') ? 'pending' : 'green'
 }
 /** What the PR does, in one plain line: its "What changed" first line, else the title. */
-export const plainLine = (p: { title: string; body?: string }, max = 140) => {
+const plainLine = (p: { title: string; body?: string }, max = 140) => {
   const sentence = (claimedItems(p.body ?? '')[0] || p.title).replace(/`/g, '').split(/(?<=[.!?])\s/)[0].replace(/[.:]+$/, '')
   return quote(sentence.length > max ? `${sentence.slice(0, max).replace(/\s+\S*$/, '')}…` : sentence, max + 1)
 }
