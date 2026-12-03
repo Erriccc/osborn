@@ -1,14 +1,13 @@
 // Local write of one research finding as docs/research/YYYY-MM-DD-<slug>.md plus an INDEX.md row
 // (#842, slice 1 of docs/design/research-findings-storage.md). Pure file I/O inside the project
-// folder: no GitHub or network call. Incognito and no-repo projects use only this.
+// folder: no GitHub or network call. Incognito and no-repo projects will use only this (no caller yet; #842 lists wiring as a later slice).
 // Only the Findings file is in the tracked folder. The Private text and INDEX.md go to
 // docs/research/.private/, which holds a `*` .gitignore, so a `git add -A` never publishes them.
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { detectSecrets } from './content/secret-rules.js'
 import { normalizeWs as oneLine } from './content/lens-quotes.js'
-import { today } from './content/content-llm.js'
 import { cell, INDEX_FILE } from './content/lens-library-index.js'
 import { writeAtomic } from './content/content-manifest.js'
 
@@ -35,6 +34,7 @@ const INDEX_HEAD = '# Research index\n\n| File | Title | Date | Status |\n|---|-
 const trimDashes = (s: string) => s.replace(/^-+|-+$/g, '')
 const hash = (s: string, n: number) => createHash('sha256').update(s).digest('hex').slice(0, n)
 const q = (s: string) => JSON.stringify(s)
+const today = () => new Date().toISOString().slice(0, 10)
 
 // A short hash of the full text keeps a long or non-Latin title from colliding or going empty.
 function slugify(s: string): string {
@@ -58,6 +58,10 @@ export function writeFinding(projectDir: string, f: ResearchFinding): WriteFindi
   if (kinds.length) return { ok: false, reason: 'secret', kinds }
 
   const dir = join(projectDir, 'docs', 'research')
+  // A symlinked docs/research or .private would send the writes outside the project.
+  for (const d of [join(projectDir, 'docs'), dir, join(dir, '.private')]) {
+    try { if (lstatSync(d).isSymbolicLink()) return { ok: false, reason: 'invalid' } } catch {}
+  }
   // Without an id, a title whose slug another session's finding already holds gets its own file.
   let slug = baseSlug
   const held = f.id ? null : existingFile(dir, slug)
