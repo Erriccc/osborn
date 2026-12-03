@@ -65,13 +65,13 @@ function recordCorrections(file: string, sessionId: string, parsed: ParsedCorrec
   return n
 }
 
-/** Per key: the number of distinct sessions of this project (rows at or after `since`) that made the correction. */
-function correctionCounts(file: string, cwd?: string, since = 0): Map<string, { count: number; wrong: string; wanted: string }> {
+/** Per key: the number of distinct sessions of this project that made the correction. */
+function correctionCounts(file: string, cwd?: string): Map<string, { count: number; wrong: string; wanted: string }> {
   const dir = cwd ? canonicalize(cwd) : undefined
   const sessions = new Map<string, Set<string>>()
   const text = new Map<string, { wrong: string; wanted: string }>()
   for (const r of readRows(file)) {
-    if (dir !== undefined && (r.cwd !== dir || !(r.at >= since))) continue
+    if (dir !== undefined && r.cwd !== dir) continue
     if (!sessions.has(r.key)) sessions.set(r.key, new Set())
     sessions.get(r.key)!.add(String(r.sessionId))
     text.set(r.key, { wrong: r.wrong ?? '', wanted: r.wanted ?? '' })

@@ -315,8 +315,8 @@ export function foldLoops(records: LoopRecord[]): Map<string, LoopItem> {
       item.fg = r.fg === true
       if (typeof r.turn === 'number') item.turn = r.turn
     }
-    // A plan file or tangent the user closed (Backlog) or that was filed stays closed when it is rewritten.
-    item.open = (r.kind === 'plan_file' || r.kind === 'tangent') && prev ? prev.open : opens(r)
+    // A plan file, tangent or correction the user closed (Backlog) or that was filed stays closed when it is rewritten.
+    item.open = (r.kind === 'plan_file' || r.kind === 'tangent' || r.kind === 'correction') && prev ? prev.open : opens(r)
     if (isWorkKind(r.kind)) applyWork(item, r)
     else if (r.kind === 'point_surfaced') item.surfaced = (item.surfaced ?? 0) + 1
     items.set(r.id, item)
