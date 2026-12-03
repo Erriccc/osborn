@@ -17,7 +17,7 @@ export interface AttentionCandidate {
   claimed: boolean
   /** A pull request waiting for review, as opposed to an issue waiting for an author. */
   needsReview: boolean
-  /** Topic words the project or issue is known by (repo topics, labels). */
+  /** Subject words a caller vetted as specific. Never the repo's language or generic labels (enhancement, docs): those count for nothing. */
   topics: string[]
 }
 
@@ -38,11 +38,11 @@ const STOP = new Set([...SPEECH_STOPWORDS, 'fix', 'add', 'issue', 'bug', 'help',
 
 const words = (s: string): string[] => s.toLowerCase().split(/[^a-z0-9+#.]+/).map((w) => w.replace(/^\.+|\.+$/g, '')).filter(Boolean)
 
-/** Distinct terms an issue can be recognised by: its topics, its repo name, and the longer words of its title. */
+/** Distinct terms an issue can be recognised by: its vetted topics (strong), the words of its repo name and title (weak). */
 function termsOf(c: AttentionCandidate): { term: string; strong: boolean }[] {
   const out = new Map<string, boolean>()
   for (const t of c.topics) for (const w of words(t)) if (w.length > 2 && !STOP.has(w)) out.set(w, true)
-  for (const w of words(c.repo.split('/')[1] ?? '')) if (w.length > 2 && !STOP.has(w)) out.set(w, true)
+  for (const w of words(c.repo.split('/')[1] ?? '')) if (w.length > 2 && !STOP.has(w) && !out.has(w)) out.set(w, false)
   for (const w of words(c.title)) if (w.length > 3 && !STOP.has(w) && !out.has(w)) out.set(w, false)
   return [...out].map(([term, strong]) => ({ term, strong }))
 }
@@ -50,8 +50,8 @@ function termsOf(c: AttentionCandidate): { term: string; strong: boolean }[] {
 const sentences = (text: string): string[] => text.split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter(Boolean)
 
 /**
- * Propose issues for a transcript. A candidate matches when a sentence names one of its topic or repo
- * words, or two of its title words; the first such sentence is the evidence. `optedOut` holds owner/name
+ * Propose issues for a transcript. A candidate matches when a sentence names one of its vetted topic
+ * words, or two of its weak words (repo name or title); the first such sentence is the evidence. `optedOut` holds owner/name
  * repos whose maintainers asked not to be promoted (compared case-insensitively). At most `perTopic`
  * matches are returned per topic term (default 3), best-scored first, so a long transcript on three topics
  * gives a short list.

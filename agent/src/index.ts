@@ -87,7 +87,7 @@ import { getRecallClient } from './recall-client.js'
 import { synthMeetingAudio, selectMeetingTtsProviders, isSonioxLimit } from './meeting-tts.js'
 import { MeetingTranscriptPoller } from './meeting-transcript-poller.js'
 import { envWholeNumber, missingRequiredEnv, parseAecWarmupMs, parseInterruptionMode } from './env-keys.js'
-import { TranscriptWindow, readOptOut, setOptOut, suggestFromTalk } from './attention-source.js'
+import { readOptOut, setOptOut, suggestFromTalk } from './attention-source.js'
 import { armPermissionPush, handleWatchAck, setWatchResultHandler, osbornFrontendUrl, notifyPhone, isWatchBridgeEnabled, phonePushPending, settlePermissionPush } from './pushover.js'
 import { startWatchGateway } from './watch-gateway.js'
 import { noiseGate, isShhCue } from './noise-gate.js'
@@ -3545,7 +3545,6 @@ async function main() {
 
   // LIVE meeting transcript → LLM (buffered webhook finals). See recall.on('transcript').
   const meetingTranscriptBuffer: string[] = []
-  const attentionTalk = new TranscriptWindow() // #575: recent talk for attention_suggest
   // Phase C routing target: the Tier-2 worker the most recent addressed turn
   // named (@researcher …). Captured in recall.on('transcript') when addressing
   // is enabled, consumed (and cleared) by the next addressed flushMeetingBuffer,
@@ -4078,7 +4077,6 @@ async function main() {
         }
         const isNewSpeaker = !meetingSpeakers.has(speaker)
         meetingTranscriptBuffer.push(`${speaker}: ${text.trim()}`)
-        attentionTalk.add(text)
         // Addressed by name → flush NOW (don't wait the 20s batch) and tag it so
         // the agent replies out loud into the meeting. This is the chat-mode path:
         // named/asked → prompt response. Un-addressed chunks stay in the silent
@@ -4930,7 +4928,6 @@ async function main() {
       isProcessingQueue = false
       dropSpeech()
       clearInterruption('performSessionSwitch', true); speechTimeline.reset()
-      attentionTalk.clear() // #575: talk from the project we leave is not evidence for the next
       if (researchBatchTimer) { clearTimeout(researchBatchTimer); researchBatchTimer = null }
       stopProactiveLoop()
       if (activeResearch) {
@@ -6414,7 +6411,6 @@ async function main() {
         if (!clientMsgId && normalized === lastSentUserTranscript) return
 
         console.log(`📝 User (${source}, ${transcript.length} chars): "${transcript}"`)
-        attentionTalk.add(text)
         sendToFrontend(clientMsgId
           ? { type: 'user_transcript', text, clientMsgId }
           : { type: 'user_transcript', text })
@@ -7606,7 +7602,7 @@ async function main() {
       }
       else if (data.type === 'attention_suggest' || data.type === 'attention_optout') {
         // Attention funding (#575): only when the streamer asks, never on a timer. The card
-        // answers with what was heard recently matched to open issues that need help.
+        // answers with the text it was sent matched to open issues that need help.
         const cards = (r: Record<string, unknown>) => sendToFrontend({ type: 'attention_cards', ok: false, author: [], review: [], text: '', notes: [], ...r }, opts.sender)
         try {
           if (data.type === 'attention_optout') {
@@ -7614,9 +7610,9 @@ async function main() {
             await sendToFrontend({ type: 'attention_optout_result', ok, optedOut: readOptOut() }, opts.sender)
           } else {
             const topic = typeof data.topic === 'string' ? data.topic.trim().slice(0, 200) : ''
-            const talk = attentionTalk.text()
+            const talk = typeof data.text === 'string' ? data.text.slice(0, 4000) : ''
             if (!topic) await cards({ notes: ['Give a topic.'] })
-            else if (!talk) await cards({ notes: ['Nothing has been said yet.'] })
+            else if (!talk) await cards({ notes: ['Send the text to match.'] })
             else {
               const r = await suggestFromTalk(talk, topic)
               await cards({ ok: true, author: r.result.author, review: r.result.review, text: r.text, notes: r.notes })

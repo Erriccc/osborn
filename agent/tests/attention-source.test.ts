@@ -4,25 +4,18 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {
-  TranscriptWindow, readOptOut, setOptOut, toCandidate, cardText, liveCandidates, suggestFromTalk,
+  readOptOut, setOptOut, toCandidate, cardText, liveCandidates, suggestFromTalk,
 } from '../src/attention-source.js'
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'attn-src-'))
 const tests: Array<[string, () => void | Promise<void>]> = []
 const test = (n: string, f: () => void | Promise<void>) => tests.push([n, f])
-const MIN = 60_000
 
-test('TranscriptWindow keeps 10 minutes, drops older, ignores blank', () => {
-  const w = new TranscriptWindow()
-  const t0 = 1_000_000_000
-  w.add('old line', t0)
-  w.add('   ', t0 + MIN)
-  w.add('', t0 + MIN)
-  w.add('mid line', t0 + 5 * MIN)
-  w.add('new line', t0 + 9 * MIN)
-  assert.equal(w.text(t0 + 9 * MIN), 'old line\nmid line\nnew line')
-  assert.equal(w.text(t0 + 12 * MIN), 'mid line\nnew line')
-  assert.equal(w.text(t0 + 30 * MIN), '')
+test('the agent keeps no talk buffer', async () => {
+  const src = fs.readFileSync(new URL('../src/attention-source.ts', import.meta.url), 'utf-8')
+  assert.ok(!/TranscriptWindow/.test(src))
+  const idx = fs.readFileSync(new URL('../src/index.ts', import.meta.url), 'utf-8')
+  assert.ok(!/attentionTalk|TranscriptWindow/.test(idx))
 })
 
 test('opt-out file round trip, invalid slugs, garbage', () => {
@@ -90,6 +83,7 @@ test('liveCandidates reads help wanted issues and skips opted-out repos', async 
   const r = (await liveCandidates('rust parser', { gh, optedOut: ['no/thanks'], match: stubMatch(['ok/repo', 'no/thanks']) })).candidates
   assert.ok(r.some((c: any) => c.repo === 'ok/repo' && c.number === 7))
   assert.ok(!r.some((c: any) => c.repo === 'no/thanks'))
+  assert.ok(r.every((c: any) => c.topics.length === 0), 'repo name parts, language and labels are not strong topics')
 })
 
 test('suggestFromTalk never returns closed, assigned or opted-out items', async () => {

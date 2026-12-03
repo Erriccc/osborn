@@ -1,7 +1,7 @@
-// Attention funding (#575): the I/O around the pure matcher in attention-match.ts. A rolling window of
-// what was said, live candidates read from GitHub (state read now, never cached), the maintainer opt-out
-// list, and the card text. Nothing here posts or speaks on its own: the
-// streamer asks (`attention_suggest`), the agent answers with `attention_cards`.
+// Attention funding (#575): the I/O around the pure matcher in attention-match.ts. Live candidates read
+// from GitHub (state read now, never cached), the maintainer opt-out list, and the card text. Nothing
+// here keeps what was said, posts or speaks on its own: the streamer asks (`attention_suggest`, with the
+// text to match), the agent answers with `attention_cards`.
 import { mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { type AttentionCandidate, type AttentionResult, matchTranscript } from './attention-match.js'
@@ -9,26 +9,6 @@ import { isRepoSlug } from './config.js'
 import { writeAtomic } from './content/content-manifest.js'
 import { osbornHomeDir } from './lib/safe-artifact-path.js'
 import { type GhGet, makeGh, matchRepos, RateLimited } from './repo-match.js'
-
-// ── Rolling transcript ───────────────────────────────────────────────────────
-
-const WINDOW_MS = 10 * 60_000
-const WINDOW_MAX = 120
-
-/** What was said recently (the streamer's and a meeting's turns), oldest dropped first. */
-export class TranscriptWindow {
-  #lines: { at: number; text: string }[] = []
-  add(text: string, now = Date.now()): void {
-    const t = text.replace(/\s+/g, ' ').trim()
-    if (!t) return
-    this.#lines.push({ at: now, text: t })
-    if (this.#lines.length > WINDOW_MAX) this.#lines.splice(0, this.#lines.length - WINDOW_MAX)
-  }
-  clear(): void { this.#lines = [] }
-  text(now = Date.now()): string {
-    return this.#lines.filter((l) => now - l.at <= WINDOW_MS).map((l) => l.text).join('\n')
-  }
-}
 
 // ── Opt-out list (maintainers who asked not to be promoted) ──────────────────
 
@@ -86,7 +66,6 @@ export async function liveCandidates(topic: string, opts: { gh?: GhGet; optedOut
   const candidates: AttentionCandidate[] = []
   const stop = notes.slice()
   for (const m of matches.filter((x) => !out.has(x.repo.toLowerCase())).slice(0, CANDIDATE_REPOS)) {
-    const topics = m.repo.split('/')[1].split(/[-_.]/).filter(Boolean)
     try {
       const [wanted, wantedDash, pulls] = await Promise.all([
         gh(`/repos/${m.repo}/issues?state=open&labels=${encodeURIComponent('help wanted')}&per_page=${PER_REPO}`),
@@ -95,12 +74,12 @@ export async function liveCandidates(topic: string, opts: { gh?: GhGet; optedOut
       ])
       for (const it of [...(wanted || []), ...(wantedDash || [])]) {
         if (it.user?.type === 'Bot' || it.pull_request) continue
-        const c = toCandidate(m.repo, topics, it)
+        const c = toCandidate(m.repo, [], it)
         if (c) candidates.push(c)
       }
       for (const p of pulls || []) {
         if (p.draft || p.user?.type === 'Bot' || (p.requested_reviewers?.length ?? 0) > 0) continue
-        const c = toCandidate(m.repo, topics, { ...p, pull_request: {} })
+        const c = toCandidate(m.repo, [], { ...p, pull_request: {} })
         if (c) candidates.push(c)
       }
     } catch (e) {
@@ -123,7 +102,7 @@ export function cardText(r: AttentionResult): string {
   return parts.join('\n\n')
 }
 
-/** One request: what was said, matched against live candidates for the topic. */
+/** One request: the text given, matched against live candidates for the topic. */
 export async function suggestFromTalk(talk: string, topic: string, opts: { gh?: GhGet; optedOut?: Iterable<string>; match?: typeof matchRepos } = {}): Promise<{ result: AttentionResult; text: string; notes: string[] }> {
   const optedOut = [...(opts.optedOut ?? readOptOut())]
   const { candidates, notes } = await liveCandidates(topic, { ...opts, optedOut })

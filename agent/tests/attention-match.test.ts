@@ -24,7 +24,9 @@ const candidates: AttentionCandidate[] = [
   c({ repo: 'SvelteJS/Kit', number: 21, topics: ['svelte'] }),
   c({ repo: 'old/cobol', number: 30, topics: ['cobol'] }),
   c({ repo: 'acme/widgets', number: 40, title: 'Operators reconcile deadlock' }),
-  c({ repo: 'acme/kubernetes', number: 41 }),
+  c({ repo: 'acme/kubernetes', number: 41, title: 'Operators fail on startup' }),
+  c({ repo: 'acme/rust', number: 42 }),
+  c({ repo: 'acme/tools', number: 43, title: 'Rust enhancement documentation', topics: [] }),
 ]
 
 const tests: Array<[string, () => void]> = []
@@ -91,15 +93,24 @@ test('unrelated candidate is not proposed', () => {
   assert.equal(find(run(), 'old/cobol', 30), undefined)
 })
 
-test('repo-name word and two long title words match', () => {
+test('repo-name word plus one title word, or two title words, match', () => {
   const r = run()
   const byRepo = find(r, 'acme/kubernetes', 41)
-  assert.ok(byRepo, 'repo-name word matches')
+  assert.ok(byRepo, 'repo-name word plus a title word matches')
   assert.ok(byRepo.evidence.toLowerCase().includes('kubernetes'))
   const byTitle = find(r, 'acme/widgets', 40)
   assert.ok(byTitle, 'two title words match')
   assert.ok(TRANSCRIPT.includes(byTitle.evidence))
   assert.ok(/operators/i.test(byTitle.evidence) && /reconcile/i.test(byTitle.evidence))
+})
+
+test('a repo-name word alone, or language and generic labels, match nothing', () => {
+  assert.equal(find(run(), 'acme/rust', 42), undefined, 'repo name alone is one weak word')
+  assert.equal(find(run(), 'acme/tools', 43), undefined, 'a title of generic words is not enough')
+  const r = matchTranscript('The enhancement for documentation in rust is great.', [
+    c({ repo: 'a/b', number: 1, title: 'Plain', topics: [] }),
+  ])
+  assert.equal(all(r).length, 0)
 })
 
 test('whole word only, one title word is not enough', () => {
