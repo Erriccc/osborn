@@ -1,5 +1,6 @@
 # Template for a WORKER repo (not this one; it lives in docs/ so /apply-workflows never installs it here): runs Claude Code on an issue with Osborn's
 # roles, skills and workflows loaded from this repo at a pinned commit (#883).
+# Hooks are not synced, so the steward and pre-PR reviewer roles cannot record sign-off markers here; ignore that step.
 # Copy to <worker repo>/.github/workflows/osborn-worker.yml. The trigger itself is #625.
 name: osborn-worker
 

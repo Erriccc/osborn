@@ -1,10 +1,11 @@
-// worker-sync (#883): copies roles/skills/workflows as regular files only, replaces stale ones, accepts only a full sha.
+// worker-sync (#883): copies roles/skills as regular files only, replaces stale ones, accepts only a full sha.
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 // @ts-ignore plain .mjs script
-import { isPin, syncClaude, syncPrompts } from '../../scripts/worker-sync.mjs'
+import { isPin, protectWorker, syncClaude, syncPrompts } from '../../scripts/worker-sync.mjs'
 
 assert.equal(isPin('a'.repeat(40)), true)
 assert.equal(isPin('main'), false)
@@ -36,7 +37,7 @@ assert.equal(r.copied, 3)
 assert.equal(readFileSync(join(dest, 'skills', 'x', 'SKILL.md'), 'utf8'), 'K')
 assert.equal(existsSync(join(dest, 'agents', 'stale.md')), false)
 assert.equal(existsSync(join(dest, 'agents', 'link.md')), false)
-assert.equal(existsSync(join(dest, 'hooks')), false, 'only agents, skills and workflows are synced')
+assert.equal(existsSync(join(dest, 'hooks')), false, 'only agents and skills are synced')
 assert.deepEqual(readdirSync(join(dest, 'agents')).sort(), ['steward.md', 'writer.md'])
 
 // The roles read agent/src/prompts/<name>.md: those are synced too (md files only).
@@ -49,5 +50,18 @@ const pr = syncPrompts(psrc, pdest)
 assert.equal(pr.copied, 1)
 assert.equal(pr.skipped, 1)
 assert.deepEqual(readdirSync(join(pdest, 'agent', 'src', 'prompts')), ['steward.md'])
+
+// A worker that tracks a synced path is refused; otherwise the copies are excluded from git.
+const wk = join(root, 'wk')
+mkdirSync(wk)
+execFileSync('git', ['init', '-q', wk])
+mkdirSync(join(wk, '.claude', 'agents'), { recursive: true })
+writeFileSync(join(wk, '.claude', 'agents', 'own.md'), 'mine')
+writeFileSync(join(wk, 'x.txt'), 'x')
+execFileSync('git', ['-C', wk, 'add', '-A'])
+assert.throws(() => protectWorker(wk), /already tracks/)
+execFileSync('git', ['-C', wk, 'rm', '-q', '-r', '--cached', '.claude'])
+protectWorker(wk)
+assert.match(readFileSync(join(wk, '.git', 'info', 'exclude'), 'utf8'), /\/\.claude\/agents\//)
 
 console.log('worker-sync.test: ok')
