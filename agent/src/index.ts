@@ -76,7 +76,7 @@ import { statusManager } from './status-manager.js'
 import { outboundText } from './follow-through-client.js'
 import { loopIds, noticeThrottled, pendingPoints, appendLoopRecord, appendQueuedLoop, markQueuedStarted, pendingDeliveries, staleWork, expiredWork, interruptedWork, readLoopRecords, workLedgerEnabled } from './loops-ledger.js'
 import { makeOfferer } from './loops-offer.js'
-import { decideNextSession, planSwitch, resolveSessionCwd, keepNonConversationItems, recoverySessionId as pickRecoverySessionId, warmParkKey, sessionMessagesDir, createSwitchGuard, scanSlugCwd, connectWorkingDir } from './session-switch.js'
+import { canDemote, decideNextSession, planSwitch, resolveSessionCwd, keepNonConversationItems, recoverySessionId as pickRecoverySessionId, warmParkKey, sessionMessagesDir, createSwitchGuard, scanSlugCwd, connectWorkingDir } from './session-switch.js'
 import { confirmGate, dryRunKey, REWIND_PREVIEW_TTL_MS, type RewindPreviewed } from './rewind-confirm.js'
 import { createSmitheryProxy, destroySmitheryProxy, parseSmitheryUrl, isSmitheryUrl, SmitheryAuthorizationError } from './smithery-proxy.js'
 import { DIRECT_MODE_PROMPT, PHONE_PERMISSION_DENIED, getSpokeReport, getUndeliveredNote, getInterruptedWorkNote, getNoiseCancelNote, getDroppedUnspokenNote, getUnheardGapNote, getOpenPointsNote } from './prompts.js'
@@ -100,7 +100,7 @@ import { installDuck, DUCK_LEVEL, duckRestoreMs } from './duck.js'
 import { meetingAddressing, isRoutableTarget } from './meeting-addressing.js'
 import { listSecretStatus, setSecrets, deleteSecret } from './secrets-store.js'
 import { AGENT_SELF_IDENTITY, CONNECT_ROOM_MAX_BODY, PHONE_ACTION_TYPES, PHONE_KEYPAD_APPROVALS_ENABLED, PHONE_TOOLS_ENABLED, checkControlSender, handlePhoneKeypad, isPhoneCallLive, isViewerIdentity, MEETING_CANVAS_IDENTITY, roomOccupants, VIEWER_IDENTITY_PREFIX, isPhoneRoomName, phoneAnswerAllowed, phoneRequestRoute, planConnectRoom, readBodyCapped, resolveJoin, userIdFromMetadata } from './data-sender-auth.js'
-import { SlotRegistry, buildSlotEnv, cleanUpSlotOnFailure, type SessionSlot as SlotRecord } from './slot-manager.js'
+import { SlotRegistry, buildSlotEnv, cleanUpSlotOnFailure, moveListeners, type SessionSlot as SlotRecord } from './slot-manager.js'
 import { PHONE_CODE_HANGUP_GRACE_MS, PHONE_CODE_TIMEOUT_MS, addCodeDigit, checkPhoneCode, heldCode, isPhoneLinePlayer as isLinePlayer, offerPhoneCode, phoneCallerAdmission, phoneCodeAction, removePhoneCaller } from './phone-code.js'
 import { alwaysScope, answerPending, answerPendingWithoutId, approvalModeAnnouncement, approvalModeLabel, autoApproval, describePermission, isAlwaysAllowed, isApprovalMode, newSessionAllows, phoneApprovalPrompt, speakablePermission, type ApprovalMode, type PermissionAnswer } from './approval-policy.js'
 import { filingRepo, sweepDue } from './loops-flush.js'
@@ -2738,11 +2738,11 @@ async function main() {
   // called before arming idle-exit on EVERY path where the session ends, or the
   // empty-room billing burn returns — the keep-alive guard is only as safe as its
   // release sites (endMeeting / intentional-leave / destroyRoomSession / disconnect).
-  const releaseAgents = (): void => {
+  const releaseAgents = (keepDemoted = false): void => {
     hostActive = false
     hostSessionId = null
     hostWorkingDir = null
-    slots.releaseAll()
+    slots.releaseAll(keepDemoted)
   }
 
   const armAloneTimer = () => {
@@ -3226,6 +3226,40 @@ async function main() {
     if (!slotId) events.on('agent_result', (r: any) => { sendToFrontend({ type: 'agent_result', ...r }).catch(() => {}) })
   }
 
+  // A background slot's output → the frontend, tagged with its slot id; never TTS or voice. Used by a spawned
+  // slot (its own emitter) and a demoted foreground session (its ClaudeLLM's events, #832).
+  function wireSlotEvents(slotId: string, emitter: import('node:events').EventEmitter): void {
+    emitter.on('assistant_text', ({ text }: { text: string }) => {
+      sendToFrontend({ type: 'claude_output', slotId, text }).catch(() => {})
+    })
+    emitter.on('tool_use', ({ name, input, agentRole }: any) => {
+      sendToFrontend({ type: 'tool_use', slotId, name, input, agentRole }).catch(() => {})
+    })
+    emitter.on('tool_result', ({ name, response, agentRole }: any) => {
+      sendToFrontend({ type: 'tool_result', slotId, name, response, agentRole }).catch(() => {})
+    })
+    emitter.on('tool_blocked', ({ name, reason }: any) => {
+      sendToFrontend({ type: 'tool_blocked', slotId, name, reason }).catch(() => {})
+    })
+    emitter.on('session_id', ({ sessionId: sid }: { sessionId: string }) => {
+      sendToFrontend({ type: 'background_session_ready', slotId, sessionId: sid }).catch(() => {})
+    })
+    // P1: a real dispatch finished — notify the frontend. The [BACKGROUND_INIT]
+    // ack also fires assistant_result, so gate on dispatchInFlight to skip it.
+    emitter.on('assistant_result', ({ text }: { text: string }) => {
+      const slot = slots.get(slotId)
+      if (!slot) return
+      // The [BACKGROUND_INIT] kickoff also fires assistant_result and, on the cold-spawn
+      // dispatch path, can arrive AFTER dispatchInFlight was set. Consume that first result
+      // as the kickoff ack so it's never mis-reported as (and never clobbers) the dispatch's
+      // real answer.
+      if (!slot.kickoffDone) { slot.kickoffDone = true; return }
+      if (!slot.dispatchInFlight) return  // only notify for a real dispatched instruction
+      slot.dispatchInFlight = false
+      sendToFrontend({ type: 'background_update', sessionId: slotId, stage: 'done', summary: (text || '').trim().slice(0, 500) }).catch(() => {})
+    })
+  }
+
   // ============================================================
   // SLICE 1: spawnBackgroundSession
   // Creates a fully headless ClaudeLLM subprocess that resumes an
@@ -3272,21 +3306,7 @@ async function main() {
     const { EventEmitter: SlotEventEmitter } = await import('node:events')
     const bgEmitter = new SlotEventEmitter()
 
-    bgEmitter.on('assistant_text', ({ text }: { text: string }) => {
-      sendToFrontend({ type: 'claude_output', slotId, text }).catch(() => {})
-    })
-    bgEmitter.on('tool_use', ({ name, input, agentRole }: any) => {
-      sendToFrontend({ type: 'tool_use', slotId, name, input, agentRole }).catch(() => {})
-    })
-    bgEmitter.on('tool_result', ({ name, response, agentRole }: any) => {
-      sendToFrontend({ type: 'tool_result', slotId, name, response, agentRole }).catch(() => {})
-    })
-    bgEmitter.on('tool_blocked', ({ name, reason }: any) => {
-      sendToFrontend({ type: 'tool_blocked', slotId, name, reason }).catch(() => {})
-    })
-    bgEmitter.on('session_id', ({ sessionId: sid }: { sessionId: string }) => {
-      sendToFrontend({ type: 'background_session_ready', slotId, sessionId: sid }).catch(() => {})
-    })
+    wireSlotEvents(slotId, bgEmitter)
     // A failed resume or a crash in the background consumer (claude-llm #startBackgroundConsumer
     // catch): abort the slot and drop it so it stops holding a cap seat, then tell the frontend so
     // its "Spawning…" clears instead of hanging forever.
@@ -3295,20 +3315,6 @@ async function main() {
       else console.error(`❌ Background slot ${slotId.substring(0, 8)}: consumer error — ${data?.message}`)
       sendToFrontend({ type: 'background_session_error', slotId, error }).catch(() => {})
       armAloneTimer()
-    })
-    // P1: a real dispatch finished — notify the frontend. The [BACKGROUND_INIT]
-    // ack also fires assistant_result, so gate on dispatchInFlight to skip it.
-    bgEmitter.on('assistant_result', ({ text }: { text: string }) => {
-      const slot = slots.get(slotId)
-      if (!slot) return
-      // The [BACKGROUND_INIT] kickoff also fires assistant_result and, on the cold-spawn
-      // dispatch path, can arrive AFTER dispatchInFlight was set. Consume that first result
-      // as the kickoff ack so it's never mis-reported as (and never clobbers) the dispatch's
-      // real answer.
-      if (!slot.kickoffDone) { slot.kickoffDone = true; return }
-      if (!slot.dispatchInFlight) return  // only notify for a real dispatched instruction
-      slot.dispatchInFlight = false
-      sendToFrontend({ type: 'background_update', sessionId: slotId, stage: 'done', summary: (text || '').trim().slice(0, 500) }).catch(() => {})
     })
     // Wire up the LLM's internal EventEmitter so hook-emitted events also flow.
     bgLLM.events.on('session_id', (data: any) => bgEmitter.emit('session_id', data))
@@ -3396,6 +3402,7 @@ async function main() {
       try { await spawnBackgroundSession(targetSessionId, opts.cwd) } catch (err) { return fail(err instanceof Error ? err.message : String(err)) }
     }
     const slot = slots.get(targetSessionId)
+    if (slot?.demoted) return fail('That session was left running by a switch: switch back to it to send it work')
     if (!slot || !slot.emitter || !slot.sdkOptions) return fail('Slot not ready')
     if (opts.report) {
       if (slot.reportPending) return fail('That project is already working on an earlier dispatch')
@@ -3430,9 +3437,12 @@ async function main() {
 
   // The slot's whole turn (writer chain included) is over when busyState().idle, as keepWorkingAfterLeave
   // reads it. The report is a hub turn when a person is in the room, else a phone notice.
+  // Written to the hub's own ledger, not currentLLM: a hang-up parks the brain and nulls it.
+  function hubLedgerWrite(hub: { sid: string; cwd: string } | undefined, rec: Parameters<typeof appendLoopRecord>[2]): void {
+    if (hub && workLedgerEnabled()) appendLoopRecord(hub.sid, hub.cwd, { ...rec, source: 'inferred', origin: 'tool', fg: true })
+  }
   function reportSlotWhenIdle(slot: SessionSlot, project: string, spawned: boolean, workId?: string, hub?: { sid: string; cwd: string }): void {
-    // Written to the hub's own ledger, not currentLLM: a hang-up parks the brain and nulls it.
-    const hubWrite = (rec: Parameters<typeof appendLoopRecord>[2]) => { if (hub && workLedgerEnabled()) appendLoopRecord(hub.sid, hub.cwd, { ...rec, source: 'inferred', origin: 'tool', fg: true }) }
+    const hubWrite = (rec: Parameters<typeof appendLoopRecord>[2]) => hubLedgerWrite(hub, rec)
     let last = ''
     slot.reportPending = true
     const onResult = ({ text }: { text: string }) => { if (text) last = text }
@@ -3440,11 +3450,19 @@ async function main() {
     const startedAt = Date.now()
     const poll = setInterval(() => {
       const gone = slots.get(slot.id) !== slot
-      const timedOut = Date.now() - startedAt > DISPATCH_REPORT_CAP_MS
+      const timedOut = !slot.demoted && Date.now() - startedAt > DISPATCH_REPORT_CAP_MS
       if (!gone && !timedOut && !((slot.llm as any).busyState?.()?.idle ?? true)) return
       clearInterval(poll)
       slot.emitter.off('assistant_result', onResult)
       slot.reportPending = false
+      // Switched back to (#832): the work now runs in the focused session, where the user sees it; nothing to report.
+      if (gone && slot.reattached) {
+        console.log(`📬 [DISPATCH] ${project} re-attached to the foreground; no report`)
+        if (workId) hubWrite({ kind: 'work_dropped', id: workId, reason: 'reattached' })
+        return
+      }
+      // A demoted session that ends here never reaches the session-switch teardown: file its follow-through and library page now.
+      if (slot.demoted) launchLibraryOnSessionEnd(slot.id, slot.workingDir, 'demoted_end', liveSessionIds())
       // A hang-up or stop releases the slot on purpose; only a crash is a failure.
       const status = timedOut ? 'timed_out' : !gone ? 'done' : slot.released ? 'stopped' : 'failed'
       // This dispatch made the slot, so it frees the seat (a spoke stays open only when the panel opened it).
@@ -4930,10 +4948,10 @@ async function main() {
   // SESSION SWITCH EXECUTOR (#74)
   // One path for every in-place switch (switch_session, and resume_session /
   // continue_session / session_selected while a query is live). Decision +
-  // plan are pure (session-switch.ts). Interim: FINISH-THEN-SWITCH — a busy
-  // session is never closed unless the user forces it ("Switch now"); the
-  // switch is deferred until it goes idle. demoteSupported:false until the
-  // background-on-leave (swap) work ships.
+  // plan are pure (session-switch.ts). A busy session is demoted to a background
+  // slot (#832, canDemote / handOverInner); without demote: FINISH-THEN-SWITCH,
+  // a busy session is never closed unless the user forces it ("Switch now"); the
+  // switch is deferred until it goes idle.
   // ============================================================
   let pendingSwitch: {
     target: string
@@ -4990,6 +5008,89 @@ async function main() {
     not_found: 'Session not found',
   }
 
+  // ── Demote on leave / re-attach (#832) ──
+  // The voice AgentSession keeps the PipelineDirectLLM wrapper for its whole life; only its inner ClaudeLLM (the
+  // live Claude subprocess) changes hands. The voice listeners createDirectSession wired move with the wrapper's
+  // inner; a session left busy gets the slot wiring and keeps running in a background seat.
+  const SLOT_WIRED_EVENTS: readonly string[] = [...DIRECT_SESSION_WIRED_EVENTS, 'consumer_error']
+
+  // A demoted session's approval: the saved mode may answer it (never on a call); else it waits until the user switches back.
+  function holdSlotPermission(slotId: string, inner: any, cwd: string, d: { toolName: string; input?: any; requestId: string }): void {
+    const auto = inPhoneRoom() ? null : autoApproval(approvalMode, d.toolName, d.input || {}, cwd)
+    if (auto?.approve) {
+      console.log(`⚡ Background ${slotId.slice(0, 8)} auto-approved (${approvalMode}, ${auto.tier}): ${d.toolName}`)
+      void sendToFrontend({ type: 'system', text: `Background session (${basename(cwd)}): ${d.toolName} approved by ${approvalMode} mode (${auto.tier})` })
+      inner.respondToPermission(true, undefined, d.requestId)
+      return
+    }
+    console.log(`✋ Background ${slotId.slice(0, 8)} waits on an approval for ${d.toolName}`)
+    void sendToFrontend({ type: 'system', text: `A background session (${basename(cwd)}) is waiting on your approval for ${d.toolName}. Switch back to it to answer; an approval card already open for it no longer works.` })
+  }
+
+  /**
+   * Step 4 of performSessionSwitch for a demote or a re-attach. The voice moves onto the target's demoted slot
+   * (re-attach: same live subprocess, no cold start) or onto a fresh inner that cold-starts the target. The
+   * session left goes to a background slot when busy (demote; its result is reported through reportSlotWhenIdle
+   * and tracked in the target's work ledger), else it is closed. False = nothing changed (caller closes as before).
+   */
+  function handOverInner(target: string, cwd: string, plan: { reason: string; reattach?: boolean }, reply: typeof sendToFrontend): boolean {
+    const wrapper = currentLLM as any
+    if (typeof wrapper?.swapInner !== 'function' || typeof wrapper?.newInner !== 'function') return false
+    const left = wrapper.inner
+    const leftId = warmParkKey(left)
+    const leftCwd: string = left.workingDirectory || workingDir
+    const demote = plan.reason === 'demote'
+    if (demote && !leftId) return false
+    // The seat the plan counted must still be there (a re-attach frees the target's).
+    if (demote && !slots.admit(leftId!, { leaving: true, freeing: plan.reattach ? findSlotKey(target) : null }).ok) return false
+    let next: any
+    if (plan.reattach) {
+      const key = findSlotKey(target)
+      const back = key ? slots.get(key) : undefined
+      if (!back?.demoted) return false
+      slots.detach(key!, back)
+      for (const ev of SLOT_WIRED_EVENTS) back.llm.events.removeAllListeners(ev)
+      next = back.llm
+      console.log(`🔁 Re-attaching demoted session ${key!.slice(0, 8)} to the voice (no cold start)`)
+    } else {
+      next = wrapper.newInner({ ...userAgentOptions(), mcpServers: left.getMcpServers?.(), resumeSessionId: target, workingDirectory: cwd })
+      next.setTurbo?.(turboMode)
+    }
+    next.setPhoneCall?.(inPhoneRoom())
+    moveListeners(left.events, next.events, DIRECT_SESSION_WIRED_EVENTS)
+    wrapper.swapInner(next)
+    // A request the re-attached session held while in the background: shown again through the voice wiring.
+    const held = plan.reattach ? next.getPendingPermission?.() : null
+    if (held) next.events.emit('permission_request', held)
+
+    if (!demote) {
+      launchLibraryOnSessionEnd(warmParkKey(left), leftCwd, 'session_switch', [...liveSessionIds(), target])
+      cancelPushOf(left)
+      left.resetForSessionSwitch()
+      return true
+    }
+    const slot = slots.add({ id: leftId!, llm: left, isFocused: false, workingDir: leftCwd, emitter: left.events, kickoffDone: true, demoted: true })
+    wireSlotEvents(leftId!, left.events)
+    forwardStewardEvents(left.events, leftId!)
+    left.events.on('permission_request', (d: any) => holdSlotPermission(leftId!, left, leftCwd, d))
+    cleanUpSlotOnFailure(left.events, slots, slot, ({ error }) => {
+      console.error(`❌ Demoted session ${leftId!.slice(0, 8)}: ${error}`)
+      void sendToFrontend({ type: 'background_session_error', slotId: leftId, error })
+      armAloneTimer()
+    })
+    const pending = left.getPendingPermission?.()
+    if (pending) { cancelPushOf(left); holdSlotPermission(leftId!, left, leftCwd, pending) }
+    // Work ledger: the session switched to tracks the work left running until its result is told.
+    const project = basename(leftCwd)
+    const workId = loopIds.work(`demote:${project}:${Date.now().toString(36)}`)
+    const hub = { sid: target, cwd }
+    hubLedgerWrite(hub, { kind: 'work_opened', id: workId, owner: `local:${project}`, via: 'dispatch', text: outboundText(`Left running in ${project} (session ${leftId!.slice(0, 8)})`) })
+    reportSlotWhenIdle(slot, project, true, workId, hub)  // finished work frees its seat, as a spoke's does
+    void reply({ type: 'background_session_spawned', slotId: leftId, workingDir: leftCwd })
+    console.log(`🔲 Demoted session ${leftId!.slice(0, 8)} to a background slot (${slots.size}/${slots.max}); it keeps working`)
+    return true
+  }
+
   /**
    * Legacy entry points (resume_session / continue_session / session_selected)
    * only ARMED a resume id. With a live query that runs a different session,
@@ -5000,6 +5101,8 @@ async function main() {
    */
   function liveSwitchNeeded(target: string): boolean {
     if (!currentLLM || !target) return false
+    // A background slot runs the target: only the executor stops or re-attaches it (never a second process on its JSONL).
+    if (findSlotKey(target)) return true
     const llmAny = currentLLM as any
     if (!llmAny.hasSession?.()) return false
     const busy = llmAny.busyState?.() ?? { idle: true }
@@ -5036,12 +5139,21 @@ async function main() {
       hasLiveQuery: !!llmAny.hasSession?.(),
       turnInFlight: !busy.idle,
     })
+    // Demote on leave (#832): the busy session being left keeps working in a background seat. A seat is
+    // freed by a demoted target moving back (re-attach), so it counts as free for the left session.
+    const leftId = warmParkKey(llmAny)
+    const targetKey = findSlotKey(target)
+    const swappable = typeof llmAny.swapInner === 'function' && typeof llmAny.newInner === 'function'
+    const reattach = swappable && !!(targetKey && slots.get(targetKey)?.demoted)
+    const demote = canDemote({ swappable, leftSessionId: leftId })
+    const seat = demote ? slots.admit(leftId!, { leaving: true, freeing: reattach ? targetKey : null }) : null
     const plan = planSwitch(decision, {
       permissionPending: !!busy.permissionPending,
       meetingActive: !!activeMeetingBotId,
-      targetSlot: targetSlotState(target),
+      targetSlot: reattach ? 'demoted' : targetSlotState(target),
       force: !!opts.force,
-      demoteSupported: false,
+      demoteSupported: demote,
+      demoteSeat: seat,
     })
     console.log(`🔀 Switch request (${opts.origin}) → ${target.slice(0, 8)}: ${decision.action}/${decision.leave} → ${plan.kind} (${plan.reason}) busy=${JSON.stringify(busy)}`)
 
@@ -5096,7 +5208,7 @@ async function main() {
   async function performSessionSwitch(
     target: string,
     cwd: string,
-    plan: { reason: string; stopSlotFirst: boolean },
+    plan: { reason: string; stopSlotFirst: boolean; reattach?: boolean },
     origin: string,
     reply?: typeof sendToFrontend,
   ): Promise<void> {
@@ -5135,15 +5247,25 @@ async function main() {
       }
       lastCompletedResearch = null
 
-      // 3. Sub-agent rows of the closed session can't finish any more.
-      for (const d of statusManager.getActiveDispatches()) {
-        statusManager.upsertDispatch(d.id, { dispatchState: 'failed' })
+      // 3. Sub-agent rows of the closed session can't finish any more (a demoted one's still can).
+      if (plan.reason !== 'demote' && !plan.reattach && !slots.list().some(e => slots.get(e.id)?.demoted)) {
+        for (const d of statusManager.getActiveDispatches()) {
+          statusManager.upsertDispatch(d.id, { dispatchState: 'failed' })
+        }
       }
 
-      // 4. Close the old query (idle, or forced) and clear its resume state.
-      launchLibraryOnSessionEnd(warmParkKey(llmAny), llmAny.workingDirectory || workingDir, 'session_switch', [...liveSessionIds(), target])
-      cancelPushOf(currentLLM)
-      currentLLM.resetForSessionSwitch()
+      // 4. Demote / re-attach (#832): the voice moves to another inner brain; the one left keeps running in a
+      //    slot (busy) or is closed (idle). Otherwise close the old query (idle, or forced) and clear its resume state.
+      const handed = (plan.reason === 'demote' || !!plan.reattach) && handOverInner(target, cwd, plan, sendToFrontend)
+      if (!handed) {
+        if (plan.reason === 'demote' || plan.reattach) console.warn(`⚠️ Switch to ${target.slice(0, 8)}: hand-over not possible, closing the old session instead`)
+        // One process per JSONL: a target slot that could not move back is stopped before the target resumes.
+        const stale = plan.reattach ? findSlotKey(target) : undefined
+        if (stale) { slots.remove(stale); await sendToFrontend({ type: 'background_session_stopped', slotId: stale }) }
+        launchLibraryOnSessionEnd(warmParkKey(llmAny), llmAny.workingDirectory || workingDir, 'session_switch', [...liveSessionIds(), target])
+        cancelPushOf(currentLLM)
+        currentLLM.resetForSessionSwitch()
+      }
 
       // 5. Cross-project: the SDK cwd, fast brain and session tail move together.
       if (cwd !== workingDir) {
@@ -5201,9 +5323,9 @@ async function main() {
           artifacts: switchArtifacts.map(a => ({ filePath: a.filePath, fileName: a.fileName, type: a.type, updatedAt: a.updatedAt })),
         })
       }
-      if (plan.stopSlotFirst) {
+      if (plan.stopSlotFirst || handed) {
         const bg = slots.list()
-        await sendToFrontend({ type: 'slots_list', slots: [{ id: target, isFocused: true, workingDir: cwd, hasSession: false }, ...bg] })
+        await sendToFrontend({ type: 'slots_list', slots: [{ id: target, isFocused: true, workingDir: cwd, hasSession: !!plan.reattach && handed }, ...bg] })
       }
       injectSessionIndexIntoChatCtx(currentAgent, target, cwd)
 
@@ -7416,7 +7538,7 @@ async function main() {
       parkWarm('participant_disconnected')
       clearPipelineFastBrainSession()
       clearPipelineFastBrainSession()
-      releaseAgents()
+      releaseAgents(keepWorkingRequested) // "keep working" also keeps sessions a switch left running (#832)
       armMeetingLeaveGrace()
       armFastLeaveTimer()
       // "Keep working" chosen at End: after the teardown is armed (it checks agentsActive()).
@@ -7807,8 +7929,9 @@ async function main() {
         // Offered only when the hang-up will park the brain (the KEEP_WARM branch of
         // the disconnect handler) and it is working, not just waiting on an approval.
         const busy = (currentLLM as any)?.busyState?.()
+        const demotedBusy = slots.list().some(e => { const sl = slots.get(e.id); return sl?.demoted && !((sl.llm as any)?.busyState?.()?.idle ?? true) })
         const parks = KEEP_WARM && !activeMeetingBotId && !!warmParkKey(currentLLM as any)
-        await sendToFrontend({ type: 'busy_state', idle: (busy?.idle ?? true) || !!busy?.permissionPending, capMin: parks ? IDLE_EXIT_GRACE_MS / 60000 : 0, phone: isWatchBridgeEnabled() }, opts.sender)
+        await sendToFrontend({ type: 'busy_state', idle: ((busy?.idle ?? true) || !!busy?.permissionPending) && !demotedBusy, capMin: parks ? IDLE_EXIT_GRACE_MS / 60000 : 0, phone: isWatchBridgeEnabled() }, opts.sender)
       }
       else if (data.type === 'keep_working') {
         keepWorkingRequested = true
