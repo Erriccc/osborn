@@ -23,6 +23,8 @@ create table if not exists public.project_memory (
   body text not null check (char_length(body) <= 4000),
   -- dimension must equal EMBED_DIM in agent/src/session-store.ts (model: EMBED_MODEL)
   embedding extensions.vector(1024),
+  -- EMBED_MODEL that produced the vector; vectors of different models are not comparable
+  embed_model text check (embed_model is null or char_length(embed_model) <= 200),
   recorded_at timestamptz not null default now(),
   unique (owner_id, project, source_key)
 );
@@ -35,6 +37,7 @@ create index if not exists project_memory_embedding
 alter table public.project_memory enable row level security;
 revoke all on public.project_memory from public, anon, authenticated;
 grant select on public.project_memory to authenticated;
+grant select, insert, update, delete on table public.project_memory to service_role;
 
 -- Read-only for the owner's own signed-in clients. No insert/update/delete
 -- policy: only the service role (which bypasses RLS) writes.
