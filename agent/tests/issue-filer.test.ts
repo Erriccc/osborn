@@ -86,7 +86,7 @@ await t('the filer prompt loads from its prompt file', async () => {
 // ── flush ──
 const sid = 's-filer'
 L.appendLoopRecord(sid, cwd, { kind: 'ask', id: L.loopIds.ask('ship the thing'), text: 'ship the thing', source: 'explicit', origin: 'user_mic', fg: true })
-L.appendLoopRecord(sid, cwd, { kind: 'ask', id: L.loopIds.ask('ship the thing please'), text: 'ship the thing please', source: 'explicit', origin: 'user_mic', fg: true })
+L.appendLoopRecord(sid, cwd, { kind: 'ask', id: L.loopIds.ask('ship the thing please'), text: 'ship the thing please', source: 'inferred', origin: 'tool', fg: true })
 L.appendLoopRecord(sid, cwd, { kind: 'ask', id: L.loopIds.ask('already tracked'), text: 'already tracked', source: 'explicit', origin: 'user_mic', fg: true })
 L.appendLoopRecord(sid, cwd, { kind: 'ask', id: L.loopIds.ask('thanks bye'), text: 'thanks bye', source: 'explicit', origin: 'user_mic', fg: true })
 const key = (t: string) => L.loopKey('ask', t)
@@ -100,7 +100,7 @@ const route = (async (url: string, init: any) => {
 const deps = (extra: any = {}) => ({ publicSince: () => '2000-01-01T00:00:00.000Z', syncToken: 'tok-0123456789abcdef', frontendUrl: 'https://f', repoFor: () => 'o/r', fetchFn: route, filerCap: 5, now: Date.UTC(2026, 5, 1), ...extra })
 const decide = (d: unknown) => (async () => d) as any
 
-await t('flush: file one (own words), merge one into it, duplicate one, skip one (an explicit ask is filed anyway); nothing is judged twice', async () => {
+await t('flush: file one (own words), merge one into it (an inferred one; an explicit ask is never merged), duplicate one, skip one (an explicit ask is filed anyway); nothing is judged twice', async () => {
   posted = []
   const r = await flushSession(sid, cwd, deps({ filer: decide([
     { key: key('ship the thing'), action: 'file', text: 'Ship the thing' }, // a rewrite is ignored: the user's own words are filed
