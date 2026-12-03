@@ -3584,7 +3584,7 @@ async function main() {
   const FOUNDER_GAP_MS = 10 * 60_000
   const founderClient = (): ReturnType<typeof frontendFounderClient> | null => {
     const cwd = (currentLLM as any)?.workingDirectory as string | undefined
-    const repo = cwd ? readProjectLink(cwd) ?? repoFromCwd(cwd) : undefined
+    const repo = cwd ? filingRepo(cwd).repo ?? repoFromCwd(cwd) : undefined
     return repo ? frontendFounderClient(osbornFrontendUrl(), process.env.OSBORN_SYNC_TOKEN, repo, fetch, (d) => console.warn(`⚠️ [founder-queue] ${d}`)) : null
   }
   const founderAnswers = new FounderAnswers(

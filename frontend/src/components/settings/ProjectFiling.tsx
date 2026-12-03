@@ -16,7 +16,6 @@ export default function ProjectFiling({ request, ready = true }: { request: Agen
   const { state, error, busy, apply } = useAgentSetting<ProjectFilingState>(request, 'project-filing', ready)
   const [repoInput, setRepoInput] = useState('')
 
-
   if (!state) return error ? <SettingsRow label="GitHub filing" sublabel={error} /> : null
   const name = projectName(state.dir)
   const confirm = () => void apply({ repo: repoInput.trim() || state.offer || '' })

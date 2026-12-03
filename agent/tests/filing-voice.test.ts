@@ -23,7 +23,7 @@ assert.deepEqual(link.pending, { kind: 'link', repo: 'a/b' })
 
 assert.ok(link.say.includes(PUBLIC_MODE_NOTE))
 // A link to another repo wins over the folder's own origin, so it is read back.
-const orig = planFiling({ kind: 'link', repo: 'a/b' }, { on: true, repo: 'x/y', via: 'origin' }, '/w/p')
+const orig = planFiling({ kind: 'link', repo: 'a/b' }, { on: true, repo: 'x/y' }, '/w/p')
 assert.deepEqual(orig.pending, { kind: 'link', repo: 'a/b' })
 
 // On with no repo asks for one and changes nothing.

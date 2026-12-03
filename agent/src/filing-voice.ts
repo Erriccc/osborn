@@ -61,7 +61,7 @@ const projectName = (dir: string) => dir.split('/').filter(Boolean).pop() || dir
  * What to say for a command: the read-back (with the change to apply on a yes), or a plain answer when nothing can
  * or needs to change. Turning filing on with no linked repo asks for one instead of failing.
  */
-export function planFiling(cmd: FilingCommand, state: { on: boolean; repo?: string; offer?: string; via?: 'origin' | 'link' | 'default' }, dir: string): { say: string; pending?: FilingPending } {
+export function planFiling(cmd: FilingCommand, state: { on: boolean; repo?: string; offer?: string }, dir: string): { say: string; pending?: FilingPending } {
   const name = projectName(dir)
   if (cmd.kind === 'link') {
     return { say: `Link the ${name} project to ${cmd.repo} and turn filing on? Follow-through items will be filed there as GitHub issues. ${PUBLIC_MODE_NOTE} Say yes to confirm.`, pending: { kind: 'link', repo: cmd.repo } }
