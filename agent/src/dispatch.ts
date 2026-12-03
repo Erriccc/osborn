@@ -13,6 +13,8 @@ import { safeText } from './lib/validate.js'
 export const DISPATCH_SERVER = 'dispatch'
 export const DISPATCH_TOOL_NAME = 'send'
 export const DISPATCH_TOOL = `mcp__${DISPATCH_SERVER}__${DISPATCH_TOOL_NAME}`
+/** Delegations and their control calls: they never eat the main agent's direct-call budget. */
+export const DELEGATION_CALLS = new Set(['Task', 'Agent', 'SendMessage', 'TaskOutput', 'TaskStop', DISPATCH_TOOL])
 
 /** Why a dispatch call is refused for this caller, or null. Sub-agents inherit every tool, so they are refused here. */
 export const dispatchCallRefusal = (toolName: string, agentType: unknown): string | null =>

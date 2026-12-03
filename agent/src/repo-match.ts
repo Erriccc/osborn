@@ -67,6 +67,9 @@ export interface MatchResult {
   notes: string[]
 }
 
+/** A repo's help-wanted label, whatever it is called ("help wanted", "help-wanted", "status: help wanted"). */
+export const HELP_WANTED = /help[- ]wanted/i
+
 // ── Exclusions ───────────────────────────────────────────────────────────────
 
 const NO_OUTSIDE = [
@@ -178,19 +181,36 @@ const OPT_FILES = ['.osborn/contributions.yml', '.github/osborn-contributions.ym
 const OPT_LABEL = /^osborn[:/ -]?(?:ok|open|opt[- ]?in|welcome)$/i
 const OPT_OUT_LABEL = /^osborn[:/ -]?(?:no|opt[- ]?out|closed)$/i
 
-export function makeGh(token = process.env.GITHUB_TOKEN, fetchImpl: typeof fetch = fetch): GhGet {
+/**
+ * The GitHub reader. With `conditional`, each path's ETag and body are kept and sent back as
+ * If-None-Match (a 304 costs no rate limit and returns the kept body), and a 202 (stats still being
+ * computed) is retried up to `retry202` times, then read as null.
+ */
+export function makeGh(token = process.env.GITHUB_TOKEN, fetchImpl: typeof fetch = fetch, opts: { conditional?: boolean; retry202?: number; sleep?: (ms: number) => Promise<void> } = {}): GhGet {
+  const kept = new Map<string, { etag: string; body: any }>()
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
   return async (path, raw) => {
-    const res = await fetchImpl(`https://api.github.com${path}`, {
-      headers: { 'User-Agent': 'osborn-match', Accept: raw ? 'application/vnd.github.raw' : 'application/vnd.github+json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-      signal: AbortSignal.timeout(15000),
-    })
-    if (res.status === 404 || res.status === 451) return null
-    if (res.status === 403 || res.status === 429) {
-      if (res.headers.get('x-ratelimit-remaining') === '0' || res.status === 429) throw new RateLimited()
-      return null
+    const key = `${raw ? 'raw' : 'json'} ${path}`
+    for (let attempt = 0; ; attempt++) {
+      const prior = opts.conditional ? kept.get(key) : undefined
+      const res = await fetchImpl(`https://api.github.com${path}`, {
+        headers: { 'User-Agent': 'osborn-match', Accept: raw ? 'application/vnd.github.raw' : 'application/vnd.github+json', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(prior ? { 'If-None-Match': prior.etag } : {}) },
+        signal: AbortSignal.timeout(15000),
+      })
+      if (res.status === 304 && prior) return prior.body
+      if (res.status === 202 && attempt < (opts.retry202 ?? 0)) { await sleep(1000 * 2 ** attempt); continue }
+      if (res.status === 202) return null
+      if (res.status === 404 || res.status === 451) return null
+      if (res.status === 403 || res.status === 429) {
+        if (res.headers.get('x-ratelimit-remaining') === '0' || res.status === 429) throw new RateLimited()
+        return null
+      }
+      if (!res.ok) throw new Error(`GitHub ${res.status} for ${path.split('?')[0]}`)
+      const body = raw ? await res.text() : await res.json()
+      const etag = res.headers.get('etag')
+      if (opts.conditional && etag) kept.set(key, { etag, body })
+      return body
     }
-    if (!res.ok) throw new Error(`GitHub ${res.status} for ${path.split('?')[0]}`)
-    return raw ? res.text() : res.json()
   }
 }
 
@@ -259,7 +279,7 @@ export async function readFacts(gh: GhGet, item: any, now = Date.now()): Promise
       agentsFile, devSetup: has('.devcontainer') || has('devcontainer.json') || has('.devcontainer.json') || has('flake.nix') || has('docker-compose.yml') || has('Makefile'),
       ci: has('.github/workflows'),
     },
-    labels: { goodFirst: labels.find((l) => /good[- ]first[- ](?:issue|bug)|beginner|starter/i.test(l)) ?? null, helpWanted: labels.find((l) => /help[- ]wanted/i.test(l)) ?? null },
+    labels: { goodFirst: labels.find((l) => /good[- ]first[- ](?:issue|bug)|beginner|starter/i.test(l)) ?? null, helpWanted: labels.find((l) => HELP_WANTED.test(l)) ?? null },
     stance: stanceOf(optFile, labels, [readme, contributing].filter((t): t is string => typeof t === 'string').map((t) => t.slice(0, 40_000))),
     fetchedAt: now,
   }

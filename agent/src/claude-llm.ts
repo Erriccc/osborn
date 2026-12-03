@@ -10,10 +10,10 @@
 import { llm, shortuuid, DEFAULT_API_CONNECT_OPTIONS, type APIConnectOptions, type ToolContextLike } from '@livekit/agents'
 import { query, type Options, type McpServerConfig, type SDKMessage, type SDKUserMessage, type Query as SDKQuery, type RewindFilesResult } from '@anthropic-ai/claude-agent-sdk'
 import { EventEmitter } from 'events'
-import { saveSessionMetadata, getSessionWorkspace, previewUserText } from './config.js'
+import { saveSessionMetadata, getSessionWorkspace, previewUserText, readSessionSpec } from './config.js'
 import { statusManager } from './status-manager.js'
 import { getResearchSystemPrompt, getDirectModeResearchPrompt, getTurnShapeReminder, SPEAK_CADENCE_N, getSpeakCadenceNudge, getStewardPrompt, loadAgentDef, getChainReminder, getGroundingBlock, getRecalledContextBlock, getFollowThroughRecap, getPointsChecklist, getLongLocalWriteNote, PHONE_TOOLS_DENIED, SCREEN_NO_FRAME_NOTE, getScreenFrameCapNote } from './prompts.js'
-import { dispatchCallRefusal, DISPATCH_TOOL } from './dispatch.js'
+import { dispatchCallRefusal, DISPATCH_TOOL, DELEGATION_CALLS } from './dispatch.js'
 import { steersTurn, cleanTurnText, cutAttachments } from './content/transcript-sanitizer.js'
 import { userEchoText } from './transcript-wiring.js'
 import { phoneToolPolicy } from './data-sender-auth.js'
@@ -31,7 +31,10 @@ import { monitorEventLoopDelay } from 'node:perf_hooks'
 import { stewardGate } from './steward-gate.js'
 import { issueGate } from './issue-gate.js'
 import { addressedPoints, turnPoints } from './points.js'
-import { appendLoopRecord, classifyPromptOrigin, diffTodos, extractAsks, loopIds, MAX_PROMPT_BYTES, takeLoopsRecap, workLedgerEnabled, type LoopRecordInput, type SpokenLine } from './loops-ledger.js'
+import { testedChangeRecord } from './tested-change.js'
+import { buildTangentSnapshot, tangentRecord } from './tangent-snapshot.js'
+import { appendLoopRecord, classifyPromptOrigin, diffTodos, extractAsks, loopIds, MAX_PROMPT_BYTES, namesThread, parkableThreads, planFileRecord, readLoopRecords, takeLoopsRecap, workLedgerEnabled, type LoopRecordInput, type SpokenLine } from './loops-ledger.js'
+import { stripInjected } from './content/lens-strip.js'
 import { outboundText } from './follow-through-client.js'
 import { writeLastSession } from './content/lens-paths.js'
 import { parseStewardVerdict, appendStewardRecord, agentResultRecord, githubIssueBase, type StewardRecord } from './steward-verdict.js'
@@ -176,8 +179,6 @@ function logCacheUsage(usage: any): void {
 // turns), NOT a workflow cap — a healthy turn never approaches it. Env-tunable; set
 // OSBORN_TOOL_HARD_CEILING=0 to disable the backstop entirely.
 let turnToolCallCount = 0
-// Delegations and their control calls never eat the main agent's direct-call budget.
-const DELEGATION_CALLS = new Set(['Task', 'Agent', 'SendMessage', 'TaskOutput', 'TaskStop', DISPATCH_TOOL])
 const TOOL_HARD_CEILING = Number(process.env.OSBORN_TOOL_HARD_CEILING ?? 60)
 
 // Armed when a cadence boundary is crossed; consumed at the PreToolUse allow/fall-through tail so
@@ -1356,8 +1357,29 @@ export class ClaudeLLM extends llm.LLM {
   recordWork(rec: LoopRecordInput, sessionId?: string | null): void {
     if (!this.#opts.followThrough || !workLedgerEnabled()) return
     const cut = (t?: string) => t === undefined ? undefined : outboundText(t)
+    if (rec.kind === 'work_opened' && this.#lastAsk && !rec.thread && this.#lastAskSid === (sessionId || this.#sessionId)) rec = { ...rec, thread: this.#lastAsk }
     if (rec.kind === 'work_surfaced' && rec.id) this.#workSurfaced.set(rec.id, this.#loopTurn)
-    this.recordLoop({ ...rec, ...(rec.text !== undefined ? { text: cut(rec.text) } : {}), ...(rec.result !== undefined ? { result: cut(rec.result) } : {}), source: 'inferred', origin: 'tool' }, sessionId)
+    this.recordLoop({ ...rec, ...(rec.text !== undefined ? { text: cut(rec.text) } : {}), ...(rec.result !== undefined ? { result: cut(rec.result) } : {}), ...(rec.thread !== undefined ? { thread: cut(rec.thread) } : {}), source: 'inferred', origin: 'tool' }, sessionId)
+  }
+  /** The user's latest spoken ask: the thread a delegation opened under (#612). */
+  #lastAsk = ''
+  #lastAskSid: string | null = null
+
+  /** A turn that shares nothing with a delegation still in flight parks that thread as an open loop, so it cannot be dropped (#612). */
+  #parkTangents(prompt: string, sessionId?: string | null): void {
+    const sid = sessionId || this.#sessionId
+    const cwd = this.#opts.workingDirectory
+    if (!sid || !cwd || !this.#opts.followThrough || !workLedgerEnabled()) return
+    const threads = parkableThreads(readLoopRecords(sid, cwd), String(prompt || ''))
+    if (!threads.length) return
+    const spec = readSessionSpec(cwd, sid)
+    for (const th of threads) {
+      const text = `Parked thread, work still in flight: ${th}`
+      this.recordLoop({ kind: 'open_loop', id: loopIds.parked(th), text: outboundText(text).slice(0, 200), source: 'inferred', origin: 'system' }, sid)
+      // The same thread, with where the conversation stood, for the flush to file (#884; public-mode projects only).
+      const tangent = tangentRecord(th, buildTangentSnapshot(readLoopRecords(sid, cwd), spec, th))
+      if (tangent) this.recordLoop(tangent, sid)
+    }
   }
 
   /** A result arrived: ready to deliver, once per id (a SubagentStop that fires twice records once). */
@@ -1422,7 +1444,14 @@ export class ClaudeLLM extends llm.LLM {
       this.recordLoop({ kind: 'prompt', text, origin, ...(truncated ? { truncated: true } : {}) }, sessionId)
       let points: string[] = []
       let pointsTotal = 0
+      if (origin !== 'user_mic') this.#lastAsk = ''  // work a phone, system or meeting turn starts is not about the last mic ask
       if (origin === 'user_mic') {
+        const said = stripInjected(String(prompt || ''), 'user').text ?? ''
+        this.#parkTangents(said, sessionId)
+        if (namesThread(said)) {
+          this.#lastAsk = said.replace(/\s+/g, ' ').trim().slice(0, 160)
+          this.#lastAskSid = sessionId || this.#sessionId
+        }
         const asks = extractAsks(prompt)
         for (const ask of asks) this.recordLoop({ kind: 'ask', id: loopIds.ask(ask), text: ask, source: 'explicit', origin }, sessionId)
         // A long turn (#455): each point is a local `point` item; the checklist rides on this turn's context.
@@ -2929,6 +2958,10 @@ class ClaudeLLMStream extends llm.LLMStream {
                   if (taskId && typeof status === 'string') this.#llmRef.recordLoop({ kind: 'task_status', id: loopIds.task(String(taskId)), status, ...((toolInput as any)?.subject ? { text: String((toolInput as any).subject) } : {}), source: 'inferred', origin: 'tool' }, sid)
                 } else if (toolName === 'AskUserQuestion' && input?.tool_use_id) {
                   this.#llmRef.recordLoop({ kind: 'question_answered', id: loopIds.question(String(input.tool_use_id)) }, sid)
+                } else if (toolName === 'Write' && isSafeArtifactPath(String((toolInput as any)?.file_path ?? ''))) {
+                  // A plan or findings file written to the session workspace becomes a follow-through item (#451); the flush files it as an issue only in public mode, and an inferred item is held for a public repo.
+                  const planRec = planFileRecord(String((toolInput as any).file_path), (toolInput as any).content)
+                  if (planRec) this.#llmRef.recordLoop(planRec, sid)
                 }
               } catch { /* ledger must never break a tool call */ }
               // Pattern #1 verifier chaining has MOVED to the SubagentStop hook below. Reason:
@@ -3416,9 +3449,13 @@ class ClaudeLLMStream extends llm.LLMStream {
                 this.#eventEmitter.emit('steward_verdict', verdict)
                 if (input?.agent_id) this.#llmRef.noteWorkShown(loopIds.work(String(input.agent_id)), input?.session_id)
               } else if (atRole && ROLES[atRole].resultCard) {
-                // A writer's or tester's return as a transcript entry (#212), same sidecar.
-                const result = agentResultRecord(String(at), atRole, msg)
+                // A sub-agent's return as a transcript entry with the full text (#212, #837), same sidecar;
+                // a researcher or planner is marked while its verifier is still to run.
+                const result = agentResultRecord(String(at), atRole, msg, undefined, ROLES[atRole].chain?.[0])
                 if (result) {
+                  // A tested change becomes a follow-through item (#373); the flush files it only for a public project.
+                  const tested = atRole === 'tester' ? testedChangeRecord(msg) : null
+                  if (tested) this.#llmRef.recordLoop(tested, input?.session_id)
                   this.#recordSteward(result)
                   this.#eventEmitter.emit('agent_result', result)
                   if (input?.agent_id) this.#llmRef.noteWorkShown(loopIds.work(String(input.agent_id)), input?.session_id)
