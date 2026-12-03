@@ -18,7 +18,7 @@ export const wasCut = (ctx: { spokenText: string; heardNothing?: boolean } | nul
   !!ctx && (!!ctx.spokenText || !!ctx.heardNothing)
 
 /** An unplayed chunk flushed right behind a cut folds into it (keeps its boundary) while the cut is under `FOLD_WINDOW_MS` old (#675). */
-export const FOLD_WINDOW_MS = 2000
+const FOLD_WINDOW_MS = 2000
 export const foldsIntoCut = (li: { spokenText: string; heardNothing?: boolean; timestamp: number } | null | undefined, now: number): boolean =>
   !!li && wasCut(li) && now - li.timestamp < FOLD_WINDOW_MS
 
