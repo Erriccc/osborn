@@ -88,5 +88,5 @@ export function getLastUpdateResult(sandboxId: string): UpdateResult | null {
  */
 export async function readOsbornHealth(sandboxId: string): Promise<Awaited<ReturnType<typeof machines.readOsbornHealth>>> {
   if (getCloudProvider() === 'machines') return machines.readOsbornHealth(sandboxId)
-  return { version: await sprites.readInstalledOsbornVersion(sandboxId), volumeSync: null }
+  return { version: await sprites.readInstalledOsbornVersion(sandboxId), volumeSync: null, disk: null }
 }

@@ -19,6 +19,7 @@ import {
   readOsbornHealth,
   checkSessionLayerConsistency,
   getLastUpdateResult,
+  getCloudProvider,
 } from '@/lib/cloud'
 import { checkSandboxClaim, claimSandboxForUser, knownSandboxClaim } from '@/lib/sandbox-claims'
 import { connectUserAgent, lookupSandbox } from '@/lib/connect-agent'
@@ -417,7 +418,7 @@ export async function POST(request: Request) {
       if (!sandboxId) {
         return NextResponse.json({ error: 'sandboxId required' }, { status: 400 })
       }
-      if (process.env.CLOUD_PROVIDER !== 'machines') {
+      if (getCloudProvider() !== 'machines') {
         return NextResponse.json({ grew: false, reason: 'unsupported_provider' })
       }
       const growDenied = await rejectIfNotOwned(sandboxId)
