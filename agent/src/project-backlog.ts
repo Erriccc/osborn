@@ -9,12 +9,12 @@
  * counts as it), `issue` (sent out: the ledger's `filed` url is kept on the row). Delegated-work rows and raw
  * prompts are never backlog items.
  */
+import { statSync } from 'node:fs'
 import { appendLoopRecord, foldLoops, loopKey, projectLedgers, readLoopRecordsAt, type BacklogHandler, type LoopItem, type LoopKind, type LoopRecord } from './loops-ledger.js'
 
-export type BacklogState = 'open' | 'in_progress' | 'done' | 'dismissed'
-export type { BacklogHandler }
-export const BACKLOG_STATES: BacklogState[] = ['open', 'in_progress', 'done', 'dismissed']
-export const BACKLOG_HANDLERS: BacklogHandler[] = ['session', 'loop', 'issue']
+type BacklogState = 'open' | 'in_progress' | 'done' | 'dismissed'
+const BACKLOG_STATES: BacklogState[] = ['open', 'in_progress', 'done', 'dismissed']
+const BACKLOG_HANDLERS: BacklogHandler[] = ['session', 'loop', 'issue']
 
 export interface BacklogItem {
   /** `loopKey` of kind + text: stable across sessions. */
@@ -60,7 +60,7 @@ function rowsOf(records: LoopRecord[]): Array<{ item: LoopItem; state: BacklogSt
   return out
 }
 
-const RANK: Record<BacklogState, number> = { in_progress: 0, open: 1, done: 2, dismissed: 3 }
+const RANK: Record<BacklogState, number> = { open: 0, in_progress: 1, done: 2, dismissed: 3 }
 
 /** Merge the rows of several ledgers: one row per key; the most advanced state wins among open and in_progress, a finished one only if every copy is finished. */
 export function mergeBacklog(ledgers: LoopRecord[][]): BacklogItem[] {
@@ -84,16 +84,23 @@ export function mergeBacklog(ledgers: LoopRecord[][]): BacklogItem[] {
   return [...byKey.values()].sort((a, b) => RANK[a.state] - RANK[b.state] || b.at.localeCompare(a.at) || a.key.localeCompare(b.key))
 }
 
-/** The backlog of the project folder `cwd`: every session's ledger, merged. A folder with no ledgers has an empty backlog. */
+/** The newest session ledgers of a project: a long-lived folder is read in bounded time on the HTTP handler. */
+const MAX_LEDGERS = 40
+function recentLedgers(cwd: string) {
+  const mtime = (p: string): number => { try { return statSync(p).mtimeMs } catch { return 0 } }
+  return projectLedgers(cwd).sort((a, b) => mtime(b.path) - mtime(a.path)).slice(0, MAX_LEDGERS)
+}
+
+/** The backlog of the project folder `cwd`: its newest session ledgers, merged. A folder with no ledgers has an empty backlog. */
 export function readProjectBacklog(cwd: string): BacklogItem[] {
-  return mergeBacklog(projectLedgers(cwd).map((l) => readLoopRecordsAt(l.path)))
+  return mergeBacklog(recentLedgers(cwd).map((l) => readLoopRecordsAt(l.path)))
 }
 
 /** Move an item (by backlog `key`) to a state, recorded in every session ledger that holds it. Returns how many were written; 0 when the key is unknown or the move is refused. */
 export function setBacklogState(cwd: string, key: string, to: BacklogState, handler?: BacklogHandler): number {
-  const ledgers = projectLedgers(cwd)
+  const ledgers = recentLedgers(cwd)
   const current = mergeBacklog(ledgers.map((l) => readLoopRecordsAt(l.path))).find((i) => i.key === key)
-  if (!current || current.state === to || !BACKLOG_STATES.includes(to)) return 0
+  if (!current || current.state === to) return 0
   let n = 0
   for (const l of ledgers) {
     for (const { item } of rowsOf(readLoopRecordsAt(l.path))) {

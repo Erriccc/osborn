@@ -7,9 +7,10 @@ import { useMemo, useState } from 'react'
 import { usePanelData } from '../PanelDataContext'
 import { agentRequest } from '@/lib/agent-read'
 import { useAgentSetting } from '@/lib/use-agent-setting'
+import { SECTION_HEADER } from './section-header'
 
-export type BacklogState = 'open' | 'in_progress' | 'done' | 'dismissed'
-export interface BacklogItem {
+type BacklogState = 'open' | 'in_progress' | 'done' | 'dismissed'
+interface BacklogItem {
   key: string; text: string; state: BacklogState; handler?: 'session' | 'loop' | 'issue'; issueUrl?: string; source: 'explicit' | 'inferred'
 }
 interface BacklogReply { dir?: string; items: BacklogItem[] }
@@ -17,8 +18,6 @@ interface BacklogReply { dir?: string; items: BacklogItem[] }
 const LABEL: Record<BacklogState, string> = { open: 'Open', in_progress: 'In progress', done: 'Done', dismissed: 'Dismissed' }
 const HANDLED: Record<string, string> = { session: 'in this session', loop: 'by an agent loop', issue: 'sent as an issue' }
 const SHOWN = 8
-/** The drawer's sticky section header (OutputsTab.Section uses it too). */
-export const SECTION_HEADER = 'px-3 py-1.5 text-[10px] font-semibold text-gray-500 uppercase tracking-wider bg-gray-900 sticky top-0 z-10'
 
 export function Backlog({ active }: { active: boolean }) {
   const { agentUrl } = usePanelData()
@@ -26,8 +25,10 @@ export function Backlog({ active }: { active: boolean }) {
   const { state, error, busy, apply } = useAgentSetting<BacklogReply>(request, 'backlog', active && !!agentUrl)
   const [all, setAll] = useState(false)
   const errorLine = error ? <div className="px-3 py-1 text-[11px] text-red-400">Backlog: {error}</div> : null
-  if (!state) return errorLine
+  // An agent that predates /backlog, or is offline, shows nothing; a failed move shows its error.
+  if (!state || state.items.length === 0) return null
   const live = state.items.filter((i) => i.state === 'open' || i.state === 'in_progress')
+  const openCount = state.items.filter((i) => i.state === 'open').length
   const finished = state.items.length - live.length
   const rows = all ? state.items : live.slice(0, SHOWN)
   const name = state.dir?.split('/').filter(Boolean).pop()
@@ -37,7 +38,7 @@ export function Backlog({ active }: { active: boolean }) {
       <div className={`${SECTION_HEADER} flex items-center gap-2`}
         title="Kept on this machine. In public mode, open items are filed to the project repo.">
         <span>Backlog{name ? ` · ${name}` : ''}</span>
-        <span className="ml-auto normal-case tracking-normal font-normal">{live.length} open</span>
+        <span className="ml-auto normal-case tracking-normal font-normal">{openCount} open</span>
       </div>
       {errorLine}
       {rows.length === 0 ? (

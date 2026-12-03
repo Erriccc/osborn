@@ -62,7 +62,7 @@ import { foldCredits, readCredits } from './credit-ledger.js'
 import { createClaudeLLM, NAMED_AGENTS, applyTurbo, requestAuthRestart, NO_CREDIT_SETTINGS } from './claude-llm.js'
 import { matchRepos } from './repo-match.js'
 import { SOURCES, loadCatalog, findEntry, installSkill, agentDraft, recommend, skillProvenance, installedIds, findUpdates } from './store-catalog.js'
-import { BACKLOG_HANDLERS, BACKLOG_STATES, readProjectBacklog, setBacklogState } from './project-backlog.js'
+import { readProjectBacklog, setBacklogState } from './project-backlog.js'
 import { parseUserAgents, mergeAgents, describeAgents, describeRoles, coreRole, AGENT_LIMITS, storeWriteRefusal, storeWriteOriginAllowed, coreSkillNames, installMissingCoreSkills, skillForkedFrom, forkSkill, removeUserSkill, addUserSkill, readUserSkill, parseFrontMatter, skillHeading, storeName, type AgentDef, type Role } from './agent-store.js'
 import { clearPipelineFastBrainSession, prewarmBM25Index, probeFastBrain, fastBrainModelStatus } from './pipeline-fastbrain.js'
 import type { FastBrainPanelResult } from './pipeline-direct-llm.js'
@@ -900,7 +900,7 @@ function startApiServer(workingDir: string, port: number): void {
     }
 
     if (url.pathname === '/backlog') {
-      // The focused project's backlog (#462): every session's follow-through ledger merged (GET), or one item moved (POST {key, state, handler?}).
+      // The focused project's backlog (#462): every session's follow-through ledger merged (GET), or one item closed (POST {key, state: done|dismissed}).
       if (unauthorized()) return
       const dir = projectDirHook?.() ?? workingDir
       if (req.method === 'GET') {
@@ -911,9 +911,8 @@ function startApiServer(workingDir: string, port: number): void {
       if (storeRefused()) return
       let body: any
       try { body = JSON.parse((await readBodyCapped(req.iterator({ destroyOnReturn: false }), 2048)) ?? '') } catch { return reply(400, { error: 'bad request' }) }
-      if (typeof body?.key !== 'string' || !BACKLOG_STATES.includes(body?.state)) return reply(400, { error: 'send {key, state}' })
-      const handler = BACKLOG_HANDLERS.includes(body?.handler) ? body.handler : undefined
-      if (!setBacklogState(dir, body.key, body.state, handler)) return reply(409, { error: 'unknown item or no change' })
+      if (typeof body?.key !== 'string' || (body?.state !== 'done' && body?.state !== 'dismissed')) return reply(400, { error: 'send {key, state: done|dismissed}' })
+      if (!setBacklogState(dir, body.key, body.state, 'session')) return reply(409, { error: 'unknown item or no change' })
       return reply(200, { dir, items: readProjectBacklog(dir) })
     }
 

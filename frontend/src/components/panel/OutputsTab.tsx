@@ -11,7 +11,8 @@ import { JustMade } from './outputs/JustMade'
 import { OutputRow } from './outputs/OutputRow'
 import { FilePreview } from './outputs/FilePreview'
 import { FavoriteRecovery } from './outputs/FavoriteRecovery'
-import { Backlog, SECTION_HEADER } from './outputs/Backlog'
+import { Backlog } from './outputs/Backlog'
+import { SECTION_HEADER } from './outputs/section-header'
 import {
   groupOutputs, groupByProject, searchOutputs, summarize, isNew, fmtSynced, projectOf, DAY_LABEL,
   type OutputFile,
@@ -171,7 +172,7 @@ export function OutputsTab({ active }: PanelTabProps) {
               <Section title="Names" files={search.byName} render={(f) => row(f)} />
               {search.byContent.length > 0 && (
                 <section aria-label="Matches in contents">
-                  <div className="px-3 py-1.5 text-[10px] font-semibold text-gray-500 uppercase tracking-wider bg-gray-900 sticky top-0 z-10">Matches in contents</div>
+                  <div className={SECTION_HEADER}>Matches in contents</div>
                   {search.byContent.map((m) => row(m.file, m.snippet))}
                 </section>
               )}
