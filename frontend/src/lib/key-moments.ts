@@ -95,6 +95,43 @@ export function momentsPost(moments: KeyMoment[]): string {
   return moments.filter(m => chosen.has(m)).map(momentLine).join('\n')
 }
 
+const KINDS = Object.keys(KIND_TITLE) as MomentKind[]
+const SHARE_MAX = 30
+const SHARE_URL_MAX = 6000
+
+const toB64 = (s: string) => btoa(String.fromCharCode(...new TextEncoder().encode(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+const fromB64 = (s: string) => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)))
+
+/** The moments packed into a URL-safe token, so a shared clip needs no server store or sign-in. Verdicts and blocks win a crowded clip; the rest keep conversation order. Empty when there is nothing to share. */
+export function encodeMoments(moments: KeyMoment[]): string {
+  let keep = moments
+  if (keep.length > SHARE_MAX) {
+    const chosen = new Set([...keep].sort((a, b) => Number(isTop(b.kind)) - Number(isTop(a.kind)) || a.pos - b.pos).slice(0, SHARE_MAX))
+    keep = keep.filter(m => chosen.has(m))
+  }
+  while (keep.length) {
+    const token = toB64(JSON.stringify(keep.map(m => [KINDS.indexOf(m.kind), m.label, m.at])))
+    if (token.length <= SHARE_URL_MAX) return token
+    keep = keep.slice(0, -1)
+  }
+  return ''
+}
+
+/** A token from `encodeMoments`, or from anyone's hand: every field is checked, labels are redacted again and clipped. Empty for a bad token. */
+export function decodeMoments(token: string): { kind: MomentKind; label: string; at: number }[] {
+  try {
+    const raw = JSON.parse(fromB64(token))
+    if (!Array.isArray(raw)) return []
+    return raw.slice(0, SHARE_MAX).flatMap((r): { kind: MomentKind; label: string; at: number }[] => {
+      if (!Array.isArray(r) || !KINDS[r[0]] || typeof r[1] !== 'string') return []
+      const label = clip(r[1])
+      return label ? [{ kind: KINDS[r[0]], label, at: Number.isFinite(r[2]) ? r[2] : 0 }] : []
+    })
+  } catch { return [] }
+}
+
+export const momentKindTitle = (k: MomentKind) => KIND_TITLE[k]
+
 export const postIntentUrl = (text: string) => `https://x.com/intent/post?text=${encodeURIComponent(text)}`
 
 /** The rows up to and including `rowId`: the conversation as it stood at that moment. The whole list when the row is gone. */

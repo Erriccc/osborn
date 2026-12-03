@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { replayRows, stepMoment, deriveMoments, momentsMarkdown, momentsPost, postIntentUrl, thinForRail, checkpointAt } from '../src/lib/key-moments'
+import { encodeMoments, decodeMoments, replayRows, stepMoment, deriveMoments, momentsMarkdown, momentsPost, postIntentUrl, thinForRail, checkpointAt } from '../src/lib/key-moments'
 import type { ChatMessage } from '../src/components/voice/shared'
 
 const row = (id: string, extra: Partial<ChatMessage>, t = 0): ChatMessage =>
@@ -64,3 +64,19 @@ const two = [ur('t1', 'fix this'), ur('t2', 'fix this test too')]
 assert.deepEqual(checkpointAt(two, 't2', [{ id: 'k1', text: 'fix this' }, { id: 'k2', text: 'fix this test too' }]), { rowId: 't2', checkpointId: 'k2' }, 'an exact prompt is not a prefix of the next')
 console.log('key-moments replay: ok')
 assert.deepEqual(checkpointAt(two, 't2', [{ id: 'k1', text: 'fix this', clipped: true }, { id: 'k2', text: 'fix this test too' }]), { rowId: 't2', checkpointId: 'k2' }, 'an exact hit beats a clipped prefix')
+
+// Shared clip (#787): a token round-trips, a bad one is empty, a hand-made one is checked and redacted.
+{
+  const tok = encodeMoments(m)
+  assert.match(tok, /^[A-Za-z0-9_-]+$/)
+  assert.deepEqual(decodeMoments(tok).map(x => [x.kind, x.label]), m.map(x => [x.kind, x.label]))
+  assert.equal(encodeMoments([]), '')
+  for (const bad of ['', 'not base64!', btoa('{}'), btoa('[[99,"x",0]]'), btoa('[[0,5,0]]')]) assert.deepEqual(decodeMoments(bad), [], bad)
+  const forged = btoa(JSON.stringify([[0, 'key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789 ' + 'x'.repeat(500), 'no']]))
+  const [f] = decodeMoments(forged)
+  assert.ok(f.label.length <= 91 && !f.label.includes('abcdefghijklmnopqrstuvwxyz0123456789') && f.at === 0)
+  const many = Array.from({ length: 80 }, (_, i) => ({ rowId: 'r' + i, kind: (i === 70 ? 'blocked' : 'file') as any, label: 'f' + i, at: 0, pos: i / 79 }))
+  const back = decodeMoments(encodeMoments(many))
+  assert.equal(back.length, 30)
+  assert.ok(back.some(x => x.kind === 'blocked'))
+}
