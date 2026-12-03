@@ -8,7 +8,20 @@ import { join } from 'node:path'
 const tmp = mkdtempSync(join(tmpdir(), 'backlog-'))
 process.env.CLAUDE_CONFIG_DIR = tmp
 const { appendLoopRecord, fileableLoops, loopIds, projectLedgers, readLoopRecordsAt } = await import('../src/loops-ledger.js')
-const { mergeBacklog, readProjectBacklog, setBacklogState } = await import('../src/project-backlog.js')
+const { mergeBacklog, orderForDispatch, readProjectBacklog, setBacklogState } = await import('../src/project-backlog.js')
+
+// Dispatch order: the user's own first, then oldest; stable.
+{
+  const b = [
+    { n: 'inferred-old', source: 'inferred', at: '2026-01-01' },
+    { n: 'explicit-new', source: 'explicit', at: '2026-02-01' },
+    { n: 'explicit-old', source: 'explicit', at: '2026-01-02' },
+    { n: 'tie-a', source: 'inferred', at: '2026-03-01' },
+    { n: 'tie-b', source: 'inferred', at: '2026-03-01' },
+  ] as any[]
+  assert.deepEqual(orderForDispatch(b).map((x) => x.n), ['explicit-old', 'explicit-new', 'inferred-old', 'tie-a', 'tie-b'])
+  assert.deepEqual(orderForDispatch([]), [])
+}
 
 try {
   // A folder with no repo and no ledgers still has a (empty) backlog.
