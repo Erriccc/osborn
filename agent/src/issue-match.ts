@@ -58,7 +58,7 @@ export async function matchIssue(issue: IssueInput, opts: { gh?: GhGet; dir?: st
   const since = new Date(now - WINDOW_DAYS * DAY).toISOString().slice(0, 10)
   const found = await gh(`/search/issues?q=${encodeURIComponent(`${words.join(' ')} is:issue is:open archived:false updated:>=${since}${own ? ` -repo:${issue.repo}` : ''}`)}&sort=updated&per_page=30`)
   const items: any[] = (found?.items ?? []).filter((i: any) => !i.pull_request)
-  const cands: AttentionCandidate[] = items.map((i) => ({ repo: String(i.repository_url ?? '').split('/repos/')[1] ?? '', number: i.number, title: String(i.title ?? ''), state: 'open', claimed: !!i.assignee || (i.assignees?.length ?? 0) > 0, needsReview: false, topics: [] })).filter((c) => c.repo && !refused.has(c.repo.toLowerCase()) && c.repo.toLowerCase() !== own)
+  const cands: AttentionCandidate[] = items.map((i) => ({ repo: String(i.repository_url ?? '').split('/repos/')[1] ?? '', number: i.number, title: String(i.title ?? ''), state: 'open' as const, claimed: !!i.assignee || (i.assignees?.length ?? 0) > 0, needsReview: false, topics: [] })).filter((c) => c.repo && !refused.has(c.repo.toLowerCase()) && c.repo.toLowerCase() !== own)
   const text = `${issue.title}. ${issue.body ?? ''}`
   const urlOf = new Map(items.map((i) => [`${String(i.repository_url).split('/repos/')[1]}#${i.number}`, i.html_url as string]))
   for (const m of matchTranscript(text, cands, { optedOut: refused, perTopic: 3 }).author) {
