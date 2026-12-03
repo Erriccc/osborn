@@ -7,11 +7,20 @@
  * one is marked. Blocks without a messageId always pass.
  */
 export function staleIdOnConsume(
-  ctx: { spokenText: string; messageId?: string } | null,
+  ctx: { spokenText: string; heardNothing?: boolean; messageId?: string } | null,
   current: string | null,
 ): string | null {
-  return ctx && ctx.spokenText && ctx.messageId ? ctx.messageId : current
+  return ctx && wasCut(ctx) && ctx.messageId ? ctx.messageId : current
 }
+
+/** A barge-in cut the reply: some of it was heard, or the cut came before its first audio frame (`heardNothing`, #675). */
+export const wasCut = (ctx: { spokenText: string; heardNothing?: boolean } | null | undefined): boolean =>
+  !!ctx && (!!ctx.spokenText || !!ctx.heardNothing)
+
+/** An unplayed chunk flushed right behind a cut folds into it (keeps its boundary) while the cut is under `FOLD_WINDOW_MS` old (#675). */
+const FOLD_WINDOW_MS = 2000
+export const foldsIntoCut = (li: { spokenText: string; heardNothing?: boolean; timestamp: number } | null | undefined, now: number): boolean =>
+  !!li && wasCut(li) && now - li.timestamp < FOLD_WINDOW_MS
 
 /** Stale when the turn was consumed as interrupted (#456) or retired by a successful interrupt (#539 D). */
 export function isStaleBlock(
@@ -25,12 +34,12 @@ export function isStaleBlock(
 /**
  * Text heard of a block when only `chars` characters are known to have played:
  * cut at the last whitespace at or before `chars`, or at `chars` when the first word is longer.
- * When nothing measurable played, only the first word counts as heard: never the whole block (#675).
+ * Callers pass a position that has played; a cut before the first frame heard nothing and does not call this (#675).
  */
 export function heardSlice(text: string, chars: number): string {
   const n = Math.max(0, Math.min(Math.round(chars), text.length))
   const i = text.slice(0, n + 1).search(/\s\S*$/)
-  return text.slice(0, i > 0 ? i : n) || text.split(/\s/, 1)[0] || text  // never empty: a cut still counts as an interruption
+  return text.slice(0, i > 0 ? i : n) || text.split(/\s/, 1)[0] || text  // never empty for a position that played
 }
 
 /**
@@ -92,7 +101,7 @@ function replayStep(i: ReplayInput & { expired: boolean; attempts: number }):
  */
 export type SuppressedBlock = { text: string; turnId?: string; at: number }
 type Pending = { suppressedBlocks: SuppressedBlock[]; timestamp: number }
-type Buffered = Pending & { spokenText: string; recentMessages: string }
+type Buffered = Pending & { spokenText: string; heardNothing?: boolean; recentMessages: string }
 /** A context that holds only buffered reply blocks: nothing was heard, nothing else to fold in. */
 const bufferOnly = (suppressedBlocks: SuppressedBlock[], timestamp: number): Buffered =>
   ({ spokenText: '', recentMessages: '', suppressedBlocks, timestamp })
@@ -176,7 +185,7 @@ export class ReplayScheduler<C extends Pending> {
  */
 export function expireDecision(li: Buffered | null, now: number): 'clear' | 'drop-blocks' | 'keep' {
   if (!li || liveBlocks(li.suppressedBlocks, now).length) return 'keep'
-  return li.spokenText && !isExpired(li.timestamp, now) ? 'drop-blocks' : 'clear'
+  return wasCut(li) && !isExpired(li.timestamp, now) ? 'drop-blocks' : 'clear'
 }
 
 /** Pending blocks to speak ahead of a newer block (#539 B), and the context left once they are taken. */
