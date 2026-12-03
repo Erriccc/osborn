@@ -49,7 +49,7 @@ export function Backlog({ active }: { active: boolean }) {
             <div className={`break-words ${i.state === 'done' || i.state === 'dismissed' ? 'text-gray-500 line-through' : 'text-gray-200'}`}>{i.text}</div>
             <div className="mt-0.5 text-[10px] text-gray-500">
               {LABEL[i.state]}{i.handler ? ` · ${HANDLED[i.handler]}` : ''}
-              {i.issueUrl && <> · <a href={i.issueUrl} target="_blank" rel="noreferrer" className="underline hover:text-gray-300">issue</a></>}
+              {i.issueUrl?.startsWith('https://github.com/') && <> · <a href={i.issueUrl} target="_blank" rel="noreferrer" className="underline hover:text-gray-300">issue</a></>}
             </div>
           </div>
           {(i.state === 'open' || i.state === 'in_progress') && (
