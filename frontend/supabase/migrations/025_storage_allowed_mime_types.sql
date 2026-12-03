@@ -1,6 +1,7 @@
 -- Limit osborn-storage to what the app writes: chat attachments (images, videos,
 -- documents and code files), Notes attachments (any file the user picks, so the
--- common document, archive and audio types), agent session artifacts (text,
+-- common document, archive and audio types, with the alternate names Windows and
+-- older browsers give them, e.g. application/x-zip-compressed for .zip), agent session artifacts (text,
 -- markdown, html, json), favorites (json) and bug-report logs (text/plain).
 -- application/octet-stream stays because browsers send no type for many code files
 -- (.go, .rs, .tsx ...), and video/* covers .ts files that browsers type as video.
@@ -18,14 +19,26 @@ update storage.buckets
      'application/xml',
      'application/rtf',
      'application/zip',
+     'application/x-zip-compressed',
      'application/gzip',
+     'application/x-gzip',
+     'application/x-tar',
+     'application/x-7z-compressed',
+     'application/vnd.rar',
+     'application/x-rar-compressed',
+     'application/epub+zip',
+     'application/vnd.oasis.opendocument.text',
+     'application/vnd.oasis.opendocument.spreadsheet',
+     'application/vnd.oasis.opendocument.presentation',
      'application/msword',
      'application/vnd.ms-excel',
      'application/vnd.ms-powerpoint',
      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
      'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+     'application/x-javascript',
      'application/x-yaml',
+     'application/yaml',
      'application/x-sh',
      'application/octet-stream'
    ]
