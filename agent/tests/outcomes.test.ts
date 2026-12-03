@@ -56,18 +56,18 @@ assert.equal(r2[1].rework, true)
 assert.equal(r2[2].doneAt, null, 'nothing followed the last request')
 console.log('ok    rephrase, rework, open request')
 
-// Voice-path interruption marker on the next request counts once.
+// Voice-path interruption marker on the next request counts once (the real getInterruptedNote template).
+const { getInterruptedNote } = await import('../src/prompts.js')
+const note = (u: string) => getInterruptedNote({ spokenText: 'Sure, here is', userText: u, liveSubagents: [] })
 const r3 = deriveOutcomes([
   user('2026-01-01T12:00:00Z', 'summarise the repo'),
   asst('2026-01-01T12:00:01Z', [say('well')]),
-  user('2026-01-01T12:00:05Z', '[INTERRUPTED] shorter please'),
+  user('2026-01-01T12:00:05Z', note('shorter please')),
 ])
 assert.equal(r3[0].interruptions, 1)
 console.log('ok    voice interruption marker')
 
 // Real turn shapes: [time:] tags, the whole getInterruptedNote template, injected turns, typed "[SYSTEM design]".
-const { getInterruptedNote } = await import('../src/prompts.js')
-const note = (u: string) => getInterruptedNote({ spokenText: 'Sure, here is', userText: u, liveSubagents: [] })
 const r4 = deriveOutcomes([
   user('2026-01-01T14:00:00Z', '[time: 2026-01-01 14:00] fix the login redirect bug'),
   asst('2026-01-01T14:00:02Z', [say('ok')]),
