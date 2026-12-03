@@ -152,7 +152,7 @@ export function claimedItems(body: string): string[] {
   const bullets = lines.filter((l) => /^([-*]|\d+\.)[ \t]+/.test(l)).map((l) => l.replace(/^([-*]|\d+\.)[ \t]+/, ''))
   return bullets.length ? bullets : lines
 }
-/** The issue a PR is for: its `auto/<n>-*` branch, else the first Fixes|Closes|Resolves|Refs in its body. */
+/** The issue a PR is for: its `auto/<n>-*` branch, else the first Fixes|Closes|Resolves|Refs in its body (as agent-ci-retry and the prompt). */
 export function linkedIssue(pr: { head?: { ref?: string }; body?: string }): number | null {
   const b = /^auto\/(\d+)-/.exec(pr.head?.ref ?? '')
   if (b) return +b[1]

@@ -43,7 +43,6 @@ export const liveEligible = (p: any, since: number) =>
 const hasMarker = (n: number, marker: string) =>
   gh(`repos/${REPO}/issues/${n}/comments?per_page=100`).some((c) => c.user?.login === BOT && String(c.body ?? '').includes(marker))
 
-/** The issue a PR works on: its auto/<n>-* branch, else the first Fixes|Closes|Resolves|Refs #n (as agent-ci-retry and the prompt). */
 export function proofComment(pr: { number: number; head?: { ref?: string }; body?: string }, files: string[]) {
   const issue = linkedIssue(pr)
   const claims = claimedItems(pr.body ?? '')
