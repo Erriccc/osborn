@@ -57,10 +57,10 @@ export default function MigrateOrg() {
   useEffect(() => {
     try {
       const kept = JSON.parse(localStorage.getItem(KEEP) || 'null')
-      // A finished migration's backup must not seed the next one: drop it once the delete gate has opened (7 days after cutover). A backup with no cutover stays for the same 7 days: it may be the only rollback after a failed commit.
-      const stale = kept?.cutoverAt ? deleteOldGate(kept.cutoverAt).open : kept?.backup?.takenAt && Date.now() - Date.parse(kept.backup.takenAt) > 7 * 86_400_000
-      if (stale) {
-        localStorage.removeItem(KEEP)
+      // A finished migration's backup must not seed the next one: drop it once the delete gate has opened (7 days after cutover). A backup with no cutover stays for the same 7 days: it may be the only rollback after a failed commit. The cutover time stays, or the Delete step would never open.
+      if (deleteOldGate(kept?.cutoverAt ?? kept?.backup?.takenAt ?? null).open) {
+        if (kept?.cutoverAt) setCutoverAt(kept.cutoverAt)
+        else localStorage.removeItem(KEEP)
         return
       }
       if (kept?.backup) setBackup(kept.backup)
@@ -248,7 +248,9 @@ export default function MigrateOrg() {
                 Restore backup
               </button>
               {!cutoverAt && (
-                <button onClick={dropBackup} className="h-11 px-4 rounded-lg font-medium hover:bg-[var(--surface-raised)] transition-colors">
+                <button
+                  onClick={() => window.confirm('Discard the backup? If any rows were flipped, it is the only way to roll back.') && dropBackup()}
+                  className="h-11 px-4 rounded-lg font-medium hover:bg-[var(--surface-raised)] transition-colors">
                   Discard backup
                 </button>
               )}
