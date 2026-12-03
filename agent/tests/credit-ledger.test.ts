@@ -19,6 +19,9 @@ st = foldCredits([d('a', 500), s('s1', 600), d('a', 9), d('c', 100, 'a'), s('s2'
 assert.equal(st.balance, 500)
 assert.equal(st.errors.length, 4)  // overspend, duplicate id, replayed payment ref, zero spend
 
+// a non-string payment ref is refused, so a replay of it cannot credit twice
+assert.equal(foldCredits([{ ...d('a', 5), ref: {} as any }, { ...d('b', 5), ref: {} as any }]).balance, 0)
+
 // per-issue cap
 assert.equal(foldCredits([d('a', 900), s('s1', 400, 1), s('s2', 200, 1)], { perIssueCapCents: 500 }).balance, 500)
 assert.equal(foldCredits([d('a', 900), s('s1', 400, 1), s('s2', 100, 1)], { perIssueCapCents: 500 }).balance, 400)

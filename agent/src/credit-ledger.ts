@@ -31,7 +31,7 @@ export function foldCredits(entries: CreditEntry[], opts: { perIssueCapCents?: n
     if (!e || typeof e.id !== 'string' || !e.id) { errors.push('entry without an id'); continue }
     if (ids.has(e.id)) { bad('duplicate id'); continue }
     if (e.kind === 'donate') {
-      if (!posInt(e.cents) || !e.donor || !e.ref) { bad('needs donor, payment ref and positive cents'); continue }
+      if (!posInt(e.cents) || typeof e.donor !== 'string' || !e.donor || typeof e.ref !== 'string' || !e.ref) { bad('needs donor, payment ref and positive cents'); continue }
       if (refs.has(e.ref)) { bad('payment ref already recorded'); continue }  // a replayed webhook never credits twice
       refs.add(e.ref)
       ds.set(e.id, { id: e.id, donor: e.donor, cents: e.cents, remaining: e.cents, spent: [], refunded: 0, expired: false })

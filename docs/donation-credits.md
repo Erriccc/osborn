@@ -11,7 +11,7 @@ Choice: **a merchant-of-record checkout (Polar first; Stripe Checkout as the fal
 - Polar targets open-source funding and offers one-time products with webhooks; Stripe is the safe default if Polar's terms or fees do not fit.
 - Webhook (`order.paid` or the provider's equivalent) → verify signature → append `donate` with the provider's order id as `ref`.
 - Refund: the provider refund and a `refund` entry for the unspent part only; spent credit is never refunded (#565 first version).
-- Not verified: the provider's current fees, payout terms and whether credit that pays an upstream model provider counts as a resale. Check before the webhook is built; the provider is a config value, not wired into the ledger.
+- Not verified: the provider's current fees, payout terms and whether credit that pays an upstream model provider counts as a resale. Check before the webhook is built; the ledger names no provider, so the choice stays open until then.
 
 ## Next
 1. Webhook route that appends `donate` (needs the provider account and signing secret: owner action).
