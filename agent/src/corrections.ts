@@ -137,5 +137,5 @@ export async function promoteForProject(cwd: string, deps: { file?: string; fetc
   if (!since || !syncToken) return { filed: 0 }
   const { repo } = filingRepo(cwd)
   if (!repo) return { filed: 0 }
-  return promoteCorrections(deps.file ?? correctionsFile(), (items) => postFollowThrough(osbornFrontendUrl(), syncToken, repo, items, deps.fetchFn), MIN_REPEAT_SESSIONS, Date.now(), cwd, since)
+  return promoteCorrections(deps.file ?? correctionsFile(), (items) => postFollowThrough(osbornFrontendUrl(), syncToken, repo, items, deps.fetchFn), MIN_REPEAT_SESSIONS, Date.now(), cwd, Date.parse(since))
 }
