@@ -1234,6 +1234,7 @@ function VoiceRoomInner({
     let lastLevelPub = 0
 
     // Log a missing agent track / setVolume once per state change, not per frame.
+    // iOS/iPadOS: WebKit ignores el.volume, so the duck there is the agent's (agent/src/duck.ts); no Web Audio mix (#881 muted the agent on swipe-away).
     let lastMissing: string | null = null
     const applyVolume = (v: number, quiet = false) => {
       const t = agentAudioTrackRef.current as { setVolume?: (v: number) => void } | null

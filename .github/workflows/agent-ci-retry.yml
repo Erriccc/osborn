@@ -15,7 +15,8 @@ name: agent-ci-retry
 # It retries typecheck, agent-tests and frontend-lint, a subset of what
 # ci-dispatch in issue-agent.yml starts, and agent-review (its findings); an iOS
 # build (ios-build, rn-ios-build) failure starts no fix run (runner flakiness).
-# When a watched check passes (the iOS builds too) and agent-review and every
+# When a watched check passes (the iOS builds too; a pass from a push to main is
+# skipped, a merge has no PR to wrap up) and agent-review and every
 # other check on that head are complete and green, it starts one short wrap-up
 # run instead (mode wrapup: mark ready, link the issue; decided by
 # scripts/issue-sweep.ts --wrapup), so the agent never waits
@@ -35,9 +36,11 @@ jobs:
       github.event.workflow_run.head_repository.full_name == github.repository && (
       (github.event.workflow_run.conclusion == 'failure' &&
        github.event.workflow_run.name != 'ios-build' && github.event.workflow_run.name != 'rn-ios-build') ||
-      github.event.workflow_run.conclusion == 'success')
-    # Any passing check is decided (an owner-/agent PR's too; the head step finds no PR for others and the wrap-up
-    # decision needs an auto/* branch or an owner /agent). One decision at a time per branch, so failures of several
+      (github.event.workflow_run.conclusion == 'success' &&
+       (github.event.workflow_run.name == 'agent-review' || github.event.workflow_run.head_branch != 'main')))
+    # A passing check is decided unless it ran on main: a push to main (a merge) has no PR to wrap up. agent-review
+    # is decided on any branch, as its dispatched runs report main's branch (the head step finds no PR for others and
+    # the wrap-up decision needs an auto/* branch or an owner /agent). One decision at a time per branch, so failures of several
     # checks on the same commit start one retry. On the job, not the workflow, so a passing
     # check's skipped run never cancels a waiting failure (as in issue-agent);
     # passes queue apart from failures, so a pending pass never replaces a failure. A dispatched agent-review

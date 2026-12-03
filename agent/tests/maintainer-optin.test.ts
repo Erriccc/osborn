@@ -41,10 +41,10 @@ const log: MaintainerEntry[] = [optin('O/R')]
 st = foldMaintainer(log)
 assert.equal(mayAct(st, 'o/r', 'issue').ok, true)
 assert.equal(mayAct(st, 'o/r', 'run', { cents: 400, balance: bal(), now: T }).reason, 'over the per-run cap')
-assert.equal(mayAct(st, 'o/r', 'run', { cents: 200, balance: bal(), now: T }).ok, true)
-log.push({ kind: 'run_start', id: id(), at: T, repo: 'o/r', run: 'r1', issue: 5, cents: 200 })
+assert.equal(mayAct(st, 'o/r', 'run', { cents: 250, balance: bal(), now: T }).ok, true)
+log.push({ kind: 'run_start', id: id(), at: T, repo: 'o/r', run: 'r1', issue: 5, cents: 250 })
 st = foldMaintainer(log)
-assert.equal(st.reservedCents, 200)
+assert.equal(st.reservedCents, 250)
 // per-day cap counts the reservation; a new day resets it
 assert.equal(mayAct(st, 'o/r', 'run', { cents: 300, balance: bal(), now: T }).reason, 'over the per-day cap')
 assert.equal(mayAct(st, 'o/r', 'run', { cents: 300, balance: bal(), now: '2026-12-04T00:00:00Z' }).ok, true)

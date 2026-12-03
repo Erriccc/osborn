@@ -26,6 +26,7 @@ import { acquireLock, claudeDir, releaseLock } from './content/lens-paths.js'
 import { clip } from './content/lens-ingest.js'
 import { terms } from './stopwords.js'
 import { githubIssueBase } from './steward-verdict.js'
+import type { TangentSnapshot } from './tangent-snapshot.js'
 import type { TestedChangeDetail } from './tested-change.js'
 
 const LOOPS_FILE = 'loops.jsonl'
@@ -71,7 +72,7 @@ export type LoopKind =
   | 'question' | 'question_answered'
   | 'permission_pending' | 'permission_settled'
   | 'slot_refused' | 'budget_denied' | 'open_loop' | 'queued' | 'started'
-  | 'plan_file' | 'tested_change'
+  | 'plan_file' | 'tested_change' | 'tangent'
   | 'filed' | 'recapped' | 'held' | 'judged' | 'backlog_state'
   | 'work_opened' | 'work_result' | 'work_surfaced' | 'work_delivered' | 'work_dropped'
 
@@ -84,6 +85,8 @@ export interface LoopRecord {
   text?: string
   /** `tested_change`: the issue's steps, done-when, test files and what is left (tested-change.ts). */
   detail?: TestedChangeDetail
+  /** `tangent`: decisions, open questions and running work when a thread was parked (tangent-snapshot.ts). */
+  snapshot?: TangentSnapshot
   source?: LoopSource
   origin?: LoopOrigin
   /** Written by the foreground voice session: the only records that may file. */
@@ -129,6 +132,7 @@ export interface LoopItem {
   at: string
   open: boolean
   detail?: TestedChangeDetail
+  snapshot?: TangentSnapshot
   filedUrl?: string
   filedAt?: string
   recapped?: boolean
@@ -230,6 +234,8 @@ const OPENS: Partial<Record<LoopKind, (r: LoopRecord) => boolean>> = {
   plan_file: () => true,
   // A change the tester tested (#373): open until filed as a user-facing issue (an unfinished one stays open there).
   tested_change: () => true,
+  // A parked thread with its snapshot (#884): open until filed as an issue.
+  tangent: () => true,
   // An instruction that found no free background slot: startable later, open until filed.
   queued: () => true,
   // The queued item was sent (the hub's dispatch matched it): closed, so it is neither offered nor filed.
@@ -246,7 +252,10 @@ const WORK_STATE: Partial<Record<LoopKind, WorkState>> = {
   work_opened: 'opened', work_result: 'result_ready', work_delivered: 'delivered', work_dropped: 'dropped',
 }
 /** Old builds ignore these kinds (no OPENS entry), so a mixed fleet shares one ledger safely. */
-const isWorkKind =(k: string): boolean => k.startsWith('work_')
+export const isWorkKind = (k: string): boolean => k.startsWith('work_')
+
+/** Kinds carrying their own sections: a rewrite keeps the newest text until filed, and the recap never lists them unfiled. */
+export const SECTIONED_KINDS: ReadonlySet<string> = new Set(['plan_file', 'tested_change', 'tangent'])
 const WORK_END: WorkState[] = ['delivered', 'dropped']
 
 function applyWork(item: LoopItem, r: LoopRecord): void {
@@ -295,16 +304,17 @@ export function foldLoops(records: LoopRecord[]): Map<string, LoopItem> {
       id: r.id, kind: r.kind, text: '', source: 'inferred', origin, fg: false, at: r.at, open: true,
     }
     // A plan file rewritten with Write keeps its newest text until it is filed.
-    if (r.text && (!prev || !item.text || ((r.kind === 'plan_file' || r.kind === 'tested_change') && !item.filedUrl))) item.text = r.text
+    if (r.text && (!prev || !item.text || (SECTIONED_KINDS.has(r.kind) && !item.filedUrl))) item.text = r.text
     if (r.detail && !item.filedUrl) item.detail = r.detail
+    if (r.snapshot && !item.filedUrl) item.snapshot = r.snapshot
     if (!prev) {
       // Only a user's own words can be explicit.
       item.source = r.source === 'explicit' && origin === 'user_mic' ? 'explicit' : 'inferred'
       item.fg = r.fg === true
       if (typeof r.turn === 'number') item.turn = r.turn
     }
-    // A plan file the user closed (Backlog) or that was filed stays closed when it is rewritten.
-    item.open = r.kind === 'plan_file' && prev ? prev.open : opens(r)
+    // A plan file or tangent the user closed (Backlog) or that was filed stays closed when it is rewritten.
+    item.open = (r.kind === 'plan_file' || r.kind === 'tangent') && prev ? prev.open : opens(r)
     if (isWorkKind(r.kind)) applyWork(item, r)
     else if (r.kind === 'point_surfaced') item.surfaced = (item.surfaced ?? 0) + 1
     items.set(r.id, item)
@@ -316,7 +326,7 @@ export function foldLoops(records: LoopRecord[]): Map<string, LoopItem> {
   return items
 }
 
-/** A parked-tangent row (#612): local only, never filed, recapped or listed in the backlog. */
+/** A parked-thread row (#612): local only, never filed, recapped or listed in the backlog (its `tangent:` copy files in public mode, #884). */
 export const isParkedId = (id: string): boolean => id.startsWith('parked:')
 
 /** Items still open and not yet filed. */
@@ -367,6 +377,8 @@ export const loopIds = {
   parked: (thread: string) => `parked:${loopKey('parked', thread)}`,
   openLoop: (text: string) => `open_loop:${loopKey('open_loop', text)}`,
   queued: (project: string, instruction: string) => `queued:${loopKey('queued', `${project} ${instruction}`)}`,
+  /** Keyed by the parked thread, so parking it again updates one issue. */
+  tangent: (thread: string) => `tangent:${loopKey('tangent', thread)}`,
   /** Keyed by the experience sentence, so a retest of the same change updates one issue. */
   tested: (experience: string) => `tested:${loopKey('tested_change', experience)}`,
   steward: () => 'steward',
@@ -666,7 +678,7 @@ export function takeLoopsRecap(workingDir: string, max = RECAP_MAX, skipSession?
         // Filing happens after a session ends, so the live session still hears of its own filed items.
         if (item.filedUrl) filed.push({ sessionId, item })
         // An unfiled plan file (incognito never files it) is no pending work to recap.
-        else if (item.open && sessionId !== skipSession && item.kind !== 'plan_file' && item.kind !== 'tested_change') unfiled.push({ sessionId, item })
+        else if (item.open && sessionId !== skipSession && !SECTIONED_KINDS.has(item.kind)) unfiled.push({ sessionId, item })
       }
     }
     // Equal timestamps fall back to the id so the order does not depend on directory listing order.
