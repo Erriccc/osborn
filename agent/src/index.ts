@@ -56,7 +56,7 @@ import { createPatch } from 'diff'
 import { loadConfig, getMcpServers, getEnabledMcpServerNames, getVoiceMode, getDirectConfig, listSessions, listAllClaudeSessions, extractCwd, slugToPath, getClaudeProjectsDir, getSessionDir, invalidateSessionListCache, getMostRecentSessionId, sessionExists, cleanupOrphanedMetadata, getSessionSummary, getConversationHistory, ensureSessionWorkspace, getSessionWorkspace, getMcpServerStatusList, buildMcpServersForKeys, listWorkspaceArtifacts, listLibraryFiles, type VoiceMode, type SessionInfo, type SessionSummary } from './config.js'
 import { isSafeArtifactPath } from './lib/safe-artifact-path.js'
 import { cleanupHousekeeping } from './housekeeping.js'
-import { createSTT, createTTS } from './voice-io.js'
+import { createSTT, createTTS, voiceProviderFault } from './voice-io.js'
 import { listPackets } from './task-packet.js'
 import { foldCredits, readCredits } from './credit-ledger.js'
 import { createClaudeLLM, NAMED_AGENTS, applyTurbo, requestAuthRestart, NO_CREDIT_SETTINGS } from './claude-llm.js'
@@ -81,6 +81,7 @@ import { resolveIngestConfig } from './content/lens-ingest.js'
 import { storeExists, openStore, recentRows, crossProjectRecallState, setCrossProjectRecall } from './session-store.js'
 import { readCompactionMarkers } from './compaction-log.js'
 import { readStewardRecords, stewardPushRecords, stewardServedRecords } from './steward-verdict.js'
+import { createInterimRelay, wordCount } from './interim-relay.js'
 import { sessionListEntry, cleanHistoryRows, userEchoText, TypedEchoTracker, ClientNoteQueue, parseFavoriteChanged, parseLegacyFavoriteNotice } from './transcript-wiring.js'
 import { getRecallClient } from './recall-client.js'
 import { synthMeetingAudio, selectMeetingTtsProviders, isSonioxLimit } from './meeting-tts.js'
@@ -4350,6 +4351,7 @@ async function main() {
         // Wall-clock timer: capture when audio actually starts playing (first frame)
         // Used as fallback if LiveKit's playbackPosition is 0 (race condition)
         let playbackStartedAt: number | null = null
+        const CHARS_PER_SEC = 14  // spoken-rate estimate: the heard cut below and the chat's word reveal (tts_chunk_playing)
         const audioOutputRef = (currentSession as any)?.output?.audio
         if (audioOutputRef && typeof audioOutputRef.on === 'function') {
           const onPlaybackStarted = () => {
@@ -4366,6 +4368,7 @@ async function main() {
                 messageId: data.messageId,
                 chunkIndex: data.chunkIndex,
                 text: data.text,
+                charsPerSec: CHARS_PER_SEC,
               })
             }
           }
@@ -4384,7 +4387,6 @@ async function main() {
 
             let spokenText: string
             let method: string
-            const CHARS_PER_SEC = 14  // spoken-rate estimate for the two position-based branches
 
             if (sdkTranscript) {
               // Best case: LiveKit gave us word-accurate transcript (requires alignedTranscript TTS)
@@ -6380,13 +6382,20 @@ async function main() {
     // ============================================================
     let lastRecoveryTime = 0
     const MIN_RECOVERY_INTERVAL = 3000  // 3 seconds between recovery attempts
+    const lastVoiceFaultAt: Record<string, number> = {} // outlives recovery, so a fault is shown once a minute (#773)
 
     function wireSessionEvents(sess: voice.AgentSession, agt: voice.Agent) {
       // Transcript dedup state (reset per wiring)
       let lastSentUserTranscript = ''
       let lastSentAgentTranscript = ''
+      const interimRelay = createInterimRelay({
+        send: (m) => sendToFrontend(m),
+        clean: (raw) => userEchoText(raw),
+        agentSpeaking: () => agentState === 'speaking',
+      })
 
       function sendUserTranscript(transcript: string, source: string) {
+        interimRelay.commit()
         if (!transcript) return
         // A typed message (user_text) echoes back here with its frontend
         // clientMsgId so the UI can dedupe its optimistic bubble (L2b).
@@ -6575,10 +6584,11 @@ async function main() {
       sess.on('user_input_transcribed' as any, (ev: any) => {
         const t = ev.transcript ?? ''
         const isFinal = !!ev.isFinal
-        const words = t.trim().split(/\s+/).filter(Boolean).length
+        const words = wordCount(t)
         const tag = isFinal ? '📝 FINAL' : '✏️  interim'
         markTranscript(isFinal)
         speechTimeline.onTranscript(words)
+        interimRelay.onTranscript(t, isFinal)
         console.log(`${tag} transcript (${words}w, ${t.length}c) [${new Date().toISOString()}]: "${t.slice(0, 120)}${t.length > 120 ? '…' : ''}"`)
       })
 
@@ -6722,6 +6732,12 @@ async function main() {
         console.log(`📊 [ERROR-COUNTER] type=${errType} recoverable=${recoverable} ttsErrorCount=${__ttsErrorCounter}/${__maxUnrecov} llmErrorCount=${__llmErrorCounter}/${__maxUnrecov} willCloseNext=${willCloseNext} t=${new Date().toISOString()}`)
         const inner = ev.error?.error  // the session wraps the plugin's TTSError/STTError {label, error}
         if (isSonioxLimit(String(ev.error?.label ?? ''), inner?.statusCode, inner?.message)) console.warn(`⚠️ ${ev.error.label} RATE/STREAM LIMIT: ${String(inner?.message ?? '').slice(0, 160)}`)
+        // Say why the voice stopped (#773), once a minute per cause, so it is not only a log line.
+        const fault = voiceProviderFault(ev.error)
+        if (fault && Date.now() - (lastVoiceFaultAt[fault] ?? 0) > 60_000) {
+          lastVoiceFaultAt[fault] = Date.now()
+          sendToFrontend({ type: 'system', text: fault }).catch(() => {})
+        }
 
         // OpenAI race: voice queue collided with server-side VAD auto-response
         if (msg.includes('conversation_already_has_active_response') || msg.includes('active_response')) {
