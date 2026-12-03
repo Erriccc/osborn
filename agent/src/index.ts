@@ -9,7 +9,7 @@ import { voice, initializeLogger, type Agent } from '@livekit/agents'
 import { CloudTurnDetector } from './turn-detector-shim.js'
 import { SayPacer } from './say-pacer.js'
 import { speechRecord, appendSpeechRecord, type SpeechOutcome, type SpeechParts } from './speech-record.js'
-import { staleIdOnConsume, isStaleBlock, heardSlice, expiredChars, isExpired, ReplayScheduler, takePending, putBack, settleAfterSay, expireDecision, wasCut, appendBlock, partitionForReplay, liveBlocks, joinBlocks, totalChars, type SuppressedBlock } from './stale-turn.js'
+import { staleIdOnConsume, isStaleBlock, heardSlice, expiredChars, isExpired, ReplayScheduler, takePending, putBack, settleAfterSay, expireDecision, foldsIntoCut, appendBlock, partitionForReplay, liveBlocks, joinBlocks, totalChars, type SuppressedBlock } from './stale-turn.js'
 import {
   Room, RoomEvent, RemoteParticipant, LocalParticipant, DisconnectReason, ParticipantKind,
 } from '@livekit/rtc-node'
@@ -4170,6 +4170,24 @@ async function main() {
     }
     console.log(`🔇 Speech interrupted. Heard (${fullText.length} chars): "${fullText}" [full block was ${fullBlockLen} chars]`)
 
+    // Store at once, so a chunk flushed behind this one (or a chat() consume) sees the cut before the JSONL read ends;
+    // the tail is filled in below. Preserve any already-buffered suppressed blocks (the user may have started speaking
+    // BEFORE the previous TTS completed, and we may have already suppressed in-flight tts_say events during that overlap).
+    dropExpired(lastInterruption?.suppressedBlocks ?? [], Date.now())
+    const carriedSuppressed = liveBlocks(lastInterruption?.suppressedBlocks ?? [], Date.now())  // original ages kept
+    const stored = {
+      spokenText: fullText,
+      recentMessages: '',
+      suppressedBlocks: carriedSuppressed,
+      fullBlockText: fullBlockText && fullBlockText !== fullText ? fullBlockText : undefined,
+      messageId,
+      heardIsEstimate,
+      heardNothing: !fullText,  // an interrupted say heard nothing only when cut before its first frame (#675)
+      timestamp: Date.now(),
+    }
+    lastInterruption = stored
+    if (carriedSuppressed.length) replayTimer.arm()
+
     // Read last 10 assistant messages from JSONL (Claude's full untruncated output).
     // SessionMessage.text is pre-joined from all text content blocks.
     let recentMessages = ''
@@ -4192,24 +4210,11 @@ async function main() {
       }
     }
 
-    // Store — consumed when user's next message arrives via chat().
-    // Preserve any already-buffered suppressed blocks (the user may have started speaking
-    // BEFORE the previous TTS completed, and we may have already suppressed in-flight
-    // tts_say events that arrived during that overlap).
-    dropExpired(lastInterruption?.suppressedBlocks ?? [], Date.now())
-    const carriedSuppressed = liveBlocks(lastInterruption?.suppressedBlocks ?? [], Date.now())  // original ages kept
-    lastInterruption = {
-      spokenText: fullText,
-      recentMessages,
-      suppressedBlocks: carriedSuppressed,
-      fullBlockText: fullBlockText && fullBlockText !== fullText ? fullBlockText : undefined,
-      messageId,
-      heardIsEstimate,
-      heardNothing: !fullText,  // an interrupted say heard nothing only when cut before its first frame (#675)
-      timestamp: Date.now(),
+    // Fill the tail only into this same cut: an append replaces the object (new fields kept), a consume or clear removes it.
+    if (recentMessages && lastInterruption && lastInterruption.timestamp === stored.timestamp && lastInterruption.messageId === messageId) {
+      lastInterruption = { ...lastInterruption, recentMessages }
     }
     console.log(`📋 Interruption context stored (text: ${fullText.length} chars, JSONL: ${recentMessages.length} chars, block: ${fullBlockText?.length ?? 0} chars, suppressed carried: ${totalChars(carriedSuppressed)} chars)`)
-    if (carriedSuppressed.length) replayTimer.arm()
   }
 
   /**
@@ -4383,7 +4388,7 @@ async function main() {
               fullChars: data.text.length,
               heard: spokenText.slice(0, 80) + (spokenText.length > 80 ? '...' : '')
             }))
-            if (unplayed && lastInterruption && wasCut(lastInterruption) && Date.now() - lastInterruption.timestamp < 2000) {
+            if (unplayed && foldsIntoCut(lastInterruption, Date.now())) {
               // The chunk that was playing already stored the cut; this one was flushed behind it. Keep that boundary and add this text as unheard, never replayed.
               parkCutText(data)
               return

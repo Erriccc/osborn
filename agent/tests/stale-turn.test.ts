@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { wasCut, staleIdOnConsume, isStaleBlock, currentIdOnPush, ReplayScheduler, takePending, putBack, settleAfterSay, isExpired, expireDecision, appendBlock, partitionForReplay, liveBlocks, joinBlocks, expiredChars, heardSlice } from '../src/stale-turn.js'
+import { wasCut, foldsIntoCut,staleIdOnConsume, isStaleBlock, currentIdOnPush, ReplayScheduler, takePending, putBack, settleAfterSay, isExpired, expireDecision, appendBlock, partitionForReplay, liveBlocks, joinBlocks, expiredChars, heardSlice } from '../src/stale-turn.js'
 import { noiseGate } from '../src/noise-gate.js'
 
 let stale: string | null = null
@@ -222,6 +222,16 @@ assert.equal(heardSlice('one\ntwo three', 9), 'one\ntwo', 'cut at the last white
   assert.doesNotMatch(note, /quoted heard text/, 'the unheard part is not called heard')
   assert.equal(getInterruptedNote({ ...nothing, fullBlockText: 'Zed.', recentMessages: '', userText: 'wait', liveSubagents: [] }).split('Zed.').length - 1, 1, 'the unplayed block is quoted once')
   assert.match(getInterruptedNote({ spokenText: 'Hello', recentMessages: 'Hello there', userText: 'wait', liveSubagents: [] }), /heard before cutoff:\n"Hello"/)
+}
+
+// #675: an unplayed chunk behind a fresh cut folds into it; a buffer-only or old context does not
+{
+  const cut = { spokenText: 'Hi', timestamp: 10_000 }
+  assert.equal(foldsIntoCut(cut, 10_500), true, 'fresh cut with heard text')
+  assert.equal(foldsIntoCut({ spokenText: '', heardNothing: true, timestamp: 10_000 }, 11_999), true, 'fresh nothing-heard cut')
+  assert.equal(foldsIntoCut(cut, 12_000), false, 'window over')
+  assert.equal(foldsIntoCut({ spokenText: '', timestamp: 10_000 }, 10_100), false, 'buffer-only is not a cut')
+  assert.equal(foldsIntoCut(null, 0), false)
 }
 
 console.log('stale-turn: ok')

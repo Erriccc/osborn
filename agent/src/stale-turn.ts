@@ -17,6 +17,11 @@ export function staleIdOnConsume(
 export const wasCut = (ctx: { spokenText: string; heardNothing?: boolean } | null | undefined): boolean =>
   !!ctx && (!!ctx.spokenText || !!ctx.heardNothing)
 
+/** An unplayed chunk flushed right behind a cut folds into it (keeps its boundary) while the cut is under `FOLD_WINDOW_MS` old (#675). */
+export const FOLD_WINDOW_MS = 2000
+export const foldsIntoCut = (li: { spokenText: string; heardNothing?: boolean; timestamp: number } | null | undefined, now: number): boolean =>
+  !!li && wasCut(li) && now - li.timestamp < FOLD_WINDOW_MS
+
 /** Stale when the turn was consumed as interrupted (#456) or retired by a successful interrupt (#539 D). */
 export function isStaleBlock(
   staleId: string | null,
