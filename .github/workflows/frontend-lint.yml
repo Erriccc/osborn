@@ -48,6 +48,16 @@ jobs:
       - name: Install deps
         run: npm ci
 
+      # tsconfig sets incremental, so tsc writes tsconfig.tsbuildinfo; restoring an earlier run's (same deps)
+      # makes tsc re-check only changed files and their dependents.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: frontend/tsconfig.tsbuildinfo
+          key: tsc-frontend-${{ hashFiles('frontend/package-lock.json') }}-${{ hashFiles('frontend/tsconfig.json') }}-${{ github.sha }}
+          restore-keys: |
+            tsc-frontend-${{ hashFiles('frontend/package-lock.json') }}-${{ hashFiles('frontend/tsconfig.json') }}-
+            tsc-frontend-${{ hashFiles('frontend/package-lock.json') }}-
+
       - name: Typecheck
         run: npx tsc --noEmit
 

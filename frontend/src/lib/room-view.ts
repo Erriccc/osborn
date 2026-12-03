@@ -44,7 +44,7 @@ export function applyViewEvent(rows: ChatMessage[], data: any, now = Date.now())
       return cap([...rows, row('assistant', text, now, { messageId: data.messageId || undefined })])
     }
     case 'system':
-      return text ? cap([...rows, row('system', text, now, { category: 'log' })]) : rows
+      return text ? cap([...rows, row('system', text, now, { category: 'chat' })]) : rows
     case 'tool_use': {
       if (typeof data.tool !== 'string' || !data.tool) return rows
       const meta = toolMetaFromEvent(data)

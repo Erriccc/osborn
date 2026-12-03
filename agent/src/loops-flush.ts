@@ -16,7 +16,7 @@ import {
   LOOPS_LOCK, LOOPS_LOCK_TTL_MS, appendLoopRecord, fileableLoops, getLoopsPath, loopKey, readLoopRecords, repoFromCwd,
 } from './loops-ledger.js'
 import { osbornFrontendUrl } from './pushover.js'
-import { readProjectLink, readPublicSince } from './config.js'
+import { ignoredModeReason, readProjectLink, readPublicSince } from './config.js'
 
 export type FlushStatus = 'locked' | 'incognito' | 'nothing' | 'no-repo' | 'no-token' | 'error' | 'capped' | 'done'
 
@@ -67,7 +67,10 @@ export function filingRepo(cwd: string, deps: FlushDeps = {}): { repo?: string; 
 export async function flushSession(sessionId: string, cwd: string, deps: FlushDeps = {}): Promise<{ status: FlushStatus; filed: number; repo?: string; via?: 'origin' | 'link' | 'default'; detail?: string }> {
   // Incognito (the default) files nothing; a public project files only what was recorded after the switch.
   const since = (deps.publicSince ?? readPublicSince)(cwd)
-  if (!since) return { status: 'incognito', filed: 0 }
+  if (!since) {
+    const why = deps.publicSince ? undefined : ignoredModeReason(cwd)
+    return { status: 'incognito', filed: 0, ...(why ? { detail: `projectModes entry ignored: ${why}` } : {}) }
+  }
   const lockDir = dirname(getLoopsPath(sessionId, cwd))
   if (!acquireLock(lockDir, deps.now ?? Date.now(), LOOPS_LOCK, LOOPS_LOCK_TTL_MS)) return { status: 'locked', filed: 0 }
   try {

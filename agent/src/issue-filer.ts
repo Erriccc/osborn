@@ -9,7 +9,8 @@
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { ledgerDir, today } from './content/content-llm.js'
+import { today } from './content/content-llm.js'
+import { osbornHomeDir } from './lib/safe-artifact-path.js'
 import { cleanEnvKey } from './env-key.js'
 import { envWholeNumber } from './env-keys.js'
 import { outboundText, type FollowThroughItem, type KnownIssue } from './follow-through-client.js'
@@ -28,7 +29,7 @@ export function filerDailyCap(env: NodeJS.ProcessEnv = process.env): number | nu
   return raw?.trim() ? envWholeNumber(raw) || null : DEFAULT_FILER_DAILY_CAP
 }
 
-const capFile = () => join(ledgerDir(), 'issue-filer-cap.json')
+const capFile = () => join(osbornHomeDir(), 'issue-filer-cap.json')
 
 /** Issues the filer created today (UTC), kept on this machine. */
 export function filedToday(now = Date.now(), path = capFile()): number {

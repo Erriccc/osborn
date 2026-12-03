@@ -4,7 +4,7 @@
 // full-screen Files Explorer as the default surface; UI#17). Chat and voice
 // controls stay visible. The full-screen view is reachable only via "Expand".
 // The project code tree is NOT here; it belongs with the code/diff view (L16).
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { registerTab, type PanelTabProps } from './registry'
 import { usePanelData, type PanelData } from './PanelDataContext'
 import { JustMade } from './outputs/JustMade'
@@ -15,6 +15,7 @@ import {
   groupOutputs, groupByProject, searchOutputs, summarize, isNew, fmtSynced, projectOf, DAY_LABEL,
   type OutputFile,
 } from '@/lib/outputs-model'
+import { useTick } from '@/lib/use-tick'
 import type { GeneratedFile } from '../voice/shared'
 
 function Section({ title, hint, files, render }: { title: string; hint?: string; files: OutputFile[]; render: (f: OutputFile) => React.ReactNode }) {
@@ -27,17 +28,6 @@ function Section({ title, hint, files, render }: { title: string; hint?: string;
       {files.map(render)}
     </section>
   )
-}
-
-/** Re-render every `ms` while `enabled` (the tab is on screen); no timer for
- *  a hidden tab. */
-function useTick(ms: number, enabled: boolean) {
-  const [, setN] = useState(0)
-  useEffect(() => {
-    if (!enabled) return
-    const id = setInterval(() => setN((n) => n + 1), ms)
-    return () => clearInterval(id)
-  }, [ms, enabled])
 }
 
 export function OutputsTab({ active }: PanelTabProps) {

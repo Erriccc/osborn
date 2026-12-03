@@ -1,8 +1,10 @@
 'use client'
 
-import { useState, useEffect, useRef, useCallback, type ReactNode } from 'react'
+import { useState, useEffect, useRef, useCallback, useMemo, type ReactNode } from 'react'
 import { MessageBubble } from './MessageBubble'
 import { ApprovalCard, type PermissionRequest } from './PermissionModal'
+import { KeyMomentsRail } from './KeyMomentsRail'
+import { replayRows, type FileRestoreState, type PromptCheckpoint } from '@/lib/key-moments'
 import type { ChatMessage, SpeakingChunk } from './shared'
 
 // Suggestion prompts (AI SDK style)
@@ -18,6 +20,7 @@ export function ChatPanel({
   onSuggestionClick,
   activeResearch,
   speakingChunk,
+  liveUserText,
   onCopy,
   onLike,
   onIgnore,
@@ -26,12 +29,18 @@ export function ChatPanel({
   pendingPermission,
   onPermissionRespond,
   reviewMode,
+  promptCheckpoints,
+  fileRestore,
+  onRestoreStep,
+  canPostToX,
   corner,
 }: {
   messages: ChatMessage[]
   onSuggestionClick?: (text: string) => void
   activeResearch?: { taskId: string; task: string; toolCount: number } | null
   speakingChunk?: SpeakingChunk | null
+  // What the user has said so far in the turn being spoken (#711); '' hides it.
+  liveUserText?: string
   onCopy?: (msg: ChatMessage) => void
   onLike?: (msg: ChatMessage) => void
   onIgnore?: (msg: ChatMessage) => void
@@ -42,6 +51,11 @@ export function ChatPanel({
   pendingPermission?: PermissionRequest | null
   onPermissionRespond?: (response: 'allow' | 'deny' | 'always_allow') => void
   reviewMode?: boolean
+  promptCheckpoints?: PromptCheckpoint[]
+  fileRestore?: FileRestoreState | null
+  /** Posting to X is offered only in a public project (#779). */
+  canPostToX?: boolean
+  onRestoreStep?: (step: 'preview' | 'confirm' | 'close', checkpointId: string) => void
   // The call controls over the transcript: bottom-right below lg (the transcript
   // keeps bottom room for it), top-right on lg+ (the transcript keeps a right gutter).
   corner?: ReactNode
@@ -52,6 +66,11 @@ export function ChatPanel({
   const [showSpeakingPill, setShowSpeakingPill] = useState(false)
   const showSpeakingPillRef = useRef(false)
   const speakingElRef = useRef<HTMLElement | null>(null)
+  const allRows = useMemo(() => messages.filter(m => m.category !== 'log'), [messages])
+  // Replay: the rows up to a chosen moment. Nothing is sent or changed; a row that is gone (another session) ends it.
+  const [replayPick, setReplayAt] = useState<string | null>(null)
+  const replayAt = replayPick && allRows.some(r => r.id === replayPick) ? replayPick : null
+  const shown = useMemo(() => (replayAt ? replayRows(allRows, replayAt) : allRows), [allRows, replayAt])
 
   // Track whether the user is near the bottom of the scroll container.
   // We update this synchronously on every scroll event so the auto-scroll
@@ -83,7 +102,27 @@ export function ChatPanel({
     }
     // pendingPermission in deps: scroll the inline approval card into view when
     // it appears so a request never surfaces off-screen below the fold.
-  }, [messages, activeResearch, pendingPermission])
+    // liveUserText: the live bubble grows below the last message (#711).
+  }, [messages, activeResearch, pendingPermission, liveUserText])
+
+  // A new user turn while replaying ends the replay, so the live answer is never hidden.
+  const lastUserId = useMemo(() => [...allRows].reverse().find(r => r.role === 'user')?.id ?? null, [allRows])
+  const seenUserId = useRef(lastUserId)
+  useEffect(() => {
+    if (lastUserId !== seenUserId.current) { seenUserId.current = lastUserId; setReplayAt(null) }
+  }, [lastUserId])
+
+  // A restore panel belongs to the replay: leaving it (a new turn included) closes an unfinished preview; a running or finished restore keeps its panel until the user closes it.
+  useEffect(() => {
+    if (!replayAt && fileRestore && (fileRestore.phase === 'previewing' || fileRestore.phase === 'confirm')) onRestoreStep?.('close', fileRestore.checkpointId)
+  }, [replayAt, fileRestore, onRestoreStep])
+
+  // Entering, stepping or leaving a replay lands on the end of what is shown.
+  useEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight
+    isAtBottomRef.current = true
+    setShowJumpPill(false)
+  }, [replayAt])
 
   // Show "scroll to speaking" pill when the highlighted span is off-screen
   useEffect(() => {
@@ -112,7 +151,7 @@ export function ChatPanel({
 
   return (
     <div className="flex-1 relative min-h-0">
-      {showJumpPill && (
+      {showJumpPill && !replayAt && (
         <button
           onClick={() => {
             if (scrollRef.current) {
@@ -143,6 +182,7 @@ export function ChatPanel({
           </svg>
         </button>
       )}
+      <KeyMomentsRail rows={allRows} scrollRef={scrollRef} replayAt={replayAt} onReplay={setReplayAt} promptCheckpoints={promptCheckpoints} fileRestore={fileRestore} onRestoreStep={onRestoreStep} canPostToX={canPostToX} />
       {corner && <div className="absolute bottom-3 right-3 lg:bottom-auto lg:top-2 lg:right-2 z-20">{corner}</div>}
       <div
         ref={scrollRef}
@@ -192,9 +232,7 @@ export function ChatPanel({
       {/* Reading column — full width on phone/tablet, centered 3xl at lg+ so
           lines stop running 180 chars on wide monitors (Slack/Claude width). */}
       <div className="w-full lg:max-w-3xl lg:mx-auto space-y-1">
-      {(() => {
-        const shown = messages.filter(m => m.category !== 'log')
-        return shown.map((msg, i) => {
+      {shown.map((msg, i) => {
           // Slack-style grouping: show the avatar + sender name only on the
           // FIRST message of a run from the same sender (same role + kind).
           // System notices and fast-brain log lines never group.
@@ -204,8 +242,8 @@ export function ChatPanel({
             && msg.toolName !== 'fast-brain' && prev.toolName !== 'fast-brain'
             && kind(prev) === kind(msg)
           return (
+            <div key={msg.id} data-row-id={msg.id} className="empty:hidden">
             <MessageBubble
-              key={msg.id}
               message={msg}
               grouped={grouped}
               speakingChunk={speakingChunk}
@@ -215,9 +253,12 @@ export function ChatPanel({
               onReplay={() => onReplay?.(msg)}
               isLiked={likedIds?.has(msg.id)}
             />
+            </div>
           )
-        })
-      })()}
+        })}
+      {liveUserText?.trim() && (
+        <MessageBubble message={{ id: 'live-user', role: 'user', content: liveUserText, timestamp: new Date(0), isStreaming: true }} />
+      )}
       </div>
       {/* Inline research tracking spinner */}
       {activeResearch && (
