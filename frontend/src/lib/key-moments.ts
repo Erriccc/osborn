@@ -123,7 +123,7 @@ export function checkpointAt(rows: { id: string; role: string; content: string }
     if (r.role !== 'user') continue
     const text = norm(r.content)
     if (!text) continue
-    const hits = cn.flatMap((c, n) => (c && (c.startsWith(text) || text.startsWith(c)) ? [n] : []))
+    const hits = cn.flatMap((c, n) => (c && (c === text || (c.length >= 300 && text.startsWith(c))) ? [n] : []))
     if (hits.length === 1) return { rowId: r.id, checkpointId: checkpoints[hits[0]].id }
   }
   return null
