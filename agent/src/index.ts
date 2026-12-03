@@ -8,6 +8,7 @@ import './boot-secrets.js'
 import { voice, initializeLogger, type Agent } from '@livekit/agents'
 import { CloudTurnDetector } from './turn-detector-shim.js'
 import { SayPacer } from './say-pacer.js'
+import { SpeechLead, formatSpeechLead, type LeadSummary } from './speech-lead.js'
 import { speechRecord, appendSpeechRecord, type SpeechOutcome, type SpeechParts } from './speech-record.js'
 import { staleIdOnConsume, isStaleBlock, heardSlice, playedSeconds, expiredChars, isExpired, ReplayScheduler, takePending, putBack, settleAfterSay, expireDecision, foldsIntoCut, appendBlock, partitionForReplay, liveBlocks, joinBlocks, totalChars, UnheardGap, type SuppressedBlock } from './stale-turn.js'
 import {
@@ -4343,6 +4344,8 @@ async function main() {
   const isCutBlock = (id?: string) => (!!id && cutTurnIds.has(id)) || isStaleBlock(staleTurnId, id, (t) => !!currentLLM?.isRetiredTurnId(t))
   let currentTts: any = null
   const sayPacer = new SayPacer<SayItem>()
+  const speechLead = new SpeechLead()  // #454: how far reply text runs ahead of playback
+  const logLead = (s: LeadSummary | null) => { if (s) console.log(formatSpeechLead(s)) }
   let sayPumpTimer: NodeJS.Timeout | null = null
   const userTalking = () => userState === 'speaking' || speechTimeline.interimRecent()  // #720: no queued speech within 1.2 s of an interim
   function pumpSay() {
@@ -4412,6 +4415,7 @@ async function main() {
   function dropSpeech() {
     currentSpeechHandle = null
     activeSpeechHandles.clear()
+    logLead(speechLead.cut())
     for (const d of sayPacer.clear()) recordSpeech('stale', { messageId: d.messageId, unheard: d.text })
     cutTurnIds.clear()
   }
@@ -4441,6 +4445,7 @@ async function main() {
           const onPlaybackStarted = () => {
             playbackStartedAt = Date.now()
             sayPacer.started()
+            speechLead.audio()
             pumpSay()
             console.log(`🔊 [${sayId}] audio first frame out (playbackStarted)`)
             markAudio()
@@ -4461,9 +4466,11 @@ async function main() {
         handle.addDoneCallback((sh: any) => {
           activeSpeechHandles.delete(sh)
           sayPacer.finished()
+          if (!sh.interrupted) logLead(speechLead.finished(data.text.length))
           if (!sh.interrupted) pumpSay()  // before the settle below: a next chunk becomes currentSpeechHandle
           if (sh.interrupted) {
             console.log(`🔇 [${sayId}] session.say INTERRUPTED`)
+            logLead(speechLead.cut())
             flushQueuedSpeech()
             const audioOutput = (currentSession as any)?.output?.audio
             const sdkTranscript = audioOutput?.lastPlaybackEvent?.synchronizedTranscript
@@ -5702,6 +5709,7 @@ async function main() {
       }
 
       sayPacer.enqueue(item)
+      speechLead.enqueued(item.text.length)
       pumpSay()
     })
 
