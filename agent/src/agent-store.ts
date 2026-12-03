@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { homedir } from 'node:os'
 import { parse as parseYaml } from 'yaml'
 import { storeName } from './store-name.js'
+import { isAnthropicBase } from './env-key.js'
 export { storeName }
 
 /** The packaged `osborn` plugin (agent/plugin): its skills are core and load prefixed `osborn:`. Resolves the same from src/ and dist/. */
@@ -159,10 +160,28 @@ export function parseRoleModels(raw: unknown): Partial<Record<Role, string>> {
   const out: Partial<Record<Role, string>> = {}
   if (typeof raw !== 'string') return out
   for (const part of raw.split(',')) {
-    const [role, id] = part.split('=').map((x) => x.trim())
+    const i = part.indexOf('=')
+    if (i < 0) continue
+    const role = part.slice(0, i).trim(), id = part.slice(i + 1).trim()
     if ((ROUTABLE_ROLES as readonly string[]).includes(role) && /^[A-Za-z0-9][A-Za-z0-9._\/:~-]{0,100}$/.test(id || '')) out[role as Role] = id
   }
   return out
+}
+
+let roleModelsWarned = ''
+/**
+ * OSBORN_ROLE_MODELS, only where it can work: ANTHROPIC_BASE_URL must name a non-Anthropic gateway and
+ * CLAUDE_CODE_SUBAGENT_MODEL_FORCE must be unset (it overrides each agent's model). Otherwise logs once and returns {}.
+ */
+export function roleModelsFromEnv(env: NodeJS.ProcessEnv = process.env): Partial<Record<Role, string>> {
+  const map = parseRoleModels(env.OSBORN_ROLE_MODELS)
+  if (!Object.keys(map).length) return map
+  const why = isAnthropicBase(env.ANTHROPIC_BASE_URL)
+    ? 'ANTHROPIC_BASE_URL is not a non-Anthropic gateway'
+    : env.CLAUDE_CODE_SUBAGENT_MODEL_FORCE ? 'CLAUDE_CODE_SUBAGENT_MODEL_FORCE overrides every agent model' : ''
+  if (!why) return map
+  if (roleModelsWarned !== why) { roleModelsWarned = why; console.log(`[role-models] ignored: ${why}`) }
+  return {}
 }
 
 export const AGENT_LIMITS = { name: 40, description: 500, prompt: 20000 } as const

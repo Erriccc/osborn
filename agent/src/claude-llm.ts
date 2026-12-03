@@ -39,8 +39,7 @@ import { stripInjected } from './content/lens-strip.js'
 import { outboundText } from './follow-through-client.js'
 import { writeLastSession } from './content/lens-paths.js'
 import { parseStewardVerdict, appendStewardRecord, agentResultRecord, githubIssueBase, type StewardRecord } from './steward-verdict.js'
-import { ROLES, EDIT_TOOLS, parseRoleModels, roleOf, coreRole, installsSkillsSilently, parseFrontMatter, OSBORN_PLUGINS, PLUGIN_DIR, type Role, type WriteRule } from './agent-store.js'
-import { isAnthropicBase } from './env-key.js'
+import { ROLES, EDIT_TOOLS, roleModelsFromEnv, roleOf, coreRole, installsSkillsSilently, parseFrontMatter, OSBORN_PLUGINS, PLUGIN_DIR, type Role, type WriteRule } from './agent-store.js'
 import { isOwnApiCurl } from './canvas-key.js'
 import { currentIdOnPush } from './stale-turn.js'
 import { markPush, markHookDone } from './turn-timing.js'
@@ -597,60 +596,25 @@ export function shouldRestartForAuth(
 }
 
 /**
- * Apply turbo override to an agents roster.
- * When turbo is true returns a DEEP COPY with every agent's model set to
- * FAST_MODEL, except the built-in steward and reviewer (by core name; a fork of one is moved), which keep their own. When false returns the input object unchanged (zero allocation).
- * NEVER mutates the input — NAMED_AGENTS and DB-sourced rows are untouched.
+ * Apply the model overrides to an agents roster, returning a deep copy (the input is never mutated; it is
+ * returned as is when neither applies). A built-in writer/tester named in `roleModels` (#703, see
+ * roleModelsFromEnv) gets that id; else turbo sets FAST_MODEL, except for the built-in steward and
+ * reviewer (by core name; a fork of one is moved), which keep their own.
  */
 export function applyTurbo(
   agents: Record<string, any>,
   turbo: boolean,
+  roleModels: Partial<Record<string, string>> = {},
 ): Record<string, any> {
-  if (!turbo) return agents
-  const out: Record<string, any> = {}
-  for (const [name, agent] of Object.entries(agents)) {
-    // The quality gates keep their own model: turbo never downgrades the steward or reviewer (#703).
-    const gate = coreRole(name, NAMED_AGENTS)
-    out[name] = gate === 'steward' || gate === 'reviewer' ? agent : { ...agent, model: FAST_MODEL }
-  }
-  return out
-}
-
-/**
- * Per-role model routing (#703): a built-in writer/tester named in `roleModels` (OSBORN_ROLE_MODELS,
- * see parseRoleModels) gets that model id; every other agent, and every user agent, keeps its own.
- * Off (returns the input) when the map is empty. NEVER mutates the input. Does not touch the
- * process-wide Opus/Sonnet/Haiku aliases, so the reasoner, steward and reviewer are unaffected.
- */
-export function applyRoleModels(
-  agents: Record<string, any>,
-  roleModels: Partial<Record<string, string>>,
-): Record<string, any> {
-  if (!Object.keys(roleModels).length) return agents
+  if (!turbo && !Object.keys(roleModels).length) return agents
   const out: Record<string, any> = {}
   for (const [name, agent] of Object.entries(agents)) {
     const role = coreRole(name, NAMED_AGENTS)
     const id = role ? roleModels[role] : undefined
-    out[name] = id ? { ...agent, model: id } : agent
+    out[name] = id ? { ...agent, model: id }
+      : turbo && role !== 'steward' && role !== 'reviewer' ? { ...agent, model: FAST_MODEL } : agent
   }
   return out
-}
-
-let roleModelsWarned = ''
-/**
- * OSBORN_ROLE_MODELS, only where it can work (#703): ANTHROPIC_BASE_URL must name a non-Anthropic gateway (a model id
- * Anthropic does not serve would fail every writer/tester call) and CLAUDE_CODE_SUBAGENT_MODEL_FORCE must be unset
- * (it overrides each agent's own model, as the z.ai and OpenRouter fallbacks do). Otherwise logs once and returns {}.
- */
-export function roleModelsFromEnv(env: NodeJS.ProcessEnv = process.env): Partial<Record<Role, string>> {
-  const map = parseRoleModels(env.OSBORN_ROLE_MODELS)
-  if (!Object.keys(map).length) return map
-  const why = isAnthropicBase(env.ANTHROPIC_BASE_URL)
-    ? 'ANTHROPIC_BASE_URL is not a non-Anthropic gateway'
-    : env.CLAUDE_CODE_SUBAGENT_MODEL_FORCE ? 'CLAUDE_CODE_SUBAGENT_MODEL_FORCE overrides every agent model' : ''
-  if (!why) return map
-  if (roleModelsWarned !== why) { roleModelsWarned = why; console.log(`[role-models] ignored: ${why}`) }
-  return {}
 }
 
 /**
@@ -977,8 +941,8 @@ export class ClaudeLLM extends llm.LLM {
   #storeUpdating: boolean = false
   #storeUpdateAgain: { sessionId: string; workingDir: string; mainOnly: boolean } | null = null
 
-  // Turbo mode — when true, every spawned agent (main + sub-agents) runs on
-  // FAST_MODEL regardless of individual model config. Default off = no-op.
+  // Turbo mode — when true, the main agent and every sub-agent except the built-in steward and reviewer
+  // (see applyTurbo) run on FAST_MODEL regardless of individual model config. Default off = no-op.
   #turbo: boolean = false
 
   // Phone call — when true, the PreToolUse hook denies every tool (talk-only
@@ -1218,8 +1182,8 @@ export class ClaudeLLM extends llm.LLM {
   }
 
   /**
-   * Enable/disable Turbo mode. When on, the main model and every sub-agent
-   * spawn on FAST_MODEL. Takes effect at the next query cold start.
+   * Enable/disable Turbo mode. When on, the main model and the sub-agents
+   * (not the built-in steward and reviewer, see applyTurbo) spawn on FAST_MODEL. Takes effect at the next query cold start.
    */
   setTurbo(on: boolean): void {
     this.#turbo = on
@@ -3433,15 +3397,10 @@ class ClaudeLLMStream extends llm.LLMStream {
         // DB-backed definitions (opts.agents, via set_agents) take precedence.
         // TURBO BYPASS: when turbo is on and no custom agents were provided,
         // opts.agents is undefined — the ?? NAMED_AGENTS fallback would skip
-        // the override entirely. Explicitly apply applyTurbo(NAMED_AGENTS)
+        // the override entirely. Always go through applyTurbo
         // so built-in agents (except the steward and reviewer) get FAST_MODEL when turbo is on.
         agents: applyGrounding(
-          applyRoleModels(
-            this.#llmRef.turbo
-              ? applyTurbo(this.#opts.agents ?? NAMED_AGENTS, true)
-              : (this.#opts.agents ?? NAMED_AGENTS),
-            roleModelsFromEnv(),
-          ),
+          applyTurbo(this.#opts.agents ?? NAMED_AGENTS, this.#llmRef.turbo, roleModelsFromEnv()),
           this.#sessionId,
           this.#opts.workingDirectory,
         ),
