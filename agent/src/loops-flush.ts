@@ -19,6 +19,18 @@ import { orderForDispatch } from './project-backlog.js'
 import { osbornFrontendUrl } from './pushover.js'
 import { ignoredModeReason, readProjectLink, readPublicSince } from './config.js'
 
+/** Periodic sweep (#452): a second net for ledgers the live flush missed (a crash, a forgotten session). */
+export const SWEEP_ACTIVE_MS = 25 * 60_000
+export const SWEEP_QUIET_MS = 24 * 60 * 60_000
+
+/** Every 25 minutes while a session is connected, else once a day. */
+export const sweepDue = (now: number, lastAt: number, active: boolean): boolean =>
+  now - lastAt >= (active ? SWEEP_ACTIVE_MS : SWEEP_QUIET_MS)
+
+/** A ledger the sweep may file: not written for `idleMs` and not a live session's. */
+export const sweepable = (mtimeMs: number, now: number, idleMs: number, live: ReadonlySet<string>, sessionId: string): boolean =>
+  now - mtimeMs >= idleMs && !live.has(sessionId)
+
 export type FlushStatus = 'locked' | 'incognito' | 'nothing' | 'no-repo' | 'no-token' | 'error' | 'capped' | 'done'
 
 export interface FlushDeps {

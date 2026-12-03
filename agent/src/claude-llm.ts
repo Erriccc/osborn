@@ -3444,8 +3444,9 @@ class ClaudeLLMStream extends llm.LLMStream {
                 this.#eventEmitter.emit('steward_verdict', verdict)
                 if (input?.agent_id) this.#llmRef.noteWorkShown(loopIds.work(String(input.agent_id)), input?.session_id)
               } else if (atRole && ROLES[atRole].resultCard) {
-                // A writer's or tester's return as a transcript entry (#212), same sidecar.
-                const result = agentResultRecord(String(at), atRole, msg)
+                // A sub-agent's return as a transcript entry with the full text (#212, #837), same sidecar;
+                // a researcher or planner is marked while its verifier is still to run.
+                const result = agentResultRecord(String(at), atRole, msg, undefined, ROLES[atRole].chain?.[0])
                 if (result) {
                   // A tested change becomes a follow-through item (#373); the flush files it only for a public project.
                   const tested = atRole === 'tester' ? testedChangeRecord(msg) : null
