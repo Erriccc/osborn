@@ -1,4 +1,4 @@
--- 026: cloud project memory (#626 part 3, #583).
+-- 028: cloud project memory (#626 part 3, #583).
 --
 -- A mirror of the local project index, so agents on GitHub Actions, cloud
 -- sessions and other machines can read prior decisions over the network.
