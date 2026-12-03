@@ -68,7 +68,7 @@ export function listPackets(dir: string, core: CoreAgents): PacketListing[] {
     const path = join(root, file)
     let p: any, raw: string
     const refused = readRefusal(path, MAX_BYTES)
-    if (refused) return { file, errors: [refused === 'too large' ? 'larger than 200 KB' : refused] }
+    if (refused) return { file, errors: [refused === 'too large' ? `larger than ${MAX_BYTES / 1000} KB` : refused] }
     try { raw = readFileSync(path, 'utf8') } catch { return { file, errors: ['unreadable'] } }
     try { p = JSON.parse(raw) } catch { return { file, errors: ['not valid JSON'] } }
     const errors = validatePacket(p, core)

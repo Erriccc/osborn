@@ -1,5 +1,5 @@
 /**
- * Donation credit ledger (#570, #565): a log in `$OSBORN_HOME/credits/<hash of project dir>.jsonl` (machine-side, outside the project tree: the agent's pre-approved Bash can write the project tree, a cloned repo can ship a file there, and donor names would be committed). Nothing enforces append-only on the file yet; a payment webhook must be its only writer. A donor pays a payment
+ * Donation credit ledger (#570, #565): a log in `$OSBORN_HOME/credits/<hash of project dir>.jsonl` (machine-side, outside the project tree: a cloned repo can ship a file there, and donor names would be committed). The agent's pre-approved Bash can still write it and nothing enforces append-only yet; a payment webhook must be its only writer before a balance is trusted. A donor pays a payment
  * partner (merchant of record, never us); the confirmed payment becomes a `donate` entry, and agent runs `spend` it.
  * Nobody's API key is held. A balance is always the fold of the log; a spend draws from the oldest donations first and
  * records which, so each donation shows where its credit went. Amounts are whole US cents.
