@@ -153,6 +153,15 @@ t('an item recapped unfiled is recapped again once filed, then done', () => {
   assert.deepEqual(L.takeLoopsRecap(cwd), [])
 })
 
+t('an unfiled plan_file is not recapped; a filed one is', () => {
+  L.appendLoopRecord('u-plan', cwd, { kind: 'plan_file', id: 'plan:abc', text: 'Plan file plan.md: Ship it', source: 'inferred', origin: 'tool', fg: true })
+  assert.deepEqual(L.takeLoopsRecap(cwd), [])
+  L.appendLoopRecord('u-plan', cwd, { kind: 'filed', id: 'plan:abc', url: 'https://github.com/o/r/issues/88', at: '2026-11-21T00:00:00.000Z' })
+  const r = L.takeLoopsRecap(cwd)
+  assert.equal(r.length, 1)
+  assert.equal(r[0].url, 'https://github.com/o/r/issues/88')
+})
+
 t('forged kinds are ignored and do not break the recap', () => {
   for (const k of ['__proto__', 'hasOwnProperty', 'isPrototypeOf', 'constructor', 'toString', 'valueOf']) {
     L.appendLoopRecord('u-forge', cwd, { kind: k as any, id: `f:${k}`, text: `forged ${k}`, origin: 'tool', fg: true })

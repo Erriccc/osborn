@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { readFileSync } from 'node:fs'
 import { parse as parseYaml } from 'yaml'
-import { parseLiveChecks, liveCheckRefusal, liveEligible, claimedItems, proofComment, actEvidenceVerdict, runLive, proofIssues, PROOF_MARKER, LIVE_MARKER, SITE } from '../../scripts/post-merge-check.js'
+import { parseLiveChecks, liveCheckRefusal, liveEligible, claimedItems, proofComment, actEvidenceVerdict, runLive, proofIssues, PROOF_MARKER, LIVE_MARKER, SITE, checkRefusal, destructiveRefusal, DESTRUCTIVE, serve, serveRefusal, SIGNED_IN_EMAIL } from '../../scripts/post-merge-check.js'
 import { linkedIssue } from '../../scripts/issue-sweep.js'
 
 const body = [
@@ -58,13 +58,15 @@ assert.match(actEvidenceVerdict([], fx)!, /could not be verified/, 'a reported n
 assert.match(actEvidenceVerdict([], {})!, /could not be verified/, 'no effect urls')
 
 // Stub engine: a mode per scenario; /events streams the navigations /act reports.
-type Mode = { down?: boolean; tab503?: boolean; value?: string; navs?: string[] | null; effect?: object }
+type Mode = { down?: boolean; tab503?: boolean; value?: string; navs?: string[] | null; effect?: object; email?: string; junk?: string }
 let mode: Mode = {}
 const calls: string[] = []
+const heads: any[] = []
+const TEST_ACCOUNT = 'tester@example.com'
 const sse = new Set<any>()
 const srv = createServer((req, res) => {
   const path = req.url!.split('?')[0]
-  calls.push(`${req.method} ${path}`)
+  calls.push(`${req.method} ${path}`); heads.push(req.headers)
   const base = `http://127.0.0.1:${(srv.address() as any).port}`
   const json = (j: object, status = 200) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(j)) }
   if (mode.down) return json({ ok: false, code: 'unavailable' }, 503)
@@ -77,7 +79,8 @@ const srv = createServer((req, res) => {
   req.on('data', (d) => { raw += d })
   req.on('end', () => {
     const b = raw ? JSON.parse(raw) : {}
-    if (path === '/tab') return mode.tab503 && b.op === 'open' ? json({ ok: false }, 503) : json({ ok: true })
+    if (path === '/tab') return mode.tab503 && b.op === 'open' ? json({ ok: false, code: mode.junk, error: 'RAW-ENGINE-ERROR' }, 503) : json({ ok: true })
+    if (path === '/eval' && b.expression === SIGNED_IN_EMAIL) return json({ ok: true, value: mode.email ?? TEST_ACCOUNT })
     if (path === '/eval') return json({ ok: true, value: b.expression === 'location.href' ? `${SITE}/pricing` : mode.value ?? 'true' })
     if (path === '/act') {
       for (const u of mode.navs ?? []) for (const c of sse) c.write(`data: ${JSON.stringify({ event: 'navigation', url: u, tab: 0 })}\n\n`)
@@ -151,6 +154,103 @@ assert.match(posts[1].body, /stays open until it does/)
 posts = await run({ navs: [`${SITE}/pricing/team`], effect: fx }, { due: [proofPr] })
 assert.deepEqual(closed, [], 'an issue already closed is not closed again')
 assert.match(posts[1].body, /owner decides whether to close/)
+
+// The refusal runLive applies, now shared with the issue-agent helper.
+assert.equal(checkRefusal({ path: '/pricing', instruction: 'open the team plan', expected: 'x' }), null)
+for (const i of ['show my API key', 'open Settings', 'go to admin', 'copy the token'])
+  assert.match(checkRefusal({ path: '/pricing', instruction: i, expected: 'x' })!, /names keys/, i)
+assert.match(checkRefusal({ path: '/settings', instruction: '', expected: 'x' })!, /refused page/)
+
+// Destructive instructions: one constant, word starts, case-insensitive.
+assert.ok(DESTRUCTIVE.includes('delete'))
+for (const i of ['Delete the first note', 'deleting notes', 'REMOVE it', 'erase history', 'cancel my subscription', 'Close the account', 'revoke access', 'removed items'])
+  assert.ok(destructiveRefusal(i), `refuses: ${i}`)
+for (const i of ['open the first note', 'select the remote tab', 'cancel the dialog', 'close the menu', 'add a note to my account', ''])
+  assert.equal(destructiveRefusal(i), null, `allows: ${i}`)
+
+// The signed-in email eval reads Supabase's chunked base64 cookie or localStorage, and nothing else.
+const evalIn = (cookie: string, ls: Record<string, string> = {}) => new Function('document', 'localStorage', 'atob', `return ${SIGNED_IN_EMAIL}`)(
+  { cookie }, { length: Object.keys(ls).length, key: (i: number) => Object.keys(ls)[i], getItem: (k: string) => ls[k] ?? null }, (s: string) => Buffer.from(s, 'base64').toString('binary'))
+const sess = (email: string) => JSON.stringify({ access_token: 'AT', refresh_token: 'RT', user: { email } })
+const b64 = 'base64-' + Buffer.from(sess('Tester@example.com')).toString('base64url')
+assert.equal(evalIn(`a=1; sb-ref-auth-token.0=${b64.slice(0, 20)}; sb-ref-auth-token.1=${b64.slice(20)}`), TEST_ACCOUNT, 'chunked base64 cookie')
+assert.equal(evalIn(`sb-ref-auth-token=${encodeURIComponent(sess('owner@example.com'))}`), 'owner@example.com', 'plain JSON cookie')
+assert.equal(evalIn('', { 'sb-ref-auth-token': sess(TEST_ACCOUNT) }), TEST_ACCOUNT, 'localStorage')
+assert.equal(evalIn(''), '', 'signed out')
+assert.equal(evalIn(`sb-a-auth-token=${encodeURIComponent(sess('x@y.z'))}`, { 'sb-b-auth-token': sess(TEST_ACCOUNT) }), '', 'two accounts: ambiguous')
+assert.ok(!/AT|RT/.test(evalIn(`sb-ref-auth-token=${encodeURIComponent(sess(TEST_ACCOUNT))}`)), 'never the tokens')
+
+// Helper start rules.
+assert.match(serveRefusal({ OSBORN_ENGINE_TOKEN: 'x' }, '7', 'x', TEST_ACCOUNT)!, /environment/)
+assert.match(serveRefusal({ OSBORN_TEST_ACCOUNT_EMAIL: TEST_ACCOUNT }, '7', 'x', TEST_ACCOUNT)!, /environment/)
+assert.match(serveRefusal({}, 'person:me', 'x', TEST_ACCOUNT)!, /issue or PR number/)
+assert.match(serveRefusal({}, '7', '', TEST_ACCOUNT)!, /stdin/)
+assert.match(serveRefusal({}, '7', 'x', '')!, /test account email/, 'no account: refuse to start')
+assert.equal(serveRefusal({}, '7', 'x', TEST_ACCOUNT), null)
+
+// The issue-agent helper, in front of the same fake engine.
+const TOKEN = 'tok-SECRET-0123456789'
+const helper = await serve({ port: 0, driver: '7', token: TOKEN, account: 'Tester@Example.com', base, sleep: async () => {} })
+const haddr = helper.address() as any
+assert.equal(haddr.address, '127.0.0.1', 'loopback only')
+const hurl = `http://127.0.0.1:${haddr.port}`
+const ask = async (body: unknown, { path = '/check', type = 'application/json', method = 'POST' } = {}) => {
+  const r = await fetch(`${hurl}${path}`, { method, headers: { 'Content-Type': type }, body: method === 'GET' ? undefined : typeof body === 'string' ? body : JSON.stringify(body) })
+  const text = await r.text()
+  return { status: r.status, text, j: text ? JSON.parse(text) : null }
+}
+let checks = 0
+const check = async (m: Mode, body: object) => { mode = m; calls.length = 0; heads.length = 0; checks++; return ask(body) }
+
+assert.equal((await ask(null, { path: '/', method: 'GET' })).status, 404)
+assert.equal((await ask({}, { path: '/act' })).status, 404, 'no other engine route')
+assert.equal((await ask({}, { path: '/check', method: 'GET' })).status, 404)
+assert.equal((await ask({ path: '/pricing', expected: 'x' }, { type: 'text/plain' })).status, 415)
+assert.equal((await ask('{"path":"' + 'a'.repeat(5000) + '"}')).status, 413)
+assert.equal((await ask('not json')).status, 400)
+assert.equal((await ask({ path: '/pricing' })).status, 400, 'expected text required')
+
+let h = await check({ navs: [`${SITE}/pricing/team`], effect: fx }, { path: '/pricing', instruction: 'open the team plan', expected: 'Plans', driver: 'person:owner@x', profile: 'owner', url: 'https://evil.com' })
+assert.equal(h.status, 200)
+assert.deepEqual(Object.keys(h.j).sort(), ['evidence', 'kind', 'reason'])
+assert.equal(h.j.kind, 'pass')
+assert.match(h.j.evidence, /media\/act\.mp4/, 'video when every page was allowed')
+const control = heads.filter((_, i) => calls[i] !== 'GET /health')
+assert.ok(control.length > 0 && control.every((x) => x['x-driver-id'] === 'issue-agent-7' && x['x-engine-token'] === TOKEN && !('x-profile' in x)), 'fixed driver id, the token, no profile; request fields ignored')
+assert.ok(!calls.some((c) => c.includes('evil')))
+assert.ok(calls.filter((c) => c === 'POST /tab').length === 2, 'tab opened and closed')
+
+h = await check({ navs: [`${SITE}/settings`, `${SITE}/pricing/team`], effect: fx }, { path: '/pricing', instruction: 'open the team plan', expected: 'Plans' })
+assert.match(h.j.evidence, /video withheld, the action passed through a refused page/)
+assert.ok(!/media\/act\./.test(h.j.evidence))
+
+for (const body of [{ path: '/settings', instruction: '', expected: 'x' }, { path: '/library', instruction: 'Delete the first note', expected: 'x' }, { path: '/pricing', instruction: 'show the API key', expected: 'x' }]) {
+  h = await check({}, body)
+  assert.equal(h.j.kind, 'refused', JSON.stringify(body))
+  assert.equal(calls.length, 0, 'refused before any engine call')
+}
+
+h = await check({ email: 'owner@example.com' }, { path: '/pricing', instruction: 'open the team plan', expected: 'Plans' })
+assert.equal(h.j.kind, 'refused')
+assert.match(h.j.reason, /not signed in as the test account/)
+assert.equal(h.j.evidence, '')
+assert.ok(!calls.includes('POST /act'), 'nothing done as another account')
+assert.equal(calls.filter((c) => c === 'POST /tab').length, 2, 'its tab is closed')
+h = await check({ email: '' }, { path: '/pricing', instruction: '', expected: 'Plans' })
+assert.equal(h.j.kind, 'refused', 'signed out or unreadable: fail closed')
+
+h = await check({ tab503: true, junk: TOKEN }, { path: '/pricing', instruction: '', expected: 'Plans' })
+assert.equal(h.j.kind, 'infra')
+assert.ok(!h.text.includes(TOKEN), 'the token never comes back')
+assert.match(h.j.reason, /\[redacted\]/, 'an engine code holding the token is scrubbed')
+assert.ok(!h.text.includes('RAW-ENGINE-ERROR'), 'no raw engine body')
+
+while (checks < 15) assert.notEqual((await check({}, { path: '/pricing', instruction: '', expected: 'Plans' })).j.reason, undefined)
+h = await check({}, { path: '/pricing', instruction: '', expected: 'Plans' })
+assert.equal(h.status, 429)
+assert.match(h.j.reason, /budget of 15/)
+assert.equal(calls.length, 0)
+helper.close()
 
 for (const c of sse) c.end()
 srv.closeAllConnections()

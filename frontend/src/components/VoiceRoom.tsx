@@ -63,7 +63,7 @@ import { resolveTabId } from './panel/registry'
 import type { GithubConnectState } from './voice/GithubConnectCard'
 import { isOAuthInProgress, shouldAutoOpenAuthModal } from '@/lib/connect-gate'
 import { AUTO_OPEN_OUTPUTS_ON_WRITE, CONTENT_REPLY_TIMEOUT_MS, LOAD_ERROR_NO_REPLY, LEGACY_FAVORITES_KEY, contentRequestFor, favoriteRepairAction, favoritesStorageKey, isSensitivePath, favoriteSaveOutcome, regeneratePrompt, fileFromToolEvent, fileIdentity, isImageName, markUnread, replaceArtifacts, timeUnderDay, toMs, upsertAgentFile } from '@/lib/outputs-model'
-import { FLOOR_MAX, afterAnalyserBuild, bargeInTiming, duckOnset, planAgentTrack, type AgentTrackState, learnEchoFloor, liftEchoFloor } from '@/lib/echo-floor'
+import { FLOOR_MAX, afterAnalyserBuild, bargeInTiming, duckOnset, planAgentTrack, type AgentTrackState, learnEchoFloor, liftEchoFloor, duckRestoreHoldMs, shouldLiftOnRestore } from '@/lib/echo-floor'
 
 // Folder icon: the workspace chip, its More-menu row below pane-xl, and Files Explorer.
 const FOLDER_ICON_PATH = 'M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z'
@@ -1219,7 +1219,6 @@ function VoiceRoomInner({
     // Onset adapts to the leftover echo of the agent's voice in YOUR mic: a fixed
     // 0.04 made people raise their voice before the duck engaged.
     const ONSET_HOLD_MS = 50  // sustained over onset before ducking (ignore single clicks/pops)
-    const QUIET_HOLD_MS = 250 // quiet this long while ducked ⇒ false trigger ⇒ restore
     const RAMP = 0.18         // per-frame lerp toward target → click-free ramp (~tens of ms)
     const AUDIBLE = 0.01, AUDIBLE_HOLD_MS = 300 // agent audio counts as playing for 300ms after it was heard
 
@@ -1227,6 +1226,7 @@ function VoiceRoomInner({
     let targetVol = 1
     let aboveSince = 0
     let belowSince = 0
+    let voicedMs = 0 // time over the onset since the duck engaged
     let raf = 0
     let lastSpeaking: boolean | null = null
     let peak = 0 // peak mic level since the last speaking edge
@@ -1236,6 +1236,7 @@ function VoiceRoomInner({
     let lastLevelPub = 0
 
     // Log a missing agent track / setVolume once per state change, not per frame.
+    // iOS/iPadOS: WebKit ignores el.volume, so the duck there is the agent's (agent/src/duck.ts); no Web Audio mix (#881 muted the agent on swipe-away).
     let lastMissing: string | null = null
     const applyVolume = (v: number, quiet = false) => {
       const t = agentAudioTrackRef.current as { setVolume?: (v: number) => void } | null
@@ -1308,10 +1309,11 @@ function VoiceRoomInner({
         const onset = duckOnset(echoFloorRef.current)
         if (vol > onset) {
           belowSince = 0
+          if (targetVol !== 1) voicedMs += dt
           if (!aboveSince) aboveSince = now
           if (targetVol === 1 && now - aboveSince >= ONSET_HOLD_MS) {
             targetVol = DUCK_LEVEL
-            duckOnsetAt = aboveSince; duckedAt = now; duckVol = vol
+            duckOnsetAt = aboveSince; duckedAt = now; duckVol = vol; voicedMs = 0
             setBargeIn(true)
             console.log(`🦆 [duck] engaged: mic=${vol.toFixed(3)} onset=${onset.toFixed(3)} msSinceOnset=${Math.round(now - aboveSince)} → ${DUCK_LEVEL}`)
           }
@@ -1320,14 +1322,15 @@ function VoiceRoomInner({
           if (targetVol === 1 && agentAudible) echoFloorRef.current = learnEchoFloor(echoFloorRef.current, vol, dt)
           aboveSince = 0
           if (!belowSince) belowSince = now
-          if (targetVol !== 1 && now - belowSince >= QUIET_HOLD_MS) {
+          if (targetVol !== 1 && now - belowSince >= duckRestoreHoldMs(voicedMs)) {
             targetVol = 1
             // A duck nobody kept talking through was probably the agent's own echo: lift the
             // onset to just above what tripped it, so the same echo cannot flicker the duck.
-            echoFloorRef.current = liftEchoFloor(echoFloorRef.current, duckVol)
+            // The agent still audible at the restore also means no real barge-in (a real one stops it).
+            if (shouldLiftOnRestore(voicedMs, agentAudible)) echoFloorRef.current = liftEchoFloor(echoFloorRef.current, duckVol)
             duckOnsetAt = 0; duckedAt = 0
             setBargeIn(false)
-            console.log(`🦆 [duck] restore: false trigger (mic=${vol.toFixed(3)} quiet ${Math.round(now - belowSince)}ms)`)
+            console.log(`🦆 [duck] restore: quiet after ${Math.round(voicedMs)}ms of voice (mic=${vol.toFixed(3)} quiet ${Math.round(now - belowSince)}ms)`)
           }
         }
       }
@@ -2945,7 +2948,7 @@ function VoiceRoomInner({
         // A named sub-agent finished (#212): persisted by the agent, rebuilt on reload by buildPriorItems.
         const at = typeof data.at === 'string' ? data.at : new Date().toISOString()
         setMessages(prev => [...prev, agentResultRow(`agent-result-${Date.now()}-${Math.random()}`, {
-          agent: String(data.agent), ...(data.role ? { role: String(data.role) } : {}), result: data.result, at,
+          agent: String(data.agent), ...(data.role ? { role: String(data.role) } : {}), result: data.result, at, ...(data.checkedBy ? { checkedBy: String(data.checkedBy) } : {}),
         })])
       } else if (data.type === 'steward_gate') {
         // The steward sign-off gate advised on or refused a commit / push / PR. Persisted by the agent (#254).
@@ -5032,15 +5035,6 @@ function VoiceRoomInner({
                 </div>
                 <AudioControls compact />
               </div>
-
-              {/* Sessions */}
-              <button onClick={() => { handleLoadSessions(); setShowMobileMenu(false) }}
-                className="w-full flex items-center gap-3 px-3 py-3 rounded-xl hover:bg-gray-800 transition-colors text-left">
-                <svg className="w-5 h-5 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-                </svg>
-                <span className="text-sm text-gray-200">Session History</span>
-              </button>
 
               {/* No Disconnect row (3-6-9, 2026-10-24): the red End pill is a
                   permanent primary control in the composer strip, so a tray

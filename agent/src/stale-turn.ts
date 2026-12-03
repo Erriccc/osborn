@@ -1,3 +1,5 @@
+import { USER_QUIET_MS } from './speech-timeline.js'
+
 /**
  * Stale-turn rule (#456). A barge-in only makes the cut-off turn stale once the
  * pipeline consumes the interruption context (it then interrupts the turn, so
@@ -7,11 +9,20 @@
  * one is marked. Blocks without a messageId always pass.
  */
 export function staleIdOnConsume(
-  ctx: { spokenText: string; messageId?: string } | null,
+  ctx: { spokenText: string; heardNothing?: boolean; messageId?: string } | null,
   current: string | null,
 ): string | null {
-  return ctx && ctx.spokenText && ctx.messageId ? ctx.messageId : current
+  return ctx && wasCut(ctx) && ctx.messageId ? ctx.messageId : current
 }
+
+/** A barge-in cut the reply: some of it was heard, or the cut came before its first audio frame (`heardNothing`, #675). */
+export const wasCut = (ctx: { spokenText: string; heardNothing?: boolean } | null | undefined): boolean =>
+  !!ctx && (!!ctx.spokenText || !!ctx.heardNothing)
+
+/** An unplayed chunk flushed right behind a cut folds into it (keeps its boundary) while the cut is under `FOLD_WINDOW_MS` old (#675). */
+const FOLD_WINDOW_MS = 2000
+export const foldsIntoCut = (li: { spokenText: string; heardNothing?: boolean; timestamp: number } | null | undefined, now: number): boolean =>
+  !!li && wasCut(li) && now - li.timestamp < FOLD_WINDOW_MS
 
 /** Stale when the turn was consumed as interrupted (#456) or retired by a successful interrupt (#539 D). */
 export function isStaleBlock(
@@ -25,12 +36,23 @@ export function isStaleBlock(
 /**
  * Text heard of a block when only `chars` characters are known to have played:
  * cut at the last whitespace at or before `chars`, or at `chars` when the first word is longer.
- * When nothing measurable played, only the first word counts as heard: never the whole block (#675).
+ * Callers pass a position that has played; a cut before the first frame heard nothing and does not call this (#675).
  */
 export function heardSlice(text: string, chars: number): string {
   const n = Math.max(0, Math.min(Math.round(chars), text.length))
   const i = text.slice(0, n + 1).search(/\s\S*$/)
-  return text.slice(0, i > 0 ? i : n) || text.split(/\s/, 1)[0] || text  // never empty: a cut still counts as an interruption
+  return text.slice(0, i > 0 ? i : n) || text.split(/\s/, 1)[0] || text  // never empty for a position that played
+}
+
+/**
+ * Seconds of this chunk that played before a cut. The SDK's last playback position can belong to an earlier chunk,
+ * so it never counts for more than the wall clock since this chunk's own first frame (#711 stage 3); with no first
+ * frame nothing played, so null.
+ */
+export function playedSeconds(sdkPlaybackSec: number, firstFrameAt: number | null, now: number): number | null {
+  if (firstFrameAt === null) return null
+  const wall = Math.max(0, (now - firstFrameAt) / 1000)
+  return sdkPlaybackSec > 0 ? Math.min(sdkPlaybackSec, wall) : wall
 }
 
 /**
@@ -54,7 +76,7 @@ type ReplayInput = {
   sameInterruption: boolean   // lastInterruption is still the object captured when the timer armed
   hasText: boolean
   agentSpeaking: boolean
-  gateTriaging: boolean       // the noise gate holds a barge-in utterance: its turn will consume the text
+  gateTriaging: boolean       // the noise gate holds a barge-in utterance, or the user is still talking: their turn will consume the text
 }
 
 /**
@@ -69,7 +91,7 @@ function replayStep(i: ReplayInput & { expired: boolean; attempts: number }):
   if (!i.sameInterruption) return { act: 'skip', reason: 'replaced or consumed by a new turn' }
   if (!i.hasText) return { act: 'skip', reason: 'nothing buffered' }
   if (i.expired) return { act: 'expire' }
-  const busy = i.gateTriaging ? 'speech hold or noise gate' : i.agentSpeaking ? 'agent speaking' : ''
+  const busy = i.gateTriaging ? 'user talking, speech hold or noise gate' : i.agentSpeaking ? 'agent speaking' : ''
   if (busy) return i.attempts < MAX_REPLAY_REARMS ? { act: 'rearm', reason: busy } : { act: 'skip', reason: `${busy}, gave up` }
   return { act: 'speak' }
 }
@@ -81,7 +103,7 @@ function replayStep(i: ReplayInput & { expired: boolean; attempts: number }):
  */
 export type SuppressedBlock = { text: string; turnId?: string; at: number }
 type Pending = { suppressedBlocks: SuppressedBlock[]; timestamp: number }
-type Buffered = Pending & { spokenText: string; recentMessages: string }
+type Buffered = Pending & { spokenText: string; heardNothing?: boolean; recentMessages: string }
 /** A context that holds only buffered reply blocks: nothing was heard, nothing else to fold in. */
 const bufferOnly = (suppressedBlocks: SuppressedBlock[], timestamp: number): Buffered =>
   ({ spokenText: '', recentMessages: '', suppressedBlocks, timestamp })
@@ -155,7 +177,7 @@ export class ReplayScheduler<C extends Pending> {
       else if (step.act === 'expire') this.d.expire()
       else if (step.act === 'rearm') { this.#attempts++; this.d.log(`REPLAY WAITING ${totalChars(captured.suppressedBlocks)} chars (${step.reason}, retry ${this.#attempts})`); this.arm(false) }
       else this.d.log(`REPLAY SKIPPED ${totalChars(captured.suppressedBlocks)} chars (${step.reason})`)
-    }, this.d.delayMs ?? 1200)
+    }, this.d.delayMs ?? USER_QUIET_MS)
   }
 }
 
@@ -165,7 +187,7 @@ export class ReplayScheduler<C extends Pending> {
  */
 export function expireDecision(li: Buffered | null, now: number): 'clear' | 'drop-blocks' | 'keep' {
   if (!li || liveBlocks(li.suppressedBlocks, now).length) return 'keep'
-  return li.spokenText && !isExpired(li.timestamp, now) ? 'drop-blocks' : 'clear'
+  return wasCut(li) && !isExpired(li.timestamp, now) ? 'drop-blocks' : 'clear'
 }
 
 /** Pending blocks to speak ahead of a newer block (#539 B), and the context left once they are taken. */
@@ -192,4 +214,39 @@ export function putBack<T extends Buffered>(li: T | null, blocks: SuppressedBloc
   if (!li) return bufferOnly(live, earliest(live, now))
   const merged = [...live, ...li.suppressedBlocks].sort((a, b) => a.at - b.at)  // stable: equal times keep put-back first
   return { ...li, suppressedBlocks: merged }  // timestamp is the heard context's own age: blocks never shift it
+}
+
+/**
+ * Unheard reply text to bring back during a quiet gap (#612). Reply text that aged out unspoken (the user was talking
+ * for its whole life, so it never played) is kept here for a while; when the agent is idle and the user quiet,
+ * `take` hands it back once so the agent can restate it. Pure: the caller owns the clock and the idle checks.
+ * The note clips the text (`getUnheardGapNote`), so only the newest pass is kept.
+ */
+const UNHEARD_MAX_AGE_MS = 10 * 60_000
+const UNHEARD_MIN_GAP_MS = 2 * 60_000
+
+export class UnheardGap {
+  #item: { text: string; at: number; chars: number } | null = null
+  /** Raw buffered characters behind the text last handed out, to take off the dropped-text count. */
+  takenChars = 0
+  #lastTakeAt = 0
+
+  add(text: string, at: number, chars = String(text || '').length): void {
+    const t = String(text || '').replace(/\s+/g, ' ').trim()
+    if (t) this.#item = { text: t, at, chars }
+  }
+
+  clear(): void { this.#item = null }
+
+  /** The text to restate, or null: nothing left after the age limit, or the last take was under two minutes ago (the text is kept). */
+  take(now: number): string | null {
+    if (this.#item && now - this.#item.at > UNHEARD_MAX_AGE_MS) this.#item = null
+    if (!this.#item) return null
+    if (this.#lastTakeAt && now - this.#lastTakeAt < UNHEARD_MIN_GAP_MS) return null
+    const text = this.#item.text
+    this.takenChars = this.#item.chars
+    this.#item = null
+    this.#lastTakeAt = now
+    return text
+  }
 }

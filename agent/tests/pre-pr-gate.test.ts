@@ -81,6 +81,21 @@ try {
     assert.equal(check(body({}, '\n## Tested\n\n')), 'pass')
     assert.equal(check(body({ Tested: '' }, '\n## Tested\nfilled later\n')), 'pass')
   })
+  t('#233: `gh pr create --body-file` bodies are checked too, locally and in CI on an auto/ branch', () => {
+    mkdirSync(join(repo, 'scratch'), { recursive: true })
+    const cmd = 'gh pr create --draft --title "Fix it" --body-file scratch/body.md'
+    const ci = { GITHUB_ACTIONS: 'true' }
+    git('checkout', '-q', '-B', 'auto/1-x')
+    try {
+      writeFileSync(join(repo, 'scratch', 'body.md'), body({ Steward: '' }))
+      for (const env of [{}, ci]) assert.match(bash(cmd, env), /Fill every PR template section.*Steward/, JSON.stringify(env))
+      writeFileSync(join(repo, 'scratch', 'body.md'), body())
+      assert.doesNotMatch(bash(cmd), /Fill every PR template section/)
+      assert.equal(bash(cmd, ci), '', 'a filled body opens as a draft in CI')
+      rmSync(join(repo, 'scratch', 'body.md'))
+      assert.doesNotMatch(bash(cmd), /Fill every PR template section/, 'an unreadable body file fails open')
+    } finally { git('checkout', '-q', '-') }
+  })
   t('open pre-PR findings: a draft PR only, and never marked ready', () => {
     const gd = String(execFileSync('git', ['rev-parse', '--absolute-git-dir'], { cwd: repo })).trim()
     const head = String(execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo })).trim()
@@ -123,7 +138,9 @@ try {
     assert.match(bash('git push origin HEAD', { OSBORN_AGENT_BRANCH: here }), /Steward sign-off required/, 'local: the variable does nothing')
     for (const bad of ['OSBORN_AGENT_BRANCH=main git push origin HEAD:main', 'env OSBORN_AGENT_BRANCH=x git push'])
       for (const env of [{}, ci()]) assert.match(bash(bad, env), /OSBORN_AGENT_BRANCH is set only by issue-agent\.yml/, bad)
-    git('checkout', '-qb', 'auto/1-x')
+    git('checkout', '-q', '-B', 'auto/1-x')
+    mkdirSync(join(repo, 'scratch'), { recursive: true })
+    writeFileSync(join(repo, 'scratch', 'pr.md'), body()) // #233: CI checks the body file against the template
     try {
       assert.match(bash('git push origin HEAD'), /Steward sign-off required/, 'local: markers still required on auto/*')
       assert.match(bash(draft), /Steward sign-off required/, 'local: unchanged')
@@ -132,8 +149,8 @@ try {
       assert.equal(bash(draft + ' --base main', ci()), '')
       for (const bad of ['gh pr create --title x --body-file scratch/pr.md', draft + ' --draft=false', 'gh pr create --draft --title "$(id)" --body-file scratch/pr.md'])
         assert.match(bash(bad, ci()), /Open the PR as a draft/, bad)
-      assert.equal(bash('', ci(), 'mcp__github__create_pull_request', { head: 'auto/1-x', draft: true, body: '' }), '')
-      assert.match(bash('', ci(), 'mcp__github__create_pull_request', { head: 'auto/1-x', body: '' }), /Open the PR as a draft/)
+      assert.equal(bash('', ci(), 'mcp__github__create_pull_request', { head: 'auto/1-x', draft: true, body: body() }), '')
+      assert.match(bash('', ci(), 'mcp__github__create_pull_request', { head: 'auto/1-x', body: body() }), /Open the PR as a draft/)
       assert.equal(bash('gh pr ready 12', ci('success steward and pre-PR review passed')), '')
       assert.match(bash('gh pr ready 12', ci('success 3 minor finding(s)')), /only MINOR agent-review findings open/)
       for (const st of ['pending', 'failure', 'error', ''])
@@ -145,13 +162,20 @@ try {
     } finally {
       git('checkout', '-q', '-')
       git('branch', '-qD', 'auto/1-x')
+      rmSync(join(repo, 'scratch', 'pr.md'), { force: true })
       rmSync(bin, { recursive: true, force: true })
     }
   })
-  t('the agent records no review in CI and may watch checks and mark ready', () => {
+  t('the agent records no review in CI, reads checks once (never waits on them) and may mark ready', () => {
     const wf = readFileSync(join(ROOT, '.github', 'workflows', 'issue-agent.yml'), 'utf8')
     assert.doesNotMatch(wf, /record-review\.sh (steward-reviewed|pre-pr-reviewed|pre-pr-findings-open)/)
     for (const tool of ['gh pr ready:*', 'gh pr checks:*']) assert.ok(wf.includes(`"Bash(${tool})"`), tool)
+    // Runners are the bottleneck: no long Bash timeout for a watch, and the prompt and gate never ask for one.
+    assert.doesNotMatch(wf, /BASH_MAX_TIMEOUT_MS/)
+    const prompt = readFileSync(join(ROOT, '.github', 'issue-agent-prompt.md'), 'utf8')
+    assert.match(prompt, /never run `gh pr checks --watch`/)
+    assert.doesNotMatch(prompt.replace('never run `gh pr checks --watch`', '').replace('(no `--watch`)', ''), /--watch/)
+    assert.doesNotMatch(readFileSync(join(ROOT, '.claude', 'hooks', 'pre-pr-gate.py'), 'utf8'), /--watch/)
     const review = parseYaml(readFileSync(join(ROOT, '.github', 'workflows', 'agent-review.yml'), 'utf8'))
     assert.deepEqual(Object.keys(review.on).sort(), ['pull_request', 'workflow_dispatch'], 'pull_request_target is blocked on public repos by default')
     assert.deepEqual(review.permissions, {})

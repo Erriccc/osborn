@@ -61,6 +61,7 @@ ok('tail stripped mid-text leaves no bare trailing [INTERRUPTED]', (() => {
 ok('mid-sentence [INTERRUPTED] mention kept', cleanTurnText('the [INTERRUPTED] tag shows up') === 'the [INTERRUPTED] tag shows up')
 ok('[SYSTEM — SILENT CONTROL] dropped', cleanTurnText('[SYSTEM — SILENT CONTROL MESSAGE] do not reply') === null)
 ok('recalled_context block stripped', cleanTurnText('<recalled_context k="5">\n[1] (main L3 · user)\nold hit\n</recalled_context>\nreal question here') === 'real question here')
+ok('prepass_context block stripped', cleanTurnText('<prepass_context>\n[P1] (user) old hit\n</prepass_context>\nreal question here') === 'real question here')
 ok('system-reminder block stripped', cleanTurnText('<system-reminder>\nnoise\n</system-reminder>\nactual words') === 'actual words')
 ok('task-notification dropped', cleanTurnText('<task-notification>\n<task-id>x</task-id>\n</task-notification>') === null)
 ok('plain speech unchanged (fillers kept)', cleanTurnText('um, so, uh, can we ship it?') === 'um, so, uh, can we ship it?')

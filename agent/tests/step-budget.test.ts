@@ -18,6 +18,12 @@ for (const p of [prompt, research]) {
   assert.equal(p.split('DELEGATION RUBRIC (conditions').length, 2, 'rubric appears once')
   assert.doesNotMatch(p, /\{\{\w+\}\}/)
 }
+// #651: file-changing work is estimated first; long or non-surgical work goes to a GitHub issue.
+for (const p of [prompt, research]) {
+  assert.match(p, /FILE-CHANGING WORK \(writer\): estimate it before you delegate/)
+  assert.match(p, /surgical/)
+  assert.match(p, /gh issue create/)
+}
 assert.doesNotMatch(prompt, /Never an 11th direct call|NO speech yet/)
 assert.doesNotMatch(prompt, /Maximum 3 total tool calls|Never a 4th direct call/)
 assert.doesNotMatch(research, /3\+ tool calls/)

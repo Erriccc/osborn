@@ -195,7 +195,7 @@ t('queued: appendQueuedLoop writes into the target project ledger (not the hub),
     const body = JSON.parse(init.body); posts.push(body)
     return { status: 200, json: async () => ({ results: body.items.map((i: any) => ({ key: i.key, action: 'created', url: 'https://github.com/me/audos/issues/1' })) }) }
   }) as any
-  const flushed = await flushSession('aud-1', '/work/audos', { publicSince: () => '2000-01-01T00:00:00.000Z', fetchFn, syncToken: 'x', frontendUrl: 'http://127.0.0.1:9', repoFor: (c) => (c === '/work/audos' ? 'me/audos' : 'me/hub') })
+  const flushed = await flushSession('aud-1', '/work/audos', { publicSince: () => '2000-01-01T00:00:00.000Z', fetchFn, filerCap: null, syncToken: 'x', frontendUrl: 'http://127.0.0.1:9', repoFor: (c) => (c === '/work/audos' ? 'me/audos' : 'me/hub') })
   t('spoken path: flush files it to the target project repo as inferred, once', () => {
     assert.equal(flushed.status, 'done'); assert.equal(flushed.filed, 1)
     assert.equal(posts.length, 1); assert.equal(posts[0].repo, 'me/audos')
@@ -209,6 +209,38 @@ t('work_* rows fold beside the old kinds without changing them, and never file',
   assert.deepEqual(open(rs), [id, w].sort())
   assert.deepEqual(L.fileableLoops(rs).map((i) => i.id), [id])
   assert.equal(L.foldLoops([...rs, rec({ kind: 'work_delivered', id: w, by: 'phone' })]).get(w)!.open, false)
+})
+
+t('plan file write (#451): title and first line, keyed by file name, fileable once', () => {
+  const r = L.planFileRecord('/h/.claude/projects/x/osb/s1/plan.md', '# Move auth to sessions\n\nStep one: add the table.\n')!
+  assert.equal(r.kind, 'plan_file')
+  assert.equal(r.id, L.loopIds.plan('plan.md'))
+  assert.equal(r.text, 'Plan file plan.md: Move auth to sessions — Step one: add the table.')
+  const again = L.planFileRecord('/h/osb/s1/plan.md', '# A different title\n')!
+  assert.equal(again.id, r.id)
+  const items = L.fileableLoops([rec({ ...r }), rec({ ...again })])
+  assert.equal(items.length, 1)
+  assert.equal(items[0].text, again.text)
+  assert.equal(L.fileableLoops([rec({ ...r }), rec({ kind: 'filed', id: r.id, url: 'https://github.com/o/r/issues/1' })]).length, 0)
+})
+
+t('plan file write: spec.md, other files and non-text content are not recorded', () => {
+  assert.equal(L.planFileRecord('/x/osb/s/spec.md', '# Spec'), null)
+  assert.equal(L.planFileRecord('/x/osb/s/notes.md', '# Notes'), null)
+  assert.equal(L.planFileRecord('/x/osb/s/explanation.md', '# E'), null)
+  assert.equal(L.planFileRecord('/x/osb/s/perspective.md', '# P'), null)
+  assert.ok(L.planFileRecord('/x/osb/s/migration-plan.md', '# M'))
+  assert.equal(L.planFileRecord('/x/osb/s/findings.md', '---\ntitle: Auth audit\n---\nBody')!.text, 'Plan file findings.md: title: Auth audit — Body')
+  assert.equal(L.planFileRecord('/x/osb/s/plan.md', undefined), null)
+  assert.equal(L.planFileRecord('/x/osb/s/findings.md', '  \n'), null)
+})
+
+t('plan file dismissed in the Backlog stays closed when rewritten; itemKey is stable across rewrites', () => {
+  const a = L.planFileRecord('/x/osb/s/plan.md', '# First')!
+  const b = L.planFileRecord('/x/osb/s/plan.md', '# Second')!
+  const rs = [rec({ ...a }), rec({ kind: 'backlog_state', id: a.id, status: 'dismissed' }), rec({ ...b })]
+  assert.equal(L.fileableLoops(rs).length, 0)
+  assert.equal(L.itemKey({ kind: 'plan_file', id: a.id!, text: a.text! }), L.itemKey({ kind: 'plan_file', id: b.id!, text: b.text! }))
 })
 
 rmSync(root, { recursive: true, force: true })

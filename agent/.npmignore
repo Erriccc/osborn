@@ -42,3 +42,8 @@ test-results/
 # Recall regression check fixture (dev only)
 recall-golden/
 scripts/recall-check.ts
+
+# Hot-path ranking and failure replay (dev only)
+evals/
+scripts/eval-replay.ts
+scripts/hot-paths.ts
