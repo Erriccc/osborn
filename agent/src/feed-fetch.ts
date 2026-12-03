@@ -1,5 +1,5 @@
 /**
- * Reads open issues and PRs of the repos in `OSBORN_FEED_REPOS` from GitHub and folds them through `buildFeed` (#568).
+ * Reads open issues and PRs of the project's repo (and any the query names) from GitHub and folds them through `buildFeed` (#568).
  * Nothing stored: subscriptions come in as query params. Each call re-reads GitHub, so `checkedAt`
  * is the read time and a merge leaves the feed on the next call. A repo that cannot be read is named in `errors`.
  */

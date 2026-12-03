@@ -1012,10 +1012,11 @@ function startApiServer(workingDir: string, port: number): void {
     }
 
     if (req.method === 'GET' && url.pathname === '/feed') {
-      // Open issues and PRs of the repos in OSBORN_FEED_REPOS matching the query's subscription (#568): topic, repo, language, streamer; order=funded. Read from GitHub on each call, nothing stored. Same gate as /match/repos.
+      // Open issues and PRs of the focused project's repo (its filing repo: origin, else the linked one) plus any `repo` in the query, matching the query's subscription (#568): topic, repo, language, streamer; order=funded. Read from GitHub on each call, nothing stored. Same gate as /match/repos.
       if (unauthorized() || storeRefused(true)) return
-      const repos = parseFeedRepos(process.env.OSBORN_FEED_REPOS)
-      if (!repos.length) return reply(200, { entries: [], repos, errors: ['OSBORN_FEED_REPOS is not set'] })
+      const projectRepo = filingRepo(projectDirHook?.() ?? workingDir).repo
+      const repos = parseFeedRepos([projectRepo, ...url.searchParams.getAll('repo')].filter(Boolean).join(','))
+      if (!repos.length) return reply(200, { entries: [], repos, errors: ['this project has no GitHub repo (no origin, none linked)'] })
       try { return reply(200, await readFeed(feedGh ??= makeGh(process.env.GITHUB_TOKEN, fetch, { conditional: true }), repos, [parseSubscription(url.searchParams)], { order: url.searchParams.get('order') === 'funded' ? 'funded' : 'newest' })) } catch (e) { return reply(502, { error: e instanceof Error ? e.message : String(e) }) }
     }
 
