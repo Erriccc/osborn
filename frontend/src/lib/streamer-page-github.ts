@@ -1,7 +1,7 @@
 // SERVER ONLY. Reads live status for a streamer page's items from GitHub
-// (public data; GITHUB_TOKEN only raises the rate limit). Cached 30 s by Next's
+// (public data; a GitHub token (GITHUB_TOKEN or the App) only raises the rate limit). Cached 30 s by Next's
 // fetch cache, so a closed issue or a removed item shows within a minute.
-import { explicitToken } from './github-app-token'
+import { GITHUB_API, ghHeaders, githubToken } from './github-app-token'
 import { prNamesIssue, statusOf, type GhFacts, type ItemStatus, type PageItem } from './streamer-page'
 
 export interface ItemView extends PageItem {
@@ -14,14 +14,11 @@ export interface ItemView extends PageItem {
 
 const REVALIDATE = 30
 
-function headers(): HeadersInit {
-  const t = explicitToken()
-  return { Accept: 'application/vnd.github+json', ...(t ? { Authorization: `Bearer ${t}` } : {}) }
-}
 
-async function gh(path: string): Promise<any | null> {
+async function gh(repo: string, path: string): Promise<any | null> {
   try {
-    const r = await fetch(`https://api.github.com${path}`, { headers: headers(), next: { revalidate: REVALIDATE } })
+    const t = await githubToken(repo)
+    const r = await fetch(`${GITHUB_API}${path}`, { headers: t ? ghHeaders(t) : { Accept: 'application/vnd.github+json' }, next: { revalidate: REVALIDATE } })
     return r.ok ? await r.json() : null
   } catch {
     return null
@@ -33,13 +30,13 @@ export async function loadItemViews(items: PageItem[]): Promise<ItemView[]> {
   const prsByRepo = new Map<string, any[]>()
   await Promise.all(
     repos.map(async (r) => {
-      prsByRepo.set(r, (await gh(`/repos/${r}/pulls?state=open&per_page=100`)) ?? [])
+      prsByRepo.set(r, (await gh(r, `/repos/${r}/pulls?state=open&per_page=100`)) ?? [])
     }),
   )
   return Promise.all(
     items.map(async (it): Promise<ItemView> => {
       const base = { ...it, url: `https://github.com/${it.repo}/issues/${it.number}` }
-      const d = await gh(`/repos/${it.repo}/issues/${it.number}`)
+      const d = await gh(it.repo, `/repos/${it.repo}/issues/${it.number}`)
       if (!d) return { ...base, title: null, kind: 'issue', status: 'unavailable' }
       const isPr = !!d.pull_request
       const pr = isPr ? null : (prsByRepo.get(it.repo) ?? []).find((p) => prNamesIssue({ head: p.head?.ref ?? '', body: p.body }, it.number))

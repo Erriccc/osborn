@@ -58,7 +58,7 @@ async function mint(creds: { clientId: string; privateKey: string }, repo: strin
     if (!inst.ok) return null
     const id = ((await inst.json()) as { id?: unknown })?.id
     if (typeof id !== 'number') return null
-    const res = await f(`${GITHUB_API}/app/installations/${id}/access_tokens`, { method: 'POST', headers, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) })
+    const res = await f(`${GITHUB_API}/app/installations/${id}/access_tokens`, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ repositories: [repo.split('/')[1]] }), signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) })
     if (!res.ok) return null
     const data = (await res.json()) as { token?: unknown; expires_at?: unknown }
     if (typeof data?.token !== 'string' || !data.token) return null

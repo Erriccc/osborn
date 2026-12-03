@@ -50,7 +50,7 @@ export const REPO = (process.env.GITHUB_REPO || 'Erriccc/osborn').trim()
 const USER_REPORT_LABEL = 'user-report'
 
 // GITHUB_TOKEN when set, else a GitHub App installation token (#949).
-const token = (): Promise<string | null> => githubToken(REPO)
+const token = (repo: string = REPO): Promise<string | null> => githubToken(repo)
 
 const ghJson = (tok: string): Record<string, string> => ({ ...ghHeaders(tok, 'voice-native-report-mirror'), 'Content-Type': 'application/json' })
 
@@ -190,7 +190,7 @@ async function findOpenDuplicate(tok: string, fp: string): Promise<number | null
 // when no token is configured, so dev/un-configured deploys behave normally.
 export async function mirrorReportToGitHub(report: MirrorReport): Promise<MirrorResult> {
   const tok = await token()
-  if (!tok) return { ok: true, action: 'skipped', reason: 'GITHUB_TOKEN not configured' }
+  if (!tok) return { ok: true, action: 'skipped', reason: 'GitHub not configured' }
   if (!report?.title || !report?.description) {
     return { ok: true, action: 'skipped', reason: 'missing title/description' }
   }
@@ -383,7 +383,7 @@ async function findFollowUpByLabel(tok: string, repo: string, tokenStr: string):
 export interface KnownIssue { number: number; title: string; state: 'open' | 'closed'; notPlanned?: boolean; url: string }
 /** The repo's 100 most recently updated issues, open and closed (never pull requests), for the issue filer's duplicate check. */
 export async function listKnownIssues(repo: string): Promise<KnownIssue[] | null> {
-  const tok = await token()
+  const tok = await token(repo)
   if (!tok) return null
   const rows = await listIssueRows(tok, repo, 'state=all&sort=updated&direction=desc&per_page=100')
   return rows && rows
@@ -399,7 +399,7 @@ export type FollowUpResult = { ok: true; action: 'created' | 'skipped'; url: str
  */
 export async function repoAccess(repo: string): Promise<{ canPush: boolean; isPrivate: boolean }> {
   const none = { canPush: false, isPrivate: false }
-  const tok = await token()
+  const tok = await token(repo)
   if (!tok) return none
   try {
     const res = await fetch(`${GITHUB_API}/repos/${repo}`, { headers: ghJson(tok), ...withTimeout(FOLLOW_UP_FETCH_MS) })
@@ -431,8 +431,8 @@ export function fileFollowUp(repo: string, item: FollowUpItem): Promise<FollowUp
 }
 
 async function fileFollowUpOnce(repo: string, item: FollowUpItem): Promise<FollowUpResult> {
-  const tok = await token()
-  if (!tok) return { ok: false, error: 'GITHUB_TOKEN not configured' }
+  const tok = await token(repo)
+  if (!tok) return { ok: false, error: 'GitHub not configured' }
   const tokenStr = fingerprintToken(item.key)
   try {
     const dup = (await findFollowUpByLabel(tok, repo, tokenStr)) ?? (await findDuplicate(tok, repo, tokenStr, 'open-or-dismissed', FOLLOW_UP_FETCH_MS))
@@ -473,7 +473,8 @@ export interface FounderItem {
 
 /** Open issues and PRs labelled needs:founder, with their comments newer than `since`. Null on any failure. */
 export async function listFounderQueue(repo: string, since: string | null): Promise<FounderItem[] | null> {
-  const tok = await token()
+  // Answering needs the explicit token (see postFounderAnswer), so do not announce items the user could not answer.
+  const tok = explicitToken()
   if (!tok) return null
   try {
     const res = await fetch(`${GITHUB_API}/repos/${repo}/issues?labels=${encodeURIComponent(FOUNDER_LABEL)}&state=open&sort=updated&direction=desc&per_page=20`, { headers: ghJson(tok), ...withTimeout(FOLLOW_UP_FETCH_MS) })
