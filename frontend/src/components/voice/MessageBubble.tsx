@@ -5,6 +5,8 @@ import { MarkdownMessage } from '../MarkdownMessage'
 import { FileCard } from '../chat/FileCard'
 import { IMAGE_EXTS, VIDEO_EXTS } from '@/lib/attachments'
 import { userBubbleText, MARKDOWN_CHAR_RE } from '@/lib/chat-echo'
+import { splitWords, revealedWordCount } from '@/lib/live-words'
+import { useTick } from '@/lib/use-tick'
 import { stripProvenance, type ChatMessage, type CompactionMarker, type MessagePart, type SpeakingChunk, type StewardVerdict, type AgentResultRecord } from './shared'
 
 // Phase 1 of "compaction integrity / visible memory": a persistent, expandable
@@ -391,6 +393,20 @@ function MessageContent({ content }: { content: string }) {
   )
 }
 
+// The playing chunk, spoken words bright and the rest dim (#711). The count is
+// an estimate from time since playback began (lib/live-words).
+function RevealedWords({ text, startedAt, charsPerSec }: { text: string; startedAt: number; charsPerSec: number }) {
+  const words = React.useMemo(() => splitWords(text), [text])
+  useTick(120)
+  const n = revealedWordCount(words, Date.now() - startedAt, charsPerSec)
+  return (
+    <>
+      {words.slice(0, n).join('')}
+      <span className="text-gray-500">{words.slice(n).join('')}</span>
+    </>
+  )
+}
+
 // Modern chat message bubble with parts support. An action left out (the
 // read-only room view passes none) has no button; Copy is always there.
 export const MessageBubble = React.memo(function MessageBubble({
@@ -605,7 +621,9 @@ export const MessageBubble = React.memo(function MessageBubble({
                       <span
                         className={isHighlighted ? 'bg-amber-500/20 rounded transition-colors' : undefined}
                       >
-                        {part.content}
+                        {isHighlighted && speakingChunk?.startedAt && speakingChunk.charsPerSec
+                          ? <RevealedWords text={part.content} startedAt={speakingChunk.startedAt} charsPerSec={speakingChunk.charsPerSec} />
+                          : part.content}
                       </span>
                     </p>
                   )

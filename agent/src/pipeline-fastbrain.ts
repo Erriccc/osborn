@@ -226,16 +226,14 @@ async function executeSearch(phrases: string[], sessionId: string, workingDir: s
   // Vector/hybrid is PREFERRED; recall() degrades to keyword INSIDE when the vec table is
   // empty or no embedder is available. This replaces the old ripgrep-over-search-index.txt
   // two-step (grep summary → read JSONL by offset) with one call that already returns full text.
-  const { storeExists, openStore, recall } = await import('./session-store.js')
+  const { storeExists, openStore, recall, clipHitText } = await import('./session-store.js')
   const dbPath = storeExists(sessionId, workingDir)
   if (dbPath) {
     let embed: any = undefined
     try {
-      if (process.env.OSBORN_EMBED !== '0') {
-        const { getEmbedder } = await import('./embedder.js')
-        // Tight timeout so a slow/cold embed never blows the fast-brain deadline → keyword.
-        embed = (await getEmbedder(2500)) ?? undefined
-      }
+      const { getEmbedder } = await import('./embedder.js') // null under OSBORN_EMBED=0
+      // Tight timeout so a slow/cold embed never blows the fast-brain deadline → keyword.
+      embed = (await getEmbedder(2500)) ?? undefined
     } catch {}
     // Best-effort: a recall/decompress throw must degrade to the ripgrep fallback below,
     // never collapse the whole fast-brain turn (mirrors buildRecallInjection's swallow).
@@ -250,8 +248,7 @@ async function executeSearch(phrases: string[], sessionId: string, workingDir: s
         const sections: string[] = []
         for (const h of hits) {
           const src = `${h.source} L${h.lineNum} · ${h.msgType}${h.toolName ? `:${h.toolName}` : ''} · ${h.matchedBy}`
-          let body = h.text.replace(/\n{3,}/g, '\n\n').trim()
-          if (body.length > 2000) body = body.slice(0, 2000) + ' …'
+          const body = clipHitText(h.text, 2000)
           sections.push(`[${src}]${h.ts ? ' ' + h.ts : ''}\n${body}`)
         }
         dbResult = sections.join('\n\n')
@@ -284,7 +281,7 @@ async function executeSearch(phrases: string[], sessionId: string, workingDir: s
 
 export async function getRecentEntries(sessionId: string, workingDir: string, _: string | undefined, count: number): Promise<string> {
   // Newest content rows straight from the recall DB (append-only, so highest id = latest).
-  const { storeExists, openStore, recentRows, recallScope } = await import('./session-store.js')
+  const { storeExists, openStore, recentRows, recallScope, clipHitText } = await import('./session-store.js')
   const dbPath = storeExists(sessionId, workingDir)
   if (!dbPath) return 'Index not built yet.'
   const db = openStore(dbPath, { readonly: true })
@@ -294,8 +291,7 @@ export async function getRecentEntries(sessionId: string, workingDir: string, _:
     const out: string[] = [`[RECENT — last ${rows.length} entries, newest first]`]
     for (const h of rows) {
       const src = `${h.source} L${h.lineNum} · ${h.msgType}${h.toolName ? `:${h.toolName}` : ''}`
-      let body = h.text.replace(/\n{3,}/g, '\n\n').trim()
-      if (body.length > 1500) body = body.slice(0, 1500) + ' …'
+      const body = clipHitText(h.text, 1500)
       out.push(`[${src}]${h.ts ? ' ' + h.ts : ''}\n${body}`)
     }
     return out.join('\n\n')
@@ -388,7 +384,7 @@ export const fastBrainModelStatus = () => ({ model: modelInUse, fallbackFrom })
 export function resetFastBrainFallback() { deadUntil.clear(); fallbackFrom = null; modelInUse = null; probed = false }
 
 /** One request; on a model-not-found answer with another model available, mark that one dead and retry once on it. */
-export async function requestWithFallback(body: Record<string, unknown>): Promise<any> {
+export async function requestWithFallback(body: Record<string, unknown>, opts: { signal?: AbortSignal; isolated?: boolean } = {}): Promise<any> {
   const all = fastBrainCandidates()
   let c = firstLive(all)
   for (let attempt = 0; c; attempt++) {
@@ -396,13 +392,14 @@ export async function requestWithFallback(body: Record<string, unknown>): Promis
       method: 'POST',
       headers: { 'Authorization': `Bearer ${c.key}`, 'Content-Type': 'application/json', 'X-OpenRouter-Title': 'Osborn Fast Brain' },
       body: JSON.stringify({ model: c.model, ...body }),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: opts.signal ? AbortSignal.any([opts.signal, AbortSignal.timeout(TIMEOUT_MS)]) : AbortSignal.timeout(TIMEOUT_MS),
     })
-    if (resp.ok) { modelInUse = c.model; if (c === all[0]) fallbackFrom = null; return resp.json() }
+    if (resp.ok) { if (!opts.isolated) { modelInUse = c.model; if (c === all[0]) fallbackFrom = null } return resp.json() }
     const text = await resp.text().catch(() => '')
     const tried = c
     const next = attempt === 0 && isModelNotFound(resp.status, text) ? all.find((x) => x !== tried && !isDead(x)) : undefined
     if (!next) throw new Error(`${tried.name} ${resp.status}: ${text.substring(0, 200)}`)
+    if (opts.isolated) { c = next; continue } // a side call (pre-pass) never changes what /health reports or which model is dead
     deadUntil.set(candidateId(tried), Date.now() + DEAD_TTL_MS)
     if (modelInUse === tried.model) modelInUse = null
     fallbackFrom ??= tried.model

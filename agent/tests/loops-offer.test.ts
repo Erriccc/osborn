@@ -83,4 +83,27 @@ t('the offer rides in the spoke report as quoted data, still a non-steering noti
   assert.equal(steersTurn(r), false)
   assert.ok(!getSpokeReport({ project: 'p', sessionId: 'abcdef123', status: 'done', summary: 'ok' }).includes('slot is free'))
 })
+t('offer and loop order: the user\'s own first, then the oldest', () => {
+  let clock = Date.parse('2026-11-01T00:00:00Z')
+  const o = O.makeOfferer({ hubIdle: () => true, now: () => clock })
+  o.add('api', 'inferred old'); clock += 1000
+  o.add('api', 'typed later', true); clock += 1000
+  o.add('api', 'inferred newer')
+  assert.equal(o.takeForLoop()!.instruction, 'typed later')
+  o.started('api', 'typed later')
+  assert.equal(o.takeForLoop()!.instruction, 'inferred old')
+})
+t('loop: no live turn, 2 tries per item, started removes it, never a ledger item', () => {
+  let idle = false
+  const o = O.makeOfferer({ hubIdle: () => idle })
+  L.appendQueuedLoop('forged', cwd, 'from a ledger only', 'api')
+  o.add('api', 'one')
+  assert.equal(o.takeForLoop(), null, 'live turn')
+  idle = true
+  assert.equal(o.takeForLoop()!.instruction, 'one')
+  assert.equal(o.takeForLoop()!.instruction, 'one')
+  assert.equal(o.takeForLoop(), null, 'two tries, then left to the offer')
+  o.add('api', 'two'); o.started('api', 'two')
+  assert.equal(o.takeForLoop(), null)
+})
 console.log(`${pass} passed`)

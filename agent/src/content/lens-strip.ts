@@ -14,7 +14,7 @@
  *                       (a bare mention of HANDOFF_STATE in real speech is kept)
  *   silent-control      "[SYSTEM — SILENT CONTROL MESSAGE…]" orchestrator nudges → row dropped
  *   session-tail        <session_tail>…</session_tail> blocks (post-compaction replay)
- *   recalled-context    <recalled_context>…</recalled_context> blocks (recall injection)
+ *   recalled-context    <recalled_context>…</recalled_context> and <prepass_context>…</prepass_context> blocks (recall injection)
  *   system-reminder     <system-reminder…>…</system-reminder> blocks
  *   turn-shape          the turn-shape reminder text (prompts/turn-shape-reminder.md)
  *   task-notification   <task-notification>…</task-notification> blocks
@@ -54,6 +54,7 @@ const SILENT_CONTROL_RE = /^\s*(?:\[time:[^\]]*\]\s*)?\[SYSTEM\s*[—–-]+\s*SI
 const BLOCKS: { kind: StripKind; open: RegExp; close: RegExp }[] = [
   { kind: 'session-tail', open: /<session_tail\b[^>]*>/g, close: /<\/session_tail>/ },
   { kind: 'recalled-context', open: /<recalled_context\b[^>]*>/g, close: /<\/recalled_context>/ },
+  { kind: 'recalled-context', open: /<prepass_context\b[^>]*>/g, close: /<\/prepass_context>/ },
   { kind: 'system-reminder', open: /<system-reminder\b[^>]*>/g, close: /<\/system-reminder>/ },
   { kind: 'task-notification', open: /<task-notification\b[^>]*>/g, close: /<\/task-notification>/ },
   { kind: 'hook-context', open: /<user-prompt-submit-hook\b[^>]*>/g, close: /<\/user-prompt-submit-hook>/ },

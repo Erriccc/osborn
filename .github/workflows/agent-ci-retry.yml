@@ -63,8 +63,8 @@ jobs:
           TITLE: ${{ github.event.workflow_run.display_title }}
           OWNER: Erriccc
         run: |
-          # agent-review runs on pull_request_target, so its branch and sha are main's:
-          # the PR and the reviewed head are in its title, "agent-review pr-<n> <sha>".
+          # agent-review names the PR and the reviewed head in its title, "agent-review pr-<n> <sha>"
+          # (a workflow_dispatch run's branch and sha are main's).
           if [ "$WORKFLOW" = agent-review ]; then
             [[ "$TITLE" =~ ^agent-review\ pr-([0-9]+)\ ([0-9a-f]{40})$ ]] || { echo "Unreadable agent-review title."; exit 0; }
             HEAD_SHA=${BASH_REMATCH[2]}
