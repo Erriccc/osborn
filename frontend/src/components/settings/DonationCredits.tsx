@@ -3,11 +3,12 @@
 import { useState } from 'react'
 import { SettingsRow, inputClass, secondaryClass } from './ui'
 import { useAgentSetting } from '@/lib/use-agent-setting'
-import { agentError, UNREACHABLE, type AgentRequest } from '@/lib/agent-read'
+import type { AgentRequest } from '@/lib/agent-read'
 
 // Donation credits (#565): where a sponsor's credit sits and went, and a way to set unallocated credit aside for a route.
-// Modelled on CrossProjectRecall / ProjectFiling (Settings → Preferences rows). The ledger is read from GET /credits;
-// "Set aside" posts /credits/allocate. Credits come in only through the payment webhook, so there is no pledge button.
+// Modelled on CrossProjectRecall / ProjectFiling (Settings → Preferences rows). GET and POST /credits through useAgentSetting.
+// Credits come in only through the payment webhook, so a log with no donations shows nothing. A set-aside is final (no release
+// entry exists), so the button asks twice and names the amount and the place.
 interface Donation { id: string; donor: string; cents: number; remaining: number; allocated: Record<string, number>; spent: { run: string; issue?: number; cents: number; route?: string }[]; refunded: number; expired: boolean }
 interface CreditsState { balance: number; allocated: Record<string, number>; donations: Donation[]; errors: string[] }
 
@@ -19,33 +20,30 @@ export default function DonationCredits({ request, ready = true }: { request: Ag
   const { state, error, busy, apply } = useAgentSetting<CreditsState>(request, 'credits', ready)
   const [route, setRoute] = useState('project')
   const [upstream, setUpstream] = useState('')
-  const [pickError, setPickError] = useState<string | null>(null)
-  const [saving, setSaving] = useState(false)
+  const [armed, setArmed] = useState<string | null>(null)
 
   if (!state) return error ? <SettingsRow label="Donation credits" sublabel={error} /> : null
-  if (!state.donations.length) return <SettingsRow label="Donation credits" sublabel="None yet. A sponsor's payment shows up here as credit you can set aside for this project, a dev environment or an upstream project." />
+  if (!state.donations.length && !state.errors.length) return null
 
   const target = route === 'upstream' ? `upstream:${upstream.trim()}` : route
-  const setAside = async (donation: string) => {
-    setSaving(true); setPickError(null)
-    try {
-      const { ok, status, d } = await request('credits/allocate', { method: 'POST', body: { donation, route: target } })
-      if (!ok) setPickError(agentError(status, d, UNREACHABLE))
-      else await apply()
-    } catch { setPickError(UNREACHABLE) } finally { setSaving(false) }
+  const pick = (id: string) => { setRoute(id); setArmed(null) }
+  const setAside = async (d: Donation) => {
+    if (armed !== d.id) { setArmed(d.id); return }
+    setArmed(null)
+    await apply({ donation: d.id, route: target, cents: d.remaining })
   }
 
   return (
     <>
       <SettingsRow label="Donation credits"
-        sublabel={`${money(state.balance)} not set aside${Object.keys(state.allocated).length ? '. Set aside: ' + Object.entries(state.allocated).map(([r, c]) => `${routeName(r)} ${money(c)}`).join(', ') : ''}.`} />
-      <SettingsRow stacked label="Set aside for" sublabel="Moves a sponsor's unused credit to one place; a run for that place can then spend it.">
+        sublabel={state.errors.length ? state.errors[0] : `${money(state.balance)} not set aside${Object.keys(state.allocated).length ? '. Set aside: ' + Object.entries(state.allocated).map(([r, c]) => `${routeName(r)} ${money(c)}`).join(', ') : ''}.`} />
+      <SettingsRow stacked label="Set aside for" sublabel="Moves a sponsor's unused credit to one place for good; a run for that place can then spend it.">
         <div className="flex flex-col gap-2 sm:flex-row">
-          <select aria-label="Route" value={route} onChange={(e) => setRoute(e.target.value)} className={inputClass}>
+          <select aria-label="Route" value={route} onChange={(e) => pick(e.target.value)} className={inputClass}>
             {ROUTES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
             <option value="upstream">An upstream project</option>
           </select>
-          {route === 'upstream' && <input aria-label="Upstream repo" placeholder="owner/name" value={upstream} onChange={(e) => setUpstream(e.target.value)} className={inputClass} />}
+          {route === 'upstream' && <input aria-label="Upstream repo" placeholder="owner/name" value={upstream} onChange={(e) => { setUpstream(e.target.value); setArmed(null) }} className={inputClass} />}
         </div>
       </SettingsRow>
       {state.donations.map((d) => {
@@ -55,12 +53,14 @@ export default function DonationCredits({ request, ready = true }: { request: Ag
           <SettingsRow key={d.id} label={`${d.donor}: ${money(d.cents)}`}
             sublabel={`${money(d.remaining)} unused, ${money(set)} set aside, ${money(spent)} spent${d.refunded ? `, ${money(d.refunded)} refunded` : ''}${d.expired ? ', expired' : ''}`}>
             {d.remaining > 0 && !d.expired && (
-              <button type="button" className={secondaryClass} disabled={busy || saving || (route === 'upstream' && !upstream.trim())} onClick={() => void setAside(d.id)}>Set aside</button>
+              <button type="button" className={secondaryClass} disabled={busy || (route === 'upstream' && !upstream.trim())} onClick={() => void setAside(d)}>
+                {armed === d.id ? `Confirm: ${money(d.remaining)} to ${routeName(target)}` : 'Set aside'}
+              </button>
             )}
           </SettingsRow>
         )
       })}
-      {(pickError || error) && <SettingsRow label="Not changed" sublabel={pickError ?? error} />}
+      {error && <SettingsRow label="Not changed" sublabel={error} />}
     </>
   )
 }

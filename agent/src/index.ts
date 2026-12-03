@@ -180,7 +180,7 @@ const STORE_REPLY_TYPES: Record<string, string> = {
 // core prompts, the user's skills and the catalog. Neither answers every site's CORS. The
 // room view's token route (#383) is guarded the same way: its token hears every broadcast.
 const STORE_WRITE_PATHS = new Set(['/skills/fork', '/skills/remove', '/store/install'])
-const STORE_PATHS = new Set([...STORE_WRITE_PATHS, '/packets', '/credits', '/credits/allocate', '/skills', '/skills/content', '/store/catalog', '/store/entry', '/match/repos', '/agents', '/view-token', '/project-filing', '/recall-scope', '/backlog'])
+const STORE_PATHS = new Set([...STORE_WRITE_PATHS, '/packets', '/credits','/skills', '/skills/content', '/store/catalog', '/store/entry', '/match/repos', '/agents', '/view-token', '/project-filing', '/recall-scope', '/backlog'])
 
 // Skills shipped with the package (core: maintained by Voice Native).
 const PKG_SKILLS_DIR = join(__dirname, '..', '.claude', 'skills')
@@ -1042,14 +1042,14 @@ function startApiServer(workingDir: string, port: number): void {
     }
 
     if (req.method === 'GET' && url.pathname === '/credits') {
-      // Donation credits (#570): the balance and per-donation ledger folded from the focused project's log (creditsFile, under $OSBORN_HOME). Read-only; nothing writes the log yet (no payment webhook).
+      // Donation credits (#570): the balance and per-donation ledger folded from the focused project's log (creditsFile, under $OSBORN_HOME). GET reads; POST (below) only sets credit aside. Nothing writes `donate` yet (no payment webhook).
       if (unauthorized() || storeRefused(true)) return
       const { entries, refused } = readCredits(projectDirHook?.() ?? workingDir)
       const state = foldCredits(entries)
       return reply(200, refused ? { ...state, errors: [`credit log ${refused}`] } : state)
     }
 
-    if (req.method === 'POST' && url.pathname === '/credits/allocate') {
+    if (req.method === 'POST' && url.pathname === '/credits') {
       // Set a donation's unallocated credit aside for a route, or split it by percent (#565). Only `allocate` is written here: a `donate` comes from the payment webhook alone.
       if (unauthorized() || storeRefused()) return
       let body: any

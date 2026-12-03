@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { foldCredits, readCredits, creditsFile, splitByPercent, sponsorView, planAllocation, appendCredits, type CreditEntry } from '../src/credit-ledger.js'
+import { foldCredits, readCredits, creditsFile, planAllocation, appendCredits, type CreditEntry } from '../src/credit-ledger.js'
 
 const d = (id: string, cents: number, ref = id): CreditEntry => ({ kind: 'donate', id, at: '', donor: 'ann', cents, ref })
 const s = (id: string, cents: number, issue?: number): CreditEntry => ({ kind: 'spend', id, at: '', cents, run: 'r-' + id, issue })
@@ -42,13 +42,16 @@ assert.equal(st.balance, 300); assert.deepEqual(st.allocated, { environment: 50 
 assert.equal(st.errors.length, 3)  // over-allocation, overspend of a route, overspend of the unallocated rest
 st = foldCredits([d('a', 500), al('l1', 'a', 'upstream:acme/lib', 100), sr('s1', 'upstream:acme/lib', 60)])
 assert.deepEqual(st.donations[0].spent, [{ run: 'r-s1', issue: undefined, cents: 60, route: 'upstream:acme/lib' }])
-assert.deepEqual(sponsorView(st, 'ann').map((x) => x.id), ['a']); assert.deepEqual(sponsorView(st, 'bob'), [])
+assert.equal(foldCredits([d('a', 5), al('l1', 'a', 'upstream:../..', 1)]).errors.length, 1)  // a route is a real owner/name
+// a set-aside donation can still be refunded: unallocated first, then the routes; never more than is unspent
+st = foldCredits([d('a', 500), al('l1', 'a', 'project', 200), { kind: 'refund', id: 'r', at: '', donation: 'a', cents: 400 }, { kind: 'refund', id: 'r2', at: '', donation: 'a', cents: 200 }])
+assert.equal(st.errors.length, 1); assert.equal(st.donations[0].refunded, 400); assert.deepEqual(st.allocated, { project: 100 }); assert.equal(st.balance, 0)
 // bad routes, expired donations and unknown donations are refused
 assert.equal(foldCredits([d('a', 5), al('l1', 'a', 'elsewhere', 1), al('l2', 'zz', 'project', 1), { kind: 'expire', id: 'e', at: '', donation: 'a' }, al('l3', 'a', 'project', 1)]).errors.length, 3)
 // a mix splits by percent and always sums to the amount
-assert.deepEqual(splitByPercent(101, [{ route: 'project', percent: 50 }, { route: 'environment', percent: 50 }]), [{ route: 'project', cents: 51 }, { route: 'environment', cents: 50 }])
-assert.equal(splitByPercent(100, [{ route: 'project', percent: 60 }]), null)
-assert.equal(splitByPercent(100, [{ route: 'project', percent: 50 }, { route: 'project', percent: 50 }]), null)
+assert.deepEqual((planAllocation([d('a', 101)], { donation: 'a', split: [{ route: 'project', percent: 50 }, { route: 'environment', percent: 50 }] }) as any).entries.map((x: any) => [x.route, x.cents]), [['project', 51], ['environment', 50]])
+assert.ok('error' in planAllocation([d('a', 100)], { donation: 'a', split: [{ route: 'project', percent: 60 }] }))
+assert.ok('error' in planAllocation([d('a', 100)], { donation: 'a', split: [{ route: 'project', percent: 50 }, { route: 'project', percent: 50 }] }))
 const routes = ['project', 'environment', 'upstream:a/b']
 
 // property: after any sequence the balance equals donations minus spends minus refunds minus expired remainder, and is never negative

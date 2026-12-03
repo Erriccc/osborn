@@ -9,16 +9,17 @@ import { join } from 'node:path'
 import { appendJsonlLine, readJsonlLines, readRefusal } from './jsonl-sidecar.js'
 import { osbornHomeDir } from './lib/safe-artifact-path.js'
 import { posInt } from './lib/validate.js'
+import { isRepoSlug } from './config.js'
 
 export type CreditEntry =
   | { kind: 'donate'; id: string; at: string; donor: string; cents: number; ref: string }
-  | { kind: 'spend'; id: string; at: string; cents: number; run: string; issue?: number }
+  | { kind: 'spend'; id: string; at: string; cents: number; run: string; issue?: number; route?: string }
   | { kind: 'allocate'; id: string; at: string; donation: string; route: string; cents: number }
   | { kind: 'refund'; id: string; at: string; donation: string; cents: number }
   | { kind: 'expire'; id: string; at: string; donation: string }
 
-/** Where a pledge can go (#565): the project itself, a replicable dev environment, or an upstream project (opt-in) as `upstream:owner/name`. */
-export const ROUTE_RE = /^(project|environment|upstream:[\w.-]{1,100}\/[\w.-]{1,100})$/
+/** Where a pledge can go (#565): the project itself, a replicable dev environment, or an upstream project as `upstream:owner/name`. */
+export const isRoute = (r: unknown): r is string => typeof r === 'string' && (r === 'project' || r === 'environment' || (r.startsWith('upstream:') && isRepoSlug(r.slice(9))))
 export interface DonationState {
   id: string; donor: string; cents: number
   /** Unspent and unallocated: what the streamer can still allocate, and what a spend with no route draws from. */
@@ -37,17 +38,14 @@ export interface CreditState {
 }
 
 /** Split `cents` by whole percentages that add to 100 (a sponsor's choice or a streamer's default), the remainder going to the largest shares first, so the parts always sum to `cents`. Null for a bad split. */
-export function splitByPercent(cents: number, split: { route: string; percent: number }[]): { route: string; cents: number }[] | null {
-  if (!posInt(cents) || !split.length || split.some((p) => !ROUTE_RE.test(p.route) || !Number.isInteger(p.percent) || p.percent <= 0)) return null
+function splitByPercent(cents: number, split: { route: string; percent: number }[]): { route: string; cents: number }[] | null {
+  if (!posInt(cents) || !split.length || split.some((p) => !isRoute(p.route) || !Number.isInteger(p.percent) || p.percent <= 0)) return null
   if (new Set(split.map((p) => p.route)).size !== split.length || split.reduce((n, p) => n + p.percent, 0) !== 100) return null
   const parts = split.map((p) => ({ route: p.route, percent: p.percent, cents: Math.floor((cents * p.percent) / 100) }))
   let left = cents - parts.reduce((n, p) => n + p.cents, 0)
   for (const p of [...parts].sort((a, b) => b.percent - a.percent)) { if (!left) break; p.cents++; left-- }
   return parts.filter((p) => p.cents > 0).map(({ route, cents }) => ({ route, cents }))
 }
-
-/** What a sponsor sees: their donations with where each cent went (spent by run and issue, set aside by route, refunded, unused). */
-export const sponsorView = (state: CreditState, donor: string): DonationState[] => state.donations.filter((d) => d.donor === donor)
 
 /** Fold the log. An entry that breaks a rule is reported and skipped, so a bad line never changes a balance. */
 export function foldCredits(entries: CreditEntry[], opts: { perIssueCapCents?: number } = {}): CreditState {
@@ -68,13 +66,13 @@ export function foldCredits(entries: CreditEntry[], opts: { perIssueCapCents?: n
       ds.set(e.id, { id: e.id, donor: e.donor, cents: e.cents, remaining: e.cents, allocated: {}, spent: [], refunded: 0, expired: false })
     } else if (e.kind === 'allocate') {
       const d = ds.get(e.donation)
-      if (!d || d.expired || !posInt(e.cents) || typeof e.route !== 'string' || !ROUTE_RE.test(e.route)) { bad('needs a live donation, a known route and positive cents'); continue }
+      if (!d || d.expired || !posInt(e.cents) || !isRoute(e.route)) { bad('needs a live donation, a known route and positive cents'); continue }
       if (e.cents > d.remaining) { bad('exceeds the unallocated credit'); continue }  // allocations never exceed the balance
       d.remaining -= e.cents; d.allocated[e.route] = (d.allocated[e.route] ?? 0) + e.cents
     } else if (e.kind === 'spend') {
-      const route = (e as any).route as string | undefined
+      const route = e.route
       // A string or null issue would be counted apart from the number and slip past the per-issue cap.
-      if (!posInt(e.cents) || typeof e.run !== 'string' || !e.run || (e.issue !== undefined && !posInt(e.issue)) || (route !== undefined && (typeof route !== 'string' || !ROUTE_RE.test(route)))) { bad('needs run, positive cents, a whole issue number and a known route if any'); continue }
+      if (!posInt(e.cents) || typeof e.run !== 'string' || !e.run || (e.issue !== undefined && !posInt(e.issue)) || (route !== undefined && !isRoute(route))) { bad('needs run, positive cents, a whole issue number and a known route if any'); continue }
       // A spend with a route draws from credit set aside for it; with none, from unallocated credit.
       const pool = [...ds.values()].filter((d) => !d.expired && (route === undefined ? d.remaining : d.allocated[route] ?? 0) > 0)
       const have = (d: DonationState) => (route === undefined ? d.remaining : d.allocated[route] ?? 0)
@@ -91,8 +89,12 @@ export function foldCredits(entries: CreditEntry[], opts: { perIssueCapCents?: n
       if (e.issue !== undefined) perIssue.set(e.issue, (perIssue.get(e.issue) ?? 0) + e.cents)
     } else if (e.kind === 'refund') {
       const d = ds.get(e.donation)
-      if (!d || !posInt(e.cents) || e.cents > d.remaining) { bad('unknown donation or more than is unspent'); continue }  // spent credit is never refunded
-      d.remaining -= e.cents; d.refunded += e.cents
+      if (!d || !posInt(e.cents) || e.cents > d.remaining + Object.values(d.allocated).reduce((n, c) => n + c, 0)) { bad('unknown donation or more than is unspent'); continue }  // spent credit is never refunded; set-aside credit is unspent
+      // Unallocated credit goes back first, then the routes in the order they were set aside.
+      let left = e.cents
+      const rest = Math.min(left, d.remaining); d.remaining -= rest; left -= rest
+      for (const r of Object.keys(d.allocated)) { const t = Math.min(left, d.allocated[r]); d.allocated[r] -= t; left -= t }
+      d.refunded += e.cents
     } else if (e.kind === 'expire') {
       const d = ds.get(e.donation)
       if (!d) { bad('unknown donation'); continue }
@@ -119,7 +121,7 @@ export function planAllocation(entries: CreditEntry[], req: { donation?: unknown
   if (!posInt(cents)) return { error: 'cents must be a positive whole number' }
   const parts = req.split !== undefined
     ? splitByPercent(cents, Array.isArray(req.split) ? req.split.map((p: any) => ({ route: p?.route, percent: p?.percent })) : [])
-    : typeof req.route === 'string' && ROUTE_RE.test(req.route) ? [{ route: req.route, cents }] : null
+    : isRoute(req.route) ?[{ route: req.route, cents }] : null
   if (!parts) return { error: 'send a route (project, environment or upstream:owner/name) or a split of whole percentages that adds to 100' }
   const added: CreditEntry[] = parts.map((p) => ({ kind: 'allocate', id: randomUUID(), at: now, donation: d.id, route: p.route, cents: p.cents }))
   const after = foldCredits([...entries, ...added])
