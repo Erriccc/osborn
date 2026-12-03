@@ -932,7 +932,7 @@ function startApiServer(workingDir: string, port: number): void {
       if (body?.repo !== undefined) {
         if (!isRepoSlug(body.repo)) return reply(400, { error: 'repo must look like owner/name' })
         const linked = await projectRepo({ action: 'confirm', projectId: projectIdFor(dir), repo: body.repo, confirmed: true })
-        if (!linked.ok) return reply(409, { error: `could not confirm ${body.repo} on the server: ${linked.detail}` })
+        if ('detail' in linked) return reply(409, { error: `could not confirm ${body.repo} on the server: ${linked.detail}` })
       }
       const applied = body?.repo !== undefined ? applyProjectFiling(dir, { repo: body.repo })
         : isProjectMode(body?.mode) ? applyProjectFiling(dir, { mode: body.mode }) : null
