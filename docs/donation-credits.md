@@ -16,4 +16,4 @@ Choice: **a merchant-of-record checkout (Polar first; Stripe Checkout as the fal
 ## Next
 1. Webhook route that appends `donate` (needs the provider account and signing secret: owner action).
 2. A run (task packet, #571) folds the log with its spend appended to check it before it starts (a refused spend shows in `errors`), and appends `spend` when done.
-3. Frontend ledger view for donors and the project.
+3. Frontend ledger view for donors and the project: built as Settings → Preferences "Donation credits" (`DonationCredits.tsx`): balance, set-aside by route, each donation's split, and "Set aside" (`POST /credits/allocate {donation, route|split, cents?}`, entries from `planAllocation`, refusals are the fold's own). No route writes `donate`; a sponsor's pledge screen waits for the webhook (1).

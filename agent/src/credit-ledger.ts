@@ -4,9 +4,9 @@
  * Nobody's API key is held. A balance is always the fold of the log; a spend draws from the oldest donations first and
  * records which, so each donation shows where its credit went. Amounts are whole US cents.
  */
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
-import { readJsonlLines, readRefusal } from './jsonl-sidecar.js'
+import { appendJsonlLine, readJsonlLines, readRefusal } from './jsonl-sidecar.js'
 import { osbornHomeDir } from './lib/safe-artifact-path.js'
 import { posInt } from './lib/validate.js'
 
@@ -105,6 +105,29 @@ export function foldCredits(entries: CreditEntry[], opts: { perIssueCapCents?: n
   for (const d of donations) if (!d.expired) for (const [r, c] of Object.entries(d.allocated)) if (c) allocated[r] = (allocated[r] ?? 0) + c
   return { balance: live().reduce((n, d) => n + d.remaining, 0), allocated, donations, errors }
 }
+
+/**
+ * The `allocate` entries for one donation's unallocated credit (#565): `cents` (default: all that is unallocated) for one
+ * `route`, or split by a list of whole percentages. Checked by folding the log with the new entries, so a refusal is the
+ * fold's own reason. Nothing is written here.
+ */
+export function planAllocation(entries: CreditEntry[], req: { donation?: unknown; cents?: unknown; route?: unknown; split?: unknown }, now = new Date().toISOString()): { entries: CreditEntry[] } | { error: string } {
+  const before = foldCredits(entries)
+  const d = typeof req.donation === 'string' ? before.donations.find((x) => x.id === req.donation) : undefined
+  if (!d || d.expired) return { error: 'unknown or expired donation' }
+  const cents = req.cents === undefined ? d.remaining : req.cents
+  if (!posInt(cents)) return { error: 'cents must be a positive whole number' }
+  const parts = req.split !== undefined
+    ? splitByPercent(cents, Array.isArray(req.split) ? req.split.map((p: any) => ({ route: p?.route, percent: p?.percent })) : [])
+    : typeof req.route === 'string' && ROUTE_RE.test(req.route) ? [{ route: req.route, cents }] : null
+  if (!parts) return { error: 'send a route (project, environment or upstream:owner/name) or a split of whole percentages that adds to 100' }
+  const added: CreditEntry[] = parts.map((p) => ({ kind: 'allocate', id: randomUUID(), at: now, donation: d.id, route: p.route, cents: p.cents }))
+  const after = foldCredits([...entries, ...added])
+  return after.errors.length > before.errors.length ? { error: after.errors[after.errors.length - 1] } : { entries: added }
+}
+
+/** Append entries to the project's log. */
+export const appendCredits = (dir: string, entries: CreditEntry[]): void => { for (const e of entries) appendJsonlLine(creditsFile(dir), JSON.stringify(e)) }
 
 /** Where a project's log lives: machine-side, keyed by the project dir. */
 export const creditsFile = (dir: string): string =>

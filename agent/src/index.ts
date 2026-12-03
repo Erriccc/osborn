@@ -58,7 +58,7 @@ import { isSafeArtifactPath } from './lib/safe-artifact-path.js'
 import { cleanupHousekeeping } from './housekeeping.js'
 import { createSTT, createTTS } from './voice-io.js'
 import { listPackets } from './task-packet.js'
-import { foldCredits, readCredits } from './credit-ledger.js'
+import { appendCredits, foldCredits, planAllocation, readCredits } from './credit-ledger.js'
 import { createClaudeLLM, NAMED_AGENTS, applyTurbo, requestAuthRestart, NO_CREDIT_SETTINGS } from './claude-llm.js'
 import { SOURCES, loadCatalog, findEntry, installSkill, agentDraft, recommend, skillProvenance, installedIds, findUpdates } from './store-catalog.js'
 import { parseUserAgents, mergeAgents, describeAgents, describeRoles, coreRole, AGENT_LIMITS, storeWriteRefusal, storeWriteOriginAllowed, coreSkillNames, installMissingCoreSkills, skillForkedFrom, forkSkill, removeUserSkill, addUserSkill, readUserSkill, parseFrontMatter, skillHeading, storeName, type AgentDef, type Role } from './agent-store.js'
@@ -177,7 +177,7 @@ const STORE_REPLY_TYPES: Record<string, string> = {
 // core prompts, the user's skills and the catalog. Neither answers every site's CORS. The
 // room view's token route (#383) is guarded the same way: its token hears every broadcast.
 const STORE_WRITE_PATHS = new Set(['/skills/fork', '/skills/remove', '/store/install'])
-const STORE_PATHS = new Set([...STORE_WRITE_PATHS, '/packets', '/credits', '/skills', '/skills/content', '/store/catalog', '/store/entry', '/agents', '/view-token', '/project-filing', '/recall-scope'])
+const STORE_PATHS = new Set([...STORE_WRITE_PATHS, '/packets', '/credits', '/credits/allocate', '/skills', '/skills/content', '/store/catalog', '/store/entry', '/agents', '/view-token', '/project-filing', '/recall-scope'])
 
 // Skills shipped with the package (core: maintained by Voice Native).
 const PKG_SKILLS_DIR = join(__dirname, '..', '.claude', 'skills')
@@ -1019,6 +1019,20 @@ function startApiServer(workingDir: string, port: number): void {
       const { entries, refused } = readCredits(projectDirHook?.() ?? workingDir)
       const state = foldCredits(entries)
       return reply(200, refused ? { ...state, errors: [`credit log ${refused}`] } : state)
+    }
+
+    if (req.method === 'POST' && url.pathname === '/credits/allocate') {
+      // Set a donation's unallocated credit aside for a route, or split it by percent (#565). Only `allocate` is written here: a `donate` comes from the payment webhook alone.
+      if (unauthorized() || storeRefused()) return
+      let body: any
+      try { body = JSON.parse((await readBodyCapped(req.iterator({ destroyOnReturn: false }), 4096)) ?? '') } catch { return reply(400, { error: 'bad request' }) }
+      const dir = projectDirHook?.() ?? workingDir
+      const { entries, refused } = readCredits(dir)
+      if (refused) return reply(409, { error: `credit log ${refused}` })
+      const plan = planAllocation(entries, body ?? {})
+      if ('error' in plan) return reply(400, { error: plan.error })
+      try { appendCredits(dir, plan.entries) } catch { return reply(500, { error: 'credit log could not be written' }) }
+      return reply(200, foldCredits([...entries, ...plan.entries]))
     }
 
     if (req.method === 'GET' && url.pathname === '/agents') {

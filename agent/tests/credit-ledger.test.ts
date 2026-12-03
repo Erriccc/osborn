@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { foldCredits, readCredits, creditsFile, splitByPercent, sponsorView, type CreditEntry } from '../src/credit-ledger.js'
+import { foldCredits, readCredits, creditsFile, splitByPercent, sponsorView, planAllocation, appendCredits, type CreditEntry } from '../src/credit-ledger.js'
 
 const d = (id: string, cents: number, ref = id): CreditEntry => ({ kind: 'donate', id, at: '', donor: 'ann', cents, ref })
 const s = (id: string, cents: number, issue?: number): CreditEntry => ({ kind: 'spend', id, at: '', cents, run: 'r-' + id, issue })
@@ -83,4 +83,22 @@ writeFileSync(creditsFile(dir), JSON.stringify(d('a', 5)) + '\n{torn\n')
 assert.equal(readCredits(dir).entries.length, 1)
 writeFileSync(creditsFile(dir), 'x'.repeat(1_000_001))
 assert.equal(readCredits(dir).refused, 'too large')
+// planAllocation: one route (default all unallocated), a percent split, and refusals that write nothing
+const log0: CreditEntry[] = [d('a', 1001)]
+let plan = planAllocation(log0, { donation: 'a', split: [{ route: 'project', percent: 60 }, { route: 'environment', percent: 40 }] })
+assert.ok('entries' in plan)
+const after = foldCredits([...log0, ...(plan as any).entries])
+assert.equal(after.balance, 0); assert.deepEqual(after.errors, [])
+assert.equal(after.allocated.project + after.allocated.environment, 1001)
+plan = planAllocation(log0, { donation: 'a', route: 'project', cents: 400 })
+assert.equal(foldCredits([...log0, ...(plan as any).entries]).balance, 601)
+for (const bad of [{ donation: 'zz', route: 'project' }, { donation: 'a', route: 'nope' }, { donation: 'a', route: 'project', cents: 1002 }, { donation: 'a', route: 'project', cents: 1.5 },
+  { donation: 'a', split: [{ route: 'project', percent: 50 }] }, { donation: 'a', split: 'x' }]) assert.ok('error' in planAllocation(log0, bad as any), JSON.stringify(bad))
+// credit already set aside cannot be set aside twice
+assert.ok('error' in planAllocation([...log0, ...(planAllocation(log0, { donation: 'a', route: 'project' }) as any).entries], { donation: 'a', route: 'environment' }))
+
+// appendCredits writes what readCredits folds
+writeFileSync(creditsFile(dir), JSON.stringify(d('a', 300)) + '\n')
+appendCredits(dir, (planAllocation(readCredits(dir).entries, { donation: 'a', route: 'environment', cents: 100 }) as any).entries)
+assert.equal(foldCredits(readCredits(dir).entries).allocated.environment, 100)
 console.log('credit-ledger ok')
