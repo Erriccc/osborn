@@ -79,7 +79,13 @@ export async function POST(req: Request) {
           deployLive: async (items) => {
             if (!expect || getOrgSlug() !== expect) return false
             // The slug alone passes with the new slug and the old token: the token must also see a planned machine.
-            return items.length === 0 || (await findUserSandbox(items[0].userId, items[0].to)) !== null
+            // Any failure to look is "not live" (a 409 that drops a fresh backup), never a 500 that keeps it.
+            if (!items.length) return false
+            try {
+              return (await findUserSandbox(items[0].userId, items[0].to)) !== null
+            } catch {
+              return false
+            }
           },
         })
         return NextResponse.json({ ...result, cutoverAt: new Date().toISOString() })

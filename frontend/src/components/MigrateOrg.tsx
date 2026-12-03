@@ -57,8 +57,9 @@ export default function MigrateOrg() {
   useEffect(() => {
     try {
       const kept = JSON.parse(localStorage.getItem(KEEP) || 'null')
-      // A finished migration's backup must not seed the next one: drop it once the delete gate has opened (7 days after cutover). A backup with no cutover may be the only rollback after a failed commit, so it stays.
-      if (kept?.cutoverAt && deleteOldGate(kept.cutoverAt).open) {
+      // A finished migration's backup must not seed the next one: drop it once the delete gate has opened (7 days after cutover). A backup with no cutover stays for the same 7 days: it may be the only rollback after a failed commit.
+      const stale = kept?.cutoverAt ? deleteOldGate(kept.cutoverAt).open : kept?.backup?.takenAt && Date.now() - Date.parse(kept.backup.takenAt) > 7 * 86_400_000
+      if (stale) {
         localStorage.removeItem(KEEP)
         return
       }
@@ -246,6 +247,11 @@ export default function MigrateOrg() {
               <button onClick={restore} className="h-11 px-4 rounded-lg text-[var(--voice-error)] font-medium hover:bg-[var(--surface-raised)] transition-colors">
                 Restore backup
               </button>
+              {!cutoverAt && (
+                <button onClick={dropBackup} className="h-11 px-4 rounded-lg font-medium hover:bg-[var(--surface-raised)] transition-colors">
+                  Discard backup
+                </button>
+              )}
             </div>
           )}
         </div>
