@@ -67,8 +67,8 @@ export function filingRepo(cwd: string, deps: FlushDeps = {}): { repo?: string; 
 
 /**
  * The one-time "file this project's items to <repo>?" offer (#841): the cwd's github.com origin when the project has
- * no stored link. A yes goes through `POST /project-filing {repo}`; nothing files before it, and a linked project is
- * never offered another repo.
+ * no stored link; a linked project is never offered another repo. Pure: nothing sends it to a client yet, and an
+ * origin already files once the project is public (`filingRepo`), so a yes only saves the link (`POST /project-filing {repo}`).
  */
 export function filingOffer(cwd: string, deps: FlushDeps = {}): string | undefined {
   if ((deps.linkedRepo ?? readProjectLink)(cwd)) return undefined
