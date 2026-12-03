@@ -12,6 +12,7 @@ process.env.OSBORN_WORK_LEDGER = 'on'
 const cwd = join(home, 'proj')
 mkdirSync(cwd, { recursive: true })
 const L = await import('../src/loops-ledger.js')
+const { mergeBacklog } = await import('../src/project-backlog.js')
 const { getUndeliveredNote, getInterruptedWorkNote } = await import('../src/prompts.js')
 const { createClaudeLLM } = await import('../src/claude-llm.js')
 const { createPipelineDirectLLM } = await import('../src/pipeline-direct-llm.js')
@@ -314,6 +315,42 @@ t('interruptedWork: only rows opened before this process with no result; closes 
   assert.ok(note.includes('writer: fix login') && note.includes('interrupted'))
 })
 
+
+
+// #612: park a tangent, and tell a late result with its thread.
+{
+  const tid = L.loopIds.work('t1')
+  const withThread = rec(0, { kind: 'work_opened', id: tid, text: 'researcher: why is the disk full', owner: 'main', via: 'task', thread: 'diagnose the disk full problem on the server' })
+  t('thread is folded onto the work row', () => {
+    assert.equal(L.foldLoops([withThread]).get(tid)!.thread, 'diagnose the disk full problem on the server')
+  })
+  t('a tangent parks the open thread', () => {
+    assert.deepEqual(L.parkableThreads([withThread], 'can you open the pull request for the login ticket'), ['diagnose the disk full problem on the server'])
+  })
+  t('a related turn or a short turn parks nothing', () => {
+    assert.deepEqual(L.parkableThreads([withThread], 'what did the disk check find so far'), [])
+    assert.deepEqual(L.parkableThreads([withThread], 'yes ok'), [])
+  })
+  t('a delivered row is not parked', () => {
+    assert.deepEqual(L.parkableThreads([withThread, rec(5, { kind: 'work_delivered', id: tid, by: 'spoken' })], 'can you open the pull request for the login ticket'), [])
+  })
+  t('a parked row is open only while its work is in flight, and is never fileable', () => {
+    const th = 'diagnose the disk full problem on the server'
+    const parked = rec(3, { kind: 'open_loop', id: L.loopIds.parked(th), text: `Parked thread, work still in flight: ${th}`, fg: true, source: 'inferred', origin: 'system' })
+    assert.equal(L.openLoops([withThread, parked]).some((i) => i.id === L.loopIds.parked(th)), true)
+    assert.equal(L.openLoops([withThread, parked, rec(5, { kind: 'work_delivered', id: tid, by: 'spoken' })]).some((i) => i.id === L.loopIds.parked(th)), false)
+    assert.equal(L.foldLoops([withThread, parked, rec(5, { kind: 'work_delivered', id: tid, by: 'spoken' })]).get(L.loopIds.parked(th))!.open, false)
+    assert.equal(L.fileableLoops([withThread, parked]).some((i) => i.id === L.loopIds.parked(th)), false)
+    assert.equal(mergeBacklog([[withThread, parked]]).some((b: any) => b.text.startsWith('Parked thread')), false)
+    assert.equal(L.parkableThreads([withThread, parked], 'can you open the pull request for the login ticket').length, 0)
+  })
+  t('the late-result notice names the thread', () => {
+    const row = { ...L.foldLoops([withThread, rec(9, { kind: 'work_result', id: tid, result: 'logs filled /var' })]).get(tid)! }
+    const note = getUndeliveredNote([row])
+    assert.ok(note.includes('diagnose the disk full'), note)
+    assert.ok(note.includes('logs filled'), note)
+  })
+}
+
 rmSync(home, { recursive: true, force: true })
 console.log(`\n${pass} passed`)
-

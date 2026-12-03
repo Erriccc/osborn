@@ -57,6 +57,9 @@ export const workLedgerEnabled = (env: NodeJS.ProcessEnv = process.env): boolean
 export type LoopOrigin = 'user_mic' | 'meeting' | 'phone' | 'tool' | 'system'
 export type LoopSource = 'explicit' | 'inferred'
 
+/** Who handles a backlog item (project-backlog.ts). */
+export type BacklogHandler = 'session' | 'loop' | 'issue'
+
 export type LoopKind =
   | 'session' | 'prompt' | 'ask' | 'point' | 'point_addressed'
   | 'todo' | 'todo_status' | 'task' | 'task_status'
@@ -65,7 +68,7 @@ export type LoopKind =
   | 'question' | 'question_answered'
   | 'permission_pending' | 'permission_settled'
   | 'slot_refused' | 'budget_denied' | 'open_loop' | 'queued' | 'started'
-  | 'filed' | 'recapped' | 'held' | 'judged'
+  | 'filed' | 'recapped' | 'held' | 'judged' | 'backlog_state'
   | 'work_opened' | 'work_result' | 'work_surfaced' | 'work_delivered' | 'work_dropped'
 
 export interface LoopRecord {
@@ -86,6 +89,8 @@ export interface LoopRecord {
   cwd?: string
   /** `queued`: the instruction itself, kept to start it later (`text` is a short title). */
   instruction?: string
+  /** `backlog_state`: who moved the item (project-backlog.ts); `status` holds the new state. */
+  handler?: BacklogHandler
   /** `held`: the repo that held the item back (public or unknown visibility). */
   repo?: string
   truncated?: boolean
@@ -97,6 +102,8 @@ export interface LoopRecord {
   result?: string
   /** `work_dropped`: why it was closed without delivery. */
   reason?: string
+  /** `work_opened`: what the user was asking when the work started (their thread), short, redacted. */
+  thread?: string
 }
 
 export type WorkVia = 'task' | 'dispatch'
@@ -129,6 +136,8 @@ export interface LoopItem {
   resultAt?: string
   surfaced?: number
   lastSurfacedAt?: string
+  /** `work_*` rows only: the user's thread when the work opened. */
+  thread?: string
 }
 
 // ── Pure helpers ────────────────────────────────────────────────────────────
@@ -228,6 +237,7 @@ function applyWork(item: LoopItem, r: LoopRecord): void {
   if (r.owner) item.owner = r.owner
   if (r.role) item.role = r.role
   if (r.via) item.via = r.via
+  if (r.thread && !item.thread) item.thread = r.thread
   if (r.kind === 'work_result') { item.result = r.result ?? r.text; item.resultAt = r.at }
   if (r.kind === 'work_surfaced') { item.surfaced = (item.surfaced ?? 0) + 1; item.lastSurfacedAt = r.at }
 }
@@ -245,6 +255,11 @@ export function foldLoops(records: LoopRecord[]): Map<string, LoopItem> {
     if (r.kind === 'judged') {
       const it = items.get(r.id)
       if (it) it.judged = true
+      continue
+    }
+    if (r.kind === 'backlog_state') {
+      const it = items.get(r.id)
+      if (it) it.open = r.status === 'open' || r.status === 'in_progress'
       continue
     }
     if (r.kind === 'recapped') {
@@ -272,8 +287,15 @@ export function foldLoops(records: LoopRecord[]): Map<string, LoopItem> {
     if (isWorkKind(r.kind)) applyWork(item, r)
     items.set(r.id, item)
   }
+  // A parked tangent (#612) is moot once no delegated work for its thread is in flight (told or dropped).
+  const inFlight = new Set<string>()
+  for (const w of items.values()) if (w.open && isWorkKind(w.kind) && w.thread) inFlight.add(loopIds.parked(w.thread))
+  for (const item of items.values()) if (item.open && isParkedId(item.id) && !inFlight.has(item.id)) item.open = false
   return items
 }
+
+/** A parked-tangent row (#612): local only, never filed, recapped or listed in the backlog. */
+export const isParkedId = (id: string): boolean => id.startsWith('parked:')
 
 /** Items still open and not yet filed. */
 export function openLoops(records: LoopRecord[]): LoopItem[] {
@@ -284,7 +306,8 @@ export function openLoops(records: LoopRecord[]): LoopItem[] {
 export function fileableLoops(records: LoopRecord[]): LoopItem[] {
   // A point inferred from a long turn stays local until a read-back exists (#461).
   // Delegated work is tracked for delivery here, never filed.
-  return openLoops(records).filter((i) => i.fg && i.kind !== 'point' && !isWorkKind(i.kind))
+  // A parked row is a local reminder: its text is the user's own speech and its claim ("work in flight") expires.
+  return openLoops(records).filter((i) => i.fg && i.kind !== 'point' && !isWorkKind(i.kind) && !isParkedId(i.id))
 }
 
 function isLoopRecord(o: any): o is LoopRecord {
@@ -316,6 +339,8 @@ export const loopIds = {
   permission: (requestId: string) => `perm:${requestId}`,
   slot: (text: string) => `slot:${loopKey('slot', text)}`,
   budget: (turn: number, at: string) => `budget:${turn}:${at}`,
+  /** A parked tangent (#612): open only while a work row with this thread is in flight. */
+  parked: (thread: string) => `parked:${loopKey('parked', thread)}`,
   openLoop: (text: string) => `open_loop:${loopKey('open_loop', text)}`,
   queued: (project: string, instruction: string) => `queued:${loopKey('queued', `${project} ${instruction}`)}`,
   steward: () => 'steward',
@@ -354,7 +379,7 @@ export function appendQueuedLoop(sessionId: string, cwd: string, instruction: st
 export function markQueuedStarted(cwd: string, project: string, instruction: string): boolean {
   const id = queuedLoopRecord(instruction, project).id!
   let hit = false
-  for (const l of ledgersIn(projectOsbDir(cwd))) {
+  for (const l of projectLedgers(cwd)) {
     if (foldLoops(readLoopRecordsAt(l.path)).get(id)?.open && appendLoopRecord(l.sessionId, cwd, { kind: 'started', id })) hit = true
   }
   return hit
@@ -402,6 +427,31 @@ function isStaleOrRedundant(row: LoopItem, ctx: { records: LoopRecord[]; now: nu
   return null
 }
 
+const PARK_MIN_TERMS = 3
+
+/** A turn with enough key terms to name a thread: a one-word "yes" or "ok" never replaces the thread. */
+export const namesThread = (userText: string): boolean => terms(userText).size >= PARK_MIN_TERMS
+
+/**
+ * Threads to park (#612): the user's thread for each delegation still open (running, or a result nobody has told)
+ * when a turn of `userText` shares no key term with it. A short turn ("yes", "ok") never parks. Pure; the caller
+ * records each as an `open_loop` (one row per thread text), a local row that follow-through never files.
+ */
+export function parkableThreads(records: LoopRecord[], userText: string, max = 2): string[] {
+  if (!namesThread(userText)) return []
+  const now = terms(userText)
+  const out: string[] = []
+  const folded = foldLoops(records)
+  for (const i of folded.values()) {
+    if (!(i.fg && i.open && i.thread && (i.state === 'opened' || i.state === 'result_ready'))) continue
+    const th = terms(`${i.thread} ${i.text}`)
+    if ([...now].some((t) => th.has(t)) || out.includes(i.thread) || folded.get(loopIds.parked(i.thread))?.open) continue
+    out.push(i.thread)
+    if (out.length >= max) break
+  }
+  return out
+}
+
 /** Open undelivered results to close as dropped, never told: `{id, reason}`. Same window and start cut as pendingDeliveries. */
 export function staleWork(records: LoopRecord[], now: number, opts: { sinceMs?: number; spoken?: SpokenLine[] } = {}): Array<{ id: string; reason: 'stale' | 'redundant' }> {
   const items = [...foldLoops(records).values()]
@@ -445,10 +495,10 @@ export function pendingDeliveries(records: LoopRecord[], now: number, opts: { ma
 }
 
 /** True while a new notice would break the limit: one per 5 minutes, three per hour, per process and per session (this session's `work_surfaced` records plus `extraAt`, the times this process sent). */
-export function noticeThrottled(records: LoopRecord[], now: number, extraAt: number[] = []): boolean {
+export function noticeThrottled(records: LoopRecord[], now: number, extraAt: number[] = [], limits: { gapMs?: number; perHour?: number } = {}): boolean {
   const at = [...records.filter((r) => r.kind === 'work_surfaced' || (r.kind === 'work_dropped' && r.reason === 'interrupted')).map((r) => Date.parse(r.at)), ...extraAt].filter((t) => t <= now)
-  if (at.some((t) => now - t < WORK_NOTICE_GAP_MS)) return true
-  return at.filter((t) => now - t < 3_600_000).length >= WORK_NOTICE_PER_HOUR
+  if (at.some((t) => now - t < (limits.gapMs ?? WORK_NOTICE_GAP_MS))) return true
+  return at.filter((t) => now - t < 3_600_000).length >= (limits.perHour ?? WORK_NOTICE_PER_HOUR)
 }
 
 /** Ids of open work rows past the TTL (from the result, else from opening), to close with `work_dropped`. */
@@ -467,6 +517,11 @@ function ledgersIn(osbDir: string): Array<{ sessionId: string; path: string }> {
   let sessions: string[] = []
   try { sessions = readdirSync(osbDir) } catch { return [] }
   return sessions.map((sessionId) => ({ sessionId, path: join(osbDir, sessionId, LOOPS_FILE) })).filter((l) => existsSync(l.path))
+}
+
+/** The session ledgers of one project folder. */
+export function projectLedgers(cwd: string): Array<{ sessionId: string; path: string }> {
+  return ledgersIn(projectOsbDir(cwd))
 }
 
 export function getLoopsPath(sessionId: string, workingDir: string): string {
@@ -539,6 +594,8 @@ export function takeLoopsRecap(workingDir: string, max = RECAP_MAX, skipSession?
     for (const { sessionId, path } of ledgersIn(osbDir)) {
       const folded = foldLoops(readLoopRecordsAt(path))
       for (const item of folded.values()) {
+        // A parked tangent (#612) is open only while its work row is, and that row is recapped (or told) itself.
+        if (isParkedId(item.id)) continue
         // One line per delegation: an open dispatch:<id> row ("Unfinished … run", "cut off") already says its work:<id>.
         if (item.id.startsWith('work:') && folded.get(loopIds.dispatch(item.id.slice(5)))?.open) continue
         // Foreground items only, as for filing: a background slot keeps its ledger local.
