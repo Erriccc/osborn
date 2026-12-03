@@ -62,7 +62,7 @@ export const outboundSnapshot = (s: TangentSnapshot): TangentSnapshot => ({
 })
 
 /** A JSON POST to a follow-through route, signed with the machine's sync token. */
-const postToFrontend = (fetchFn: typeof fetch, url: string, syncToken: string, body: unknown, timeoutMs: number) => fetchFn(url, {
+export const postToFrontend = (fetchFn: typeof fetch, url: string, syncToken: string, body: unknown, timeoutMs: number) => fetchFn(url, {
   method: 'POST',
   headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${syncToken}` },
   body: JSON.stringify(body),
@@ -81,9 +81,9 @@ export function safeDetail(s: string, syncToken?: string): string {
   return t.length > DETAIL_MAX ? t.slice(0, DETAIL_MAX - 1) + '…' : t
 }
 
-/** A refused reply as a log detail: the HTTP status and the route's own reason ("not allowed", "repo not allowed", ...). Uncapped: safeDetail caps it after the token is gone. */
-const refusalDetail = (status: number, body: any): string =>
-  `http ${status}${typeof body?.error === 'string' ? `: ${body.error}` : ''}`
+/** A refused reply as a log detail: the HTTP status and the route's own reason ("not allowed", "repo not allowed", ...). */
+export const refusalDetail = (status: number, body: any): string =>
+  `http ${status}${typeof body?.error === 'string' ? `: ${body.error.slice(0, 80)}` : ''}`
 
 /** The route's answer when the project has no confirmed repo link (#653): nothing was sent to GitHub. */
 const isNeedsLink = (status: number, body: any): boolean => status === 409 && body?.error === 'needs link'

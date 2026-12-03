@@ -40,6 +40,7 @@ const tail = [
 ].join('\n')
 
 // ── 1. cleanTurnText on user turns ───────────────────────────────────────────
+ok('[SYSTEM note — …] dropped', cleanTurnText('[SYSTEM note — noise cancellation is now on]', 'user') === null)
 ok('UI#10 time tag stripped', cleanTurnText(T + 'New finding - two chat tabs collide') === 'New finding - two chat tabs collide')
 ok('UI#16 tail + time tag', cleanTurnText(tail + '\n\n' + T + 'hello there') === 'hello there', String(cleanTurnText(tail + '\n\n' + T + 'hello there')))
 ok('UI#2 INTERRUPTED unwrap with inner time tag (anchor past 1200 chars)', (() => {
