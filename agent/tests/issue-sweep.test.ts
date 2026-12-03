@@ -75,14 +75,15 @@ assert.deepEqual(l.leftovers, [{ number: 23, title: 'Has leftovers', prs: [30], 
   const its = [issue(40, 'Asked here', 6), issue(41, 'Answered here', 5), issue(42, 'Unlinked answer', 4), issue(43, 'Asked, doc chose', 5), issue(44, 'Stopped', 3)]
   const cm = {
     40: [c('github-actions[bot]', 'Question for owner: which one?', 4)],
-    41: [c('Erriccc', '/agent use the second', 2)],
+    41: [c('Erriccc', '/agent use the second, answers #40', 2)],
     42: [c('github-actions[bot]', 'Question for owner: which?', 4)],
     43: [c('github-actions[bot]', 'Question for owner: format?', 4)],
     44: [c('github-actions[bot]', 'Question for owner: automatic continuing stopped (x).\n\n<!-- agent-continue:stop -->', 2)],
     45: [c('Erriccc', 'wrong place', 1)],
   }
-  const lk = ledger({ items: its.map((i, k) => (k === 1 ? { ...i, user: { login: 'Erriccc' }, body: 'Answers #40' } : i)), comments: cm, decided: decidedByDocs(['Other options for #99.\n\nDesign pass for #43.\n| (d) Hybrid (chosen) |']) })
+  const lk = ledger({ items: its, comments: cm, decided: decidedByDocs(['Other options for #99.\n\nDesign pass for #43.\n| (d) Hybrid (chosen) |']) })
   assert.deepEqual(lk.waiting.map((w) => w.number), [42], 'answered on a linked issue and decided by a doc are retired; an unlinked comment is not an answer')
+  assert.deepEqual([...lk.retired].sort(), [40, 43], 'retired ones stay known so the stale sweep skips them')
   assert.deepEqual(lk.notices.map((w) => w.number), [44], 'a workflow stop notice is its own list')
   assert.equal(isNotice(cm[44][0]), true)
   assert.equal(isNotice(cm[40][0]), false)
