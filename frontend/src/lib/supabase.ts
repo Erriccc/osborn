@@ -8,10 +8,15 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey)
 // Storage bucket name for file uploads
 const BUCKET_NAME = 'osborn-storage'
 
+/** Per-file upload cap; matches the bucket's file_size_limit (migration 024). */
+export const MAX_UPLOAD_BYTES = 50 * 1024 * 1024
+
 export interface UploadResult {
   success: boolean
   url?: string
   error?: string
+  /** Set when the file is over MAX_UPLOAD_BYTES, so callers need not re-check the size. */
+  errorCode?: 'too_large'
   fileName?: string
   fileType?: string
   size?: number
@@ -23,6 +28,11 @@ export interface UploadResult {
 export async function uploadFile(file: File, folder: string = 'uploads'): Promise<UploadResult> {
   if (!supabaseUrl || !supabaseAnonKey) {
     return { success: false, error: 'Supabase not configured' }
+  }
+
+  if (file.size > MAX_UPLOAD_BYTES) {
+    const mb = Math.round(MAX_UPLOAD_BYTES / (1024 * 1024))
+    return { success: false, error: `${file.name} is ${(file.size / (1024 * 1024)).toFixed(1)} MB; the limit is ${mb} MB`, errorCode: 'too_large' }
   }
 
   try {

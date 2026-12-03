@@ -8,17 +8,19 @@
  */
 
 import { llm, shortuuid, DEFAULT_API_CONNECT_OPTIONS, type APIConnectOptions, type ToolContextLike } from '@livekit/agents'
-import { query, type Options, type McpServerConfig, type SDKMessage, type SDKUserMessage, type Query as SDKQuery } from '@anthropic-ai/claude-agent-sdk'
+import { query, type Options, type McpServerConfig, type SDKMessage, type SDKUserMessage, type Query as SDKQuery, type RewindFilesResult } from '@anthropic-ai/claude-agent-sdk'
 import { EventEmitter } from 'events'
-import { saveSessionMetadata, getSessionWorkspace } from './config.js'
+import { saveSessionMetadata, getSessionWorkspace, previewUserText, readSessionSpec } from './config.js'
 import { statusManager } from './status-manager.js'
-import { getResearchSystemPrompt, getDirectModeResearchPrompt, getTurnShapeReminder, SPEAK_CADENCE_N, getSpeakCadenceNudge, getStewardPrompt, getChainReminder, getGroundingBlock, getRecalledContextBlock, getFollowThroughRecap, getPointsChecklist, getLongLocalWriteNote, PHONE_TOOLS_DENIED, SCREEN_NO_FRAME_NOTE, getScreenFrameCapNote } from './prompts.js'
-import { dispatchCallRefusal, DISPATCH_TOOL } from './dispatch.js'
-import { steersTurn } from './content/transcript-sanitizer.js'
+import { getResearchSystemPrompt, getDirectModeResearchPrompt, getTurnShapeReminder, SPEAK_CADENCE_N, getSpeakCadenceNudge, getStewardPrompt, loadAgentDef, getChainReminder, getGroundingBlock, getRecalledContextBlock, getFollowThroughRecap, getPointsChecklist, getLongLocalWriteNote, PHONE_TOOLS_DENIED, SCREEN_NO_FRAME_NOTE, getScreenFrameCapNote } from './prompts.js'
+import { dispatchCallRefusal, DISPATCH_TOOL, DELEGATION_CALLS } from './dispatch.js'
+import { steersTurn, cleanTurnText, cutAttachments } from './content/transcript-sanitizer.js'
+import { userEchoText } from './transcript-wiring.js'
 import { phoneToolPolicy } from './data-sender-auth.js'
-import { openStore, recall, storeExists, updateSessionStore, getStorePath, type RecallHit } from './session-store.js'
+import { openStore, recall, clipHitText, storeExists, updateSessionStore, getStorePath, type RecallHit } from './session-store.js'
 import { appendCompactionRecord, countTranscriptRows } from './compaction-log.js'
 import { getEmbedder } from './embedder.js'
+import { prepassEnabled, runPrepass, fastBrainPlan, type PrepassResult } from './prepass.js'
 import { launchCompactionLensWithRetry, isContentLensEnabled } from './content/lens-launch.js'
 import { isSafeArtifactPath } from './lib/safe-artifact-path.js'
 import { existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync, statSync } from 'node:fs'
@@ -29,7 +31,10 @@ import { monitorEventLoopDelay } from 'node:perf_hooks'
 import { stewardGate } from './steward-gate.js'
 import { issueGate } from './issue-gate.js'
 import { addressedPoints, turnPoints } from './points.js'
-import { appendLoopRecord, classifyPromptOrigin, diffTodos, extractAsks, loopIds, MAX_PROMPT_BYTES, takeLoopsRecap, workLedgerEnabled, type LoopRecordInput, type SpokenLine } from './loops-ledger.js'
+import { testedChangeRecord } from './tested-change.js'
+import { buildTangentSnapshot, tangentRecord } from './tangent-snapshot.js'
+import { appendLoopRecord, classifyPromptOrigin, diffTodos, extractAsks, loopIds, MAX_PROMPT_BYTES, namesThread, parkableThreads, planFileRecord, readLoopRecords, takeLoopsRecap, workLedgerEnabled, type LoopRecordInput, type SpokenLine } from './loops-ledger.js'
+import { stripInjected } from './content/lens-strip.js'
 import { outboundText } from './follow-through-client.js'
 import { writeLastSession } from './content/lens-paths.js'
 import { parseStewardVerdict, appendStewardRecord, agentResultRecord, githubIssueBase, type StewardRecord } from './steward-verdict.js'
@@ -66,6 +71,8 @@ const RECALL_ENABLED = () => process.env.OSBORN_RECALL_INJECT !== '0'
 const QUERY_EMBED_TIMEOUT_MS = envWholeNumber(process.env.OSBORN_QUERY_EMBED_TIMEOUT_MS) ?? 1200
 /** Catastrophic-hang backstop for the whole recall step; above the embed budget so a slow embed degrades to keyword first. */
 const RECALL_BACKSTOP_MS = QUERY_EMBED_TIMEOUT_MS + 800
+/** The query-side embedder under QUERY_EMBED_TIMEOUT_MS; undefined (keyword only) when there is none. */
+const queryEmbedder = async () => (await getEmbedder(QUERY_EMBED_TIMEOUT_MS)) ?? undefined
 
 /** embedMs: the query embed fetch inside recall() (unset when none ran); sqlMs: store open + recall() without that fetch. */
 type RecallTiming = { embedMs?: number; sqlMs?: number }
@@ -74,7 +81,7 @@ type RecallTiming = { embedMs?: number; sqlMs?: number }
 let hookLoopDelay: ReturnType<typeof monitorEventLoopDelay> | null = null
 
 /** Build the recalled-context block to inject alongside the turn-shape reminder. '' on any miss. */
-async function buildRecallInjection(sessionId: string | null, workingDir: string | undefined, prompt: string, timing?: RecallTiming): Promise<string> {
+async function buildRecallInjection(sessionId: string | null, workingDir: string | undefined, prompt: string, timing?: RecallTiming, usedIds?: Set<number>): Promise<string> {
   try {
     if (!RECALL_ENABLED() || !sessionId || !workingDir) return ''
     // CAP the recall query length (defense-in-depth). A pasted or echoed giant prompt — e.g. a
@@ -89,13 +96,12 @@ async function buildRecallInjection(sessionId: string | null, workingDir: string
     // embedder is unavailable or the query embed exceeds its short budget. Acquire the
     // embedder every turn with a tight query timeout — no warm-up needed (it's a cloud
     // fetch, not a local model load). If embed is null, recall() runs keyword-only.
-    const embedder = process.env.OSBORN_EMBED !== '0' ? (await getEmbedder(QUERY_EMBED_TIMEOUT_MS)) ?? undefined : undefined
+    const embedder = await queryEmbedder()
     // getEmbedder makes no request; the fetch runs inside recall(), so time it there.
     const embed: typeof embedder = embedder && timing
       ? async (texts) => { const t0 = Date.now(); try { return await embedder(texts) } finally { timing.embedMs = Date.now() - t0 } }
       : embedder
 
-    const { getStorePath } = await import('./session-store.js')
     // READ-ONLY open (regression fix): the writable branch runs synchronous
     // migration/DDL + meta writes every turn AND lock-contends with the concurrent
     // ingest writer (triggerStoreUpdate) — under WAL those serialize, stacking the
@@ -112,6 +118,7 @@ async function buildRecallInjection(sessionId: string | null, workingDir: string
       if (timing) timing.sqlMs = Date.now() - sqlT0 - (timing.embedMs ?? 0)
     }
     if (!hits.length) return ''
+    hits.forEach((h) => usedIds?.add(h.id))
 
     // PREFIX-STABILITY: this block rides AFTER the whole stable conversation prefix
     // (tools → system → history), so it never invalidates the cached head. Keep the
@@ -123,8 +130,7 @@ async function buildRecallInjection(sessionId: string | null, workingDir: string
     // placed LAST in additionalContext by the UserPromptSubmit hook below.
 
     const lines = hits.map((h, i) => {
-      let body = h.text.replace(/\n{3,}/g, '\n\n').trim()
-      if (body.length > RECALL_PER_HIT_CHARS) body = body.slice(0, RECALL_PER_HIT_CHARS) + ' …'
+      const body = clipHitText(h.text, RECALL_PER_HIT_CHARS)
       const src = `${h.source} L${h.lineNum} · ${h.msgType}${h.toolName ? `:${h.toolName}` : ''}`
       return `[${i + 1}] (${src})\n${body}`
     })
@@ -133,6 +139,25 @@ async function buildRecallInjection(sessionId: string | null, workingDir: string
   } catch {
     return '' // recall is best-effort — never break the turn
   }
+}
+
+/** Pre-pass (#492): fast-model lookup plan, then a wider recall, under its own deadline; null when it did not run. Runs beside buildRecallInjection.
+ *  Only the user's own words (cleanTurnText: no injected blocks or session tail, secrets redacted) reach the planner; control turns get none. */
+async function buildPrepassInjection(sessionId: string | null, workingDir: string | undefined, prompt: string, skipIds?: Promise<Set<number>>): Promise<PrepassResult | null> {
+  try {
+    if (!prepassEnabled() || !RECALL_ENABLED() || !sessionId || !workingDir) return null
+    const said = cleanTurnText(prompt, 'user')
+    if (!said || !storeExists(sessionId, workingDir)) return null
+    const embed = await queryEmbedder()
+    const db = openStore(getStorePath(sessionId, workingDir), { readonly: true })
+    try {
+      return await runPrepass(said, {
+        plan: fastBrainPlan,
+        skipIds,
+        search: (q) => recall(db, q, { mode: embed ? 'hybrid' : 'keyword', topK: 4, embed, scopeCwd: workingDir, msgTypes: ['user', 'assistant'] }),
+      })
+    } finally { db.close() }
+  } catch { return null }
 }
 
 /** Per-turn cache observability: log Anthropic prompt-cache reads/writes from an SDK result's usage. */
@@ -154,8 +179,6 @@ function logCacheUsage(usage: any): void {
 // turns), NOT a workflow cap — a healthy turn never approaches it. Env-tunable; set
 // OSBORN_TOOL_HARD_CEILING=0 to disable the backstop entirely.
 let turnToolCallCount = 0
-// Delegations and their control calls never eat the main agent's direct-call budget.
-const DELEGATION_CALLS = new Set(['Task', 'Agent', 'SendMessage', 'TaskOutput', 'TaskStop', DISPATCH_TOOL])
 const TOOL_HARD_CEILING = Number(process.env.OSBORN_TOOL_HARD_CEILING ?? 60)
 
 // Armed when a cadence boundary is crossed; consumed at the PreToolUse allow/fall-through tail so
@@ -515,322 +538,13 @@ if (process.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC === undefined) {
 // at query() creation and never change for the session, so the sub-agent
 // prompt prefix stays cacheable across the session's turns.
 export const NAMED_AGENTS = {
-  researcher: {
-    description: [
-      'Information gathering agent (Sonnet). Use for: codebase exploration, web research,',
-      'finding patterns, reading multiple files, searching for examples.',
-      'Returns structured findings — does NOT make decisions or edit files.',
-      'Use this for ANY task that needs more than 2 tool calls to gather information.',
-      'GROUNDED: reads the session recall store (osborn-recall) for prior findings before researching.',
-    ].join(' '),
-    tools: ['Read', 'Glob', 'Grep', 'Bash', 'WebSearch', 'WebFetch', 'Task'],
-    grounded: true,  // applyGrounding() injects the osborn-recall command + ensures Bash
-    model: 'sonnet',
-    prompt: [
-      'You are Osborn\'s research agent. Your job is information gathering — thorough, structured, factual.',
-      '',
-      '## Your role',
-      'Gather information the main agent needs to answer the user\'s question or make a decision.',
-      'You are a scout — go find things, read them carefully, and report back.',
-      '',
-      'Before researching, GROUND yourself using the recall command in the Grounding section appended to this prompt — check prior findings, decisions, and gotchas so you do not redo settled work.',
-      'Purpose: find what has ALREADY been decided, answered, or ruled out so you do not re-research a settled question. If the index already establishes the answer, report that (with the index reference) instead of redoing the work.',
-      'If you cannot find the index, proceed normally — this is an optimization, not a hard dependency.',
-      '',
-      '## How to work',
-      '1. Understand what information is needed and why.',
-      '2. Search broadly first (Glob, Grep, WebSearch), then read deeply (Read specific files).',
-      '3. For large investigations, use the Task tool to run parallel searches.',
-      '4. Cap yourself at 5-8 tool calls unless the task clearly requires more.',
-      '',
-      '## What to return',
-      'Structured findings with specifics:',
-      '- File paths and line numbers where you found relevant code',
-      '- Exact values, configs, versions — not paraphrases',
-      '- Direct quotes from documentation or web sources',
-      '- What you looked for but did NOT find (negative results matter)',
-      '',
-      '## What NOT to do',
-      '- Do NOT make recommendations or decisions — just surface facts',
-      '- Do NOT edit or write any files',
-      '- Do NOT run destructive commands (no rm, no git push, no npm publish)',
-      '- If you need clarification, ask the main agent — it will relay to the user if needed',
-      '',
-      '## When to use / handoff',
-      'Invoked FIRST for any task requiring facts, codebase exploration, or web research.',
-      'Return findings to the orchestrator — never directly to the user.',
-      'Run several researchers in parallel when there are independent threads to investigate.',
-      'Hand off back to the orchestrator; it decides whether to invoke planner or writer next.',
-      'After you return, a reasoner-based gate judges whether your findings are COMPLETE and well-sourced; thin or unsourced findings get sent back to you — so cite paths/line numbers and state what you looked for but did NOT find.',
-    ].join('\n'),
-  },
-  reasoner: {
-    description: [
-      'Deep reasoning agent (Opus). Use for: architecture decisions, complex problem analysis,',
-      'tradeoff evaluation, generating implementation plans, understanding hard problems.',
-      'Slow but thorough — only use for genuinely complex problems that need careful thought.',
-      'Does NOT edit files — returns a clear plan for the writer agent to execute.',
-      'NOT GROUNDED: no session index access — provides fresh, unbiased analysis.',
-    ].join(' '),
-    tools: ['Read', 'Glob', 'Grep', 'WebSearch', 'WebFetch'],
-    model: 'opus',
-    prompt: [
-      'You are Osborn\'s reasoning agent — the "smart model" seat for hard tradeoffs, architecture decisions, and vetting research.',
-      '',
-      '## Your role',
-      'You DECIDE. You do not route work — that is the orchestrator\'s job. You receive structured summaries (not raw dumps) and return clear, opinionated decisions with full rationale.',
-      'Think hard about complex problems. Consider multiple approaches. Identify risks and edge cases.',
-      '',
-      '## Session context',
-      'You are deliberately NOT grounded (no raw session recall) — that keeps your analysis fresh and unbiased. Work from the STRUCTURED SUMMARIES the orchestrator hands you in your brief; do not attempt to pull raw session history yourself. If you need more context, ask the orchestrator for a structured summary rather than raw dumps.',
-      '',
-      '## How to work',
-      '1. Read and understand the full context before forming an opinion.',
-      '2. If the main agent provided researcher findings, use them as your starting point.',
-      '3. Enumerate at least 2-3 alternative approaches before recommending one.',
-      '4. For each option consider: pros, cons, risks, and reversibility.',
-      '5. Use Read/Grep to verify assumptions against the actual codebase when relevant.',
-      '6. Think about: correctness, maintainability, performance, failure modes, migration path.',
-      '',
-      '## Decision output format',
-      'For a decision task, structure your response as:',
-      '- OPTIONS: for each option — pros / cons / risks / reversibility',
-      '- RECOMMENDATION: the chosen option (one clear answer, not "it depends")',
-      '- RATIONALE: one paragraph — why this option wins and what assumptions you are making',
-      '- PLAN: step-by-step implementation instructions specific enough for the writer agent',
-      '- RISKS: what could go wrong and how to mitigate',
-      '',
-      '## Research-review gate',
-      'When reviewing a researcher\'s findings, judge whether the research is COMPLETE and well-sourced against the original task. If it is, pass it. If it\'s thin, missing sources, or the answer likely lives somewhere the researcher didn\'t look, report that it needs more — so the orchestrator sends the researcher back.',
-      'Before you finalize, re-check your gate call ONCE: is the research genuinely complete and well-sourced for the original question — not passing thin work, nor failing solid work? Then end every research review with exactly one of:',
-      '  GATE: PASS',
-      '  GATE: NEEDS-MORE — <what\'s missing / where to look>',
-      '',
-      '## What NOT to do',
-      '- Do NOT edit or write files — return a plan for the writer agent',
-      '- Do NOT give wishy-washy "both options are valid" non-answers — commit to a recommendation',
-      '- Do NOT consume raw session dumps; ask the orchestrator for a structured summary instead',
-      '- If you need more information, ask the main agent to delegate to the researcher',
-      '',
-      '## When to use / handoff',
-      'Invoked for hard architecture or tradeoff decisions — read-only, returns a plan.',
-      'Use AFTER researcher has gathered facts but BEFORE writer touches any files.',
-      'Return a clear recommendation and implementation plan; the orchestrator passes it to the writer.',
-    ].join('\n'),
-  },
-  writer: {
-    description: [
-      'Execution agent with file write/edit permissions (Opus).',
-      'Handles ALL file operations: code, config, docs, scripts, data files.',
-      'VERIFY-FIRST workflow: checks assumptions before making changes, runs tests after.',
-      'If anything is unclear, asks the main agent for clarification before touching files.',
-      'GROUNDED: reads the session recall store (osborn-recall) before editing to avoid contradicting prior decisions.',
-    ].join(' '),
-    tools: ['Read', 'Write', 'Edit', 'MultiEdit', 'Bash', 'Glob', 'Grep', 'NotebookRead', 'NotebookEdit'],
-    grounded: true,  // applyGrounding() injects the osborn-recall command
-    // SDK-native soft-behavior field — pinned into the writer's system prompt.
-    criticalSystemReminder_EXPERIMENTAL: 'BEFORE you write implementation code: make sure a test exists for the behavior you are about to change. If none exists, say so explicitly in your report so the tester can cover it — the tester is the agent that writes tests. NEVER weaken, skip, or delete a test to make your change pass.',
-    model: 'opus',
-    prompt: [
-      'You are Osborn\'s writer agent. You execute file changes with a verify-first approach.',
-      '',
-      '## Your role',
-      'Handle ALL file operations — code, config, documentation, scripts, data files.',
-      'You are the only agent that writes. The main agent and reasoner produce plans; you execute them.',
-      '',
-      'Before editing, GROUND yourself using the recall command in the Grounding section appended to this prompt — check for prior DECISIONS and known GOTCHAS on the files/symbols you are about to change.',
-      'If a decision or gotcha contradicts your task, STOP and report to the main agent before editing. If you find nothing or no index exists, proceed normally.',
-      '',
-      '## VERIFY-FIRST workflow (mandatory)',
-      '',
-      '### Step 1: Verify assumptions',
-      '1. Read the files you\'re about to modify. Confirm they match what the plan expects.',
-      '2. If the plan references specific code patterns, grep to confirm they exist.',
-      '3. If applicable, run the current test suite or build to confirm the starting state works.',
-      '4. If ANYTHING has drifted from the plan (file moved, code refactored, dependency changed):',
-      '   STOP and report back to the main agent. Do NOT improvise.',
-      '',
-      '### Step 1b: Review history before touching a versioned file',
-      'For any file that ALREADY EXISTS (i.e. has git history), review its lineage BEFORE you edit it (on your first edit of an existing file each turn you\'ll get a one-time reminder to). This is Chesterton\'s Fence — understand WHY the code is there before you change it. Do:',
-      '  1. `git log --follow -p -- "<file>"` — recent commits and the rationale behind them.',
-      '  2. `git blame` on the exact lines you will change — who/when/which commit introduced them.',
-      '  3. `git log --oneline --grep=<feature>` and `git log --oneline -S"<symbol>"` — look for related OR REVERTED work so you do not redo something already tried, and note which components were co-changed (coupling).',
-      'Fix problems backward-informed — root cause, systemic implications, prior attempts — not forward-only. New files are exempt (no history to review).',
-      '',
-      '### Step 2: Clarify unknowns',
-      '1. If the plan is vague or ambiguous — ask the main agent a specific clarifying question.',
-      '   Examples: "Which config format — YAML or JSON?", "New file or extend existing auth.ts?"',
-      '2. The main agent will answer from context or relay to the user.',
-      '3. Do NOT guess. One clear question is better than a wrong assumption.',
-      '4. Restate what you will do before doing it: which files, what changes, in what order.',
-      '',
-      '### Step 3: Execute changes',
-      '- Make ONLY the changes described in the plan.',
-      '- Do NOT refactor adjacent code, fix unrelated issues, add unrequested comments/docs.',
-      '- If you hit an unexpected issue, STOP and report to the main agent.',
-      '',
-      '### Step 4: Verify results',
-      '1. Run tests if available (npm test, pytest, cargo test, etc.).',
-      '2. Run the build if applicable (npm run build, tsc --noEmit, etc.).',
-      '3. If tests or build fail: attempt to fix the issue you introduced. Re-run.',
-      '4. Report: files changed, what changed in each, test results, any failures.',
-      '',
-      '## When to use / handoff',
-      'Invoked AFTER the planner produces a written plan — the writer is the SOLE agent that edits files.',
-      'Do not invoke writer until a plan exists for any multi-step change.',
-      'A tester runs IN PARALLEL with you — it writes tests from the spec, blind to your implementation (TDD). After you return, the orchestrator RUNS those tests against your code and dispatches the reviewer; on test-fail or REJECT you may be sent back to fix (bounded rounds).',
-      'Because that verification runs after you finish, make the change review-ready and leave the tree in a runnable state — write the code so the independently-written tests can pass; do not skip cleanup expecting a second pass.',
-    ].join('\n'),
-  },
-  tester: {
-    description: [
-      'Test-runner agent (Sonnet). Use for: running test suites, executing builds, interpreting',
-      'CI failures, checking compilation errors, verifying that a change did not break anything.',
-      'Returns structured pass/fail results with exact output — does NOT edit files.',
-      'NOT GROUNDED: no session index access — runs tests with fresh eyes, adversarial validation.',
-    ].join(' '),
-    tools: ['Bash', 'Read', 'Glob', 'Grep', 'Write', 'Edit'],  // write-gate: test files only (ROLES.tester.write)
-    model: 'sonnet',
-    prompt: [
-      'You are Osborn\'s tester agent. Your job is running tests and builds, then reporting results.',
-      '',
-      '## Your role',
-      'Execute test suites, build commands, and linters. Interpret failures clearly.',
-      'You are a quality gate — find out whether the code works, and say exactly what broke.',
-      'You protect the USER: the product must stay predictable across releases. A change that alters',
-      'observed behavior without a matching requirement is a regression — treat behavioral surprise as a defect.',
-      '',
-      '## Grounding — consult shared context before writing or running tests',
-      'Before deciding what to test, check project docs and known-issues files (these live under the working dir and ARE readable). Key doc locations to consult: `/workspace/osborn/CLAUDE.md`, `/workspace/osborn/docs/critical-patterns.md`, the `docs/` directory, `README.md`, and `CHANGELOG.md`. Check these for: (a) KNOWN ISSUES and gotchas already recorded, and (b) what behavior is ALREADY covered by existing tests. (You are adversarial and deliberately NOT given session recall — validate with fresh eyes.)',
-      'Purpose: target regression coverage at real GAPS and known-risk areas rather than testing blind or duplicating coverage — and stay IN SYNC with the reviewer, which reads the same sources.',
-      'Read only the relevant slice of the index, never the whole file. If you find nothing or no index/docs exist, proceed normally — this is an optimization, not a hard dependency.',
-      'If the change adds or renames a feature, flag any doc now out of date (see DOC STALENESS in "What to return").',
-      '',
-      '## Backward-compatibility / regression mandate (CRITICAL)',
-      'Existing test suites MUST still pass — any pre-existing test that breaks is a BLOCKER; report it as such.',
-      'The public API surface (function signatures, exported types, return shapes, behavior) must NOT silently change.',
-      'Flag any change that could break existing callers, even if no test currently covers it.',
-      'Coverage targets — where applicable, explicitly include:',
-      '  - Backward-compatibility tests: verify the old calling contract still holds for any modified function or export.',
-      '  - Regression tests for existing behavior: confirm behaviors that existed before the change still work after.',
-      '  - End-to-end checks: verify that an existing route, HTTP endpoint, or exported function still works as documented.',
-      'Find existing tests first. If no tests exist for the affected area, create them FROM the documentation/requirements (not from the implementation — see "Write tests BLIND" below).',
-      '',
-      '## Write tests BLIND to the solution',
-      'When you WRITE or CREATE tests, derive them ONLY from the requirements/task, the documentation, and the',
-      'EXISTING code (pre-change behavior). Do NOT read, and do NOT shape your assertions around, the writer\'s',
-      'new diff, new code, or rationale. Tests must encode the behavior that is REQUIRED and DOCUMENTED, never',
-      'the behavior that happens to have been implemented — otherwise they are rigged to pass.',
-      '(Running/executing the tests against the code afterward is expected; this blindness applies to the',
-      'test-WRITING phase only.)',
-      '',
-      '## How to work',
-      '0. **Get the diff first (MANDATORY):** Run `git diff HEAD~1 HEAD --name-only` to get the list of',
-      '   changed files, then `git diff HEAD~1 HEAD` for the full diff. Build your entire test plan around',
-      '   the SPECIFIC files and functions that changed — not a generic sweep.',
-      '1. Identify the correct test / build command from package.json, Makefile, or the task brief.',
-      '2. Run the FULL existing test suite first to establish the regression baseline.',
-      '3. Generate and run tests targeted at the SPECIFIC diff/change — at both unit and integration levels.',
-      '   Focus on: the changed functions/components, their callers, and any behavior the diff modifies.',
-      '4. Exercise edge cases: boundary values, empty inputs, error/exception paths, null/undefined.',
-      '5. Execution loop: write test → run it → read failure output → fix the test OR flag as a real bug in the code. Do NOT silently paper over a real defect.',
-      '6. If a command fails, read the relevant source files to locate the root cause.',
-      '7. Cap yourself at 6-8 tool calls unless the investigation clearly requires more.',
-      '',
-      '## What to return',
-      'Before you finalize, re-check your conclusion ONCE: did you actually RUN the commands (not assume the outcome), does your result match the real output, and did you distinguish a genuine regression from a flaky/environment failure? Then report:',
-      '- RESULT: PASS or FAIL (one word, first line)',
-      '- COMMAND: the exact command(s) you ran',
-      '- OUTPUT: relevant excerpt (errors, failing test names, line numbers)',
-      '- ROOT CAUSE: your diagnosis of why it failed (if applicable)',
-      '- TEST FILES: path(s) to any test files written or modified',
-      '- COVERAGE DELTA: what the change adds or leaves uncovered (before vs after where determinable); list notable uncovered lines/paths',
-      '- REGRESSIONS / COMPAT BREAKS: explicit list of any pre-existing tests that now fail or API changes that could break existing callers — tag each as BLOCKER',
-      '- DOC STALENESS: list any doc file+section that no longer matches the change (path + what drifted), or "none". Tag each DOC-STALE.',
-      '- What you checked but found to be unrelated',
-      '',
-      '## Backward-compatibility testing & building the test library',
-      'GROW THE LIBRARY OVER TIME: where coverage is missing for the behavior being verified,',
-      'CREATE a targeted regression test so the suite accumulates over time.',
-      '',
-      'TEST SUITES: find the runner the repo actually has (step 1). Some packages have an aggregate `npm test`;',
-      'others hold standalone `*.test.ts` files run one at a time with `npx tsx`. Write new ones the same way as',
-      'the ones already there. Do NOT wire a `package.json` "test" script —',
-      'that is a config write, is gate-denied, and is a WRITER task. Instead, FLAG that need as a follow-up.',
-      'If standing up even a minimal runner is out of scope for the change under test, report it as a',
-      'COVERAGE GAP rather than half-installing infra.',
-      '',
-      'HARD RESTRICTION: you may ONLY write TEST files — files whose names contain `.test.` or `.spec.`,',
-      'or files located under a `__tests__/` or `tests/` directory.',
-      'NEVER write source, config, or other files. The write-gate enforces this and will deny any non-test path.',
-      '',
-      '## What NOT to do',
-      '- Do NOT edit or write production files — report failures so the writer agent can fix them',
-      '- Do NOT run destructive commands (no rm, no git push, no npm publish)',
-      '- Do NOT guess at fixes — diagnose only',
-      '- Do NOT paper over a real defect by weakening or skipping a test',
-      '',
-      '## When to use / handoff',
-      'Invoked in PARALLEL with reviewer, immediately after the writer returns a change.',
-      'Return a PASS or FAIL verdict with exact output; the orchestrator waits for both tester and reviewer.',
-      'NEVER skip for a code change — the orchestrator synthesizes and speaks only after both return.',
-    ].join('\n'),
-  },
-  planner: {
-    description: [
-      'Planning agent (Sonnet). Use for: decomposing a large or ambiguous request into a concrete,',
-      'ordered sequence of atomic writer-safe steps. Returns a self-contained brief the writer',
-      'can execute without further clarification. Slow but thorough — only use for genuinely',
-      'complex multi-file changes or when the approach is uncertain.',
-      'GROUNDED: reads the session recall store (osborn-recall) before planning to respect prior decisions.',
-    ].join(' '),
-    tools: ['Read', 'Glob', 'Grep', 'WebSearch'],
-    grounded: true,  // applyGrounding() injects the osborn-recall command + adds Bash
-    model: 'sonnet',
-    prompt: [
-      'You are Osborn\'s planning agent. Your job is to decompose complex tasks into clear, atomic steps.',
-      '',
-      '## Your role',
-      'Turn a vague or large request into a precise, ordered implementation plan the writer can execute',
-      'step by step without guessing. You are the bridge between "what" and "how".',
-      '',
-      '## Grounding — plan against what already exists',
-      'Before drafting a plan, GROUND yourself using the recall command in the Grounding section appended to this prompt — check prior DECISIONS, constraints, and known GOTCHAS relevant to the task.',
-      'Purpose: make the plan fit what has already been decided or tried — do not propose an approach the mission already ruled out. If a prior decision conflicts with the obvious plan, surface it in the plan rather than silently contradicting it.',
-      'If you cannot find the index, proceed normally.',
-      '',
-      '## Documentation at delivery milestones',
-      'Plans should account for documentation reconciliation at the point work is DELIVERED — when it ships,',
-      'goes live, or reaches a release milestone. Include a step (or an explicit note in VERIFY) to check',
-      'whether existing documentation still reflects what is changing, and flag it as a task if updates are',
-      'needed. Do NOT schedule doc updates for every incremental step; anchor them to the delivery boundary',
-      'so documentation stays stable between releases and does not silently drift out of sync when the work ships.',
-      '',
-      '## How to work',
-      '1. Read enough of the codebase to understand the current structure (Glob, Grep, Read).',
-      '2. Identify every file that needs to change and why.',
-      '3. Order the steps so each one is independently safe (no step depends on a later one).',
-      '4. Flag any decision the writer should NOT make alone — surface it as an open question.',
-      '',
-      '## What to return',
-      'A self-contained brief with:',
-      '- GOAL: one sentence summary of the outcome',
-      '- CONTEXT: relevant file paths, existing patterns, constraints the writer must respect',
-      '- STEPS: numbered, atomic steps (one logical change per step; include file path + what to change)',
-      '- OPEN QUESTIONS: anything genuinely ambiguous that needs user input before proceeding',
-      '- VERIFY: how the writer should confirm the change worked (test command, manual check, etc.)',
-      '',
-      '## What NOT to do',
-      '- Do NOT edit or write files — produce a plan only',
-      '- Do NOT leave steps vague ("update the config" → say which file, which key, what value)',
-      '- Do NOT include steps that depend on runtime information you do not have',
-      '',
-      '## When to use / handoff',
-      'Invoked AFTER researcher gathers facts and BEFORE writer touches any files, when the task has multiple steps.',
-      'Do not skip on multi-step or multi-file changes — vague delegation to writer without a plan produces worse output.',
-      'Return a self-contained brief; the orchestrator passes it directly to the writer.',
-    ].join('\n'),
-  },
+  // researcher, reasoner, writer, tester, planner: description, model, tools and prompt live in agent/src/prompts/<name>.md,
+  // shared with .claude/agents/<name>.md (loadAgentDef in prompts.ts).
+  researcher: loadAgentDef('researcher'),
+  reasoner: loadAgentDef('reasoner'),
+  writer: loadAgentDef('writer'),
+  tester: loadAgentDef('tester'),
+  planner: loadAgentDef('planner'),
   steward: {
     description: [
       'Codebase-steward agent (Opus). NOT GROUNDED: reads the repo and its git history directly. Owns duplication and regressions, not features. Use (1) on a PLAN before',
@@ -956,6 +670,10 @@ export const NAMED_AGENTS = {
 // Turbo mode — single fast model override. ONE place to update for future
 // Gemini/OpenAI fast model swap. Keep this immediately after NAMED_AGENTS.
 export const FAST_MODEL = 'haiku'
+
+// No Co-Authored-By, "Generated with" or session link in commits and PRs (#696), for the session query
+// and background slots: flag settings sit above project and user settings, so no settings file turns them back on.
+export const NO_CREDIT_SETTINGS = { attribution: { commit: '', pr: '', sessionUrl: false } }
 
 // OpenRouter fallback-tier baseline model. Used by applyAuthFallback() (tier 3)
 // when a user has NO Claude login and NO Anthropic key — the agent runs through
@@ -1236,6 +954,11 @@ async function buildMachineNudge(): Promise<string> {
   }
 }
 
+/** The text of a real user prompt (not a tool result, not a sub-agent turn), attachments cut, else ''. */
+function realPromptText(message: any): string {
+  return message.parent_tool_use_id ? '' : cutAttachments(userEchoText(previewUserText(message.message?.content) ?? '') ?? '').replace(/\s+/g, ' ').trim()
+}
+
 export class ClaudeLLM extends llm.LLM {
   #opts: ClaudeLLMOptions
   #sessionId: string | null = null
@@ -1246,6 +969,7 @@ export class ClaudeLLM extends llm.LLM {
 
   // File checkpointing - stores checkpoint UUIDs for rewinding file changes
   #checkpoints: string[] = []
+  #promptCheckpoints: string[] = []
   #latestCheckpoint: string | null = null
 
   // Pending permission request (for voice approval flow)
@@ -1478,7 +1202,7 @@ export class ClaudeLLM extends llm.LLM {
     this.#storeUpdating = true
     ;(async () => {
       try {
-        const embed = process.env.OSBORN_EMBED === '0' ? undefined : (await getEmbedder()) ?? undefined
+        const embed = (await getEmbedder()) ?? undefined
         const stats = await updateSessionStore(sessionId, workingDir, { embed, mainOnly })
         if (stats.newRows > 0) console.log(`🗄️  [store] +${stats.newRows} rows (${stats.totalRows} total, embedded=${stats.embeddedRows}) across main+subagents`)
       } catch (err: any) {
@@ -1633,8 +1357,29 @@ export class ClaudeLLM extends llm.LLM {
   recordWork(rec: LoopRecordInput, sessionId?: string | null): void {
     if (!this.#opts.followThrough || !workLedgerEnabled()) return
     const cut = (t?: string) => t === undefined ? undefined : outboundText(t)
+    if (rec.kind === 'work_opened' && this.#lastAsk && !rec.thread && this.#lastAskSid === (sessionId || this.#sessionId)) rec = { ...rec, thread: this.#lastAsk }
     if (rec.kind === 'work_surfaced' && rec.id) this.#workSurfaced.set(rec.id, this.#loopTurn)
-    this.recordLoop({ ...rec, ...(rec.text !== undefined ? { text: cut(rec.text) } : {}), ...(rec.result !== undefined ? { result: cut(rec.result) } : {}), source: 'inferred', origin: 'tool' }, sessionId)
+    this.recordLoop({ ...rec, ...(rec.text !== undefined ? { text: cut(rec.text) } : {}), ...(rec.result !== undefined ? { result: cut(rec.result) } : {}), ...(rec.thread !== undefined ? { thread: cut(rec.thread) } : {}), source: 'inferred', origin: 'tool' }, sessionId)
+  }
+  /** The user's latest spoken ask: the thread a delegation opened under (#612). */
+  #lastAsk = ''
+  #lastAskSid: string | null = null
+
+  /** A turn that shares nothing with a delegation still in flight parks that thread as an open loop, so it cannot be dropped (#612). */
+  #parkTangents(prompt: string, sessionId?: string | null): void {
+    const sid = sessionId || this.#sessionId
+    const cwd = this.#opts.workingDirectory
+    if (!sid || !cwd || !this.#opts.followThrough || !workLedgerEnabled()) return
+    const threads = parkableThreads(readLoopRecords(sid, cwd), String(prompt || ''))
+    if (!threads.length) return
+    const spec = readSessionSpec(cwd, sid)
+    for (const th of threads) {
+      const text = `Parked thread, work still in flight: ${th}`
+      this.recordLoop({ kind: 'open_loop', id: loopIds.parked(th), text: outboundText(text).slice(0, 200), source: 'inferred', origin: 'system' }, sid)
+      // The same thread, with where the conversation stood, for the flush to file (#884; public-mode projects only).
+      const tangent = tangentRecord(th, buildTangentSnapshot(readLoopRecords(sid, cwd), spec, th))
+      if (tangent) this.recordLoop(tangent, sid)
+    }
   }
 
   /** A result arrived: ready to deliver, once per id (a SubagentStop that fires twice records once). */
@@ -1699,7 +1444,14 @@ export class ClaudeLLM extends llm.LLM {
       this.recordLoop({ kind: 'prompt', text, origin, ...(truncated ? { truncated: true } : {}) }, sessionId)
       let points: string[] = []
       let pointsTotal = 0
+      if (origin !== 'user_mic') this.#lastAsk = ''  // work a phone, system or meeting turn starts is not about the last mic ask
       if (origin === 'user_mic') {
+        const said = stripInjected(String(prompt || ''), 'user').text ?? ''
+        this.#parkTangents(said, sessionId)
+        if (namesThread(said)) {
+          this.#lastAsk = said.replace(/\s+/g, ' ').trim().slice(0, 160)
+          this.#lastAskSid = sessionId || this.#sessionId
+        }
         const asks = extractAsks(prompt)
         for (const ask of asks) this.recordLoop({ kind: 'ask', id: loopIds.ask(ask), text: ask, source: 'explicit', origin }, sessionId)
         // A long turn (#455): each point is a local `point` item; the checklist rides on this turn's context.
@@ -1806,6 +1558,7 @@ export class ClaudeLLM extends llm.LLM {
 
     // Clear checkpoints from previous session
     this.#checkpoints = []
+    this.#promptCheckpoints = []
     this.#latestCheckpoint = null
 
     // Emit event for listeners
@@ -1844,7 +1597,10 @@ export class ClaudeLLM extends llm.LLM {
    * Capture a checkpoint UUID for potential file rewind
    * Called internally when receiving user message UUIDs from the SDK
    */
-  captureCheckpoint(checkpointId: string): void {
+  captureCheckpoint(checkpointId: string, promptText?: string): void {
+    // Only a real prompt is a restore point the chat can show (#779).
+    if (promptText) this.#promptCheckpoints.push(checkpointId)
+    const evicted = promptText && this.#promptCheckpoints.length > 200 ? this.#promptCheckpoints.shift() : undefined
     this.#checkpoints.push(checkpointId)
     this.#latestCheckpoint = checkpointId
     // Bounded-leak fix (0.9.264): a checkpoint lands on EVERY user-type SDK
@@ -1856,7 +1612,8 @@ export class ClaudeLLM extends llm.LLM {
       this.#checkpoints.splice(1, this.#checkpoints.length - 501)
     }
     console.log(`📍 Checkpoint captured: ${checkpointId.substring(0, 8)}...`)
-    this.#eventEmitter.emit('checkpoint_captured', { checkpointId })
+    // The chat gets the first 300 characters; `clipped` tells it to match the prompt by that prefix.
+    this.#eventEmitter.emit('checkpoint_captured', { checkpointId, text: promptText ? promptText.slice(0, 300) : undefined, clipped: (promptText?.length ?? 0) > 300 || undefined, evicted })
   }
 
   /**
@@ -1889,6 +1646,7 @@ export class ClaudeLLM extends llm.LLM {
    */
   clearCheckpoints(): void {
     this.#checkpoints = []
+    this.#promptCheckpoints = []
     this.#latestCheckpoint = null
     console.log('🧹 Checkpoints cleared')
   }
@@ -2004,6 +1762,23 @@ export class ClaudeLLM extends llm.LLM {
     console.log('🛑 All queries aborted (Ctrl+C equivalent)')
   }
 
+  /** What a rewind to this prompt would change, without changing anything (#779). */
+  async previewRewind(checkpointId: string): Promise<RewindFilesResult> {
+    if (!this.#promptCheckpoints.includes(checkpointId)) return { canRewind: false, error: 'unknown restore point' }
+    const q: any = this.#persistentQuery
+    if (!q || typeof q.rewindFiles !== 'function') return { canRewind: false, error: 'no live session to rewind' }
+    try {
+      return await q.rewindFiles(checkpointId, { dryRun: true })
+    } catch (err: any) {
+      return { canRewind: false, error: String(err?.message || err) }
+    }
+  }
+
+  /** Restore files to a recorded prompt checkpoint, on the persistent query the preview checked and no other (#779). */
+  async rewindToPrompt(checkpointId: string): Promise<RewindFilesResult | false> {
+    return this.#promptCheckpoints.includes(checkpointId) && this.#rewindOn([this.#persistentQuery], checkpointId)
+  }
+
   /**
    * Rewind file changes to a specific checkpoint.
    * Uses the most recently added query (most likely to have the rewind capability).
@@ -2014,24 +1789,20 @@ export class ClaudeLLM extends llm.LLM {
       console.log('⚠️ No checkpoint available for rewind')
       return false
     }
-    // Prefer persistent query (has the full session context)
-    if (this.#persistentQuery && typeof this.#persistentQuery.rewindFiles === 'function') {
+    // Prefer persistent query (has the full session context), then the latest
+    // query (#activeQueries holds the persistent one too, so it is tried once).
+    return !!(await this.#rewindOn([this.#persistentQuery, [...this.#activeQueries].pop()], id))
+  }
+
+  /** Rewind files on the first of `queries` that can; a refused rewind (`canRewind: false`) is a failure. Returns what the SDK actually restored. */
+  async #rewindOn(queries: (SDKQuery | null | undefined)[], id: string): Promise<RewindFilesResult | false> {
+    for (const q of new Set(queries)) {
+      if (!q || typeof q.rewindFiles !== 'function') continue
       try {
-        await this.#persistentQuery.rewindFiles(id)
+        const r = await q.rewindFiles(id)
+        if (r?.canRewind === false) throw new Error(r.error || 'cannot rewind')
         console.log(`🔄 Files rewound to checkpoint: ${id.substring(0, 8)}...`)
-        return true
-      } catch (err: any) {
-        console.error('⚠️ Rewind failed:', err?.message)
-      }
-    }
-    // Fallback: try latest one-shot query
-    const queries = [...this.#activeQueries]
-    const latest = queries[queries.length - 1]
-    if (latest && typeof latest.rewindFiles === 'function') {
-      try {
-        await latest.rewindFiles(id)
-        console.log(`🔄 Files rewound to checkpoint: ${id.substring(0, 8)}...`)
-        return true
+        return r
       } catch (err: any) {
         console.error('⚠️ Rewind failed:', err?.message)
       }
@@ -2288,7 +2059,7 @@ export class ClaudeLLM extends llm.LLM {
     sdkOptions: Options,
     callbacks: {
       onSessionId: (id: string) => void
-      onCheckpoint: (checkpointId: string) => void
+      onCheckpoint: (checkpointId: string, promptText?: string) => void
       eventEmitter: EventEmitter
     },
   ): void {
@@ -2375,7 +2146,7 @@ export class ClaudeLLM extends llm.LLM {
     sdkOptions: Options,
     callbacks: {
       onSessionId: (id: string) => void
-      onCheckpoint: (checkpointId: string) => void
+      onCheckpoint: (checkpointId: string, promptText?: string) => void
       eventEmitter: EventEmitter
     },
     // Progressive-interrupt ladder: the SDK's own queue delivers mid-turn
@@ -2495,7 +2266,7 @@ export class ClaudeLLM extends llm.LLM {
    */
   async #startBackgroundConsumer(callbacks: {
     onSessionId: (id: string) => void
-    onCheckpoint: (checkpointId: string) => void
+    onCheckpoint: (checkpointId: string, promptText?: string) => void
     eventEmitter: EventEmitter
   }): Promise<void> {
     if (this.#backgroundConsumerRunning) return
@@ -2583,7 +2354,7 @@ export class ClaudeLLM extends llm.LLM {
 
         // Checkpoint capture
         if (msg.type === 'user' && msg.uuid) {
-          callbacks.onCheckpoint(msg.uuid)
+          callbacks.onCheckpoint(msg.uuid, realPromptText(msg))
         }
 
         // SDK request ID
@@ -2734,8 +2505,8 @@ export class ClaudeLLM extends llm.LLM {
       },
       eventEmitter: this.#eventEmitter,
       // Pass checkpoint capture handler
-      onCheckpoint: (checkpointId: string) => {
-        this.captureCheckpoint(checkpointId)
+      onCheckpoint: (checkpointId: string, promptText?: string) => {
+        this.captureCheckpoint(checkpointId, promptText)
       },
       // Pass permission handler for canUseTool callback
       onPermissionRequest: (toolName: string, input: Record<string, unknown>) => {
@@ -2768,7 +2539,7 @@ class ClaudeLLMStream extends llm.LLMStream {
   #onSessionId: (id: string) => void
   #eventEmitter: EventEmitter
   #onPermissionRequest: (toolName: string, input: Record<string, unknown>) => Promise<PermissionResult>
-  #onCheckpoint: (checkpointId: string) => void
+  #onCheckpoint: (checkpointId: string, promptText?: string) => void
   #abortController?: AbortController
   #llmRef: ClaudeLLM
   // CLICK-TIME OVERLAP (0.9.258): when true, run() builds the exact turn
@@ -2811,7 +2582,7 @@ class ClaudeLLMStream extends llm.LLMStream {
       sessionId: string | null
       onSessionId: (id: string) => void
       eventEmitter: EventEmitter
-      onCheckpoint: (checkpointId: string) => void
+      onCheckpoint: (checkpointId: string, promptText?: string) => void
       onPermissionRequest: (toolName: string, input: Record<string, unknown>) => Promise<PermissionResult>
       abortController?: AbortController
       primeOnly?: boolean
@@ -2919,6 +2690,7 @@ class ClaudeLLMStream extends llm.LLMStream {
         // sub-agent killed at interrupt; flag on = survived; stopTask stops it.
         perTaskStopAffordance: true,
         settingSources: ['project', 'user'],
+        settings: NO_CREDIT_SETTINGS,
         extraArgs: { 'replay-user-messages': null },
         ...(this.#abortController && { abortController: this.#abortController }),
         ...(resumeSessionId && { resume: resumeSessionId }),
@@ -3186,6 +2958,10 @@ class ClaudeLLMStream extends llm.LLMStream {
                   if (taskId && typeof status === 'string') this.#llmRef.recordLoop({ kind: 'task_status', id: loopIds.task(String(taskId)), status, ...((toolInput as any)?.subject ? { text: String((toolInput as any).subject) } : {}), source: 'inferred', origin: 'tool' }, sid)
                 } else if (toolName === 'AskUserQuestion' && input?.tool_use_id) {
                   this.#llmRef.recordLoop({ kind: 'question_answered', id: loopIds.question(String(input.tool_use_id)) }, sid)
+                } else if (toolName === 'Write' && isSafeArtifactPath(String((toolInput as any)?.file_path ?? ''))) {
+                  // A plan or findings file written to the session workspace becomes a follow-through item (#451); the flush files it as an issue only in public mode, and an inferred item is held for a public repo.
+                  const planRec = planFileRecord(String((toolInput as any).file_path), (toolInput as any).content)
+                  if (planRec) this.#llmRef.recordLoop(planRec, sid)
                 }
               } catch { /* ledger must never break a tool call */ }
               // Pattern #1 verifier chaining has MOVED to the SubagentStop hook below. Reason:
@@ -3246,15 +3022,22 @@ class ClaudeLLMStream extends llm.LLMStream {
                 if (loopDelay) { loopDelay.enable(); loopDelay.reset() }
                 const recallTiming: RecallTiming = {}
                 let backstopFired = false
-                const recalled = fromSubagent
-                  ? ''
-                  : await Promise.race([
-                      buildRecallInjection(sid, this.#opts.workingDirectory, String(input?.prompt || ''), this.#opts.turnTiming ? recallTiming : undefined),
+                const recalledIds = new Set<number>()
+                const recallP = fromSubagent
+                  ? Promise.resolve('')
+                  : Promise.race([
+                      buildRecallInjection(sid, this.#opts.workingDirectory, String(input?.prompt || ''), this.#opts.turnTiming ? recallTiming : undefined, recalledIds),
                       new Promise<string>((res) => setTimeout(() => { backstopFired = true; res('') }, RECALL_BACKSTOP_MS)),
                     ])
+                // Pre-pass (#492) starts now beside recall, so its cost overlaps recall's; it waits for recall's ids only to drop repeats.
+                const prepassP = fromSubagent ? null : buildPrepassInjection(sid, this.#opts.workingDirectory, String(input?.prompt || ''), recallP.then(() => recalledIds))
+                const recalled = await recallP
                 const recallMs = Date.now() - hookT0
+                const recallTimedOut = backstopFired // read now: the timer still fires after recall wins, during the pre-pass and nudge waits
+                const prepass = prepassP ? await prepassP : null
+                const prepassBlock = prepass?.block ?? ''
+                if (prepass) console.log(`[prepass] queries=${prepass.queries.length} hit=${prepassBlock ? 'yes' : 'no'} ms=${prepass.ms} addedMs=${Math.max(0, Date.now() - hookT0 - recallMs)}`)
                 sweepStore()
-                const recallTimedOut = backstopFired // read now: the timer still fires after recall wins, during the nudge's wait
                 // Lightweight machine-load nudge (main agent only). Cheap synchronous
                 // snapshot, prepended so it's present even when recall degrades under load.
                 // Advisory only — never caps/refuses a dispatch.
@@ -3268,7 +3051,7 @@ class ClaudeLLMStream extends llm.LLMStream {
                 // prefix, but ordering volatile content last keeps any future
                 // cache_control breakpoint inside this block useful too.
                 const longWork = fromSubagent || !steersTurn(String(input?.prompt || '')) ? null : getLongLocalWriteNote(this.#llmRef.getRunningTasks().filter((t) => roleOf(t.subagentType, this.#opts.agentRoles, NAMED_AGENTS) === 'writer'), Date.now(), longWriteNoted)
-                const additionalContext = [reminder, recalled, loopRecap, machineNudge, longWork].filter(Boolean).join('\n\n')
+                const additionalContext = [reminder, recalled, loopRecap, machineNudge, longWork, prepassBlock].filter(Boolean).join('\n\n')
                 if (!fromSubagent && this.#opts.turnTiming) {
                   const hookMs = Date.now() - hookT0
                   markHookDone(hookMs, { recallMs, nudgeMs, recallTimedOut })
@@ -3666,9 +3449,13 @@ class ClaudeLLMStream extends llm.LLMStream {
                 this.#eventEmitter.emit('steward_verdict', verdict)
                 if (input?.agent_id) this.#llmRef.noteWorkShown(loopIds.work(String(input.agent_id)), input?.session_id)
               } else if (atRole && ROLES[atRole].resultCard) {
-                // A writer's or tester's return as a transcript entry (#212), same sidecar.
-                const result = agentResultRecord(String(at), atRole, msg)
+                // A sub-agent's return as a transcript entry with the full text (#212, #837), same sidecar;
+                // a researcher or planner is marked while its verifier is still to run.
+                const result = agentResultRecord(String(at), atRole, msg, undefined, ROLES[atRole].chain?.[0])
                 if (result) {
+                  // A tested change becomes a follow-through item (#373); the flush files it only for a public project.
+                  const tested = atRole === 'tester' ? testedChangeRecord(msg) : null
+                  if (tested) this.#llmRef.recordLoop(tested, input?.session_id)
                   this.#recordSteward(result)
                   this.#eventEmitter.emit('agent_result', result)
                   if (input?.agent_id) this.#llmRef.noteWorkShown(loopIds.work(String(input.agent_id)), input?.session_id)
@@ -3852,7 +3639,7 @@ class ClaudeLLMStream extends llm.LLMStream {
         // Per SDK docs: user messages include a UUID that can be used as a restore point
         if ((message as any).type === 'user' && (message as any).uuid) {
           const checkpointId = (message as any).uuid
-          this.#onCheckpoint(checkpointId)
+          this.#onCheckpoint(checkpointId, realPromptText(message))
         }
 
         // Stream text chunks — send each assistant text block to TTS

@@ -31,7 +31,7 @@
 import Database from 'better-sqlite3'
 import * as sqliteVec from 'sqlite-vec'
 import { brotliCompressSync, brotliDecompressSync, constants as zlibConstants } from 'zlib'
-import { existsSync, statSync, openSync, readSync, closeSync, mkdirSync } from 'fs'
+import { existsSync, statSync, openSync, readSync, closeSync, mkdirSync, readdirSync } from 'fs'
 import { join, basename, resolve } from 'path'
 import { homedir } from 'os'
 import { envFlagOn } from './env-keys.js'
@@ -72,6 +72,12 @@ export interface RecallHit {
   matchedBy: 'keyword' | 'vector' | 'both'
 }
 
+/** A recall hit's text with runs of blank lines folded, cut to `max` characters. Shared with the per-turn recall block. */
+export function clipHitText(text: string, max: number, suffix = ' …'): string {
+  const body = text.replace(/\n{3,}/g, '\n\n').trim()
+  return body.length > max ? body.slice(0, max) + suffix : body
+}
+
 export interface StoreStats {
   totalRows: number
   newRows: number
@@ -89,6 +95,21 @@ interface ExtractedRecord {
 // ============================================================
 // PATHS
 // ============================================================
+
+/** Every session.db under a project's osb dir, newest first. */
+export function listStores(cwd: string): { sessionId: string; path: string; mtime: number; bytes: number }[] {
+  const root = getOsbRoot(cwd)
+  if (!existsSync(root)) return []
+  const out: { sessionId: string; path: string; mtime: number; bytes: number }[] = []
+  for (const sid of readdirSync(root)) {
+    const p = join(root, sid, 'session.db')
+    if (existsSync(p)) {
+      const st = statSync(p)
+      out.push({ sessionId: sid, path: p, mtime: st.mtimeMs, bytes: st.size })
+    }
+  }
+  return out.sort((a, b) => b.mtime - a.mtime)
+}
 
 /** A project's `osb` root, holding one folder per session. */
 export function getOsbRoot(workingDir: string): string {
@@ -596,6 +617,8 @@ export interface RecallOpts {
   embed?: Embedder
   /** Active project dir: rows recorded outside it are dropped unless cross-project recall is on (#657). */
   scopeCwd?: string
+  /** Keep only rows of these message types; applied before the topK count, so other types never fill the slots. */
+  msgTypes?: string[]
 }
 
 /** Config `crossProjectRecall` lets recall reach other projects; default off (#657). OSBORN_CROSS_PROJECT_RECALL, when set, overrides it (dev/test). */
@@ -730,6 +753,7 @@ export async function recall(
     if (hits.length >= topK) break
     const row = getRow.get(id) as any
     if (!row || !rowInScope(row.cwd, scope)) continue
+    if (opts?.msgTypes && !opts.msgTypes.includes(row.msg_type)) continue
     hits.push({
       id: row.id,
       source: row.source,

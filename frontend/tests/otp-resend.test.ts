@@ -2,9 +2,9 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { EMAIL_RE, INVALID_EMAIL_MESSAGE, OTP_NEWEST_NOTE, cooldownSecondsLeft, otpSendError, otpVerifyError, resendLabel, sentAtForWait } from '../src/lib/otp-resend'
+import { EMAIL_RE, INVALID_EMAIL_MESSAGE, OTP_NEWEST_NOTE, cooldownSecondsLeft, isCodeLimitError, otpSendError, otpVerifyError, resendLabel, sentAtForWait } from '../src/lib/otp-resend'
 
-const CODE_LIMIT_MESSAGE = 'Too many codes requested. Try again later.'
+const CODE_LIMIT_MESSAGE = 'Email codes are used up for now. Continue with Google instead, or try again later.'
 const CODE_REJECTED_MESSAGE = 'That code did not work. Codes expire, and a new request replaces the old one.'
 const NETWORK_MESSAGE = 'Could not reach the server. Check your connection and try again.'
 const VERIFY_FAILED_MESSAGE = 'Could not check the code. Try again.'
@@ -67,3 +67,10 @@ for (const bad of ['not-an-email', 'user@', '@example.com', 'a b@c.com', 'user@@
 assert.ok(EMAIL_RE.test('you@email.com'))
 assert.ok(/<form onSubmit=\{send\} noValidate/.test(src), 'email form keeps noValidate')
 console.log('ok: #721 email check')
+
+// #519: Google is offered only once the email-code limit is hit
+assert.ok(isCodeLimitError({ status: 429 }) && isCodeLimitError({ code: 'over_email_send_rate_limit' }) && isCodeLimitError({ message: 'email rate limit exceeded' }))
+for (const err of [null, undefined, { message: 'For security purposes, you can only request this after 42 seconds.', status: 429 }, { message: 'Failed to fetch' }, { code: 'email_address_invalid' }]) assert.ok(!isCodeLimitError(err as any))
+assert.ok(/provider: 'google'/.test(src) && /codesUsedUp && \(/.test(src), 'Google button only after the limit')
+assert.ok((src.match(/signInWithOAuth/g) ?? []).length === 1, 'one OAuth call')
+console.log('ok: #519 Google fallback')

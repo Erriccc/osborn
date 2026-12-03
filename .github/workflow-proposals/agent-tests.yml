@@ -1,0 +1,38 @@
+# Runs every agent test script (standalone node:assert files) on PRs that touch the agent.
+name: agent-tests
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['agent/**', 'frontend/supabase/migrations/**', 'frontend/scripts/run-tests.mjs', 'frontend/src/lib/echo-floor.ts', '.github/workflows/agent-tests.yml']
+  pull_request:
+    paths: ['agent/**', 'frontend/supabase/migrations/**', 'frontend/scripts/run-tests.mjs', 'frontend/src/lib/echo-floor.ts', '.github/workflows/agent-tests.yml']
+
+concurrency:
+  group: agent-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # 22 is the lowest Node the package's engines allow; 24 is what CI and the images run.
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+          cache-dependency-path: agent/package-lock.json
+      - name: Install
+        working-directory: agent
+        run: npm ci --no-audit --no-fund
+      # The frontend's runner. skill-secrets runs in frontend-lint, which also covers the root .claude/skills.
+      - name: Run tests
+        working-directory: agent
+        run: node ../frontend/scripts/run-tests.mjs . skill-secrets

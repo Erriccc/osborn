@@ -6,7 +6,7 @@ export const OTP_NEWEST_NOTE = 'Only the newest code works.'
 export const INVALID_EMAIL_MESSAGE = 'Enter a valid email'
 const CODE_REJECTED_MESSAGE = 'That code did not work. Codes expire, and a new request replaces the old one.'
 const VERIFY_FAILED_MESSAGE = 'Could not check the code. Try again.'
-const CODE_LIMIT_MESSAGE = 'Too many codes requested. Try again later.'
+const CODE_LIMIT_MESSAGE = 'Email codes are used up for now. Continue with Google instead, or try again later.'
 const NETWORK_MESSAGE = 'Could not reach the server. Check your connection and try again.'
 
 type AuthErr = { status?: number; code?: string; name?: string; message?: string } | null | undefined
@@ -31,20 +31,26 @@ export function resendLabel(secondsLeft: number, sending: boolean): string {
 export const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/
 
 const isNetwork = (e: NonNullable<AuthErr>) => e.name === 'AuthRetryableFetchError' || /failed to fetch/i.test(e.message ?? '')
+/** Supabase's per-address wait ("...only request this after 42 seconds"), not the daily cap. */
+const WAIT_RE = /after (\d+) seconds/i
+
+/** The project's email-code allowance is used up (Supabase's free plan sends only a few a day), so a resend later will not help. */
+export function isCodeLimitError(err: AuthErr): boolean {
+  if (!err) return false
+  if (WAIT_RE.test(err.message ?? '')) return false
+  return err.status === 429 || err.code === 'over_email_send_rate_limit' || err.code === 'over_request_rate_limit' || /rate limit|rate_limit|too many/i.test(err.message ?? '')
+}
 
 /** Plain-words message for a failed send, never the raw provider string. `waitSeconds` is the server's wait, if it gave one. */
 export function otpSendError(err: AuthErr, kind: 'first' | 'resend'): { message: string; waitSeconds: number | null } {
   const what = kind === 'first' ? 'a code' : 'a new code'
   if (!err) return { message: `Could not send ${what}. Try again.`, waitSeconds: null }
-  const text = (err.message ?? '').toLowerCase()
-  const secs = /after (\d+) seconds/i.exec(err.message ?? '')
+  const secs = WAIT_RE.exec(err.message ?? '')
   if (secs) {
     const n = Number(secs[1])
     return { message: `Please wait ${n} seconds before asking for another code.`, waitSeconds: n }
   }
-  if (err.status === 429 || err.code === 'over_email_send_rate_limit' || err.code === 'over_request_rate_limit' || /rate limit|rate_limit|too many/.test(text)) {
-    return { message: CODE_LIMIT_MESSAGE, waitSeconds: null }
-  }
+  if (isCodeLimitError(err)) return { message: CODE_LIMIT_MESSAGE, waitSeconds: null }
   if (err.code === 'email_address_invalid') return { message: INVALID_EMAIL_MESSAGE, waitSeconds: null }
   if (isNetwork(err)) return { message: NETWORK_MESSAGE, waitSeconds: null }
   return { message: `Could not send ${what}. Try again.`, waitSeconds: null }

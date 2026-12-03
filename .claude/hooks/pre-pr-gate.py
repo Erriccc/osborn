@@ -33,6 +33,43 @@ def marker(name):
 RUNS = r"(^|[;&|(]\s*|\n\s*)"  # only when the command RUNS it, not when the text appears in it
 # The one `gh pr create` shape allowed with findings open: a draft and nothing that could undo it.
 DRAFT_PR = r"""gh pr create --draft --title ("[^"$`\\\n]*"|'[^'\n]*'|[\w.-]+) --body-file scratch/[\w.-]+( --base [\w./-]+)?"""
+def ci_gate():
+    """The issue agent in GitHub Actions on its branch (auto/*, or the PR branch an owner /agent started it on, which
+    issue-agent.yml passes as OSBORN_AGENT_BRANCH) records no review: agent-review.yml reviews each pushed head from
+    main and posts the `agent-review` status. Pushes pass (.githooks/pre-push skips only those refs there),
+    PRs open only as drafts, and `gh pr ready <n>` only once that status is green on the PR's current head."""
+    if tool == "push":
+        sys.exit(0)
+    if tool != "ready":
+        if draft:
+            sys.exit(0)
+        deny("Open the PR as a draft, exactly `gh pr create --draft --title \"<title>\" --body-file scratch/<file>` "
+             "(optionally ` --base <branch>`), as its own command. agent-review.yml reviews it in CI.")
+    m = re.fullmatch(r"gh pr ready (\d+)", cmd.strip())
+    if not m:
+        deny("Mark a PR ready only as `gh pr ready <number>`, as its own command.")
+    def gh(*a):
+        return subprocess.run(["gh", *a], capture_output=True, text=True, timeout=30).stdout.strip()
+    try:
+        head = gh("pr", "view", m.group(1), "--json", "headRefOid", "--jq", ".headRefOid")
+        state = gh("api", f"repos/{os.environ.get('GITHUB_REPOSITORY', '')}/commits/{head}/status", "--jq",
+                   '[.statuses[] | select(.context == "agent-review") | .state + " " + .description][0] // ""') if re.fullmatch(r"[0-9a-f]{40}", head) else ""
+    except Exception:
+        state = ""
+    if state.endswith("minor finding(s)"):  # agent-review.yml: MINOR-only passes, but the PR stays a draft listing them
+        deny(f"Refused: PR #{m.group(1)} has only MINOR agent-review findings open; it stays a draft listing them.")
+    state = state.split(" ")[0]
+    if state != "success":
+        deny(f"Refused: the agent-review check is not green on PR #{m.group(1)}'s head ({state or 'not found'}). "
+             "Do not wait for it: fix its findings if any, push and hand off; the PR stays a draft until then, and a "
+             "wrap-up run marks it ready once every check is green.")
+    sys.exit(0)
+CI = os.environ.get("GITHUB_ACTIONS") == "true"
+if not CI and tool == "Bash" and re.search(r"\bGITHUB_ACTIONS\s*=", cmd):
+    deny("Refused: GITHUB_ACTIONS is set only by GitHub Actions (.githooks/pre-push trusts it for auto/* pushes).")
+if tool == "Bash" and re.search(r"\bOSBORN_AGENT_BRANCH\s*=", cmd):
+    deny("Refused: OSBORN_AGENT_BRANCH is set only by issue-agent.yml (.githooks/pre-push trusts it).")
+AGENT_BRANCH = os.environ.get("OSBORN_AGENT_BRANCH", "")
 if tool == "mcp__github__create_pull_request":
     ref, draft = str(inp.get("head") or "HEAD").split(":")[-1], inp.get("draft") is True
 elif tool == "Bash" and re.search(RUNS + r"gh\s+pr\s+create\b", cmd):
@@ -60,6 +97,33 @@ elif tool == "Bash" and re.search(r"gh\s+api\s+(-X|--method)[\s=]*PATCH\b.*/issu
     sys.exit(0)
 else:
     sys.exit(0)
+# The PR body is the decision record: every template section filled, the steward's verdict included.
+# Checked for a PR opened with the GitHub tool and for `gh pr create --body-file <file>` (read from disk); a `--body` text is not inspected.
+body = str(inp.get("body") or "")
+if tool == "Bash":
+    bf = re.search(r"--body-file[\s=]+(\S+)", cmd)
+    try:
+        body = open(os.path.join(PROJECT, bf.group(1).strip("\"'"))).read() if bf else ""
+    except Exception:
+        body = ""  # unreadable: fail open
+    bodycheck = bool(bf and body)
+else:
+    bodycheck = tool == "mcp__github__create_pull_request"
+if bodycheck:
+    sections = re.findall(r"^## (.+?)\s*$\n(.*?)(?=^## |\Z)", body, re.M | re.S)  # every occurrence, not last-wins
+    def empty(name):  # "## Tested (manual)", "## Why?" or "## net-new" still count as the section; "## Testedfoo" does not
+        texts = [v for k, v in sections if re.match(re.escape(name) + r"(?!\w)", k.strip(), re.I)]
+        # A comment with no closing --> hides the rest of the section when rendered; a non-breaking space or <br> renders blank.
+        return not any(re.sub(r"<!--.*?(?:-->|\Z)|&nbsp;|&#160;|&#x[aA]0;|<br\s*/?>", "", t, flags=re.S | re.I).strip() for t in texts)
+    tpl = os.path.join(git("rev-parse", "--show-toplevel"), ".github", "pull_request_template.md")
+    headings = re.findall(r"^## (.+?)\s*$", open(tpl).read(), re.M) if os.path.exists(tpl) else []
+    missing = [h for h in headings if empty(h)]
+    if missing:
+        deny("Fill every PR template section (.github/pull_request_template.md) — empty or missing: " + ", ".join(missing) +
+             ". Net-new and Removed come from the steward's lists; Steward is its verdict line; History is its HISTORY lines; User time is its USER TIME line. "
+             "(Not inspected: a `gh pr create --body` text.)")
+if CI and ((h := git("rev-parse", "--abbrev-ref", "HEAD")).startswith("auto/") or (AGENT_BRANCH and h == AGENT_BRANCH)):
+    ci_gate()
 
 if tool == "push":
     # Which repo does it push? The agent's own command parser (steward-gate.ts gitActions)
@@ -81,21 +145,6 @@ sha = git("rev-parse", ref) or git("rev-parse", f"origin/{ref}")
 if not sha:
     sys.exit(0)
 reviewed = marker("pre-pr-reviewed")
-# The PR body is the decision record: every template section filled, the steward's verdict included.
-body = str(inp.get("body") or "")
-if tool == "mcp__github__create_pull_request":
-    sections = re.findall(r"^## (.+?)\s*$\n(.*?)(?=^## |\Z)", body, re.M | re.S)  # every occurrence, not last-wins
-    def empty(name):  # "## Tested (manual)", "## Why?" or "## net-new" still count as the section; "## Testedfoo" does not
-        texts = [v for k, v in sections if re.match(re.escape(name) + r"(?!\w)", k.strip(), re.I)]
-        # A comment with no closing --> hides the rest of the section when rendered; a non-breaking space or <br> renders blank.
-        return not any(re.sub(r"<!--.*?(?:-->|\Z)|&nbsp;|&#160;|&#x[aA]0;|<br\s*/?>", "", t, flags=re.S | re.I).strip() for t in texts)
-    tpl = os.path.join(git("rev-parse", "--show-toplevel"), ".github", "pull_request_template.md")
-    headings = re.findall(r"^## (.+?)\s*$", open(tpl).read(), re.M) if os.path.exists(tpl) else []
-    missing = [h for h in headings if empty(h)]
-    if missing:
-        deny("Fill every PR template section (.github/pull_request_template.md) — empty or missing: " + ", ".join(missing) +
-             ". Net-new and Removed come from the steward's lists; Steward is its verdict line; History is its HISTORY lines; User time is its USER TIME line. "
-             "(Checked for PRs opened with the GitHub tool; `gh pr create` bodies are not inspected.)")
 if marker("steward-reviewed") != sha:
     if tool == "push":
         deny(f"Steward sign-off required before pushing {sha[:8]} (CLAUDE.md). Run the steward agent on origin/main...{sha[:8]}; "

@@ -50,6 +50,10 @@ export function cleanItem(raw: unknown): FollowUpItem | null {
   if (typeof o.origin !== 'string' || !ORIGINS.has(o.origin)) return null
   const text = scrubText(o.text)
   if (!text) return null
+  const detail = o.kind === 'tested_change' ? cleanDetail(o.detail) : undefined
+  if (o.kind === 'tested_change' && !detail) return null
+  const snapshot = o.kind === 'tangent' ? cleanSnapshot(o.snapshot) : undefined
+  if (o.kind === 'tangent' && !snapshot) return null
   return {
     key: o.key,
     kind: o.kind,
@@ -57,7 +61,33 @@ export function cleanItem(raw: unknown): FollowUpItem | null {
     source: o.source as FollowUpItem['source'],
     origin: o.origin as FollowUpItem['origin'],
     ...(typeof o.turn === 'number' && Number.isFinite(o.turn) ? { turn: o.turn } : {}),
+    ...(detail ? { detail } : {}),
+    ...(snapshot ? { snapshot } : {}),
   }
+}
+
+/** A test file that may be linked: repo-relative, plain characters, a test or spec file, no `..`. */
+const TEST_PATH_RE = /^(?!\/)(?!.*\.\.)[\w@.\-/]{1,160}\.(?:test|spec)\.[cm]?[jt]sx?$|^(?!\/)(?!.*\.\.)[\w@.\-/]{1,160}\.test\.mjs$/
+const strings = (v: unknown, max: number): string[] => (Array.isArray(v) ? v : []).filter((x): x is string => typeof x === 'string').slice(0, max).map(scrubText).filter(Boolean)
+
+/** The sections of a tested-change item (#373), each string scrubbed like the text; null when it is not an object. */
+function cleanDetail(raw: unknown): FollowUpItem['detail'] | null {
+  const d = raw as Record<string, unknown> | null
+  if (!d || typeof d !== 'object') return null
+  const tests = (Array.isArray(d.tests) ? d.tests : []).filter((t): t is string => typeof t === 'string' && TEST_PATH_RE.test(t)).slice(0, 10)
+  const unfinished = typeof d.unfinished === 'string' ? scrubText(d.unfinished) : ''
+  return {
+    steps: strings(d.steps, 8), doneWhen: strings(d.doneWhen, 6), tests,
+    ...(unfinished ? { unfinished } : {}), ...(d.result === 'PASS' || d.result === 'FAIL' ? { result: d.result } : {}),
+  }
+}
+
+/** The snapshot of a parked tangent (#884), each line scrubbed like the text; null when it is not an object or has no lines. */
+function cleanSnapshot(raw: unknown): FollowUpItem['snapshot'] | null {
+  const d = raw as Record<string, unknown> | null
+  if (!d || typeof d !== 'object') return null
+  const snap = { decisions: strings(d.decisions, 8), openQuestions: strings(d.openQuestions, 8), running: strings(d.running, 8) }
+  return snap.decisions.length || snap.openQuestions.length || snap.running.length ? snap : null
 }
 
 /**
@@ -70,5 +100,17 @@ const looksSecurityRelated = (text: string): boolean => SECURITY_RE.test(text)
 
 /** Into a public (or unknown-visibility) repo only the user's own explicit asks from the mic file, and never a security one. */
 export function mayFile(item: FollowUpItem, repoPrivate: boolean): boolean {
-  return repoPrivate || (isUserExplicit(item) && !looksSecurityRelated(item.text))
+  if (repoPrivate) return true
+  // A tested change (#373) is the tester's own record of a user-facing change: it files to a public repo too, unless any
+  // of it sounds security-related (held: this app has no private-advisory path yet, so it stays local).
+  if (item.kind === 'tested_change' && item.detail) {
+    const d = item.detail
+    return !looksSecurityRelated([item.text, ...d.steps, ...d.doneWhen, d.unfinished ?? '', ...d.tests].join('\n'))
+  }
+  // A parked tangent (#884) files to a public repo on the same terms, with its snapshot screened too.
+  if (item.kind === 'tangent' && item.snapshot) {
+    const d = item.snapshot
+    return !looksSecurityRelated([item.text, ...d.decisions, ...d.openQuestions, ...d.running].join('\n'))
+  }
+  return isUserExplicit(item) && !looksSecurityRelated(item.text)
 }

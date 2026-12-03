@@ -42,6 +42,7 @@ const cases: [string, string, string][] = [
   ['UI#11 CONTEXT + inner time', contextWrap(T + 'keep going'), 'keep going'],
   ['quote inside user text', interrupted('he said "stop" then left'), 'he said "stop" then left'],
   ['recalled_context', '<recalled_context k="5">\nold hit\n</recalled_context>\nreal question', 'real question'],
+  ['prepass_context', '<prepass_context>\n[P1] (user) old hit\n</prepass_context>\nreal question', 'real question'],
   ['system-reminder', '<system-reminder>\nnoise\n</system-reminder>\nactual words', 'actual words'],
   ['plain text unchanged', 'um, can we ship it?', 'um, can we ship it?'],
   ['inline tag mention kept', 'the <system-reminder> tag is noisy', 'the <system-reminder> tag is noisy'],

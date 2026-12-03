@@ -18,6 +18,7 @@ import { noiseGate, GATE_CONTEXT_TURNS } from './noise-gate.js'
 import { cleanTurnText, redactSecrets, isAmbientTurn } from './content/transcript-sanitizer.js'
 import { EventEmitter } from 'events'
 import { markChat } from './turn-timing.js'
+import { wasCut } from './stale-turn.js'
 import { speechTimeline, speechTimelineHold, truncatedInput } from './speech-timeline.js'
 import { getContinuationNote, getTruncatedInputNote, getInterruptedNote, getSuppressedNote } from './prompts.js'
 
@@ -155,6 +156,7 @@ export function withNotePrepended(chatCtx: llm.ChatContext, note: string): llm.C
 
 export interface InterruptionContext {
   spokenText: string       // what user heard (word-accurate from LiveKit synchronizedTranscript)
+  heardNothing?: boolean   // the cut came before the first audio frame: spokenText is empty and the user heard none of it (#675)
   heardIsEstimate?: boolean  // spokenText is a position/timer estimate, so the user may have heard less (#675)
   recentMessages: string   // last 10 assistant messages from JSONL (full untruncated)
   /**
@@ -302,6 +304,8 @@ export class PipelineDirectLLM extends llm.LLM {
   async interruptAgent() { return this.#claudeLLM.interruptQuery() }
   abortAgent() { this.#claudeLLM.abortQuery() }
   async rewindAgent(checkpointId?: string) { return this.#claudeLLM.rewindToCheckpoint(checkpointId) }
+  rewindToPrompt(checkpointId: string) { return this.#claudeLLM.rewindToPrompt(checkpointId) }
+  previewRewind(checkpointId: string) { return this.#claudeLLM.previewRewind(checkpointId) }
   hasActiveAgent() { return this.#claudeLLM.hasActiveQuery() }
   stopAgent(agentId: string): Promise<boolean> { return this.#claudeLLM.stopAgent(agentId) }
   getRunningTasks() { return this.#claudeLLM.getRunningTasks() }
@@ -440,7 +444,7 @@ export class PipelineDirectLLM extends llm.LLM {
     let ctxForClaude: llm.ChatContext = chatCtx
     const interruptCtx = isMeetingChunkEarly ? null : this.#opts.getAndConsumeInterruptionContext?.()
     if (interruptCtx && userText.trim()) {
-      const hasInterrupt = !!interruptCtx.spokenText
+      const hasInterrupt = wasCut(interruptCtx)
       const hasSuppressed = !!interruptCtx.suppressedText
 
       let enrichedMessage: string
@@ -491,7 +495,7 @@ export class PipelineDirectLLM extends llm.LLM {
     }
 
     const cutOff = userTurn && !continued && speechTimelineHold()
-      ? truncatedInput(userText, !!interruptCtx?.spokenText) : null
+      ? truncatedInput(userText, wasCut(interruptCtx)) : null
     if (cutOff) {
       console.log(`✂️ [pipeline] turn looks cut off, last words: "${cutOff.lastWords}"`)
       ctxForClaude = withNotePrepended(ctxForClaude, getTruncatedInputNote(cutOff.lastWords))

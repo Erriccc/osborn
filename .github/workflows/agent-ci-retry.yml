@@ -2,18 +2,30 @@ name: agent-ci-retry
 
 # When a PR check fails on an open same-repo PR that the issue agent works on
 # (an auto/* branch, or any PR where the owner has commented "/agent"), start
-# the issue agent on that PR again with the failure, at most 2 times. The
-# count is the issue-agent runs this workflow dispatched for the PR (by their
-# "CI retry pr-<n>" title) since the owner's newest "/agent" comment, or the
-# hidden "agent-ci-retry" markers in its PR comments if more (the agent posts
-# as the same bot and could edit a marker); one retry per head commit. After
-# 2 tries it asks the owner and stops. No labels.
-# It watches typecheck, agent-tests and frontend-lint, a subset of what
-# ci-dispatch in issue-agent.yml starts; the iOS builds (ios-build,
-# rn-ios-build) are left out because runner flakiness would burn both tries.
+# the issue agent on that PR again with the failure: one retry per head commit
+# and no cap. The retries go on while each fix run pushes a new commit and makes
+# progress: its marker lists the checks failed on the head it started from (wf=),
+# and any check failed on that head (listed, or failed there later) failing again
+# on the fix's commit stops them with a question for the owner (only other
+# checks failing is progress). A fix run that pushes no commit ends them
+# too (issue-agent.yml's continue job asks the owner). The
+# try number counts the issue-agent runs this workflow dispatched for the PR (by
+# their "CI retry pr-<n>" title) since the owner's newest "/agent" comment, or
+# the hidden "agent-ci-retry" markers in its PR comments if more. No labels.
+# It retries typecheck, agent-tests and frontend-lint, a subset of what
+# ci-dispatch in issue-agent.yml starts, and agent-review (its findings); an iOS
+# build (ios-build, rn-ios-build) failure starts no fix run (runner flakiness).
+# When a watched check passes (the iOS builds too; a pass from a push to main is
+# skipped, a merge has no PR to wrap up) and agent-review and every
+# other check on that head are complete and green, it starts one short wrap-up
+# run instead (mode wrapup: mark ready, link the issue; decided by
+# scripts/issue-sweep.ts --wrapup), so the agent never waits
+# on CI in its own run: at most one per head (its "Wrap-up pr-<n> <sha>" run
+# title; issue-agent.yml's target job runs only the oldest), none while an
+# issue-agent run for the PR is live (its continue job starts it then).
 on:
   workflow_run:
-    workflows: [agent-tests, frontend-lint, typecheck]
+    workflows: [agent-tests, frontend-lint, typecheck, agent-review, ios-build, rn-ios-build]
     types: [completed]
 
 permissions: {}
@@ -21,35 +33,54 @@ permissions: {}
 jobs:
   decide:
     if: >-
-      github.event.workflow_run.conclusion == 'failure' &&
-      github.event.workflow_run.head_repository.full_name == github.repository
-    # One decision at a time per branch, so failures of several checks on the
-    # same commit start one retry. On the job, not the workflow, so a passing
-    # check's skipped run never cancels a waiting failure (as in issue-agent).
+      github.event.workflow_run.head_repository.full_name == github.repository && (
+      (github.event.workflow_run.conclusion == 'failure' &&
+       github.event.workflow_run.name != 'ios-build' && github.event.workflow_run.name != 'rn-ios-build') ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       (github.event.workflow_run.name == 'agent-review' || github.event.workflow_run.head_branch != 'main')))
+    # A passing check is decided unless it ran on main: a push to main (a merge) has no PR to wrap up. agent-review
+    # is decided on any branch, as its dispatched runs report main's branch (the head step finds no PR for others and
+    # the wrap-up decision needs an auto/* branch or an owner /agent). One decision at a time per branch, so failures of several
+    # checks on the same commit start one retry. On the job, not the workflow, so a passing
+    # check's skipped run never cancels a waiting failure (as in issue-agent);
+    # passes queue apart from failures, so a pending pass never replaces a failure. A dispatched agent-review
+    # run is keyed by its "agent-review pr-<n> <sha>" title (its branch is main's), so one PR's pending decision
+    # never replaces another PR's.
     concurrency:
-      group: agent-ci-retry-${{ github.event.workflow_run.head_branch }}
+      group: agent-ci-retry-${{ github.event.workflow_run.conclusion == 'success' && 'wrapup-' || '' }}${{ github.event.workflow_run.name == 'agent-review' && github.event.workflow_run.display_title || github.event.workflow_run.head_branch }}
       cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
+      contents: read
       pull-requests: write
       issues: read
       actions: read
+      checks: read
+      statuses: read
     outputs:
-      pr: ${{ steps.decide.outputs.pr }}
-      attempt: ${{ steps.decide.outputs.attempt }}
+      pr: ${{ steps.decide.outputs.pr || steps.wrapup.outputs.pr }}
+      attempt: ${{ steps.decide.outputs.attempt || steps.wrapup.outputs.attempt }}
+      sha: ${{ steps.head.outputs.sha }}
+      mode: ${{ steps.wrapup.outputs.mode }}
     steps:
-      - id: decide
+      - id: head
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           BRANCH: ${{ github.event.workflow_run.head_branch }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           WORKFLOW: ${{ github.event.workflow_run.name }}
-          RUN_URL: ${{ github.event.workflow_run.html_url }}
-          OWNER: Erriccc
+          TITLE: ${{ github.event.workflow_run.display_title }}
         run: |
-          # The open same-repo PR whose head is the failed commit; none means
+          # agent-review names the PR and the reviewed head in its title, "agent-review pr-<n> <sha>"
+          # (a workflow_dispatch run's branch and sha are main's).
+          if [ "$WORKFLOW" = agent-review ]; then
+            [[ "$TITLE" =~ ^agent-review\ pr-([0-9]+)\ ([0-9a-f]{40})$ ]] || { echo "Unreadable agent-review title."; exit 0; }
+            HEAD_SHA=${BASH_REMATCH[2]}
+            BRANCH=$(gh pr view "${BASH_REMATCH[1]}" --json headRefName --jq .headRefName)
+          fi
+          # The open same-repo PR whose head is the checked commit; none means
           # closed, a fork, or a commit that is no longer the head.
           pr=$(gh pr list --state open --head "$BRANCH" --limit 20 --json number,headRefOid,isCrossRepository \
             --jq "map(select((.isCrossRepository | not) and .headRefOid == \"$HEAD_SHA\")) | first | .number // empty")
@@ -57,55 +88,141 @@ jobs:
             echo "No open same-repo PR with head $HEAD_SHA on $BRANCH."
             exit 0
           fi
+          # An owner /agent on the auto/<n>-* branch's issue counts too.
+          issue=$(sed -nE 's#^auto/([0-9]+)-.*#\1#p' <<< "$BRANCH")
+          printf 'sha=%s\nbranch=%s\npr=%s\nissue=%s\n' "$HEAD_SHA" "$BRANCH" "$pr" "$issue" >> "$GITHUB_OUTPUT"
+      # A passing check: scripts/issue-sweep.ts decides the wrap-up, from the default branch's code with the
+      # repo token (as issue-agent.yml's continue job). It posts nothing, so no App token is minted for it.
+      - if: steps.head.outputs.pr != '' && github.event.workflow_run.conclusion == 'success'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - if: steps.head.outputs.pr != '' && github.event.workflow_run.conclusion == 'success'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - id: wrapup
+        if: steps.head.outputs.pr != '' && github.event.workflow_run.conclusion == 'success'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          GITHUB_REPO: ${{ github.repository }}
+          OWNER: Erriccc
+          PR: ${{ steps.head.outputs.pr }}
+          ISSUE: ${{ steps.head.outputs.issue }}
+          BRANCH: ${{ steps.head.outputs.branch }}
+          SHA: ${{ steps.head.outputs.sha }}
+        run: |
+          out=$(npx --yes tsx@4.23.15 scripts/issue-sweep.ts --wrapup --pr "$PR" --issue "$ISSUE" --branch "$BRANCH" --sha "$SHA") \
+            || out='skip the wrap-up decision failed'
+          echo "$out"
+          if [ "$(tail -n 1 <<< "$out")" = wrapup ]; then
+            printf 'pr=%s\nattempt=1\nmode=wrapup\n' "$PR" >> "$GITHUB_OUTPUT"
+          fi
+      # A failing check: comments as the loop App (osborn-voice-native) when set up, else the
+      # repo's own token; scoped to this job's permissions. See issue-agent.yml.
+      - id: app-token
+        if: steps.head.outputs.pr != '' && github.event.workflow_run.conclusion == 'failure' && vars.LOOP_APP_CLIENT_ID != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.LOOP_APP_CLIENT_ID }}
+          private-key: ${{ secrets.LOOP_APP_PRIVATE_KEY }}
+          permission-pull-requests: write
+          permission-issues: read
+          permission-actions: read
+      - id: decide
+        if: steps.head.outputs.pr != '' && github.event.workflow_run.conclusion == 'failure'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ steps.head.outputs.pr }}
+          ISSUE: ${{ steps.head.outputs.issue }}
+          BRANCH: ${{ steps.head.outputs.branch }}
+          HEAD_SHA: ${{ steps.head.outputs.sha }}
+          WORKFLOW: ${{ github.event.workflow_run.name }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          OWNER: Erriccc
+        run: |
           comments="$RUNNER_TEMP/comments.ndjson"
-          gh api "repos/$GH_REPO/issues/$pr/comments?per_page=100" --paginate \
+          gh api "repos/$GH_REPO/issues/$PR/comments?per_page=100" --paginate \
             --jq '.[] | {user: .user.login, body, created_at, on: "pr"}' > "$comments"
           # An owner /agent on the auto/<n>-* branch's issue resets the count too.
-          issue=$(sed -nE 's#^auto/([0-9]+)-.*#\1#p' <<< "$BRANCH")
-          if [ -n "$issue" ]; then
-            gh api "repos/$GH_REPO/issues/$issue/comments?per_page=100" --paginate \
+          if [ -n "$ISSUE" ]; then
+            gh api "repos/$GH_REPO/issues/$ISSUE/comments?per_page=100" --paginate \
               --jq '.[] | {user: .user.login, body, created_at, on: "issue"}' >> "$comments"
           fi
           gh api "repos/$GH_REPO/actions/workflows/issue-agent.yml/runs?event=workflow_dispatch&per_page=100" --paginate \
-            --jq ".workflow_runs[] | select(.display_title | startswith(\"CI retry pr-$pr \")) | .created_at" > "$RUNNER_TEMP/runs.txt"
-          python3 -I - "$comments" "$RUNNER_TEMP/runs.txt" <<'PY'
+            --jq ".workflow_runs[] | select(.display_title | startswith(\"CI retry pr-$PR \")) | .created_at" > "$RUNNER_TEMP/runs.txt"
+          # "<sha> <check>" for each watched check whose newest run failed on this head and on the newest retry
+          # marker's head; an unreadable list only leaves the marker's own wf= list.
+          failed_on() {
+            gh api "repos/$GH_REPO/actions/runs?head_sha=$1&per_page=100" --jq '[.workflow_runs[]
+              | select(.name == "typecheck" or .name == "agent-tests" or .name == "frontend-lint")] | group_by(.name)
+              | map(max_by(.id)) | .[] | select(.conclusion == "failure") | .name' | sed "s/^/$1 /" || true
+            gh api "repos/$GH_REPO/actions/workflows/agent-review.yml/runs?event=workflow_dispatch&per_page=100" \
+              --jq "[.workflow_runs[] | select(.display_title == \"agent-review pr-$PR $1\")] | max_by(.id)
+              | select(. != null and .conclusion == \"failure\") | \"$1 agent-review\"" || true
+          }
+          prev=$(jq -r 'select(.on == "pr" and (.user == "github-actions[bot]" or .user == "osborn-voice-native[bot]")) | .body // ""
+            | scan("agent-ci-retry:retry sha=([0-9a-f]{40})") | .[0]' "$comments" | tail -n 1)
+          { failed_on "$HEAD_SHA"; [ -z "$prev" ] || [ "$prev" = "$HEAD_SHA" ] || failed_on "$prev"; } > "$RUNNER_TEMP/failed.txt"
+          python3 -I - "$comments" "$RUNNER_TEMP/runs.txt" "$RUNNER_TEMP/failed.txt" <<'PY'
           import json, os, re, sys
           env = os.environ
           rows = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
           rows.sort(key=lambda r: r["created_at"])
           owner, head = env["OWNER"], env["HEAD_SHA"]
-          marker = re.compile(r"<!-- agent-ci-retry:(retry|stop) sha=([0-9a-f]{40})(?: n=([0-9]+))? -->")
+          # Checks failed per head (watched ones, newest run of each); absent: only the markers count.
+          failed = {}
+          for l in (open(sys.argv[3]) if len(sys.argv) > 3 else []):
+              p = l.split()
+              if len(p) == 2 and re.fullmatch(r"[0-9a-f]{40}", p[0]) and re.fullmatch(r"[\w.-]+", p[1]):
+                  failed.setdefault(p[0], set()).add(p[1])
+          # wf= is one check (older markers) or a comma list.
+          marker = re.compile(r"<!-- agent-ci-retry:(retry|stop) sha=([0-9a-f]{40})(?: n=([0-9]+))?(?: wf=([\w.-]+(?:,[\w.-]+)*))? -->")
           is_agent = lambda r: r["user"] == owner and (r["body"] or "").startswith("/agent")
           eligible = env["BRANCH"].startswith("auto/") or any(is_agent(r) for r in rows if r["on"] == "pr")
           last_agent = max((i for i, r in enumerate(rows) if is_agent(r)), default=-1)
           marks = []
           for i, r in enumerate(rows):
-              m = marker.search(r["body"] or "") if r["user"] == "github-actions[bot]" and r["on"] == "pr" else None
+              m = marker.search(r["body"] or "") if r["user"] in ("github-actions[bot]", "osborn-voice-native[bot]") and r["on"] == "pr" else None
               if m:
-                  marks.append((i, m.group(1), m.group(2)))
-          recent = [k for i, k, _ in marks if i > last_agent]
+                  marks.append((i, m.group(1), m.group(2), m.group(4)))
+          recent = [(k, s, w) for i, k, s, w in marks if i > last_agent]
+          # The checks failed on the head the newest fix run started from: its wf= list plus any that failed there since
+          # (none known for a marker older than wf= with no readable runs: it retries).
+          last = next(((s, w) for k, s, w in reversed(recent) if k == "retry"), None)
+          prev_failed = (set(last[1].split(",")) if last[1] else set()) | failed.get(last[0], set()) if last else set()
           since = rows[last_agent]["created_at"] if last_agent >= 0 else ""
           runs = sum(1 for l in open(sys.argv[2]) if l.strip() and l.strip() > since)
-          tries = max(recent.count("retry"), runs)
+          tries = max([k for k, _, _ in recent].count("retry"), runs)
+          short, wf, url = head[:7], env["WORKFLOW"], env["RUN_URL"]
+          now_failed = failed.get(head, set()) | ({wf} if re.fullmatch(r"[\w.-]+", wf) else set())
+          again = sorted(now_failed & prev_failed)
           if not eligible:
               action, why = "skip", "not an auto/* branch and no owner /agent comment on the PR"
-          elif any(s == head for _, _, s in marks):
+          elif any(s == head for _, _, s, _ in marks):
               action, why = "skip", f"{head[:7]} already handled"
-          elif "stop" in recent:
-              action, why = "skip", "stopped after 2 tries; waiting for an owner /agent comment"
-          elif tries < 2:
-              action, why = "retry", ""
-          else:
+          elif any(k == "stop" for k, _, _ in recent):
+              action, why = "skip", "stopped; waiting for an owner /agent comment"
+          elif again:
+              # The fix run's commit left a check red that was red before it: no progress.
               action, why = "stop", ""
+          else:
+              # Only other checks failing, or the earlier ones now passing, is progress.
+              action, why = "retry", ""
           attempt = tries + 1 if action == "retry" else ""
-          short, wf, url = head[:7], env["WORKFLOW"], env["RUN_URL"]
           if action == "retry":
-              body = (f"CI failed on {short}: {wf} ({url}). Starting automatic fix try {attempt} of 2.\n\n"
-                      f"<!-- agent-ci-retry:retry sha={head} n={attempt} -->\n")
+              # Every check failed on this head so far, the one that triggered this run first.
+              listed = [wf] if wf in now_failed else []
+              listed += sorted(now_failed - {wf})
+              tag = f" wf={','.join(listed)}" if listed else ""
+              body = (f"CI failed on {short}: {wf} ({url}). Starting automatic fix try {attempt}.\n\n"
+                      f"<!-- agent-ci-retry:retry sha={head} n={attempt}{tag} -->\n")
           elif action == "stop":
-              body = (f"Question for owner: CI is still red after 2 automatic tries. Failing check: {wf} "
-                      f"({url}) on {short}. How should I proceed? Reply with `/agent <instructions>` to "
-                      f"continue; that also allows 2 new automatic tries.\n\n"
+              body = (f"Question for owner: {', '.join(again)} failed again on {short} ({url}) after the automatic fix try for it. "
+                      f"How should I proceed? Reply with `/agent <instructions>` to continue; that also allows new automatic tries.\n\n"
                       f"<!-- agent-ci-retry:stop sha={head} -->\n")
           else:
               print(f"Skip: {why}.")
@@ -114,14 +231,15 @@ jobs:
               f.write(body)
           with open(env["GITHUB_OUTPUT"], "a") as f:
               f.write(f"action={action}\nattempt={attempt}\n")
+              if attempt:
+                  f.write(f"pr={env['PR']}\n")
           PY
           if [ -s "$RUNNER_TEMP/retry-comment.md" ]; then
-            gh pr comment "$pr" --body-file "$RUNNER_TEMP/retry-comment.md"
-            echo "pr=$pr" >> "$GITHUB_OUTPUT"
+            gh pr comment "$PR" --body-file "$RUNNER_TEMP/retry-comment.md"
           fi
 
   # Its own job so only this token has actions: write. issue-agent.yml runs
-  # only if the PR's head is still the failed commit.
+  # only if the PR's head is still the failed (or, for a wrap-up, green) commit.
   dispatch:
     needs: decide
     if: needs.decide.outputs.attempt != ''
@@ -130,17 +248,30 @@ jobs:
     permissions:
       actions: write
     steps:
+      - id: app-token
+        if: vars.LOOP_APP_CLIENT_ID != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.LOOP_APP_CLIENT_ID }}
+          private-key: ${{ secrets.LOOP_APP_PRIVATE_KEY }}
+          permission-actions: write
       - env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           PR: ${{ needs.decide.outputs.pr }}
           ATTEMPT: ${{ needs.decide.outputs.attempt }}
-          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          HEAD_SHA: ${{ needs.decide.outputs.sha }}
           RUN_ID: ${{ github.event.workflow_run.id }}
           WORKFLOW: ${{ github.event.workflow_run.name }}
           RUN_URL: ${{ github.event.workflow_run.html_url }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          MODE: ${{ needs.decide.outputs.mode }}
         run: |
+          if [ "$MODE" = wrapup ]; then
+            gh workflow run issue-agent.yml --ref "$DEFAULT_BRANCH" -f mode=wrapup \
+              -f pr="$PR" -f sha="$HEAD_SHA" -f attempt=1 -f reason="Checks green on ${HEAD_SHA:0:7}"
+            exit 0
+          fi
           gh run view "$RUN_ID" --log-failed > "$RUNNER_TEMP/failed.log" 2>&1 || true
           # Log text is untrusted: trimmed, control characters removed and every
           # < > replaced, so no tag in it can close its block in the agent's prompt.

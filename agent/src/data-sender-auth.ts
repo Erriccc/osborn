@@ -55,6 +55,9 @@ export const CONTROL_MESSAGE_TYPES: ReadonlySet<string> = new Set([
   'cancel_session_switch',
   // Keeps the agent working after the hang-up — state-changing, controller-only.
   'keep_working',
+  // File restore to a chat moment (#779): destructive, so controller-only.
+  'rewind_files_preview',
+  'rewind_files_confirm',
   'session_selected',
   'mcp_toggle',
   'set_agents',

@@ -242,6 +242,7 @@ export interface AgentResultRecord {
   role?: string
   result: string
   at: string
+  checkedBy?: string
 }
 export const agentResultRow = (id: string, r: AgentResultRecord): ChatMessage => ({
   id, role: 'system', content: `${r.agent}: ${r.result}`, timestamp: new Date(r.at), category: 'chat', agentResult: r,
@@ -294,6 +295,10 @@ export interface ChatMessage {
 export interface SpeakingChunk {
   messageId: string
   chunkIndex: number
+  /** Client time the chunk began playing; the word reveal counts from it. */
+  startedAt?: number
+  /** Spoken rate the agent serves for the reveal; absent (older agent) = no reveal. */
+  charsPerSec?: number
 }
 
 // Session info from backend

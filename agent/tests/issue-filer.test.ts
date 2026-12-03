@@ -1,7 +1,7 @@
 // Issue filer (#457): strict reply parsing, the daily cap, and the flush path through a stand-in model and route.
 // Run: npx tsx agent/tests/issue-filer.test.ts
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 
@@ -28,11 +28,34 @@ const items = [
 const known = [{ number: 7, title: 'Old', state: 'closed' as const, url: 'https://github.com/o/r/issues/7' }]
 const reply = (d: unknown[]) => JSON.stringify({ decisions: d })
 
-await t('cap: unset, zero, junk = off; whole number on', () => {
-  assert.equal(F.filerDailyCap({}), null)
+await t('cap: unset = 30 (with or without a key: no fallback to unfiltered filing); 0, off or junk = off; whole number overrides', () => {
+  assert.equal(F.filerDailyCap({}), 30)
+  assert.equal(F.filerDailyCap({ ANTHROPIC_BASE_URL: 'https://gateway.example.com' }), 30)
   assert.equal(F.filerDailyCap({ OSBORN_ISSUE_FILER_DAILY_CAP: '0' }), null)
+  assert.equal(F.filerDailyCap({ OSBORN_ISSUE_FILER_DAILY_CAP: 'off' }), null)
   assert.equal(F.filerDailyCap({ OSBORN_ISSUE_FILER_DAILY_CAP: '2.5' }), null)
   assert.equal(F.filerDailyCap({ OSBORN_ISSUE_FILER_DAILY_CAP: '5' }), 5)
+})
+
+await t('cap: the default is the follow-through route\'s own daily cap (owner\'s choice on #457)', () => {
+  const src = readFileSync(new URL('../../frontend/src/lib/follow-through.ts', import.meta.url), 'utf8')
+  assert.equal(F.filerDailyCap({}), Number(/export const DAILY_ITEM_CAP = (\d+)/.exec(src)?.[1]))
+})
+
+await t('filer: no key, or a gateway base URL, calls nothing and answers null (items stay open)', async () => {
+  const saved = { k: process.env.ANTHROPIC_API_KEY, b: process.env.ANTHROPIC_BASE_URL }
+  let calls = 0
+  const fetchFn = (async () => { calls++; return new Response('{}', { status: 200 }) }) as any
+  try {
+    delete process.env.ANTHROPIC_API_KEY; delete process.env.ANTHROPIC_BASE_URL
+    assert.equal(await F.runIssueFiler(items as any, known, { fetchFn }), null)
+    process.env.ANTHROPIC_API_KEY = 'sk-ant-test-0123456789'; process.env.ANTHROPIC_BASE_URL = 'https://gateway.example.com'
+    assert.equal(await F.runIssueFiler(items as any, known, { fetchFn }), null)
+    assert.equal(calls, 0)
+  } finally {
+    if (saved.k === undefined) delete process.env.ANTHROPIC_API_KEY; else process.env.ANTHROPIC_API_KEY = saved.k
+    if (saved.b === undefined) delete process.env.ANTHROPIC_BASE_URL; else process.env.ANTHROPIC_BASE_URL = saved.b
+  }
 })
 
 await t('daily count resets on a new UTC day', () => {
@@ -68,7 +91,7 @@ await t('the filer prompt loads from its prompt file', async () => {
 // ── flush ──
 const sid = 's-filer'
 L.appendLoopRecord(sid, cwd, { kind: 'ask', id: L.loopIds.ask('ship the thing'), text: 'ship the thing', source: 'explicit', origin: 'user_mic', fg: true })
-L.appendLoopRecord(sid, cwd, { kind: 'ask', id: L.loopIds.ask('ship the thing please'), text: 'ship the thing please', source: 'explicit', origin: 'user_mic', fg: true })
+L.appendLoopRecord(sid, cwd, { kind: 'ask', id: L.loopIds.ask('ship the thing please'), text: 'ship the thing please', source: 'inferred', origin: 'tool', fg: true })
 L.appendLoopRecord(sid, cwd, { kind: 'ask', id: L.loopIds.ask('already tracked'), text: 'already tracked', source: 'explicit', origin: 'user_mic', fg: true })
 L.appendLoopRecord(sid, cwd, { kind: 'ask', id: L.loopIds.ask('thanks bye'), text: 'thanks bye', source: 'explicit', origin: 'user_mic', fg: true })
 const key = (t: string) => L.loopKey('ask', t)
@@ -82,7 +105,7 @@ const route = (async (url: string, init: any) => {
 const deps = (extra: any = {}) => ({ publicSince: () => '2000-01-01T00:00:00.000Z', syncToken: 'tok-0123456789abcdef', frontendUrl: 'https://f', repoFor: () => 'o/r', fetchFn: route, filerCap: 5, now: Date.UTC(2026, 5, 1), ...extra })
 const decide = (d: unknown) => (async () => d) as any
 
-await t('flush: file one (own words), merge one into it, duplicate one, skip one; nothing is judged twice', async () => {
+await t('flush: file one (own words), merge one into it (an inferred one; an explicit ask is never merged), duplicate one, skip one (an explicit ask is filed anyway); nothing is judged twice', async () => {
   posted = []
   const r = await flushSession(sid, cwd, deps({ filer: decide([
     { key: key('ship the thing'), action: 'file', text: 'Ship the thing' }, // a rewrite is ignored: the user's own words are filed
@@ -92,14 +115,14 @@ await t('flush: file one (own words), merge one into it, duplicate one, skip one
   ]) }))
   assert.equal(r.status, 'done')
   assert.equal(posted.length, 1)
-  assert.deepEqual(posted[0].items.map((i: any) => i.text), ['ship the thing'])
+  assert.deepEqual(posted[0].items.map((i: any) => i.text), ['ship the thing', 'thanks bye'], 'an explicit ask is never skipped')
   const recs = L.readLoopRecords(sid, cwd)
   const url = (id: string) => recs.filter((x) => x.kind === 'filed' && x.id === id).map((x) => x.url)
   assert.deepEqual(url(L.loopIds.ask('ship the thing')), ['https://github.com/o/r/issues/20'])
   assert.deepEqual(url(L.loopIds.ask('ship the thing please')), ['https://github.com/o/r/issues/20'], 'merged into the filed one')
   assert.deepEqual(url(L.loopIds.ask('already tracked')), [], 'a duplicate is judged, never claimed as filed')
   assert.ok(recs.some((x) => x.kind === 'judged' && x.id === L.loopIds.ask('already tracked')))
-  assert.ok(recs.some((x) => x.kind === 'judged' && x.id === L.loopIds.ask('thanks bye')))
+  assert.ok(!recs.some((x) => x.kind === 'judged' && x.id === L.loopIds.ask('thanks bye')))
   assert.equal(L.fileableLoops(recs).length, 0)
   assert.equal((await flushSession(sid, cwd, deps())).status, 'nothing')
 })
@@ -137,6 +160,49 @@ await t('flush: with no cap the filer is off and the filer is never called', asy
   const r = await flushSession(s4, cwd, deps({ filerCap: null, filer: (async () => { throw new Error('should not run') }) as any }))
   assert.equal(r.status, 'done')
   assert.equal(posted.length, 1)
+})
+
+await t('flush: an inferred item the filer skips is judged and never posted', async () => {
+  const s5 = 's-inferred'
+  L.appendLoopRecord(s5, cwd, { kind: 'ask', id: L.loopIds.ask('maybe later'), text: 'maybe later', source: 'inferred', origin: 'user_mic', fg: true })
+  posted = []
+  const r = await flushSession(s5, cwd, deps({ now: Date.UTC(2026, 5, 4), filer: decide([{ key: key('maybe later'), action: 'skip' }]) }))
+  assert.equal(r.status, 'done')
+  assert.equal(posted.length, 0)
+  const recs = L.readLoopRecords(s5, cwd)
+  assert.ok(recs.some((x) => x.kind === 'judged' && x.id === L.loopIds.ask('maybe later')))
+  assert.equal(L.fileableLoops(recs).length, 0, 'never asked again')
+})
+
+await t('flush: with little room an explicit ask is filed before an inferred one, whatever order the model lists them', async () => {
+  const s6 = 's-room'
+  L.appendLoopRecord(s6, cwd, { kind: 'ask', id: L.loopIds.ask('inferred first'), text: 'inferred first', source: 'inferred', origin: 'user_mic', fg: true })
+  L.appendLoopRecord(s6, cwd, { kind: 'ask', id: L.loopIds.ask('explicit second'), text: 'explicit second', source: 'explicit', origin: 'user_mic', fg: true })
+  posted = []
+  // Cap 1 on a fresh UTC day: room is 1.
+  await flushSession(s6, cwd, deps({ filerCap: 1, now: Date.UTC(2026, 5, 9), filer: decide([{ key: key('inferred first'), action: 'file' }, { key: key('explicit second'), action: 'file' }]) }))
+  assert.deepEqual(posted[0].items.map((i: any) => i.text), ['explicit second'])
+})
+
+await t('flush: with no usable key it says so and never fetches the known issues', async () => {
+  const s7 = 's-nokey'
+  L.appendLoopRecord(s7, cwd, { kind: 'ask', id: L.loopIds.ask('needs a key'), text: 'needs a key', source: 'explicit', origin: 'user_mic', fg: true })
+  const saved = { k: process.env.ANTHROPIC_API_KEY, b: process.env.ANTHROPIC_BASE_URL }
+  let fetched = 0
+  try {
+    delete process.env.ANTHROPIC_API_KEY; delete process.env.ANTHROPIC_BASE_URL
+    const counting = (async () => { fetched++; return new Response('{}', { status: 200 }) }) as unknown as typeof fetch
+    const r = await flushSession(s7, cwd, deps({ fetchFn: counting, now: Date.UTC(2026, 5, 20) }))
+    assert.equal(r.status, 'error')
+    assert.match(String((r as any).detail), /ANTHROPIC_API_KEY/)
+    assert.equal(fetched, 0)
+    process.env.ANTHROPIC_API_KEY = 'sk-ant-test-0123456789'; process.env.ANTHROPIC_BASE_URL = 'https://gateway.example.com'
+    assert.equal((await flushSession(s7, cwd, deps({ fetchFn: counting, now: Date.UTC(2026, 5, 20) }))).status, 'error', 'a gateway URL gets no key')
+    assert.equal(fetched, 0)
+  } finally {
+    if (saved.k === undefined) delete process.env.ANTHROPIC_API_KEY; else process.env.ANTHROPIC_API_KEY = saved.k
+    if (saved.b === undefined) delete process.env.ANTHROPIC_BASE_URL; else process.env.ANTHROPIC_BASE_URL = saved.b
+  }
 })
 
 console.log(`${pass} passed`)

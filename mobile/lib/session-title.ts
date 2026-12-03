@@ -20,7 +20,7 @@ export type SessionTitleFields = {
 }
 
 const TIME_PREFIX_RE = /^\[time:[^\]]*\]\s*/
-const BLOCK_TAGS = ['session_tail', 'recalled_context', 'system-reminder', 'task-notification', 'user-prompt-submit-hook']
+const BLOCK_TAGS = ['session_tail', 'recalled_context', 'prepass_context', 'system-reminder', 'task-notification', 'user-prompt-submit-hook']
 
 function displayable(text: string | null | undefined): string | null {
   if (typeof text !== 'string') return null

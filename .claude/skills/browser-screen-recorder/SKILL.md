@@ -19,7 +19,7 @@ description: >
 
 ## SKILL IDENTITY
 Name: browser-screen-recorder
-Version: 71
+Version: 72
 Install path: ~/.claude/skills/browser-screen-recorder/SKILL.md
 Harness path: ~/browser-screen-recorder-harness/
 Served from: https://www.voice-native.com/api/browser-screen-recorder
@@ -202,6 +202,9 @@ cd ~/browser-screen-recorder-harness && npm install && npx playwright install ch
 - `references/tester-mode.md` — delegated tester: ledger + inbox + step budget, brief template, supervisor takeover, dual view (backend ground truth), a spec's flight-log/assist loop
 - `references/playwright-harness.md` — short mode: mouth/ears/brain/steps, running specs, reviewing media, scenarios, site knowledge, portability
 - `references/gotchas.md` — hard-won failure modes; read BEFORE debugging the harness itself or trusting a surprising result
+
+## What's new in v72
+- **Sign-in handoff (the Browser tab).** When a page needs a person (a bot check, a login, a code), open it in your own tab (`/tab`), then tell the user in your reply: "I opened <site> in the Browser tab: sign in or pass the check there, then tap hand back and I'll continue." Do not ask for the password in chat and never type or read credentials yourself. While they hold the tab your actions answer `paused_by_supervisor`: do not retry in a loop, wait for the user to say they are done (or retry once after a pause), then `/shot` the tab and describe what is on screen before you act on it.
 
 ## What's new in v71
 - The engine moved to a new Fly org: its app is `osborn-voice-e2e-k` (`https://osborn-voice-e2e-k.fly.dev`), and `drive.sh` defaults to it. `osborn-voice-e2e-n` gets no more updates; do not drive it. Refresh the harness (INSTALLATION step 2) for the new `drive.sh`.

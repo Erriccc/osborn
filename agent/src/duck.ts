@@ -3,8 +3,13 @@
 // captureFrame on the outermost session.output.audio and scale Int16 samples.
 // Frames already queued in the rtc AudioSource (~200ms) play at the old gain.
 
+import { USER_QUIET_MS } from './speech-timeline.js'
+
 // Gain while ducked: 0.35 = 35% of original volume (65% quieter).
 export const DUCK_LEVEL = 0.35
+
+/** How long the duck holds after VAD quiet (#720 item 4): a burst under 600 ms (cough, click, echo) restores after 250 ms; sustained speech holds USER_QUIET_MS, so a pause mid-sentence keeps it. Same split as the browser duck in VoiceRoom. burstMs null = onset not seen. */
+export const duckRestoreMs = (burstMs: number | null): number => burstMs !== null && burstMs < 600 ? 250 : USER_QUIET_MS
 
 /** Returns a NEW array with gain ramped linearly from `from` to `to`. Identity (same ref) at 1→1. */
 export function applyGain(src: Int16Array, from: number, to: number): Int16Array {
