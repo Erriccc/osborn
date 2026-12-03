@@ -12,6 +12,7 @@ import EmailOtpLogin from '@/components/EmailOtpLogin'
 import GitHubSignInButton from '@/components/GitHubSignInButton'
 import { clearSignOutLocalState } from '@/lib/transcript-cache'
 import { nextAfterSignIn } from '@/lib/signin-href'
+import { signInReturnError } from '@/lib/otp-resend'
 
 type Provider = 'gemini' | 'openai'
 type VoiceArch = 'realtime' | 'pipelined' | 'direct' | 'pipeline'
@@ -48,6 +49,17 @@ export default function Home() {
       setUser(session?.user ?? null)
     })
     return () => subscription.unsubscribe()
+  }, [])
+
+  // A failed OAuth return: /auth/callback sends ?error=…&error_description=… here. Shown once, then dropped from the URL.
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search)
+    const msg = signInReturnError(q.get('error'), q.get('error_description'))
+    if (!msg) return
+    setConnectError(msg)
+    q.delete('error'); q.delete('error_description')
+    const rest = q.toString()
+    window.history.replaceState(null, '', window.location.pathname + (rest ? `?${rest}` : ''))
   }, [])
 
   useEffect(() => {

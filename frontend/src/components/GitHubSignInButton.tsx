@@ -3,7 +3,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { useEffect, useState } from 'react'
 import { nextAfterSignIn, oauthRedirectTo } from '@/lib/signin-href'
-import { oauthStartError, signInReturnError } from '@/lib/otp-resend'
+import { oauthStartError } from '@/lib/otp-resend'
 
 /** "Continue with GitHub": Supabase OAuth, no scopes (the provider is a GitHub App). Modelled on
  *  EmailOtpLogin's email field: same height, border and tokens. */
@@ -11,16 +11,11 @@ export default function GitHubSignInButton({ supabase }: { supabase: SupabaseCli
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  // A failed return trip: /auth/callback sends ?error=…&error_description=… back to /login.
+  // Back from github.com with the Back button (page restored from cache): the click is over.
   useEffect(() => {
-    const q = new URLSearchParams(window.location.search)
-    const msg = signInReturnError(q.get('error'), q.get('error_description'))
-    setError(msg)
-    if (msg) { // shown once: drop it from the URL so a reload or a shared link does not repeat it
-      q.delete('error'); q.delete('error_description')
-      const rest = q.toString()
-      window.history.replaceState(null, '', window.location.pathname + (rest ? `?${rest}` : ''))
-    }
+    const onShow = (e: PageTransitionEvent) => { if (e.persisted) setBusy(false) }
+    window.addEventListener('pageshow', onShow)
+    return () => window.removeEventListener('pageshow', onShow)
   }, [])
 
   async function start() {
