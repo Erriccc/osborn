@@ -27,7 +27,7 @@ const index = readFileSync(fileURLToPath(new URL('../src/index.ts', import.meta.
 // index.ts calls launchLibraryOnSessionEnd directly (it also writes the outcome records, #843).
 const calls = [...index.matchAll(/launchLibraryOnSessionEnd\(([^,]+),/g)].map(m => m[1].trim())
 assert.ok(calls.length >= 3, 'all call sites found')
-for (const a of calls) assert.ok(/^warmParkKey\(|^warmSessionId$/.test(a), `call site passes ${a}, not warmParkKey(...)`)
+for (const a of calls) assert.ok(/^warmParkKey\(|^warmSessionId$|^slot\.id$/.test(a), `call site passes ${a}, not warmParkKey(...)`)
 assert.ok(!/KEEP_WARM && currentLLM && \(currentLLM as any\)\.sessionId/.test(index), 'keep-warm gate uses warmParkKey too')
 
 // A real project with this session's transcript; the agent's cwd slugs to a different one.

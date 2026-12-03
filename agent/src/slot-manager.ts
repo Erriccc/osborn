@@ -227,10 +227,12 @@ export class SlotRegistry<S extends SessionSlot<any> = SessionSlot> {
     return slot
   }
 
-  /** Abort every slot and clear the registry (session end). */
-  releaseAll(): void {
-    for (const s of this.#slots.values()) { s.released = true; abortSlot(s) }
-    this.#slots.clear()
+  /** Abort every slot and clear the registry (session end); keepDemoted leaves sessions a switch left running (#832). */
+  releaseAll(keepDemoted = false): void {
+    for (const [id, s] of this.#slots) {
+      if (keepDemoted && s.demoted) continue
+      s.released = true; abortSlot(s); this.#slots.delete(id)
+    }
   }
 
   /** Rows for the slots_list message. */

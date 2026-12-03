@@ -2738,11 +2738,11 @@ async function main() {
   // called before arming idle-exit on EVERY path where the session ends, or the
   // empty-room billing burn returns — the keep-alive guard is only as safe as its
   // release sites (endMeeting / intentional-leave / destroyRoomSession / disconnect).
-  const releaseAgents = (): void => {
+  const releaseAgents = (keepDemoted = false): void => {
     hostActive = false
     hostSessionId = null
     hostWorkingDir = null
-    slots.releaseAll()
+    slots.releaseAll(keepDemoted)
   }
 
   const armAloneTimer = () => {
@@ -3450,7 +3450,7 @@ async function main() {
     const startedAt = Date.now()
     const poll = setInterval(() => {
       const gone = slots.get(slot.id) !== slot
-      const timedOut = Date.now() - startedAt > DISPATCH_REPORT_CAP_MS
+      const timedOut = !slot.demoted && Date.now() - startedAt > DISPATCH_REPORT_CAP_MS
       if (!gone && !timedOut && !((slot.llm as any).busyState?.()?.idle ?? true)) return
       clearInterval(poll)
       slot.emitter.off('assistant_result', onResult)
@@ -5019,7 +5019,7 @@ async function main() {
     const auto = inPhoneRoom() ? null : autoApproval(approvalMode, d.toolName, d.input || {}, cwd)
     if (auto?.approve) {
       console.log(`⚡ Background ${slotId.slice(0, 8)} auto-approved (${approvalMode}, ${auto.tier}): ${d.toolName}`)
-      void sendToFrontend({ type: 'permission_auto_approved', requestId: d.requestId, slotId, toolName: d.toolName, input: d.input || {}, description: `Background session (${basename(cwd)}): ${d.toolName}`, diff: '', mode: approvalMode, tier: auto.tier })
+      void sendToFrontend({ type: 'system', text: `Background session (${basename(cwd)}): ${d.toolName} approved by ${approvalMode} mode (${auto.tier})` })
       inner.respondToPermission(true, undefined, d.requestId)
       return
     }
@@ -5248,7 +5248,7 @@ async function main() {
       lastCompletedResearch = null
 
       // 3. Sub-agent rows of the closed session can't finish any more (a demoted one's still can).
-      if (plan.reason !== 'demote') {
+      if (plan.reason !== 'demote' && !plan.reattach && !slots.list().some(e => slots.get(e.id)?.demoted)) {
         for (const d of statusManager.getActiveDispatches()) {
           statusManager.upsertDispatch(d.id, { dispatchState: 'failed' })
         }
@@ -7538,7 +7538,7 @@ async function main() {
       parkWarm('participant_disconnected')
       clearPipelineFastBrainSession()
       clearPipelineFastBrainSession()
-      releaseAgents()
+      releaseAgents(keepWorkingRequested) // "keep working" also keeps sessions a switch left running (#832)
       armMeetingLeaveGrace()
       armFastLeaveTimer()
       // "Keep working" chosen at End: after the teardown is armed (it checks agentsActive()).
@@ -7929,8 +7929,9 @@ async function main() {
         // Offered only when the hang-up will park the brain (the KEEP_WARM branch of
         // the disconnect handler) and it is working, not just waiting on an approval.
         const busy = (currentLLM as any)?.busyState?.()
+        const demotedBusy = slots.list().some(e => { const sl = slots.get(e.id); return sl?.demoted && !((sl.llm as any)?.busyState?.()?.idle ?? true) })
         const parks = KEEP_WARM && !activeMeetingBotId && !!warmParkKey(currentLLM as any)
-        await sendToFrontend({ type: 'busy_state', idle: (busy?.idle ?? true) || !!busy?.permissionPending, capMin: parks ? IDLE_EXIT_GRACE_MS / 60000 : 0, phone: isWatchBridgeEnabled() }, opts.sender)
+        await sendToFrontend({ type: 'busy_state', idle: ((busy?.idle ?? true) || !!busy?.permissionPending) && !demotedBusy, capMin: parks ? IDLE_EXIT_GRACE_MS / 60000 : 0, phone: isWatchBridgeEnabled() }, opts.sender)
       }
       else if (data.type === 'keep_working') {
         keepWorkingRequested = true
