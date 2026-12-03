@@ -17,7 +17,7 @@ export interface KeyMoment {
   pos: number
 }
 
-export const KIND_TITLE: Record<MomentKind, string> = {
+const KIND_TITLE: Record<MomentKind, string> = {
   verdict: 'Verdict', blocked: 'Blocked', result: 'Result', file: 'File', decision: 'Decision', compaction: 'Compacted',
 }
 
@@ -30,6 +30,10 @@ const MAX_DECISION_WORDS = 40
 const MAX_LABEL = 90
 
 const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim()
+// Verdicts and blocks matter most: they win a crowded rail slot and go first into a post.
+const isTop = (k: MomentKind) => k === 'verdict' || k === 'blocked'
+/** One moment as a line: the rail's tooltip and a line of the post. */
+export const momentLine = (m: KeyMoment) => `${KIND_TITLE[m.kind]}: ${m.label}`
 const clip = (s: string) => clipTo(oneLine(s), MAX_LABEL)
 
 function classify(m: ChatMessage): { kind: MomentKind; label: string } | null {
@@ -58,12 +62,11 @@ export function deriveMoments(rows: ChatMessage[]): KeyMoment[] {
 
 /** Ticks for the rail only: one per slot, a verdict or block winning over a result or file. The export keeps every moment. */
 export function thinForRail(moments: KeyMoment[]): KeyMoment[] {
-  const rank = (k: MomentKind) => (k === 'verdict' || k === 'blocked' ? 2 : 1)
   const out: KeyMoment[] = []
   for (const m of moments) {
     const prev = out[out.length - 1]
     if (!prev || m.pos - prev.pos >= MIN_GAP) out.push(m)
-    else if (rank(m.kind) > rank(prev.kind)) out[out.length - 1] = m
+    else if (isTop(m.kind) && !isTop(prev.kind)) out[out.length - 1] = m
   }
   return out
 }
@@ -79,17 +82,16 @@ const POST_MAX = 280
 
 /** A post for X: the moments that matter most (verdicts and blocks first), kept in conversation order, within the post limit. Empty when there is nothing to share. */
 export function momentsPost(moments: KeyMoment[]): string {
-  const rank = (k: MomentKind) => (k === 'verdict' || k === 'blocked' ? 0 : k === 'decision' ? 1 : 2)
-  const line = (m: KeyMoment) => `${KIND_TITLE[m.kind]}: ${m.label}`
+  const rank = (k: MomentKind) => (isTop(k) ? 0 : k === 'decision' ? 1 : 2)
   const chosen = new Set<KeyMoment>()
   let used = 0
   for (const m of [...moments].sort((a, b) => rank(a.kind) - rank(b.kind) || a.pos - b.pos)) {
-    const cost = line(m).length + 1
+    const cost = momentLine(m).length + 1
     if (used + cost > POST_MAX) continue
     chosen.add(m)
     used += cost
   }
-  return moments.filter(m => chosen.has(m)).map(line).join('\n')
+  return moments.filter(m => chosen.has(m)).map(momentLine).join('\n')
 }
 
 export const postIntentUrl = (text: string) => `https://x.com/intent/post?text=${encodeURIComponent(text)}`

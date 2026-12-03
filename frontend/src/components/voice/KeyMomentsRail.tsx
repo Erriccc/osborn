@@ -3,7 +3,7 @@
 import { useMemo, type RefObject } from 'react'
 import CopyButton from '@/components/marketing/CopyButton'
 import type { ChatMessage } from './shared'
-import { KIND_TITLE, deriveMoments, momentsMarkdown, momentsPost, postIntentUrl, thinForRail, type KeyMoment, type MomentKind } from '@/lib/key-moments'
+import { deriveMoments, momentLine, momentsMarkdown, momentsPost, postIntentUrl, thinForRail, type KeyMoment, type MomentKind } from '@/lib/key-moments'
 
 // Modelled on the transcript scrollbar markers of a code editor: a slim rail on the
 // chat's right edge, one tick per moment at its place in the conversation.
@@ -36,7 +36,7 @@ export function KeyMomentsRail({ rows, scrollRef }: { rows: ChatMessage[]; scrol
       )}
       <div className="relative flex-1 w-px bg-gray-700/60">
         {thinForRail(moments).map(m => (
-          <button key={m.rowId} onClick={() => jump(m)} title={`${KIND_TITLE[m.kind]}: ${m.label}`} aria-label={`${KIND_TITLE[m.kind]}: ${m.label}`}
+          <button key={m.rowId} onClick={() => jump(m)} title={momentLine(m)} aria-label={momentLine(m)}
             style={{ top: `${m.pos * 100}%` }}
             className="pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 left-1/2 w-5 h-5 flex items-center justify-center group">
             <span className={`w-2 h-2 rounded-full ${DOT[m.kind]} group-hover:scale-150 transition-transform`} />
