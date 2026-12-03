@@ -2839,7 +2839,6 @@ async function main() {
 
   // The restore point a dry run last approved, for the confirm step (#779).
   let rewindPreviewed: RewindPreviewed | null = null
-  // A dry run's sorted file list; null when it cannot rewind, so a confirm never matches a refused re-check.
 
   // ── KEEP WORKING AFTER HANG-UP ──
   // When the user ends the call while the agent is mid-task and chooses "Keep

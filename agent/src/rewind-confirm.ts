@@ -4,6 +4,7 @@
  * before and after a fresh dry run that shows the same files and line counts.
  */
 export interface DryRun { canRewind: boolean; filesChanged?: string[]; insertions?: number; deletions?: number }
+/** `files`: the dry run's `dryRunKey`; null when it cannot rewind, so a confirm never matches a refused re-check. */
 export interface RewindPreviewed { id: string; at: number; files: string | null }
 
 export const REWIND_PREVIEW_TTL_MS = 120_000
