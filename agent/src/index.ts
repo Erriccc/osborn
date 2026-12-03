@@ -100,7 +100,7 @@ import { installDuck, DUCK_LEVEL, duckRestoreMs } from './duck.js'
 import { meetingAddressing, isRoutableTarget } from './meeting-addressing.js'
 import { listSecretStatus, setSecrets, deleteSecret } from './secrets-store.js'
 import { AGENT_SELF_IDENTITY, CONNECT_ROOM_MAX_BODY, PHONE_ACTION_TYPES, PHONE_KEYPAD_APPROVALS_ENABLED, PHONE_TOOLS_ENABLED, checkControlSender, handlePhoneKeypad, isPhoneCallLive, isViewerIdentity, MEETING_CANVAS_IDENTITY, roomOccupants, VIEWER_IDENTITY_PREFIX, isPhoneRoomName, phoneAnswerAllowed, phoneRequestRoute, planConnectRoom, readBodyCapped, resolveJoin, userIdFromMetadata } from './data-sender-auth.js'
-import { SlotRegistry, buildSlotEnv, cleanUpSlotOnFailure, type SessionSlot as SlotRecord } from './slot-manager.js'
+import { SlotRegistry, buildSlotEnv, capError, cleanUpSlotOnFailure, type SessionSlot as SlotRecord } from './slot-manager.js'
 import { PHONE_CODE_HANGUP_GRACE_MS, PHONE_CODE_TIMEOUT_MS, addCodeDigit, checkPhoneCode, heldCode, isPhoneLinePlayer as isLinePlayer, offerPhoneCode, phoneCallerAdmission, phoneCodeAction, removePhoneCaller } from './phone-code.js'
 import { alwaysScope, answerPending, answerPendingWithoutId, approvalModeAnnouncement, approvalModeLabel, autoApproval, describePermission, isAlwaysAllowed, isApprovalMode, newSessionAllows, phoneApprovalPrompt, speakablePermission, type ApprovalMode, type PermissionAnswer } from './approval-policy.js'
 import { filingRepo, sweepDue } from './loops-flush.js'
@@ -3370,7 +3370,7 @@ async function main() {
 
   // At the slot cap the instruction is kept in the TARGET project's own ledger (#378), so it files to that project's repo, never the hub's.
   const keepQueued = (sessionId: string, cwd: string, instruction: string, project: string, typed = false): string =>
-    appendQueuedLoop(sessionId, cwd, instruction, project, { typed }) && (queuedOfferer.add(project, instruction, typed), true) ? ` It is saved as a queued item for ${project}; it has not started.` : ''
+    appendQueuedLoop(sessionId, cwd, instruction, project, { typed }) && (queuedOfferer.add(project, instruction, typed, cwd), true) ? ` It is saved as a queued item for ${project}; it has not started.` : ''
   // A freed slot offers ONE item this process queued to the hub (#378), never a ledger's; it starts one on its own only through the opt-in backlog loop below.
   const queuedOfferer = makeOfferer({
     hubIdle: () => (currentLLM as any)?.busyState?.()?.idle ?? true,
@@ -3625,14 +3625,21 @@ async function main() {
       // The approval mode decides, as for any tool call (an MCP call is a high tier: only allow-all approves it).
       const auto = autoApproval(approvalMode, 'mcp__dispatch__send', {}, (currentLLM as any)?.workingDirectory)
       if (!auto.approve) return
+      // Items wait because the cap was full: no free seat, no try spent (and no duplicate queued record).
+      // This also holds back an item whose own project already has an idle slot (dispatch would admit it at the cap): it waits for a free seat too.
+      // (A slot can still fill during dispatchByName's awaits: rare; the item then goes back through keepQueued.)
+      if (capError(slots.size, slots.max)) return
       const next = queuedOfferer.takeForLoop()
       if (!next) return
       const input = { project: next.project, instruction: next.instruction }
       loopSentAt.push(now)
-      void sendToFrontend({ type: 'permission_auto_approved', requestId: `backlog-loop-${now}`, toolName: 'mcp__dispatch__send', input, description: `Backlog loop sent a queued item to ${next.project}`, diff: '', mode: approvalMode, tier: auto.tier })
       void dispatchByName(next.project, next.instruction).then((r) => {
         console.log(`🔁 [BACKLOG-LOOP] ${next.project}: ${r}`)
         if (r.startsWith('Not sent')) void sendToFrontend({ type: 'system', text: `Backlog loop: ${r}` })
+        else void sendToFrontend({ type: 'permission_auto_approved', requestId: `backlog-loop-${now}`, toolName: 'mcp__dispatch__send', input, description: `Backlog loop sent a queued item to ${next.project}`, diff: '', mode: approvalMode, tier: auto.tier })
+      }).catch((err) => {
+        console.warn(`⚠️ Backlog loop dispatch failed: ${(err as Error).message}`)
+        void sendToFrontend({ type: 'system', text: `Backlog loop: not sent to ${next.project}` })
       })
     } catch (err) { console.warn(`⚠️ Backlog loop failed: ${(err as Error).message}`) }
   }

@@ -10,7 +10,7 @@
  * prompts are never backlog items.
  */
 import { statSync } from 'node:fs'
-import { appendLoopRecord, foldLoops, isParkedId, itemKey, projectLedgers, readLoopRecordsAt, type BacklogHandler, type LoopItem, type LoopKind, type LoopRecord } from './loops-ledger.js'
+import { appendLoopRecord, foldLoops, isParkedId, itemKey, loopKey, projectLedgers, queuedLoopRecord, readLoopRecordsAt, type BacklogHandler, type LoopItem, type LoopKind, type LoopRecord } from './loops-ledger.js'
 
 type BacklogState = 'open' | 'in_progress' | 'done' | 'dismissed'
 const BACKLOG_STATES: BacklogState[] = ['open', 'in_progress', 'done', 'dismissed']
@@ -100,6 +100,13 @@ export function orderForDispatch<T extends { source?: 'explicit' | 'inferred'; a
       || (x.b.at ?? '').localeCompare(y.b.at ?? '')
       || x.i - y.i)
     .map((x) => x.b)
+}
+
+/** Whether the queued item for `instruction` is still wanted in the project's backlog: not dismissed, done or filed as an issue (at any time, for the same text). An older session's `started` record (in progress) does not close a re-queued identical item. */
+export function isQueuedOpen(cwd: string, project: string, instruction: string): boolean {
+  const rec = queuedLoopRecord(instruction, project)
+  const key = loopKey(rec.kind, rec.text ?? '')
+  return readProjectBacklog(cwd).some((i) => i.key === key && (i.state === 'open' || (i.state === 'in_progress' && !i.issueUrl)))
 }
 
 /** The newest session ledgers of a project: a long-lived folder is read in bounded time on the HTTP handler. */
