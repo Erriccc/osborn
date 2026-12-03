@@ -21,12 +21,12 @@ export interface IssueMatch {
 export interface IssueMatchResult { matches: IssueMatch[]; notes: string[] }
 
 const GENERIC = new Set([...SPEECH_STOPWORDS, 'bug', 'fix', 'add', 'issue', 'feature', 'request', 'support', 'error', 'problem', 'using', 'when', 'does', 'doesn', 'help', 'wanted', 'enhancement', 'question', 'documentation'])
-/** The most repeated specific words of the issue, title words first. */
+/** The most repeated specific words of the issue, title words first; a tie keeps the order the words first appear. */
 export function topicWords(issue: IssueInput, max = 4): string[] {
   const count = new Map<string, number>()
   const add = (s: string, w: number) => { for (const t of terms(s)) if (t.length > 3 && !GENERIC.has(t)) count.set(t, (count.get(t) ?? 0) + w) }
   add(issue.title, 3); add((issue.labels ?? []).join(' '), 1); add((issue.body ?? '').slice(0, 4000), 1)
-  return [...count].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, max).map(([t]) => t)
+  return [...count].sort((a, b) => b[1] - a[1]).slice(0, max).map(([t]) => t)
 }
 
 /** No mention can come out of a comment: an @ before a name is dropped. */
