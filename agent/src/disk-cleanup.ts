@@ -2,7 +2,7 @@
 // Async throughout: git status on a large checkout and a recursive delete take seconds, and a blocked
 // event loop drops the live voice session's audio.
 import { execFile } from 'node:child_process'
-import { existsSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readlinkSync, statSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -22,6 +22,15 @@ const execFileP = promisify(execFile)
 const realGit: Git = async (cwd, args) => (await execFileP('git', args, { cwd, encoding: 'utf8', timeout: 20_000, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } })).stdout
 
 const mtime = (p: string) => { try { return statSync(p).mtimeMs } catch { return 0 } }
+
+/** Working folders of running processes (Linux /proc): a live session or dev server inside a checkout keeps it. */
+function processCwds(): string[] {
+  const cwds: string[] = []
+  let pids: string[] = []
+  try { pids = readdirSync('/proc').filter((p) => /^\d+$/.test(p)) } catch {}
+  for (const pid of pids) { try { cwds.push(readlinkSync(`/proc/${pid}/cwd`)) } catch {} }
+  return cwds
+}
 
 /** Newest sign of use: the folder, its .git state files, or any top-level entry. */
 function lastTouched(dir: string): number {
@@ -57,9 +66,10 @@ export async function keepReason(dir: string, now: number, git: Git = realGit): 
 
 export interface CleanupReport { deleted: string[]; wouldDelete: string[]; kept: { path: string; reason: string }[] }
 
-export async function runDiskCleanup(opts: { apply: boolean; now?: number; git?: Git; checkoutRoots?: string[]; cacheRoot?: string }): Promise<CleanupReport> {
+export async function runDiskCleanup(opts: { apply: boolean; now?: number; git?: Git; checkoutRoots?: string[]; cacheRoot?: string; busyDirs?: string[] }): Promise<CleanupReport> {
   const now = opts.now ?? Date.now()
   const report: CleanupReport = { deleted: [], wouldDelete: [], kept: [] }
+  const busy = opts.busyDirs ?? processCwds()
   const remove = async (p: string) => {
     if (!opts.apply) { report.wouldDelete.push(p); return }
     try { await rm(p, { recursive: true, force: true }); report.deleted.push(p) } catch (e: any) { report.kept.push({ path: p, reason: `delete failed: ${e?.code || 'error'}` }) }
@@ -69,7 +79,7 @@ export async function runDiskCleanup(opts: { apply: boolean; now?: number; git?:
     try { names = readdirSync(root) } catch { continue }
     for (const name of names) {
       const dir = join(root, name)
-      const why = await keepReason(dir, now, opts.git)
+      const why = busy.some((c) => c === dir || c.startsWith(`${dir}/`)) ? 'in use by a running process' : await keepReason(dir, now, opts.git)
       if (why) report.kept.push({ path: dir, reason: why }); else await remove(dir)
     }
   }

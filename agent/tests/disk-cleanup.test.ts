@@ -32,6 +32,8 @@ writeFileSync(join(idle, '.gitmodules'), ''); old(join(idle, '.gitmodules'), 20)
 assert.equal(await keepReason(idle, Date.now(), git as any), 'has submodules')
 rmSync(join(idle, '.gitmodules')); old(idle, 20)
 
+const inUse = await runDiskCleanup({ apply: true, git: git as any, checkoutRoots: [wt], cacheRoot: join(root, 'nocache'), busyDirs: [join(idle, 'src')] })
+assert.deepEqual(inUse.deleted, []); assert.ok(inUse.kept.some((k) => k.path === idle && k.reason === 'in use by a running process'))
 const dry = await runDiskCleanup({ apply: false, git: git as any, checkoutRoots: [wt], cacheRoot: join(root, 'nocache') })
 assert.deepEqual(dry.wouldDelete, [idle]); assert.ok(existsSync(idle))
 const real = await runDiskCleanup({ apply: true, git: git as any, checkoutRoots: [wt], cacheRoot: join(root, 'nocache') })
