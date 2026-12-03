@@ -4,7 +4,8 @@
  * Hooks append small JSON lines to `{osbDir}/loops.jsonl` with no model involved:
  * the user's own asks, todo and task changes, sub-agent dispatches that never
  * stopped, unanswered questions, unsettled permission requests, refused
- * background sessions and work cut off by the tool-call limit. Folding the lines
+ * background sessions, work cut off by the tool-call limit and plan, spec or
+ * findings files written to the session workspace. Folding the lines
  * gives the items still open; the flush worker files those as GitHub issues
  * through the frontend and appends `filed`, and the next session start recaps
  * up to three of them (`recapped`).
@@ -264,7 +265,8 @@ export function foldLoops(records: LoopRecord[]): Map<string, LoopItem> {
     const item: LoopItem = prev ?? {
       id: r.id, kind: r.kind, text: '', source: 'inferred', origin, fg: false, at: r.at, open: true,
     }
-    if (r.text && (!prev || !item.text)) item.text = r.text
+    // A rewritten plan file keeps its newest text until it is filed.
+    if (r.text && (!prev || !item.text || (r.kind === 'plan_file' && !item.filedUrl))) item.text = r.text
     if (!prev) {
       // Only a user's own words can be explicit.
       item.source = r.source === 'explicit' && origin === 'user_mic' ? 'explicit' : 'inferred'
@@ -337,7 +339,7 @@ const PLAN_FILE_RE = /^(?!spec\.md$)(?:.*[-_.])?(plans?|specs?|findings?|decisio
 export function planFileRecord(filePath: string, content: unknown): LoopRecordInput | null {
   const name = String(filePath || '').split('/').pop() || ''
   if (!PLAN_FILE_RE.test(name) || typeof content !== 'string') return null
-  const lines = content.split('\n').map((l) => l.replace(/^\s*(#+|[-*>])\s*/, '').trim()).filter(Boolean)
+  const lines = content.split('\n').map((l) => l.replace(/^\s*(#+|[-*>])\s*/, '').trim()).filter((l) => /[a-z0-9]/i.test(l))
   const title = lines[0]
   if (!title) return null
   const rest = lines[1]

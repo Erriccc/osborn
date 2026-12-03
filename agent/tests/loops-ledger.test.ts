@@ -220,7 +220,7 @@ t('plan file write (#451): title and first line, keyed by file name, fileable on
   assert.equal(again.id, r.id)
   const items = L.fileableLoops([rec({ ...r }), rec({ ...again })])
   assert.equal(items.length, 1)
-  assert.equal(items[0].text, r.text)
+  assert.equal(items[0].text, again.text)
   assert.equal(L.fileableLoops([rec({ ...r }), rec({ kind: 'filed', id: r.id, url: 'https://github.com/o/r/issues/1' })]).length, 0)
 })
 
@@ -230,6 +230,7 @@ t('plan file write: spec.md, other files and non-text content are not recorded',
   assert.equal(L.planFileRecord('/x/osb/s/explanation.md', '# E'), null)
   assert.equal(L.planFileRecord('/x/osb/s/perspective.md', '# P'), null)
   assert.ok(L.planFileRecord('/x/osb/s/migration-plan.md', '# M'))
+  assert.equal(L.planFileRecord('/x/osb/s/findings.md', '---\ntitle: Auth audit\n---\nBody')!.text, 'Plan file findings.md: title: Auth audit — Body')
   assert.equal(L.planFileRecord('/x/osb/s/plan.md', undefined), null)
   assert.equal(L.planFileRecord('/x/osb/s/findings.md', '  \n'), null)
 })
