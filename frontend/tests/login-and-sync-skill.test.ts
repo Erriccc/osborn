@@ -5,7 +5,8 @@ import { readFileSync } from 'node:fs'
 
 const login = readFileSync(new URL('../src/app/login/page.tsx', import.meta.url), 'utf8')
 assert.ok(login.includes('<EmailOtpLogin supabase={supabase} />'), 'login offers EmailOtpLogin')
-for (const bad of ['Continue with Google', 'Connect without account', 'signInWithOAuth', 'showEmailGate', 'demo-access']) {
+assert.ok(login.includes('<GitHubSignInButton '), 'login offers the GitHub button')
+for (const bad of ['Continue with Google', 'Connect without account', 'showEmailGate', 'demo-access']) {
   assert.ok(!login.includes(bad), `login no longer has ${bad}`)
 }
 

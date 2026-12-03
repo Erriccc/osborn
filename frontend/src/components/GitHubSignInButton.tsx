@@ -7,7 +7,7 @@ import { oauthStartError } from '@/lib/otp-resend'
 
 /** "Continue with GitHub": Supabase OAuth, no scopes (the provider is a GitHub App). Modelled on
  *  EmailOtpLogin's email field: same height, border and tokens. */
-export default function GitHubSignInButton({ supabase }: { supabase: SupabaseClient }) {
+export default function GitHubSignInButton({ supabase, onStart }: { supabase: SupabaseClient; onStart?: () => void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -20,7 +20,7 @@ export default function GitHubSignInButton({ supabase }: { supabase: SupabaseCli
 
   async function start() {
     if (busy) return
-    setBusy(true); setError(null)
+    setBusy(true); setError(null); onStart?.()
     try {
       const { error } = await supabase.auth.signInWithOAuth({
         provider: 'github',

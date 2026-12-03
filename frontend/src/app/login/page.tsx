@@ -296,7 +296,7 @@ export default function Home() {
                 ) : (
                   <>
                     <EmailOtpLogin supabase={supabase} />
-                    <GitHubSignInButton supabase={supabase} />
+                    <GitHubSignInButton supabase={supabase} onStart={() => setConnectError(null)} />
 
                     {connectError && (
                       <p role="alert" className="text-red-400 text-xs text-center">{connectError}</p>
