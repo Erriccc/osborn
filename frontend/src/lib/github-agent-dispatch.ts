@@ -15,7 +15,7 @@ export type Decision =
   | { run: true; repo: string; number: number; isPr: boolean; trigger: 'opened' | 'comment'; commentId: number | null }
   | { run: false; reason: string }
 
-const REPO_SLUG = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/
+const REPO_SLUG = /^(?!\.+\/)[A-Za-z0-9._-]+\/(?!\.+$)[A-Za-z0-9._-]+$/
 
 interface Payload {
   action?: string
