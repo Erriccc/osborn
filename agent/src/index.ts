@@ -3591,13 +3591,13 @@ async function main() {
   let founderRead: string | null = null  // when the queue was last read; comments after it count as new
   let founderLastAt = 0
   const FOUNDER_GAP_MS = 10 * 60_000
-  const founderClient = (): ReturnType<typeof frontendFounderClient> | null => {
+  const founderClient = async (): Promise<ReturnType<typeof frontendFounderClient> | null> => {
     const cwd = (currentLLM as any)?.workingDirectory as string | undefined
-    const repo = cwd ? filingRepo(cwd).repo : undefined
+    const repo = cwd ? (await linkedFilingState(cwd)).repo : undefined
     return repo ? frontendFounderClient(osbornFrontendUrl(), process.env.OSBORN_SYNC_TOKEN, repo, fetch, (d) => console.warn(`⚠️ [founder-queue] ${d}`)) : null
   }
   const founderAnswers = new FounderAnswers(
-    { list: async (s) => founderClient()?.list(s) ?? null, answer: async (n, t) => founderClient()?.answer(n, t) ?? null },
+    { list: async (s) => (await founderClient())?.list(s) ?? null, answer: async (n, t) => (await founderClient())?.answer(n, t) ?? null },
     () => founderItems)
   async function surfaceFounderQueue(): Promise<void> {
     try {
@@ -3605,7 +3605,7 @@ async function main() {
       if (!hubIdle() || now - founderLastAt < FOUNDER_GAP_MS || inPhoneRoom()) return
       if ((noticeTimes.length && now - noticeTimes[noticeTimes.length - 1] < NOTICE_GAP_MS) || now - lastUnheardAt < NOTICE_GAP_MS) return
       if (process.env.OSBORN_FOUNDER_QUEUE === 'off') return
-      const client = founderClient()
+      const client = await founderClient()
       if (!client) return
       founderLastAt = now  // a failed read waits out the gap too
       const items = await client.list(founderRead)
@@ -8585,8 +8585,8 @@ async function main() {
     console.log(`🕶️ Project link: ${JSON.stringify({ projectId: change.projectId, kind: change.kind, ok: res.ok, repo: res.repo ?? null })}`)
     if (res.ok && res.repo && andPublic) {
       const saved = applyProjectFiling(dir, { repo: res.repo })
-      sendToFrontend({ type: 'project_mode', mode: projectModeOf(dir), ...(saved.ok ? {} : { error: saved.error }) })
-      sayLine(saved.ok ? `${res.say} Filing is on.` : `${res.say} ${sayFilingChanged({ kind: 'mode', mode: 'public' }, false)}`)
+      sendToFrontend({ type: 'project_mode', mode: projectModeOf(dir), ...('error' in saved ? { error: saved.error } : {}) })
+      sayLine(!('error' in saved) ? `${res.say} Filing is on.` : `${res.say} ${sayFilingChanged({ kind: 'mode', mode: 'public' }, false)}`)
       return
     }
     sayLine(res.say)

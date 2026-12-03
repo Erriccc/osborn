@@ -45,11 +45,12 @@ export async function runLinkPending(pending: LinkPending, call: (body: Record<s
     : { action: 'confirm', projectId: pending.projectId, repo: pending.repo, confirmed: true }
   let reply: ProjectRepoReply
   try { reply = await call(body) } catch { reply = { ok: false, detail: 'request failed' } }
-  const repo = reply.ok && typeof reply.data.repo === 'string' && REPO_RE.test(reply.data.repo) ? reply.data.repo : undefined
-  if (reply.ok && reply.data.linked === true && repo) {
+  const okData = 'data' in reply ? reply.data : null
+  const repo = okData && typeof okData.repo === 'string' && REPO_RE.test(okData.repo) ? okData.repo : undefined
+  if (okData && okData.linked === true && repo) {
     return { ok: true, repo, say: create ? `Done. I created the private repo ${repo} and linked this project to it for filing issues.` : `Done. This project is linked to ${repo} for filing issues.` }
   }
-  const taken = !reply.ok && /already linked/.test(reply.detail) ? ' This project is already linked to another repo.' : ''
+  const taken = 'detail' in reply && /already linked/.test(reply.detail) ? ' This project is already linked to another repo.' : ''
   return { ok: false, say: `${create ? 'Creating the repo' : 'Linking the repo'} failed, so nothing is linked.${taken} Your follow-through items stay in your local backlog.` }
 }
 
