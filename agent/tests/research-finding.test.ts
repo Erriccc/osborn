@@ -147,7 +147,7 @@ try {
         assert.ok(r.path.startsWith(join(dir, 'docs', 'research') + sep), r.path)
         assert.ok(r.indexPath.startsWith(dir + sep))
       } else {
-        assert.ok(['invalid', 'outside'].includes(r.reason))
+        assert.equal(r.reason, 'invalid')
       }
     }
     const walk = (d: string): string[] => readdirSync(d, { withFileTypes: true })
@@ -155,6 +155,23 @@ try {
     for (const p of walk(parent)) assert.ok(p.startsWith(dir + sep), `escaped: ${p}`)
     assert.equal(existsSync(join(parent, 'escape.md')), false)
     assert.equal(existsSync(join(parent, 'etc')), false)
+  }
+
+  // long titles sharing a 60-char prefix do not collide; a non-Latin title still writes
+  {
+    const dir = tmp()
+    const base = 'a very long finding title about cache eviction in the request path of the agent '
+    const a: any = writeFinding(dir, { title: base + 'one', session: 's', date: '2026-03-03', findings: 'x' })
+    const b: any = writeFinding(dir, { title: base + 'two', session: 's', date: '2026-03-03', findings: 'y' })
+    assert.ok(a.ok && b.ok)
+    assert.notEqual(a.path, b.path)
+    assert.doesNotMatch(a.path.split(sep).pop()!, /--|-\.md$/)
+    const c: any = writeFinding(dir, { title: '缓存策略', session: 's', date: '2026-03-03', findings: 'z' })
+    assert.equal(c.ok, true)
+    // a secret in status is refused; a colon in status stays valid quoted YAML
+    assert.equal((writeFinding(tmp(), { title: 't', session: 's', findings: 'x', status: `ghp_${'aB3dE5gH7jK9mN1pQ3sT5vW7yZ2bC4dF6hJ8'}` }) as any).reason, 'secret')
+    const d: any = writeFinding(dir, { title: 'colon', session: 's', findings: 'x', status: 'a: b' })
+    assert.match(readFileSync(d.path, 'utf8'), /^status: "a: b"$/m)
   }
 
   assert.equal(netCalls, 0, 'no network call')

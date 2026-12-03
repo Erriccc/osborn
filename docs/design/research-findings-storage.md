@@ -1,6 +1,6 @@
 # Where session research lives: `docs/research/` markdown by PR (#689)
 
-Status: **design / not built.** Design pass for #621 (with #451, #653, #663, #685).
+Status: **design; the local write is built (#842, `agent/src/research-finding.ts`, no caller yet), the PR path is not.** Design pass for #621 (with #451, #653, #663, #685).
 
 ## Requirement
 
@@ -19,9 +19,9 @@ Two axes are kept apart throughout: **project mode** (#663: incognito or public,
 
 ## Design
 
-1. **Format.** One file per finding: `docs/research/YYYY-MM-DD-<slug>.md`. Frontmatter: `title`, `date`, `session`, `id` (a stable key, so a rewritten finding updates its file), `sources`, and `superseded_by` when replaced. Review state is not stored in the file: an open PR is under review, a merged PR is accepted. The file's repo decides visibility.
-2. **Index.** No committed INDEX.md in v1 (concurrent PRs would conflict on it). Reading back greps the frontmatter; an index can be generated on merge later.
-3. **Public/private split.** Each file has a `Findings` section (sourced facts) and a `Private` section (strategy, margins, legal-risk analysis). A private repo in a public-mode project commits both. A public repo never gets the Private section in the diff (v1 keeps it in a local, git-ignored file), needs explicit approval, and holds security-sounding findings with the same rule as follow-through (`mayFile` / `looksSecurityRelated`).
+1. **Format.** One file per finding: `docs/research/YYYY-MM-DD-<slug>.md`. Frontmatter: `title`, `date`, `session`, `id` (a stable key, so a rewritten finding updates its file), `fingerprint` (content hash, exact-duplicate check), `visibility`, `status` (local draft marker; PR review state is the PR's), `sources`, and `superseded_by` when replaced. The file's repo decides what is published.
+2. **Index.** The local write (#842) keeps `docs/research/INDEX.md`, one row per file. The PR path (later slice) does not commit it (concurrent PRs would conflict on it); reading back greps the frontmatter.
+3. **Public/private split.** Each file has a `Findings` section (sourced facts) and a `Private` section (strategy, margins, legal-risk analysis). A private repo in a public-mode project commits both. A public repo never gets the Private section in the diff (v1 keeps it in a local, git-ignored file; the local write of #842 puts it in the finding's own file, so the PR slice must strip it before any commit), needs explicit approval, and holds security-sounding findings with the same rule as follow-through (`mayFile` / `looksSecurityRelated`).
 4. **Write path.**
    - Public-mode project with a linked repo: branch `osborn/research/<slug>`, then a PR labelled `research`, then at most one link comment on the related issue. The owner merges. Only findings recorded at or after the project's `since` are written; nothing is back-filled.
    - Incognito or no repo: write the same file locally. No commits. The session panel shows the path.

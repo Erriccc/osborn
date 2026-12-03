@@ -26,8 +26,15 @@ export type WriteFindingResult =
 
 const INDEX_HEAD = '# Research index\n\n| File | Title | Date | Status |\n|---|---|---|---|\n'
 
-export function slugify(s: string): string {
-  return s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60)
+const trimDashes = (s: string) => s.replace(/^-+|-+$/g, '')
+const hash = (s: string, n: number) => createHash('sha256').update(s).digest('hex').slice(0, n)
+
+// A short hash of the full text keeps a long or non-Latin title from colliding or going empty.
+function slugify(s: string): string {
+  const full = trimDashes(s.toLowerCase().replace(/[^a-z0-9]+/g, '-'))
+  const cut = trimDashes(full.slice(0, 60))
+  if (!cut) return hash(s, 12)
+  return cut === full ? cut : `${cut}-${hash(s, 6)}`
 }
 
 const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim()
@@ -36,19 +43,20 @@ const cell = (s: string) => oneLine(s).replace(/\|/g, '\\|')
 export function writeFinding(projectDir: string, f: ResearchFinding): WriteFindingResult {
   const title = oneLine(f.title || '')
   const body = (f.findings || '').trim()
-  const slug = slugify(f.id || title)
+  const status = oneLine(f.status || 'draft')
+  const slug = slugify(oneLine(f.id || title))
   const date = f.date && /^\d{4}-\d{2}-\d{2}$/.test(f.date) ? f.date : new Date().toISOString().slice(0, 10)
-  if (!title || !body || !slug || !f.session) return { ok: false, reason: 'invalid' }
+  if (!title || !body || !f.session) return { ok: false, reason: 'invalid' }
 
   const sources = (f.sources || []).map(oneLine).filter(Boolean)
-  const kinds = [...new Set(detectSecrets([title, f.session, body, f.private || '', ...sources].join('\n')).map((h) => h.kind))]
+  const kinds = [...new Set(detectSecrets([title, slug, status, f.session, body, f.private || '', ...sources].join('\n'), { assistant: true }).map((h) => h.kind))]
   if (kinds.length) return { ok: false, reason: 'secret', kinds }
 
   const fingerprint = createHash('sha256').update(`${title}\n${body}\n${f.private || ''}`).digest('hex').slice(0, 12)
   const q = (s: string) => JSON.stringify(s)
   const text =
     `---\ntitle: ${q(title)}\ndate: ${date}\nsession: ${q(f.session)}\nid: ${slug}\nfingerprint: ${fingerprint}\n` +
-    `visibility: ${f.visibility === 'public' ? 'public' : 'private'}\nstatus: ${oneLine(f.status || 'draft')}\n` +
+    `visibility: ${f.visibility === 'public' ? 'public' : 'private'}\nstatus: ${q(status)}\n` +
     `sources:${sources.length ? '' : ' []'}\n${sources.map((s) => `  - ${q(s)}`).join('\n')}${sources.length ? '\n' : ''}---\n\n` +
     `## Findings\n\n${body}\n\n## Private\n\n${(f.private || '').trim()}\n`
 
@@ -61,7 +69,7 @@ export function writeFinding(projectDir: string, f: ResearchFinding): WriteFindi
   writeFileSync(path, text)
 
   const indexPath = join(dir, 'INDEX.md')
-  const row = `| [${file}](${file}) | ${cell(title)} | ${existing ? existing.slice(0, 10) : date} | ${cell(f.status || 'draft')} |`
+  const row = `| [${file}](${file}) | ${cell(title)} | ${existing ? existing.slice(0, 10) : date} | ${cell(status)} |`
   const old = existsSync(indexPath) ? readFileSync(indexPath, 'utf8') : INDEX_HEAD
   const lines = old.split('\n')
   const at = lines.findIndex((l) => l.startsWith(`| [${file}]`))
