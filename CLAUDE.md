@@ -65,7 +65,7 @@ The Claude Agent SDK `query()` function accepts `AsyncIterable<SDKUserMessage>` 
 
 ### Multi-Agent Orchestration
 
-The main agent (Sonnet) is an orchestrator with three named sub-agents defined in the `agents` config in `claude-llm.ts`:
+The main agent (Sonnet) is an orchestrator with three named sub-agents defined in the `agents` config in `claude-llm.ts` (researcher, reasoner, writer, tester and planner load from `agent/src/prompts/<name>.md` through `loadAgentDef`, shared with `.claude/agents/<name>.md`):
 - **researcher** (Sonnet) — information gathering: codebase, web, multi-file reads. Tools: Read, Glob, Grep, Bash, WebSearch, WebFetch, Task. Does NOT edit files.
 - **reasoner** (Opus) — deep thinking: architecture decisions, tradeoffs, implementation planning. Read-only tools. Returns plans for the writer.
 - **writer** (Sonnet) — execution with verify-first workflow: check assumptions → clarify unknowns → execute → verify (run tests/build). Tools: Read, Write, Edit, MultiEdit, Bash, Glob, Grep. Only agent with write access outside workspace.
