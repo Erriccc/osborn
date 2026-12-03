@@ -2838,6 +2838,8 @@ async function main() {
 
   // The restore point a dry run last approved, for the confirm step (#779).
   let rewindPreviewed: { id: string; at: number; files: string } | null = null
+  // A dry run's sorted file list; null when it cannot rewind, so a confirm never matches a refused re-check.
+  const dryRunKey = (p: { canRewind: boolean; filesChanged?: string[] }) => (p.canRewind ? JSON.stringify([...(p.filesChanged || [])].sort()) : null)
 
   // ── KEEP WORKING AFTER HANG-UP ──
   // When the user ends the call while the agent is mid-task and chooses "Keep
@@ -7564,13 +7566,13 @@ async function main() {
         else if (data.type === 'rewind_files_preview') {
           const idle = llm.busyState?.()?.idle ?? false
           const p = idle ? await llm.previewRewind(id) : { canRewind: false, error: 'The agent is working. Wait for it to finish, then preview.' }
-          if (p.canRewind) rewindPreviewed = { id, at: Date.now(), files: JSON.stringify([...(p.filesChanged || [])].sort()) }
+          if (p.canRewind) rewindPreviewed = { id, at: Date.now(), files: dryRunKey(p) }
           await reply({ type: 'rewind_files_preview_result', ...p })
         } else if (!rewindPreviewed || rewindPreviewed.id !== id || Date.now() - rewindPreviewed.at > 120_000) {
           await reply({ type: 'rewind_files_result', ok: false, error: 'Preview the restore first; it expires after 2 minutes.' })
         } else if (!(llm.busyState?.()?.idle ?? false)) {
           await reply({ type: 'rewind_files_result', ok: false, error: 'The agent is working. Wait for it to finish, then preview again.' })
-        } else if (JSON.stringify([...((await llm.previewRewind(id)).filesChanged || [])].sort()) !== rewindPreviewed.files) {
+        } else if (dryRunKey(await llm.previewRewind(id)) !== rewindPreviewed.files) {
           rewindPreviewed = null
           await reply({ type: 'rewind_files_result', ok: false, error: 'Files changed since the preview. Preview again.' })
         } else {
