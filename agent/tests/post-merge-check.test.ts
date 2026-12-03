@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
+import { readFileSync } from 'node:fs'
+import { parse as parseYaml } from 'yaml'
 import { parseLiveChecks, liveCheckRefusal, liveEligible, linkedIssue, claimedItems, proofComment, actEvidenceVerdict, runLive, PROOF_MARKER, LIVE_MARKER, SITE } from '../../scripts/post-merge-check.js'
 
 const body = [
@@ -133,4 +135,7 @@ assert.match(posts[0].body, /media\/page\.jpg/)
 for (const c of sse) c.end()
 srv.closeAllConnections()
 srv.close()
+const wf = parseYaml(readFileSync(new URL('../../.github/workflows/backlog-ledger.yml', import.meta.url), 'utf8'))
+for (const job of ['proof', 'live-check']) assert.equal(wf.jobs[job].permissions['pull-requests'], 'write', `${job} comments on the merged PR`)
+
 console.log('post-merge-check ok')
