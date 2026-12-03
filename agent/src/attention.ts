@@ -1,20 +1,20 @@
 /**
  * Attention (#836): what the user is looking at in the app, as the browser reports it over the
  * `user_attention` data message ({kind, state, summary?}). Pure state; the speech queue asks
- * `holding()` (hold replies while a video or visual plays, never talk over it) and the next turn
+ * `holding()` (hold new replies while a video or visual plays; one already playing finishes) and the next turn
  * asks `visibleSummary()` (do not restate what is on screen). It adds no hold system of its own:
  * held text rides the existing suppressed blocks, replay and unheard-gap restate (#581, #612).
  * No report, a stale one or OSBORN_SPEECH_TIMELINE_HOLD=off: behaviour is unchanged.
  */
 import { speechTimelineHold } from './speech-timeline.js'
 
-export type AttentionKind = 'video' | 'deck' | 'visual'
-export type AttentionPlayState = 'playing' | 'paused' | 'closed'
-export type AttentionReport = { kind: AttentionKind; state: AttentionPlayState; summary?: string }
+type AttentionKind = 'video' | 'deck' | 'visual'
+type AttentionPlayState = 'playing' | 'paused' | 'closed'
+type AttentionReport = { kind: AttentionKind; state: AttentionPlayState; summary?: string }
 
 /** The browser re-reports every 15 s while something plays; a report older than this is dropped (a closed tab never mutes the agent for good). */
 export const ATTENTION_TTL_MS = 45_000
-const SUMMARY_MAX = 600
+export const SUMMARY_MAX = 600
 const KINDS: ReadonlySet<string> = new Set(['video', 'deck', 'visual'])
 const STATES: ReadonlySet<string> = new Set(['playing', 'paused', 'closed'])
 

@@ -3539,7 +3539,7 @@ async function main() {
   // Points of a long turn the reply never covered (#455) come back once at the next quiet pause; they stay local rows.
   function surfaceOpenPoints(): void {
     try {
-      if (!hubIdle()) return
+      if (!hubIdle() || attention.holding()) return
       const now = Date.now()
       if ((noticeTimes.length && now - noticeTimes[noticeTimes.length - 1] < NOTICE_GAP_MS) || now - lastUnheardAt < NOTICE_GAP_MS) return
       const sid = currentLLM.sessionId
@@ -3589,7 +3589,7 @@ async function main() {
   async function surfaceFounderQueue(): Promise<void> {
     try {
       const now = Date.now()
-      if (!hubIdle() || now - founderLastAt < FOUNDER_GAP_MS || inPhoneRoom()) return
+      if (!hubIdle() || attention.holding() || now - founderLastAt < FOUNDER_GAP_MS || inPhoneRoom()) return
       if ((noticeTimes.length && now - noticeTimes[noticeTimes.length - 1] < NOTICE_GAP_MS) || now - lastUnheardAt < NOTICE_GAP_MS) return
       if (process.env.OSBORN_FOUNDER_QUEUE === 'off') return
       const client = founderClient()
@@ -3619,7 +3619,7 @@ async function main() {
   const loopSentAt: number[] = []
   function runBacklogLoop(): void {
     try {
-      if (!envFlagOn(process.env.OSBORN_BACKLOG_LOOP) || !hubQuiet()) return
+      if (!envFlagOn(process.env.OSBORN_BACKLOG_LOOP) || !hubQuiet() || attention.holding()) return
       if (inPhoneRoom() || (phoneParkedBrain && currentLLM === phoneParkedBrain)) return
       const now = Date.now()
       if (noticeThrottled([], now, loopSentAt, { gapMs: 10 * 60 * 1000, perHour: 3 })) return
@@ -8134,6 +8134,8 @@ async function main() {
       // What the user is watching (#836): hold spoken replies while media plays; the held text replays when it stops.
       else if (data.type === 'user_attention') {
         if (attention.set(parseAttention(data))) replayTimer.arm()
+        // Held text ages only after playback ends: each heartbeat restarts its 60 s clock, so a long video never cuts the reply short.
+        else if (attention.holding()) for (const b of lastInterruption?.suppressedBlocks ?? []) b.at = Date.now()
       }
       // Noise cancellation (noise gate) — UI toggle. Meeting chunks auto-engage
       // it pipeline-side; this is the explicit button next to mute.
@@ -8601,7 +8603,7 @@ async function main() {
   function tellNoRepoOnce(): void {
     try {
       // Only into a quiet room, never on a call (the link command is refused there); the 15 s tick tries again.
-      if (!hubQuiet() || inPhoneRoom()) return
+      if (!hubQuiet() || attention.holding() || inPhoneRoom()) return
       const dir = workingDir
       if (noRepoToldFor.has(dir) || projectModeOf(dir) !== 'public') return
       const st = filingState(dir)
