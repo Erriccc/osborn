@@ -86,6 +86,20 @@ export function mergeBacklog(ledgers: LoopRecord[][]): BacklogItem[] {
   return [...byKey.values()].sort((a, b) => LIST_ORDER[a.state] - LIST_ORDER[b.state] || b.at.localeCompare(a.at) || a.key.localeCompare(b.key))
 }
 
+/**
+ * Order a batch handed out at once (#462): the user's own asks first, then the oldest. Stable and pure. (Every caller
+ * hands out one kind of work, so there is no local-before-outbound rank.)
+ */
+export function orderForDispatch<T extends { source?: 'explicit' | 'inferred'; at?: string }>(batch: T[]): T[] {
+  return batch
+    .map((b, i) => ({ b, i }))
+    .sort((x, y) =>
+      (x.b.source === 'explicit' ? 0 : 1) - (y.b.source === 'explicit' ? 0 : 1)
+      || (x.b.at ?? '').localeCompare(y.b.at ?? '')
+      || x.i - y.i)
+    .map((x) => x.b)
+}
+
 /** The newest session ledgers of a project: a long-lived folder is read in bounded time on the HTTP handler. */
 const MAX_LEDGERS = 40
 function recentLedgers(cwd: string) {
