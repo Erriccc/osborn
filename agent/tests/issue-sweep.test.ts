@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { sweep, render, refs, parseClaim, ledger, renderLedger, refsOnly, notDone, findLedger, writeLedger, quote, groupComments, openQuestion, continueDecision, MAX_CONTINUES, LEDGER_MARKER, LEDGER_TITLE } from '../../scripts/issue-sweep.js'
+import { sweep, render, refs, parseClaim, ledger, renderLedger, refsOnly, notDone, findLedger, writeLedger, quote, groupComments, openQuestion, continueDecision, LEDGER_MARKER, LEDGER_TITLE } from '../../scripts/issue-sweep.js'
 
 const now = Date.parse('2026-11-24T00:00:00Z')
 const d = (n: number) => new Date(now - n * 864e5).toISOString()
@@ -71,6 +71,15 @@ assert.deepEqual(l.awaiting.map((p) => [p.number, p.draft]), [[26, false], [24, 
 assert.deepEqual(l.leftovers, [{ number: 23, title: 'Has leftovers', prs: [30], items: ['add tests', 'Live check'] }], 'newest Not done comment, unticked lines, Refs only')
 assert.deepEqual(refsOnly('Refs #5, fixes #6, refs: #7'), [5, 7])
 assert.deepEqual(notDone('- [ ] before\nNot done\n- [ ] a\n* [ ] b\n- [x] c'), ['a', 'b'])
+// Not done ends at the Verify after deploy list, an owner question or the next heading (the hand-off split).
+assert.deepEqual(notDone('Not done:\n- [ ] a\nVerify after deploy:\n- [ ] Live check: /x | | y\n- [ ] Verify: tap -> rings'), ['a'])
+assert.deepEqual(notDone('Not done: nothing\n\nVerify after deploy:\n- [ ] Live check: /x | | y'), [], 'only live proof left: nothing to continue')
+assert.deepEqual(notDone('**Not done**\n- [ ] a\n**Verify after deploy**\n- [ ] v'), ['a'], 'bold or heading markup still ends it')
+assert.deepEqual(notDone('Not done\n- [ ] a\n### Verify after deploy\n- [ ] v'), ['a'])
+assert.deepEqual(notDone('Not done\n- [ ] Verify after deploy fails on iPad'), ['Verify after deploy fails on iPad'], 'an item that mentions it is still an item')
+assert.deepEqual(notDone('Not done\n- [ ] a\nQuestion for owner: which?\n- [ ] q'), ['a'])
+assert.deepEqual(notDone('## Not done\n- [ ] a\n## Tested\n- [ ] t'), ['a'], 'a heading line that holds Not done itself does not end it')
+assert.deepEqual(refsOnly('Closes on proof: #8\nRefs #9\nFixes #10'), [8, 9])
 const md = renderLedger(l, [[1, 2]], 'https://github.com/o/r', new Date(now))
 assert.ok(md.startsWith(LEDGER_MARKER))
 assert.match(md, /## Waiting on you \(3\)/)
@@ -143,16 +152,11 @@ assert.equal(continueDecision({ ...base, comments: [base.comments[0], curHand('N
 assert.deepEqual(continueDecision({ ...base, comments: [base.comments[0], prevHand, curHand('Not done:\n- [ ] tests')] }), { action: 'dispatch', attempt: 1 }, 'Not done without Left off at continues')
 assert.equal(continueDecision({ ...base, moved: false, comments: [base.comments[0], prevHand, curHand('Not done:\n- [ ] tests\n- [ ] wire the API')] }).action, 'stop', 'no-progress still stops without Left off at')
 assert.equal(continueDecision({ ...base, comments: [base.comments[0], prevHand, curHand('Question for owner: which?\nNot done:\n- [ ] tests')] }).action, 'stop', 'an open question still stops without Left off at')
-assert.equal(continueDecision({ ...base, trigger: 'continue', continueRuns: [5.5, 5, 4.5, 4, 3.5].map(at), comments: [base.comments[0], prevHand, curHand('Not done:\n- [ ] tests')] }).action, 'stop', 'the backstop still holds without Left off at')
-// Backstop: MAX_CONTINUES per owner /agent; a new /agent resets it; older runs do not count.
+// No cap (owner decision): only no progress or an open question stops a chain; the count numbers the next run.
 const five = [5.5, 5, 4.5, 4, 3.5].map(at)
-assert.equal(MAX_CONTINUES, 5)
-const capped = continueDecision({ ...base, trigger: 'continue', continueRuns: five })
-assert.equal(capped.action, 'stop')
-assert.match((capped as any).reason, /5 automatic continuations/)
+assert.deepEqual(continueDecision({ ...base, trigger: 'continue', continueRuns: five }), { action: 'dispatch', attempt: 6 }, 'no hard cap on continuations')
 assert.deepEqual(continueDecision({ ...base, continueRuns: [...five.map(() => at(8))] }), { action: 'dispatch', attempt: 1 }, 'runs before the /agent do not count')
-assert.deepEqual(continueDecision({ ...base, comments: [...base.comments, cc('Erriccc', '/agent keep going', 3.2)], continueRuns: five }), { action: 'dispatch', attempt: 1 }, 'a new owner /agent resets the count')
-assert.equal(continueDecision({ ...base, comments: [...base.comments, cc('stranger', '/agent go', 3.2)], continueRuns: five }).action, 'stop', "only the owner's /agent resets it")
+assert.deepEqual(continueDecision({ ...base, comments: [...base.comments, cc('Erriccc', '/agent keep going', 3.2)], continueRuns: five }), { action: 'dispatch', attempt: 1 }, 'a new owner /agent restarts the numbering')
 // Never after a CI fix run, nor for an unknown trigger.
 assert.equal(continueDecision({ ...base, trigger: 'ci-retry' }).action, 'skip')
 assert.equal(continueDecision({ ...base, trigger: '' }).action, 'skip')

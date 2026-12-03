@@ -116,26 +116,29 @@ export const groupComments = (all: any[]): Record<number, any[]> => {
   return out
 }
 
-/** The issue a PR works on: its auto/<n>-* branch, else the first Fixes|Closes|Resolves|Refs #n (as agent-ci-retry, the prompt and issue-agent.yml's target job). */
+/** The issue a PR works on: its auto/<n>-* branch, else the first Fixes|Closes|Resolves|Refs|Closes on proof: #n (as agent-ci-retry, the prompt and issue-agent.yml's target job). */
 export function linkedIssue(pr: { head?: { ref?: string }; body?: string }): number | null {
   const b = /^auto\/(\d+)-/.exec(pr.head?.ref ?? '')
   if (b) return +b[1]
-  const m = /\b(?:Fixes|Closes|Resolves|Refs):?\s+#(\d+)\b/i.exec(pr.body ?? '')
+  const m = /\b(?:Fixes|Closes(?: on proof)?|Resolves|Refs):?\s+#(\d+)\b/i.exec(pr.body ?? '')
   return m ? +m[1] : null
 }
 
 /** The owner's `/agent` comments: each starts a run and answers any stop. */
 const ownerAgents = (cs: any[], owner: string) => cs.filter((c) => c.user?.login === owner && String(c.body ?? '').startsWith('/agent'))
 
-/** `Refs #N` targets in a PR body (not Fixes/Closes/Resolves). */
-export const refsOnly = (body: string): number[] => [...String(body ?? '').matchAll(/\bRefs:?\s+#(\d+)\b/gi)].map((m) => +m[1])
+/** `Refs #N` and `Closes on proof: #N` targets in a PR body (not Fixes/Closes/Resolves): merging leaves the issue open. */
+export const refsOnly = (body: string): number[] =>
+  [...String(body ?? '').matchAll(/\b(?:Refs:?|Closes on proof:)\s+#(\d+)\b/gi)].map((m) => +m[1])
 
-/** Unticked `- [ ]` lines after the first "Not done" in a comment. */
+/** Unticked `- [ ]` lines after the first "Not done" in a comment, up to its "Verify after deploy" list or an owner question (either may be bold or a heading) or the next `## ` heading. */
 export const notDone = (body: string): string[] => {
   const s = String(body ?? '')
   const at = s.indexOf('Not done')
   if (at < 0) return []
-  return s.slice(at).split('\n').map((l) => /^\s*[-*] \[ \]\s+(.+)$/.exec(l)?.[1]).filter(Boolean) as string[]
+  const lines = s.slice(at).split('\n')
+  const end = lines.findIndex((l, i) => i > 0 && /^\s*(?:[#*_]+\s*)?(?:Verify after deploy|Question for owner)|^## /.test(l))
+  return lines.slice(0, end < 0 ? undefined : end).map((l) => /^\s*[-*] \[ \]\s+(.+)$/.exec(l)?.[1]).filter(Boolean) as string[]
 }
 
 /** #710's rule: the newest bot "Question for owner:" comment with no later owner comment, else null. */
@@ -218,8 +221,6 @@ export function writeLedger(self: { number: number } | undefined, body: string, 
 }
 
 // ---- Auto-continue (issue-agent.yml `continue` job): start the next run from this run's hand-off. ----
-/** Continuations per owner `/agent` (each up to 60 min). A judgement, not a measurement: revise from real runs. */
-export const MAX_CONTINUES = 5
 const isHandoff = (c) => {
   const b = String(c.body ?? '')
   return isBot(c.user?.login) && b.includes('Not done') && !b.startsWith('Issue agent result') && !/<!-- agent-(ci-retry|continue)/.test(b)
@@ -237,7 +238,7 @@ const sameSet = (a: string[], b: string[]) => {
  * later chain on the issue; openQuestion() is the stop. 'skip' posts nothing: only when Not done is empty or the chain is
  * not this run's (CI fix run, newer /agent: a stop note would be an open question that stops that chain); else 'stop'.
  */
-export function continueDecision({ comments, trigger, moved, runStartedAt, continueRuns = [] as string[], owner = OWNER, max = MAX_CONTINUES }: { comments: any[]; trigger: string; moved: boolean; runStartedAt: string; continueRuns?: string[]; owner?: string; max?: number }): { action: 'dispatch'; attempt: number } | { action: 'stop' | 'skip'; reason: string } {
+export function continueDecision({ comments, trigger, moved, runStartedAt, continueRuns = [] as string[], owner = OWNER }: { comments: any[]; trigger: string; moved: boolean; runStartedAt: string; continueRuns?: string[]; owner?: string }): { action: 'dispatch'; attempt: number } | { action: 'stop' | 'skip'; reason: string } {
   if (!['owner', 'continue', 'rework'].includes(trigger)) return { action: 'skip', reason: 'only an owner-started run, a continuation or a rework continues, never a CI fix run' }
   if (!Date.parse(runStartedAt)) return { action: 'stop', reason: "could not read this run's start time" }
   const cs = [...comments].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
@@ -253,9 +254,8 @@ export function continueDecision({ comments, trigger, moved, runStartedAt, conti
   if (openQuestion(cs, owner)) return { action: 'stop', reason: 'a question for the owner is open' }
   const prev = hand.at(-2)
   if (!moved && prev && sameSet(notDone(prev.body), left)) return { action: 'stop', reason: 'no progress: the branch did not move and Not done is unchanged' }
-  const used = continueRuns.filter((t) => !since || Date.parse(t) > Date.parse(since)).length
-  if (used >= max) return { action: 'stop', reason: `${max} automatic continuations since the last /agent` }
-  return { action: 'dispatch', attempt: used + 1 }
+  // No cap (owner decision): the no-progress stop above ends a chain. The count only numbers the continuation.
+  return { action: 'dispatch', attempt: continueRuns.filter((t) => !since || Date.parse(t) > Date.parse(since)).length + 1 }
 }
 
 /** `--continue --pr P [--issue N] --moved true|false --run-id ID --trigger T`: prints "dispatch <k>", "stop <reason>" or "skip <reason>". */
@@ -274,7 +274,7 @@ function continueCli(argv: string[]) {
 
 // ---- Close? and stale agent PRs (hourly ledger run). The sweep decides here; backlog-ledger.yml's stale-act job,
 // which runs no npm code, dispatches, calls update-branch or closes a superseded agent PR with the App token. ----
-/** Open issues a merged PR closes (closingIssuesReferences) or names with `Refs #N`: exact links only, listed, never closed. */
+/** Open issues a merged PR closes (closingIssuesReferences) or names with `Refs #N` / `Closes on proof: #N`: exact links only, listed, never closed. */
 export function linkedByMergedPrs(openIssues: any[], merged: { number: number; closing?: number[]; body?: string }[]) {
   const open = new Map(openIssues.filter((i) => !i.pull_request).map((i) => [i.number, i]))
   const by = new Map<number, { pr: number; how: 'closes' | 'refs' }[]>()

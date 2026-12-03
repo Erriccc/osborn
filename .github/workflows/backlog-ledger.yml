@@ -5,12 +5,13 @@ name: backlog-ledger
 # duplicates. Replaces #710's unapplied waiting-on-owner.yml. On a merged agent PR
 # it also posts one "Prove on live" checklist, and after a website deploy it runs
 # merged PRs' `Live check:` lines on the hosted browser engine
-# (scripts/post-merge-check.ts). No model call; it never closes issues or labels.
-# The hourly run also lists Close? candidates and handles agent PRs idle for 24h
-# (planStale in scripts/issue-sweep.ts): the stale-act job restarts or reworks
-# them through the issue agent, updates the queue head from main, and closes an
-# agent PR once its rework PR supersedes it. The token cannot pin: the owner
-# pins the issue once.
+# (scripts/post-merge-check.ts). No model call; it never labels issues, and
+# closes an issue only when every Live check of a PR saying "Closes on proof: #N"
+# passed. The hourly run also lists Close? candidates and handles agent PRs idle
+# for 24h (planStale in scripts/issue-sweep.ts): the stale-act job restarts or
+# reworks them through the issue agent, updates the queue head from main, and
+# closes an agent PR once its rework PR supersedes it. The token cannot pin: the
+# owner pins the issue once.
 on:
   pull_request:
     types: [closed]
