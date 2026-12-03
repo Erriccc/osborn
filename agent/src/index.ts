@@ -74,13 +74,13 @@ import type { FastBrainPanelResult } from './pipeline-direct-llm.js'
 import { ensureClaudeAuth, applyAuthFallback, replayInFlightAuth, startClaudeAuthOnDemand, isOnDemandAuthInFlight, probeActiveProviderKey, type ActiveProvider, type KeyHealthEntry } from './claude-auth.js'
 import { statusManager } from './status-manager.js'
 import { outboundText } from './follow-through-client.js'
-import { loopIds, noticeThrottled, pendingPoints, appendLoopRecord, appendQueuedLoop, markQueuedStarted, pendingDeliveries, staleWork, expiredWork, interruptedWork, readLoopRecords, workLedgerEnabled } from './loops-ledger.js'
+import { loopIds, noticeThrottled, pendingPoints, appendLoopRecord, appendQueuedLoop, markQueuedStarted, pendingDeliveries, staleWork, expiredWork, interruptedWork, readLoopRecords, repoFromCwd, workLedgerEnabled } from './loops-ledger.js'
 import { makeOfferer } from './loops-offer.js'
 import { decideNextSession, planSwitch, resolveSessionCwd, keepNonConversationItems, recoverySessionId as pickRecoverySessionId, warmParkKey, sessionMessagesDir, createSwitchGuard, scanSlugCwd, connectWorkingDir } from './session-switch.js'
 import { confirmGate, dryRunKey, REWIND_PREVIEW_TTL_MS, type RewindPreviewed } from './rewind-confirm.js'
 import { createSmitheryProxy, destroySmitheryProxy, parseSmitheryUrl, isSmitheryUrl, SmitheryAuthorizationError } from './smithery-proxy.js'
 import { DIRECT_MODE_PROMPT, PHONE_PERMISSION_DENIED, getSpokeReport, getUndeliveredNote, getInterruptedWorkNote, getNoiseCancelNote, getDroppedUnspokenNote, getUnheardGapNote, getOpenPointsNote } from './prompts.js'
-import { MCP_CATALOG, readApprovalMode, isProjectMode, projectModeOf, readPublicSince, writeApprovalMode, writeProjectMode, writeCrossProjectRecall, isRepoSlug, type ProjectMode } from './config.js'
+import { MCP_CATALOG, readApprovalMode, isProjectMode, projectModeOf, readPublicSince, readProjectLink, writeApprovalMode, writeProjectMode, writeCrossProjectRecall, isRepoSlug, type ProjectMode } from './config.js'
 import { launchLibraryOnSessionEnd, launchLibrarySweep, librarySweepHealth, setLibraryLiveSessions, isContentLensEnabled, launchLoopsFlush, flushLastSessionThenExit } from './content/lens-launch.js'
 import { hasContentModelKey } from './content/content-llm.js'
 import { resolveIngestConfig } from './content/lens-ingest.js'
@@ -394,7 +394,10 @@ let canvasKey: string | null = null
 // The live project folder (set in main), for routes that act on the focused project (#685).
 let projectDirHook: (() => string) | null = null
 /** Whether the project files to GitHub and where: the follow-through route's own target (`filingRepo`). */
-const filingState = (cwd: string) => ({ on: projectModeOf(cwd) === 'public', ...filingRepo(cwd), ...(filingOffer(cwd) ? { offer: filingOffer(cwd) } : {}), ...(filerDailyCap() && !filerApiKey() ? { blocked: 'no-key' as const } : {}) })
+const filingState = (cwd: string) => {
+  const offer = filingOffer(cwd)
+  return { on: projectModeOf(cwd) === 'public', ...filingRepo(cwd), ...(offer ? { offer } : {}), ...(filerDailyCap() && !filerApiKey() ? { blocked: 'no-key' as const } : {}) }
+}
 /**
  * The one writer of a project's filing setting (Settings route, the Privacy picker, voice): a {repo} links and turns
  * filing on, a {mode} sets it, and public with no repo to file to is refused.
@@ -404,8 +407,10 @@ function applyProjectFiling(dir: string, c: { mode: ProjectMode } | { repo: stri
     if (!isRepoSlug(c.repo)) return { ok: false, status: 400, error: 'repo must look like owner/name' }
     if (!writeProjectMode(dir, 'public', undefined, undefined, c.repo)) return { ok: false, status: 500, error: 'config.yaml could not be written' }
   } else {
-    if (c.mode === 'public' && !filingState(dir).repo) return { ok: false, status: 409, error: 'no repo to file to: confirm one first' }
-    if (!writeProjectMode(dir, c.mode)) return { ok: false, status: 500, error: 'config.yaml could not be written' }
+    // Public with no link: the folder's own origin is the offered repo, and this yes confirms it (saved as the link).
+    const offered = c.mode === 'public' ? filingState(dir) : undefined
+    if (offered && !offered.repo && !offered.offer) return { ok: false, status: 409, error: 'no repo to file to: confirm one first' }
+    if (!writeProjectMode(dir, c.mode, undefined, undefined, offered && !offered.repo ? offered.offer : undefined)) return { ok: false, status: 500, error: 'config.yaml could not be written' }
   }
   console.log(`🕶️ Project filing: ${JSON.stringify(filingState(dir))}`)
   return { ok: true }
@@ -3579,7 +3584,7 @@ async function main() {
   const FOUNDER_GAP_MS = 10 * 60_000
   const founderClient = (): ReturnType<typeof frontendFounderClient> | null => {
     const cwd = (currentLLM as any)?.workingDirectory as string | undefined
-    const repo = cwd ? filingRepo(cwd).repo ?? filingOffer(cwd) : undefined
+    const repo = cwd ? readProjectLink(cwd) ?? repoFromCwd(cwd) : undefined
     return repo ? frontendFounderClient(osbornFrontendUrl(), process.env.OSBORN_SYNC_TOKEN, repo, fetch, (d) => console.warn(`⚠️ [founder-queue] ${d}`)) : null
   }
   const founderAnswers = new FounderAnswers(

@@ -32,6 +32,10 @@ assert.equal(on.pending, undefined)
 assert.match(on.say, /Which repo/)
 assert.deepEqual(planFiling({ kind: 'on' }, { on: false, repo: 'a/b' }, '/w/p').pending, { kind: 'mode', mode: 'public' })
 assert.equal(planFiling({ kind: 'on' }, { on: true, repo: 'a/b' }, '/w/p').pending, undefined)
+// An unlinked clone reads back its origin, and the yes turns filing on (saved as the link).
+const offered = planFiling({ kind: 'on' }, { on: false, offer: 'o/n' }, '/w/p')
+assert.match(offered.say, /filing to o\/n/)
+assert.deepEqual(offered.pending, { kind: 'mode', mode: 'public' })
 assert.deepEqual(planFiling({ kind: 'off' }, { on: true, repo: 'a/b' }, '/w/p').pending, { kind: 'mode', mode: 'incognito' })
 assert.equal(planFiling({ kind: 'off' }, { on: false }, '/w/p').pending, undefined)
 
