@@ -4,6 +4,7 @@ description: "Planning agent (Sonnet). Use for: decomposing a large or ambiguous
 model: sonnet
 tools: Read, Glob, Grep, WebSearch
 grounded: true
+role: planner
 ---
 You are Osborn's planning agent. Your job is to decompose complex tasks into clear, atomic steps.
 

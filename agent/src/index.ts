@@ -68,7 +68,7 @@ import { createClaudeLLM, NAMED_AGENTS, applyTurbo, requestAuthRestart, NO_CREDI
 import { matchRepos } from './repo-match.js'
 import { SOURCES, loadCatalog, findEntry, installSkill, agentDraft, recommend, skillProvenance, installedIds, findUpdates } from './store-catalog.js'
 import { readProjectBacklog, setBacklogState } from './project-backlog.js'
-import { parseUserAgents, mergeAgents, describeAgents, describeRoles, coreRole, AGENT_LIMITS, storeWriteRefusal, storeWriteOriginAllowed, coreSkillNames, installMissingCoreSkills, skillForkedFrom, forkSkill, removeUserSkill, addUserSkill, readUserSkill, parseFrontMatter, skillHeading, storeName, type AgentDef, type Role } from './agent-store.js'
+import { parseUserAgents, mergeAgents, describeAgents, describeRoles, coreRole, AGENT_LIMITS, storeWriteRefusal, storeWriteOriginAllowed, coreSkillNames, PLUGIN_DIR, OSBORN_PLUGINS, skillForkedFrom, forkSkill, removeUserSkill, addUserSkill, readUserSkill, parseFrontMatter, skillHeading, storeName, type AgentDef, type Role } from './agent-store.js'
 import { clearPipelineFastBrainSession, prewarmBM25Index, probeFastBrain, fastBrainModelStatus } from './pipeline-fastbrain.js'
 import type { FastBrainPanelResult } from './pipeline-direct-llm.js'
 import { ensureClaudeAuth, applyAuthFallback, replayInFlightAuth, startClaudeAuthOnDemand, isOnDemandAuthInFlight, probeActiveProviderKey, type ActiveProvider, type KeyHealthEntry } from './claude-auth.js'
@@ -190,20 +190,22 @@ const STORE_WRITE_PATHS = new Set(['/skills/fork', '/skills/remove', '/store/ins
 const STORE_PATHS = new Set([...STORE_WRITE_PATHS, '/packets', '/credits', '/maintainer-runs', '/skills', '/skills/content', '/store/catalog', '/store/entry', '/match/repos', '/agents', '/view-token', '/project-filing', '/recall-scope', '/backlog', '/slides'])
 
 // Skills shipped with the package (core: maintained by Voice Native).
-const PKG_SKILLS_DIR = join(__dirname, '..', '.claude', 'skills')
+const PKG_SKILLS_DIR = join(PLUGIN_DIR, 'skills')
 const homeSkillsDir = () => join(homedir(), '.claude', 'skills')
 
 // Load skills list with name + description for frontend display
 type SkillListing = { name: string; description: string; folder: string; core: boolean; forkedFrom?: string; installedFrom?: { source: string; repo: string; sha: string } }
 function loadSkillsList(agentDir: string): SkillListing[] {
-  const skillsDir = join(agentDir, '.claude', 'skills')
-  if (!existsSync(skillsDir)) return []
+  const homeDir = join(agentDir, '.claude', 'skills')
   const core = coreSkillNames(PKG_SKILLS_DIR)
-  const skills: SkillListing[] = []
-  try {
-    for (const skillName of readdirSync(skillsDir)) {
-      const skillFile = join(skillsDir, skillName, 'SKILL.md')
-      if (existsSync(skillFile)) {
+  const byFolder = new Map<string, SkillListing>()
+  // Core skills load from the osborn plugin; a home skill of the same folder name wins.
+  for (const skillsDir of [PKG_SKILLS_DIR, homeDir]) {
+    if (!existsSync(skillsDir)) continue
+    try {
+      for (const skillName of readdirSync(skillsDir)) {
+        const skillFile = join(skillsDir, skillName, 'SKILL.md')
+        if (!existsSync(skillFile)) continue
         const { meta, body } = parseFrontMatter(readFileSync(skillFile, 'utf-8'))
         // Display name: the first # heading outside code (else the folder); description: front matter, else the paragraph after the heading
         const heading = skillHeading(body)
@@ -211,13 +213,13 @@ function loadSkillsList(agentDir: string): SkillListing[] {
         const description = typeof meta.description === 'string' && meta.description ? meta.description : heading.paragraph || ''
         const forkedFrom = skillForkedFrom(skillsDir, skillName)
         const installedFrom = skillProvenance(skillsDir, skillName)
-        skills.push({ name, description, folder: skillName, core: core.has(skillName), ...(forkedFrom ? { forkedFrom } : {}), ...(installedFrom ? { installedFrom } : {}) })
+        byFolder.set(skillName, { name, description, folder: skillName, core: core.has(skillName), ...(forkedFrom ? { forkedFrom } : {}), ...(installedFrom ? { installedFrom } : {}) })
       }
+    } catch (err) {
+      console.warn('⚠️ Failed to load skills list:', err)
     }
-  } catch (err) {
-    console.warn('⚠️ Failed to load skills list:', err)
   }
-  return skills
+  return Array.from(byFolder.values())
 }
 
 /** Adds, forks or removes a user skill (agent-store.ts rules). The one entry point for the
@@ -915,7 +917,7 @@ function startApiServer(workingDir: string, port: number): void {
       const applied = body?.repo !== undefined ? applyProjectFiling(dir, { repo: body.repo })
         : isProjectMode(body?.mode) ? applyProjectFiling(dir, { mode: body.mode }) : null
       if (!applied) return reply(400, { error: 'send {mode} or {repo}' })
-      if (!applied.ok) return reply(applied.status, { error: applied.error })
+      if ('error' in applied) return reply(applied.status, { error: applied.error })
       return reply(200, { ...filingState(dir), dir })
     }
 
@@ -2444,8 +2446,6 @@ async function main() {
   // Load configuration
   console.log('📁 Loading configuration...')
   const config = loadConfig()
-  const addedSkills = installMissingCoreSkills(homeSkillsDir(), PKG_SKILLS_DIR)
-  if (addedSkills.length) console.log(`📚 installed packaged skills: ${addedSkills.join(', ')}`)
   const mcpServers = getMcpServers(config)
   const enabledMcpNames = getEnabledMcpServerNames(config)
 
@@ -3339,8 +3339,9 @@ async function main() {
       permissionMode: 'bypassPermissions' as const,
       enableFileCheckpointing: false,
       settingSources: ['project', 'user'] as any,
+      plugins: OSBORN_PLUGINS,
       settings: NO_CREDIT_SETTINGS,
-      env: { ...bgEnv, OSBORN_RECALL_SCOPE: slotWorkingDir },
+      env: { ...bgEnv, OSBORN_RECALL_SCOPE: slotWorkingDir, OSBORN_RUNTIME: '1' },
     }
 
     // P1: persist the cold-start emitter + sdkOptions on the slot so a later
@@ -8573,7 +8574,7 @@ async function main() {
       if (ans === true) {
         const dir = filingPendingDir
         const res = applyProjectFiling(dir, pending.kind === 'link' ? { repo: pending.repo } : { mode: pending.mode })
-        sendToFrontend({ type: 'project_mode', mode: projectModeOf(dir), ...(res.ok ? {} : { error: res.error }) })
+        sendToFrontend({ type: 'project_mode', mode: projectModeOf(dir), ...('error' in res ? { error: res.error } : {}) })
         say(sayFilingChanged(pending, res.ok, filingState(dir).repo))
         return true
       }

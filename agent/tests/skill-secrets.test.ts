@@ -11,7 +11,7 @@ import { join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..', '..')
-const HELPER = join(ROOT, 'agent/.claude/skills/browser-apply/fill.mjs')
+const HELPER = join(ROOT, 'agent/plugin/skills/browser-apply/fill.mjs')
 
 // ---- scanner -------------------------------------------------------------------------------
 // Key (optionally quoted), then `:`, `=` or a table pipe, then an optionally quoted value of 6+ chars.
@@ -35,16 +35,16 @@ const SCAN_EXT = /\.(md|env|mjs)$/i
 export const lineHash = (line: string): string => createHash('sha256').update(line.trim()).digest('hex').slice(0, 16)
 
 // Known false positives, keyed by file + hash of the trimmed line (never by value).
-// agent/.claude/skills/shadcn/SKILL.md: zod schema `password: z.string().min(8, ...)` and the
+// agent/plugin/skills/shadcn/SKILL.md: zod schema `password: z.string().min(8, ...)` and the
 // form `defaultValues: { email: "", password: "" }` example. Only the zod line currently trips the
 // pattern (the empty-string default is too short to match); it is listed by hash.
-// agent/.claude/skills/browser-apply/SKILL.md: the Workday selector-table row whose value cell is the
+// agent/plugin/skills/browser-apply/SKILL.md: the Workday selector-table row whose value cell is the
 // CSS selector `input[type="password"]` (matches the pipe form; it is a selector, not a secret).
 const ALLOWLIST: Record<string, Set<string>> = {
-  'agent/.claude/skills/shadcn/SKILL.md': new Set<string>([
+  'agent/plugin/skills/shadcn/SKILL.md': new Set<string>([
     '4912c70f1070647d', // password: z.string().min(8, "Password must be at least 8 characters"),
   ]),
-  'agent/.claude/skills/browser-apply/SKILL.md': new Set<string>([
+  'agent/plugin/skills/browser-apply/SKILL.md': new Set<string>([
     '3506b78dee8bfa17', // | Password | `input[type="password"]` | `CANDIDATE_PASSWORD` (helper) |
   ]),
 }
@@ -85,7 +85,7 @@ function walkSkills(dir: string, acc: string[] = []): string[] {
 }
 
 export function skillFiles(): string[] {
-  const files = [...walkSkills(join(ROOT, 'agent/.claude/skills')), ...walkSkills(join(ROOT, '.claude/skills'))]
+  const files = [...walkSkills(join(ROOT, 'agent/plugin/skills')), ...walkSkills(join(ROOT, '.claude/skills'))]
   const pub = join(ROOT, 'frontend/public')
   if (existsSync(pub)) for (const n of readdirSync(pub)) if (/skill.*\.md$/i.test(n)) files.push(join(pub, n))
   return files
@@ -204,14 +204,14 @@ await t('every allowlist entry still matches a real line (no stale entries)', ()
 // The literals themselves are caught by the scanner above, for every skill.
 // What only this skill can state is that the fields exist at all, as keys.
 await t('browser-apply routes work history and education through CANDIDATE_* keys', () => {
-  const src = readFileSync(join(ROOT, 'agent/.claude/skills/browser-apply/SKILL.md'), 'utf8')
+  const src = readFileSync(join(ROOT, 'agent/plugin/skills/browser-apply/SKILL.md'), 'utf8')
   assert.ok(/CANDIDATE_JOB_N_TITLE/.test(src) && /CANDIDATE_EDUCATION_N_/.test(src), 'work history is not routed through CANDIDATE_* keys')
 })
 
 // A detail said in conversation is not a checked record; once in the file it is
 // submitted to employers. The skill must keep the file the user's alone to write.
 await t('browser-apply never creates the secret file from conversation', () => {
-  const src = readFileSync(join(ROOT, 'agent/.claude/skills/browser-apply/SKILL.md'), 'utf8')
+  const src = readFileSync(join(ROOT, 'agent/plugin/skills/browser-apply/SKILL.md'), 'utf8')
   assert.ok(/never create, copy, write or edit it/.test(src), 'setup step does not forbid the model writing candidate.env')
   assert.ok(/even when the user tells you their jobs, schools or dates in conversation/.test(src), 'conversation details are not excluded')
   assert.ok(!/create it (?:from|with) (?:the )?details/i.test(src), 'skill tells the model to create the file from details')
@@ -219,7 +219,7 @@ await t('browser-apply never creates the secret file from conversation', () => {
 
 // ---- helper: fixed secret file, no env overrides, loopback CDP, confirmed host, field types -----
 await t('browser-apply helper exists', () => {
-  assert.ok(existsSync(HELPER), 'agent/.claude/skills/browser-apply/fill.mjs missing')
+  assert.ok(existsSync(HELPER), 'agent/plugin/skills/browser-apply/fill.mjs missing')
 })
 
 if (existsSync(HELPER)) {
@@ -318,7 +318,7 @@ if (existsSync(HELPER)) {
     // A file copied from the template and not filled in must fill nothing: otherwise
     // "YOUR_EMPLOYER" is typed into a real application as the user's record.
     await t('every template value is a placeholder: check lists it, never as set or extra', async () => {
-      const tpl = helper.parseEnv(readFileSync(join(ROOT, 'agent/.claude/skills/browser-apply/candidate.example.env'), 'utf8'))
+      const tpl = helper.parseEnv(readFileSync(join(ROOT, 'agent/plugin/skills/browser-apply/candidate.example.env'), 'utf8'))
       const keys = Object.keys(tpl).filter(k => !helper.CONFIG_KEYS.includes(k))
       assert.ok(keys.includes('CANDIDATE_JOB_1_COMPANY') && keys.includes('CANDIDATE_EMAIL'))
       for (const k of keys) assert.ok(helper.isTemplatePlaceholder(tpl[k]), `${k}: template value is not recognised as a placeholder`)
