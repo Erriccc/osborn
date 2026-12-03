@@ -41,7 +41,7 @@ on:
 
 jobs:
   # Issue and PR to work on. A same-repo PR's issue is the <n> of its
-  # auto/<n>-* branch, else the first "Fixes|Closes|Resolves|Refs #<n>" in
+  # auto/<n>-* branch, else the first "Fixes|Closes|Resolves|Refs|Closes on proof: #<n>" in
   # its body, else none (the run works on the PR alone). A fork PR gets a
   # comment and no run: the agent job holds write tokens and secrets. Its own
   # job so the agent's concurrency group is per issue (else per PR).
@@ -71,6 +71,7 @@ jobs:
     outputs:
       issue: ${{ steps.target.outputs.issue }}
       pr: ${{ steps.target.outputs.pr }}
+      branch: ${{ steps.target.outputs.branch }}
     steps:
       - id: target
         env:
@@ -82,9 +83,10 @@ jobs:
           ATTEMPT: ${{ inputs.attempt }}
           SHA: ${{ inputs.sha }}
           MODE: ${{ inputs.mode }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           if [ "$EVENT" = workflow_dispatch ]; then
-            case "$MODE" in continue) tries='^[1-9][0-9]?$' ;; ci-retry) tries='^[12]$' ;; *) tries='^$' ;; esac
+            case "$MODE" in continue) tries='^[1-9][0-9]*$' ;; ci-retry) tries='^[12]$' ;; *) tries='^$' ;; esac
             [[ "$NUM" =~ ^[0-9]+$ && "$ATTEMPT" =~ $tries && "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Bad dispatch inputs."; exit 0; }
             head=$(gh pr view "$NUM" --json state,isCrossRepository,headRefOid \
               --jq 'select(.state == "OPEN" and (.isCrossRepository | not)) | .headRefOid')
@@ -94,13 +96,15 @@ jobs:
           if [ "$IS_PR" = true ]; then
             out=$(gh pr view "$NUM" --json isCrossRepository,headRefName,body --jq '[.isCrossRepository,
               ((.headRefName | capture("^auto/(?<n>[0-9]+)-").n)
-               // ((.body // "") | capture("(?i)\\b(fixes|closes|resolves|refs) #(?<n>[0-9]+)").n) // "")] | @tsv')
-            IFS=$'\t' read -r cross issue <<< "$out"
+               // ((.body // "") | capture("(?i)\\b(fixes|closes|closes on proof:|resolves|refs) #(?<n>[0-9]+)").n) // ""), .headRefName] | @tsv')
+            IFS=$'\t' read -r cross issue branch <<< "$out"
             if [ "$cross" = true ]; then
               issue=""
               gh pr comment "$NUM" --body "/agent does not run on fork PRs yet (review-only is not supported), so no run started."
             else
               pr="$NUM"
+              # The PR's branch, which the gate and pre-push treat like auto/* in this run (never the default branch).
+              [[ "$branch" =~ ^[A-Za-z0-9._/-]+$ && "$branch" != "$DEFAULT_BRANCH" ]] && echo "branch=$branch" >> "$GITHUB_OUTPUT"
             fi
           fi
           echo "issue=$issue" >> "$GITHUB_OUTPUT"
@@ -113,7 +117,8 @@ jobs:
     concurrency:
       group: issue-agent-${{ needs.target.outputs.issue || format('pr-{0}', needs.target.outputs.pr) }}
       cancel-in-progress: false
-    timeout-minutes: 60
+    # The prompt wraps up at about 55 minutes (the App token lasts an hour); the rest is for waiting on checks.
+    timeout-minutes: 90
     permissions:
       contents: write
       issues: write
@@ -198,6 +203,9 @@ jobs:
           permission-pull-requests: write
       - id: claude
         uses: anthropics/claude-code-action@v1
+        # Read by .claude/hooks/pre-pr-gate.py and .githooks/pre-push: this PR's branch counts as the agent's own.
+        env:
+          OSBORN_AGENT_BRANCH: ${{ needs.target.outputs.branch }}
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # Post and push as the loop App (else the repo's own token), not the
@@ -210,7 +218,7 @@ jobs:
             --permission-mode auto --max-turns 200
             --disallowedTools "Bash(gh pr merge:*)" "Bash(git push origin main:*)"
             "Bash(git push origin HEAD:main:*)" "Bash(git push -f:*)" "Bash(git push --force:*)"
-            --allowedTools "Bash(gh issue comment:*)" "Bash(gh issue edit:*)" "Bash(gh pr create:*)" "Bash(gh pr edit:*)" "Bash(gh issue view:*)" "Bash(gh issue list:*)" "Bash(gh issue create:*)" "Bash(gh pr view:*)" "Bash(gh pr diff:*)" "Bash(gh pr list:*)" "Bash(gh pr checks:*)" "Bash(date:*)" "Bash(.claude/hooks/record-review.sh steward-reviewed)" "Bash(.claude/hooks/record-review.sh pre-pr-reviewed)" "Bash(.claude/hooks/record-review.sh pre-pr-findings-open)" "Bash(.claude/hooks/record-review.sh comment-id:*)" "Bash(gh pr ready --undo:*)" "Bash(gh api --method PATCH repos/${{ github.repository }}/issues/comments/* -F body=@scratch/*)"
+            --allowedTools "Bash(gh issue comment:*)" "Bash(gh issue edit:*)" "Bash(gh pr create:*)" "Bash(gh pr edit:*)" "Bash(gh issue view:*)" "Bash(gh issue list:*)" "Bash(gh issue create:*)" "Bash(gh pr view:*)" "Bash(gh pr diff:*)" "Bash(gh pr list:*)" "Bash(gh pr checks:*)" "Bash(gh run view:*)" "Bash(date:*)" "Bash(.claude/hooks/record-review.sh comment-id:*)" "Bash(gh pr ready:*)" "Bash(gh api --method PATCH repos/${{ github.repository }}/issues/comments/* -F body=@scratch/*)"
           # Commits authored as the owner (CLAUDE.md), not the default claude[bot].
           bot_id: '97201349'
           bot_name: Erriccc
@@ -220,7 +228,8 @@ jobs:
           show_full_output: false
           # Claude waits for sub-agents instead of backgrounding them: a
           # backgrounded steward died when the run ended (#480, run 45943983205).
-          settings: '{"env":{"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS":"1"}}'
+          # A Bash call may run up to 30 minutes, so `gh pr checks --watch` can wait out CI.
+          settings: '{"env":{"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS":"1","BASH_MAX_TIMEOUT_MS":"1800000"}}'
           prompt: |
             Repository: ${{ github.repository }}
             ${{ needs.target.outputs.issue && format('Issue: #{0}', needs.target.outputs.issue) || '' }}
@@ -380,8 +389,7 @@ jobs:
 
   # Decides whether to start the next run on the same PR from this run's hand-off
   # (scripts/issue-sweep.ts --continue): Not done items, no open owner question,
-  # progress (a push or a changed Not done list), at most MAX_CONTINUES per owner
-  # /agent, never after a CI fix run. It runs only when target passed (owner-started
+  # progress (a push or a changed Not done list; no cap), never after a CI fix run. It runs only when target passed (owner-started
   # run or a continuation). Any output but dispatch or skip (done, CI fix run, newer
   # /agent) posts a "Question for owner:" so the Backlog ledger lists it.
   continue:

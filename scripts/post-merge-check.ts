@@ -1,7 +1,9 @@
-// Post-merge proof (docs/issue-flow.md "After merge"). No model call; never closes, labels or triggers.
+// Post-merge proof (docs/issue-flow.md "After merge"). No model call; never labels or triggers, and closes an issue only on
+// passing Live checks (--live).
 //   --proof <pr>   merged agent PR (auto/* branch): one "Prove on live" checklist comment on the PR.
 //   --live <sha>   after a website deploy of <sha>: run each merged PR's `Live check:` lines on the
-//                  hosted browser engine and post the evidence on the PR and its issue.
+//                  hosted browser engine and post the evidence on the PR and its issue. When every line
+//                  passed, it closes each open issue the PR names as `Closes on proof: #N` (proof, not a model).
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { REPO } from '../frontend/src/lib/github-issue-mirror.js'
@@ -18,7 +20,7 @@ const bare = (s: string) => s.trim().replace(/^`+|`+$/g, '').trim()
 
 /** `Live check: <path> | <instruction> | <expected text>` lines (HTML comments ignored, so the template's example never counts). */
 export function parseLiveChecks(body: string) {
-  return [...noComments(body).matchAll(/^[ \t]*(?:[-*][ \t]+)?Live check:[ \t]*([^|\n]+)\|([^|\n]*)\|([^\n]+)$/gim)]
+  return [...noComments(body).matchAll(/^[ \t]*(?:[-*][ \t]+)?(?:\[[ xX]\][ \t]+)?Live check:[ \t]*([^|\n]+)\|([^|\n]*)\|([^\n]+)$/gim)]
     .map((m) => ({ path: bare(m[1]), instruction: bare(m[2]), expected: bare(m[3]) }))
     .filter((c) => c.path && c.expected)
 }
@@ -40,15 +42,18 @@ export function liveCheckRefusal(path: string): string | null {
 export const liveEligible = (p: any, since: number) =>
   !!p.merged_at && Date.parse(p.merged_at) > since && p.head?.repo?.full_name === REPO && parseLiveChecks(p.body).length > 0
 
+/** Issues a PR body names as `Closes on proof: #N` (the hand-off's proof line; not a GitHub closing keyword). */
+export const proofIssues = (body: string) => [...new Set([...noComments(body).matchAll(/^[ \t]*Closes on proof:[ \t]*#(\d+)\b/gim)].map((m) => +m[1]))]
+
 /** Our own marker comment: the bot's, since anyone can paste a marker into a comment. */
 const hasMarker = (n: number, marker: string) =>
   gh(`repos/${REPO}/issues/${n}/comments?per_page=100`).some((c) => isBot(c.user?.login) && String(c.body ?? '').includes(marker))
 
-/** The issue a PR works on: its auto/<n>-* branch, else the first Fixes|Closes|Resolves|Refs #n (as agent-ci-retry and the prompt). */
+/** The issue a PR works on: its auto/<n>-* branch, else the first Fixes|Closes|Resolves|Refs|Closes on proof: #n (as issue-agent.yml's target job). */
 export function linkedIssue(pr: { head?: { ref?: string }; body?: string }): number | null {
   const b = /^auto\/(\d+)-/.exec(pr.head?.ref ?? '')
   if (b) return +b[1]
-  const m = /\b(?:Fixes|Closes|Resolves|Refs):?\s+#(\d+)\b/i.exec(pr.body ?? '')
+  const m = /\b(?:Fixes|Closes(?: on proof)?|Resolves|Refs):?\s+#(\d+)\b/i.exec(pr.body ?? '')
   return m ? +m[1] : null
 }
 
@@ -230,8 +235,9 @@ const CHECK_RESERVE_MS = 120_000
  * never came up or every check failed on the engine, so the next deploy retries. The issue hears "did not match"
  * only for real mismatches.
  */
-export async function runLive({ due, sha, token, post, issueClosed, base = ENGINE, deadline, healthUntil, sleep = (ms: number) => new Promise((r) => setTimeout(r, ms)) }: {
-  due: any[]; sha: string; token: string; post: (n: number, body: string) => void; issueClosed: (n: number) => boolean
+export async function runLive({ due, sha, token, post, issueClosed, close = () => {}, base = ENGINE, deadline, healthUntil, sleep = (ms: number) => new Promise((r) => setTimeout(r, ms)) }: {
+  due: any[]; sha: string; token: string; post: (n: number, body: string) => unknown; issueClosed: (n: number) => boolean
+  close?: (n: number, body: string) => void
   base?: string; deadline: number; healthUntil: number; sleep?: (ms: number) => Promise<unknown>
 }) {
   // A stopped engine boots on the first request (about 2 minutes).
@@ -261,14 +267,23 @@ export async function runLive({ due, sha, token, post, issueClosed, base = ENGIN
     const rows = results.map(({ c, r }) => `- [${r.kind === 'pass' ? 'x' : ' '}] \`${quote(c.path, 200)}\` expects "${quote(c.expected, 200)}": ${label[r.kind]}, ${r.reason}${r.evidence ? `\n\n${r.evidence.split('\n').map((l) => `  ${l}`).join('\n')}\n` : ''}`)
     const tally = [`${passed} passed`, mismatched ? `${mismatched} did not match` : '', results.length - passed - mismatched ? `${results.length - passed - mismatched} could not run` : ''].filter(Boolean).join(', ')
     const head = `**Live check after deploy** of ${sha.slice(0, 7)} for #${p.number}: ${passed === results.length ? `all ${passed} passed` : `${tally} of ${results.length}`} on ${SITE}.`
-    post(p.number, [LIVE_MARKER, head, ...rows].join('\n'))
-    if (issue && issue !== p.number) {
+    const posted: any = post(p.number, [LIVE_MARKER, head, ...rows].join('\n'))
+    // Closes on proof: every Live check passed, so each open issue the PR named on that line closes with the evidence;
+    // any other result is a note on it (and on the linked issue), which stays open.
+    const proof = proofIssues(p.body)
+    const evidence = typeof posted?.html_url === 'string' ? posted.html_url : `https://github.com/${REPO}/pull/${p.number}`
+    for (const n of new Set([issue, ...proof])) {
+      if (!n || n === p.number) continue
+      if (passed === results.length && proof.includes(n) && !issueClosed(n)) {
+        close(n, [head, `Every Live check passed and #${p.number} says "Closes on proof", so this issue closes on that evidence (${evidence}). Reopen it if the live build still fails.`, ...rows].join('\n'))
+        continue
+      }
       const note = mismatched
-        ? (issueClosed(issue) ? 'The fix did not match on the live build. This issue was closed by the merge; nothing here reopens it, the owner decides.'
+        ? (issueClosed(n) ? 'The fix did not match on the live build. This issue was closed by the merge; nothing here reopens it, the owner decides.'
           : 'The fix did not match on the live build; this issue stays open until it does.')
         : passed === results.length ? 'Evidence from the live build; the owner decides whether to close.'
         : 'Some checks could not run on the live build; nothing here is a verdict on the fix, the owner decides.'
-      post(issue, [head, note, ...rows].join('\n'))
+      post(n, [head, note, ...rows].join('\n'))
     }
   }
 }
@@ -295,6 +310,7 @@ async function live(sha: string) {
   if (!token) return console.log(`Skipped: OSBORN_ENGINE_TOKEN is not set, so ${due.length} PR(s) with Live check lines were not run.`)
   await runLive({
     due, sha, token, post: comment, deadline: start + RUN_BUDGET_MS, healthUntil: Date.now() + 300_000,
+    close: (n, body) => { comment(n, body); ghSend('PATCH', `repos/${REPO}/issues/${n}`, { state: 'closed', state_reason: 'completed' }) },
     issueClosed: (n) => ghOne(`repos/${REPO}/issues/${n}`).state === 'closed',
   })
 }

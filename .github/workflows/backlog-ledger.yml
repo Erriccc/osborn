@@ -5,8 +5,9 @@ name: backlog-ledger
 # duplicates. Replaces #710's unapplied waiting-on-owner.yml. On a merged agent PR
 # it also posts one "Prove on live" checklist, and after a website deploy it runs
 # merged PRs' `Live check:` lines on the hosted browser engine
-# (scripts/post-merge-check.ts). No model call; it never closes, labels or
-# starts the issue agent. The token cannot pin: the owner pins the issue once.
+# (scripts/post-merge-check.ts). No model call; it never labels or starts the
+# issue agent, and closes an issue only when every Live check of a PR saying
+# "Closes on proof: #N" passed. The token cannot pin: the owner pins the issue once.
 on:
   pull_request:
     types: [closed]
