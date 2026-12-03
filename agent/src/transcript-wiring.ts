@@ -15,6 +15,7 @@
  *                         instead of becoming a user turn themselves.
  */
 import { cleanTurnText } from './content/transcript-sanitizer.js'
+import { getFilesRestoredNote } from './prompts.js'
 
 // ── /sessions + sessions_list ──────────────────────────────────────────────
 
@@ -263,7 +264,7 @@ export class ClientNoteQueue {
   /** The user restored project files to an earlier prompt (#779): the agent's view of them is stale. */
   filesRestored(files: string[]): void {
     const names = files.slice(0, 20).map(noteSafe).filter(Boolean).join(', ')
-    this.#restored = `[files-restored] The user restored project files to an earlier prompt, so edits made after it are gone${names ? ` (files changed back: ${names})` : ''}. Re-read a file before relying on what you wrote earlier.`
+    this.#restored = getFilesRestoredNote(names)
   }
 
   get size(): number { return this.#favorites.size + (this.#restored ? 1 : 0) }

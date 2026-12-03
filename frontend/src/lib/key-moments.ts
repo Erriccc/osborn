@@ -3,10 +3,9 @@
 // the user's own decisions. Pure, so the rail and the highlights export share it.
 import type { ChatMessage } from '@/components/voice/shared'
 import { clip as clipTo } from './outputs-model'
-import { userBubbleText } from './chat-echo'
+import { userBubbleText, echoMatchKey } from './chat-echo'
 import { redactSecrets } from './redactSecrets'
 import { norm } from './claude-output'
-import { echoMatchKey } from './chat-echo'
 
 export type MomentKind = 'verdict' | 'blocked' | 'result' | 'file' | 'decision' | 'compaction'
 
