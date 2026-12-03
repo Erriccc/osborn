@@ -7,6 +7,7 @@
  * anything but a clean reply.
  */
 import { redactSecrets } from './content/secret-rules.js'
+import { isRepoSlug } from './config.js'
 import { MAX_ITEM_CHARS, type LoopOrigin, type LoopSource } from './loops-ledger.js'
 import type { TangentSnapshot } from './tangent-snapshot.js'
 import type { TestedChangeDetail } from './tested-change.js'
@@ -40,7 +41,6 @@ const KEY_RE = /^[0-9a-f]{12}$/
 const GITHUB_URL_RE = /^https:\/\/github\.com\//
 const ACTIONS = new Set(['created', 'skipped', 'held', 'error'])
 const WHYS = new Set(['security', 'public'])
-const REPO_RE = /^[\w.-]{1,100}\/[\w.-]{1,100}$/
 const DETAIL_MAX = 200
 const FOLLOW_THROUGH_TIMEOUT_MS = 15_000
 
@@ -106,7 +106,7 @@ export function readFollowThroughReply(status: number, body: unknown): FollowThr
     out.push({ key: r.key, action: r.action, ...(typeof r.url === 'string' ? { url: r.url } : {}), ...(WHYS.has(r.why) ? { why: r.why } : {}) })
   }
   const repo = (body as { repo?: unknown }).repo
-  if (typeof repo === 'string' && REPO_RE.test(repo)) out.repo = repo
+  if (typeof repo === 'string' && isRepoSlug(repo)) out.repo = repo
   return out
 }
 

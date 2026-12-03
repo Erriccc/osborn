@@ -1,7 +1,8 @@
 // Security hold (#653): which follow-through items must never reach a public (or unknown-visibility) repo.
-// Fail closed at every step: a wide keyword screen holds at once; whatever passes goes to a model classifier in
-// one call, and only an exact `SAFE` for that item releases it. No provider, an error, a timeout or any other
-// answer holds. A held item is never posted anywhere; it stays in the user's local backlog.
+// Fail closed at every step: a wide keyword screen holds at once (#653's spec: anything that might be
+// security-related is held); whatever passes goes to a model classifier in one call, and only an exact `SAFE` for
+// that item releases it. No provider, an error, a timeout or any other answer posts nothing: the item is `unjudged`
+// and the next flush asks again; only the screen or an explicit HOLD records a hold. A held item is never posted.
 import { SECURITY_RE } from './follow-through'
 import type { FollowUpItem } from './github-issue-mirror'
 import { LOW_REASONING, resolveTextProvider } from './model-provider'
@@ -40,24 +41,28 @@ export function classifierPrompt(items: FollowUpItem[]): string {
 }
 
 /**
- * The 1-based item numbers the answer releases. Any line that is not exactly `<n>: SAFE` or `<n>: HOLD`, a number
- * out of range, or a number given twice makes the whole answer unusable (nothing released).
+ * The 1-based item numbers the answer judges, or null when it is unusable: any line that is not exactly
+ * `<n>: SAFE` or `<n>: HOLD`, a number out of range, or a number given twice.
  */
-export function parseVerdicts(answer: unknown, count: number): Set<number> {
+function parseAnswer(answer: unknown, count: number): { safe: Set<number>; hold: Set<number> } | null {
+  if (typeof answer !== 'string') return null
   const safe = new Set<number>()
-  if (typeof answer !== 'string') return safe
-  const seen = new Set<number>()
+  const hold = new Set<number>()
   for (const raw of answer.split('\n')) {
     const line = raw.trim()
     if (!line) continue
     const m = line.match(/^(\d{1,3})\s*[:.)]\s*(SAFE|HOLD)$/)
-    if (!m) return new Set()
+    if (!m) return null
     const n = Number(m[1])
-    if (n < 1 || n > count || seen.has(n)) return new Set()
-    seen.add(n)
-    if (m[2] === 'SAFE') safe.add(n)
+    if (n < 1 || n > count || safe.has(n) || hold.has(n)) return null
+    ;(m[2] === 'SAFE' ? safe : hold).add(n)
   }
-  return safe
+  return { safe, hold }
+}
+
+/** The 1-based item numbers the answer releases; an unusable answer releases nothing. */
+export function parseVerdicts(answer: unknown, count: number): Set<number> {
+  return parseAnswer(answer, count)?.safe ?? new Set()
 }
 
 export const CLASSIFIER_TIMEOUT_MS = 6_000
@@ -90,15 +95,20 @@ export interface SecurityHoldDeps {
   timeoutMs?: number
 }
 
-/** The keys of `items` to hold off a public repo. Never throws; anything uncertain is held. */
-export async function securityHeld(items: FollowUpItem[], deps: SecurityHoldDeps = {}): Promise<Set<string>> {
+/**
+ * Screens `items` for a public repo. `held`: the screen or an explicit HOLD says it may be security-related (never
+ * posted, recorded as held). `unjudged`: the classifier gave no usable verdict (no provider, error, timeout, bad
+ * answer), so nothing is posted but nothing is recorded as held either: the next flush asks again. Never throws.
+ */
+export async function securityScreen(items: FollowUpItem[], deps: SecurityHoldDeps = {}): Promise<{ held: Set<string>; unjudged: Set<string> }> {
   const held = new Set<string>()
+  const unjudged = new Set<string>()
   const rest: FollowUpItem[] = []
   for (const it of items) {
     if (screenHolds(it)) held.add(it.key)
     else rest.push(it)
   }
-  if (!rest.length) return held
+  if (!rest.length) return { held, unjudged }
   const classify = deps.classify ?? modelClassify
   const ms = deps.timeoutMs ?? CLASSIFIER_TIMEOUT_MS
   const ac = new AbortController()
@@ -115,7 +125,17 @@ export async function securityHeld(items: FollowUpItem[], deps: SecurityHoldDeps
   } finally {
     if (timer) clearTimeout(timer)
   }
-  const safe = parseVerdicts(answer, rest.length)
-  rest.forEach((it, i) => { if (!safe.has(i + 1)) held.add(it.key) })
-  return held
+  const verdicts = parseAnswer(answer, rest.length)
+  rest.forEach((it, i) => {
+    if (verdicts?.safe.has(i + 1)) return
+    if (verdicts?.hold.has(i + 1)) held.add(it.key)
+    else unjudged.add(it.key)
+  })
+  return { held, unjudged }
+}
+
+/** The keys of `items` to keep off a public repo, unjudged ones included. */
+export async function securityHeld(items: FollowUpItem[], deps: SecurityHoldDeps = {}): Promise<Set<string>> {
+  const { held, unjudged } = await securityScreen(items, deps)
+  return new Set([...held, ...unjudged])
 }

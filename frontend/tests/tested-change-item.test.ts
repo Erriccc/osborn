@@ -23,11 +23,12 @@ t('cleanItem keeps the sections and only valid test paths', () => {
 t('a tested_change with no detail object is dropped', () => assert.equal(cleanItem(raw({ detail: undefined })), null))
 t('detail on another kind is ignored', () => assert.equal(cleanItem(raw({ kind: 'open_loop' }))!.detail, undefined))
 t('a public repo takes a tested change', () => assert.equal(mayFile(cleanItem(raw())!, false), true))
-{ // security-related wording is held (security-hold.ts, fail closed)
-  const held = async (it: any) => (await securityHeld([it], { classify: async () => '1: SAFE' })).has(it.key)
+t('a public repo still holds an ordinary inferred item', () => assert.equal(mayFile(cleanItem(raw({ kind: 'open_loop', detail: undefined }))!, false), false))
+// security-related wording is held (security-hold.ts, fail closed)
+const held = async (it: any) => (await securityHeld([it], { classify: async () => '1: SAFE' })).has(it.key)
+;(async () => {
   assert.equal(await held(cleanItem(raw({ text: 'Fixes an XSS hole in the tab label.' }))!), true)
   assert.equal(await held(cleanItem(raw({ detail: { steps: ['Try the auth bypass.'], doneWhen: [], tests: [] } }))!), true)
   n++; console.log('ok    a public repo holds one that sounds security-related')
-}
-t('a public repo still holds an ordinary inferred item', () => assert.equal(mayFile(cleanItem(raw({ kind: 'open_loop', detail: undefined }))!, false), false))
-console.log(`${n} passed`)
+  console.log(`${n} passed`)
+})()

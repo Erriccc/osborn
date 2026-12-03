@@ -2,7 +2,6 @@
 // Spec (#653): securityHeld(items) fails closed. A wide keyword screen holds at once; every other item
 // goes to a model classifier and ONLY an exact SAFE for that item releases it. No provider, error, timeout,
 // malformed or any other answer holds it.
-export {}
 const results: [string, boolean, string?][] = []
 async function t(name: string, fn: () => any) {
   try { await fn(); results.push([name, true]) } catch (e: any) { results.push([name, false, String(e?.message ?? e).slice(0, 400)]) }
@@ -11,6 +10,7 @@ const ok = (c: any, m: string) => { if (!c) throw new Error(m) }
 
 delete process.env.FIREWORKS_API_KEY; delete process.env.Z_AI_PERSONAL_API_KEY; delete process.env.ZAI_API_KEY
 
+async function main() {
 const { securityHeld } = await import('../src/lib/security-hold')
 const realFetch = (globalThis as any).fetch
 
@@ -155,3 +155,5 @@ for (const [name, pass, err] of results) {
 }
 console.log(`\n${results.length - failed} passed, ${failed} failed`)
 process.exit(failed ? 1 : 0)
+}
+main()

@@ -20,5 +20,7 @@ assert.equal(cleanItem({ ...raw, snapshot: undefined }), null, 'no snapshot, no 
 assert.equal(cleanItem({ ...raw, snapshot: { decisions: [], openQuestions: [], running: [] } }), null, 'empty snapshot')
 assert.equal(mayFile(item, false), true, 'public repo ok')
 const sec = cleanItem({ ...raw, snapshot: { ...raw.snapshot, decisions: ['rotate the leaked api key'] } })!
-assert.ok((await securityHeld([sec], { classify: async () => '1: SAFE' })).has(sec.key), 'security held')
-console.log('ok')
+securityHeld([sec], { classify: async () => '1: SAFE' }).then((h) => {
+  assert.ok(h.has(sec.key), 'security held')
+  console.log('ok')
+})

@@ -928,6 +928,12 @@ function startApiServer(workingDir: string, port: number): void {
       if (storeRefused()) return
       let body: any
       try { body = JSON.parse((await readBodyCapped(req.iterator({ destroyOnReturn: false }), 4096)) ?? '') } catch { return reply(400, { error: 'bad request' }) }
+      // Filing reads the server's link (#653), so a repo confirmed in Settings is confirmed there first; only then is it saved here.
+      if (body?.repo !== undefined) {
+        if (!isRepoSlug(body.repo)) return reply(400, { error: 'repo must look like owner/name' })
+        const linked = await projectRepo({ action: 'confirm', projectId: projectIdFor(dir), repo: body.repo, confirmed: true })
+        if (!linked.ok) return reply(409, { error: `could not confirm ${body.repo} on the server: ${linked.detail}` })
+      }
       const applied = body?.repo !== undefined ? applyProjectFiling(dir, { repo: body.repo })
         : isProjectMode(body?.mode) ? applyProjectFiling(dir, { mode: body.mode }) : null
       if (!applied) return reply(400, { error: 'send {mode} or {repo}' })
@@ -3593,7 +3599,7 @@ async function main() {
   const FOUNDER_GAP_MS = 10 * 60_000
   const founderClient = async (): Promise<ReturnType<typeof frontendFounderClient> | null> => {
     const cwd = (currentLLM as any)?.workingDirectory as string | undefined
-    const repo = cwd ? (await linkedFilingState(cwd)).repo : undefined
+    const repo = cwd ? ((await linkedFilingState(cwd)).repo ?? suggestedRepo(cwd).repo) : undefined  // the server link, else the origin or local link
     return repo ? frontendFounderClient(osbornFrontendUrl(), process.env.OSBORN_SYNC_TOKEN, repo, fetch, (d) => console.warn(`⚠️ [founder-queue] ${d}`)) : null
   }
   const founderAnswers = new FounderAnswers(
@@ -8695,6 +8701,7 @@ async function main() {
     try {
       if (!hubQuiet() || inPhoneRoom()) return
       const dir = workingDir
+      if (projectModeOf(dir) !== 'public') return  // an incognito project never files, so nothing is held (and no ledger reads)
       // The last day only, so a restart does not repeat an old notice forever.
       const after = new Date(Date.now() - 24 * 60 * 60_000).toISOString()
       const fresh = new Set<string>()

@@ -5,7 +5,7 @@ import { authorizeAccount, authorizeRepo } from '@/lib/follow-through-auth'
 import { bearerToken } from '@/lib/sync-token-auth'
 import { serviceClient } from '@/lib/sandbox-claims'
 import { linkedRepo, validProjectId } from '@/lib/project-repo'
-import { securityHeld } from '@/lib/security-hold'
+import { securityScreen } from '@/lib/security-hold'
 
 /**
  * POST /api/follow-through — file a voice session's open items as GitHub issues (#378, #653).
@@ -21,8 +21,9 @@ import { securityHeld } from '@/lib/security-hold'
  * sends at most DAILY_ITEM_CAP items to GitHub per rolling 24h (429 once over). A private
  * repo takes every item. Into a public repo (or one whose visibility is unknown) only items
  * `mayFile` allows file (the user's own explicit asks, tested changes, parked tangents), and
- * only when `securityHeld` (lib/security-hold.ts: keyword screen, then a model check that
- * fails closed) releases them; everything else is `held` with `why: 'public'|'security'`.
+ * only when `securityScreen` (lib/security-hold.ts: keyword screen, then a model check that
+ * fails closed) releases them; everything else is `held` with `why: 'public'|'security'`, except an item the
+ * model could not judge (no provider, error, timeout): that is `error`, posts nothing, and the next flush retries.
  * Replies `{ results: [{ key, action: 'created'|'skipped'|'held'|'error', url?, why? }], repo }`
  * (`repo`: the linked repo, informational), or 503 when GitHub or Supabase is unavailable.
  * The GitHub token never leaves this server.
@@ -60,13 +61,16 @@ export async function POST(request: Request) {
 
   const cleaned = items.map(cleanItem).filter((it): it is FollowUpItem => it !== null)
   const why = new Map<string, 'security' | 'public'>()
+  const unjudged = new Set<string>() // the model gave no verdict: nothing posts, the next flush asks again
   if (!repoPrivate) {
     const eligible: FollowUpItem[] = []
     for (const item of cleaned) {
       if (mayFile(item, false)) eligible.push(item)
       else why.set(item.key, 'public')
     }
-    for (const key of await securityHeld(eligible)) why.set(key, 'security')
+    const screened = await securityScreen(eligible)
+    for (const key of screened.held) why.set(key, 'security')
+    for (const key of screened.unjudged) unjudged.add(key)
     const securityKeys = [...why].filter(([, w]) => w === 'security').map(([k]) => k)
     if (securityKeys.length) console.warn('[follow-through] held', { count: securityKeys.length, keys: securityKeys })
   }
@@ -74,6 +78,10 @@ export async function POST(request: Request) {
   const results: Result[] = []
   let sent = 0
   for (const item of cleaned) {
+    if (unjudged.has(item.key)) {
+      results.push({ key: item.key, action: 'error' })
+      continue
+    }
     const held = why.get(item.key)
     if (held) {
       results.push({ key: item.key, action: 'held', why: held })

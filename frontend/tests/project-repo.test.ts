@@ -71,7 +71,7 @@ let failCreate = false
     return json(Object.entries(repos).map(([full_name, r]) => ({ full_name, name: full_name.split('/')[1], private: r.private, has_issues: r.issues, permissions: { push: r.push } })))
   }
   if (method === 'POST' && (u.pathname === '/user/repos' || u.pathname.endsWith('/repos'))) {
-    if (failCreate) return json({ message: 'SECRET GITHUB BODY ghp_leak' }, 422)
+    if (failCreate) return json({ message: 'SECRET GITHUB BODY ghp_leak' }, 500)
     repos[`acme/${body.name}`] = { private: body.private === true, push: true, issues: true }
     return json({ full_name: `acme/${body.name}`, name: body.name, private: body.private === true, has_issues: true, permissions: { push: true } }, 201)
   }

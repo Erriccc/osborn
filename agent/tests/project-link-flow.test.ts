@@ -1,9 +1,9 @@
-// #653: the spoken link offer. planLinkOffer says what to ask; applyLinkPending runs the confirmed call only.
+// #653: the spoken link offer. planLinkOffer says what to ask; runLinkPending runs the confirmed call only.
 // A link never happens without the spoken yes; a failure says so and links nothing.
 // Run: npx tsx agent/tests/project-link-flow.test.ts
 import assert from 'node:assert/strict'
 const F = await import('../src/project-link-flow.js') as any
-const { planLinkOffer, applyLinkPending } = F
+const { planLinkOffer, runLinkPending } = F
 
 let pass = 0
 const t = async (name: string, fn: () => unknown) => {
@@ -49,7 +49,7 @@ await t('planning makes no call: planLinkOffer is pure', () => {
 
 await t('apply server-link: sends confirm with confirmed:true, the project id and the repo; speaks the repo', async () => {
   let body: any
-  const say = await applyLinkPending({ kind: 'server-link', projectId: PID, repo: 'acme/widgets' }, async (b: any) => { body = b; return { ok: true, data: { linked: true, repo: 'acme/widgets' } } })
+  const say = (await runLinkPending({ kind: 'server-link', projectId: PID, repo: 'acme/widgets' }, async (b: any) => { body = b; return { ok: true, data: { linked: true, repo: 'acme/widgets' } } })).say
   assert.equal(body.action, 'confirm')
   assert.equal(body.confirmed, true)
   assert.equal(body.projectId, PID)
@@ -59,7 +59,7 @@ await t('apply server-link: sends confirm with confirmed:true, the project id an
 
 await t('apply server-create: sends create with confirmed:true and the name (no visibility field); success says private', async () => {
   let body: any
-  const say = await applyLinkPending({ kind: 'server-create', projectId: PID, name: 'widgets' }, async (b: any) => { body = b; return { ok: true, data: { linked: true, repo: 'acme/widgets', created: true } } })
+  const say = (await runLinkPending({ kind: 'server-create', projectId: PID, name: 'widgets' }, async (b: any) => { body = b; return { ok: true, data: { linked: true, repo: 'acme/widgets', created: true } } })).say
   assert.equal(body.action, 'create')
   assert.equal(body.confirmed, true)
   assert.equal(body.name, 'widgets')
@@ -69,13 +69,13 @@ await t('apply server-create: sends create with confirmed:true and the name (no 
 })
 
 await t('apply failure: says it failed, nothing linked, never claims success', async () => {
-  const say = await applyLinkPending({ kind: 'server-link', projectId: PID, repo: 'acme/widgets' }, async () => ({ ok: false, detail: 'http 403: repo not allowed' }))
+  const say = (await runLinkPending({ kind: 'server-link', projectId: PID, repo: 'acme/widgets' }, async () => ({ ok: false, detail: 'http 403: repo not allowed' }))).say
   assert.match(say, /fail|couldn|could not|not linked|didn't|did not/i)
   assert.ok(!/linked (the|it)? ?(project )?to acme\/widgets/i.test(say) || /not|n't/i.test(say))
 })
 
 await t('apply when the server answers ok but not linked: not reported as linked', async () => {
-  const say = await applyLinkPending({ kind: 'server-link', projectId: PID, repo: 'acme/widgets' }, async () => ({ ok: true, data: { linked: false } }))
+  const say = (await runLinkPending({ kind: 'server-link', projectId: PID, repo: 'acme/widgets' }, async () => ({ ok: true, data: { linked: false } }))).say
   assert.match(say, /fail|couldn|could not|not linked|didn't|did not/i)
 })
 
