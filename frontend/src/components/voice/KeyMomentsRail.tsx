@@ -3,7 +3,7 @@
 import { useMemo, type RefObject } from 'react'
 import CopyButton from '@/components/marketing/CopyButton'
 import type { ChatMessage } from './shared'
-import { deriveMoments, momentLine, momentsMarkdown, momentsPost, postIntentUrl, thinForRail, type KeyMoment, type MomentKind } from '@/lib/key-moments'
+import { deriveMoments, momentLine, momentsMarkdown, momentsPost, postIntentUrl, stepMoment, thinForRail, type KeyMoment, type MomentKind } from '@/lib/key-moments'
 
 const DOT: Record<MomentKind, string> = {
   verdict: 'bg-emerald-400', blocked: 'bg-red-400', result: 'bg-sky-400',
@@ -26,7 +26,18 @@ export function KeyMomentsRail({ rows, scrollRef, replayAt, onReplay }: { rows: 
     setTimeout(() => el.classList.remove('ring-1', 'ring-amber-400/60', 'rounded-md'), 1600)
   }
 
-  return (
+  const prev = replayAt ? stepMoment(moments, rows, replayAt, -1) : null
+  const next = replayAt ? stepMoment(moments, rows, replayAt, 1) : null
+
+  return (<>
+    {replayAt && (
+      <div className="absolute top-2 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 px-3 py-1.5 rounded-full bg-surface-2 border border-amber-400/50 text-xs text-ink shadow-lg">
+        <span>Replaying: {rows.findIndex(r => r.id === replayAt) + 1} of {rows.length} rows</span>
+        <button disabled={!prev} onClick={() => prev && onReplay(prev.rowId)} aria-label="Previous moment" className="px-1 disabled:opacity-30">‹</button>
+        <button disabled={!next} onClick={() => next && onReplay(next.rowId)} aria-label="Next moment" className="px-1 disabled:opacity-30">›</button>
+        <button onClick={() => onReplay(null)} className="font-semibold text-amber-400">Back to live</button>
+      </div>
+    )}
     <div className="absolute right-1 top-14 bottom-4 w-5 z-10 hidden lg:flex flex-col items-center pointer-events-none" aria-label="Key moments">
       <CopyButton text={markdown} label="⧉" copiedLabel="✓" title="Copy key moments"
         className="pointer-events-auto mb-1 text-[10px] leading-none text-gray-400 hover:text-ink min-h-5 min-w-5" />
@@ -47,5 +58,5 @@ export function KeyMomentsRail({ rows, scrollRef, replayAt, onReplay }: { rows: 
         ))}
       </div>
     </div>
-  )
+  </>)
 }

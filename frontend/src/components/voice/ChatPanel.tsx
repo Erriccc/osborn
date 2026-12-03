@@ -4,7 +4,7 @@ import { useState, useEffect, useRef, useCallback, useMemo, type ReactNode } fro
 import { MessageBubble } from './MessageBubble'
 import { ApprovalCard, type PermissionRequest } from './PermissionModal'
 import { KeyMomentsRail } from './KeyMomentsRail'
-import { deriveMoments, replayRows, stepMoment } from '@/lib/key-moments'
+import { replayRows } from '@/lib/key-moments'
 import type { ChatMessage, SpeakingChunk } from './shared'
 
 // Suggestion prompts (AI SDK style)
@@ -55,10 +55,10 @@ export function ChatPanel({
   const showSpeakingPillRef = useRef(false)
   const speakingElRef = useRef<HTMLElement | null>(null)
   const allRows = useMemo(() => messages.filter(m => m.category !== 'log'), [messages])
-  // Replay: the rows up to a chosen moment. Nothing is sent or changed; "Back to live" restores the view.
-  const [replayAt, setReplayAt] = useState<string | null>(null)
+  // Replay: the rows up to a chosen moment. Nothing is sent or changed; a row that is gone (another session) ends it.
+  const [replayPick, setReplayAt] = useState<string | null>(null)
+  const replayAt = replayPick && allRows.some(r => r.id === replayPick) ? replayPick : null
   const shown = useMemo(() => (replayAt ? replayRows(allRows, replayAt) : allRows), [allRows, replayAt])
-  const moments = useMemo(() => deriveMoments(allRows), [allRows])
 
   // Track whether the user is near the bottom of the scroll container.
   // We update this synchronously on every scroll event so the auto-scroll
@@ -151,14 +151,6 @@ export function ChatPanel({
         </button>
       )}
       <KeyMomentsRail rows={allRows} scrollRef={scrollRef} replayAt={replayAt} onReplay={setReplayAt} />
-      {replayAt && (
-        <div className="absolute top-2 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 px-3 py-1.5 rounded-full bg-surface-2 border border-amber-400/50 text-xs text-ink shadow-lg">
-          <span>Replaying: {shown.length} of {allRows.length} rows</span>
-          <button disabled={!stepMoment(moments, allRows, replayAt, -1)} onClick={() => { const m = stepMoment(moments, allRows, replayAt, -1); if (m) setReplayAt(m.rowId) }} aria-label="Previous moment" className="px-1 disabled:opacity-30">‹</button>
-          <button disabled={!stepMoment(moments, allRows, replayAt, 1)} onClick={() => { const m = stepMoment(moments, allRows, replayAt, 1); if (m) setReplayAt(m.rowId) }} aria-label="Next moment" className="px-1 disabled:opacity-30">›</button>
-          <button onClick={() => setReplayAt(null)} className="font-semibold text-amber-400">Back to live</button>
-        </div>
-      )}
       {corner && <div className="absolute bottom-3 right-3 lg:bottom-auto lg:top-2 lg:right-2 z-20">{corner}</div>}
       <div
         ref={scrollRef}
