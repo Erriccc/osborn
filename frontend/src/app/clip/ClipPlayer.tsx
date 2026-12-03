@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { decodeClip, type ClipMoment } from '@/lib/moment-clip'
-import { KIND_DOT, KIND_TITLE } from '@/lib/key-moments'
+import { KIND_DOT, KIND_TITLE, momentTime } from '@/lib/key-moments'
 
 const STEP_MS = 1600
 
@@ -43,7 +43,7 @@ export default function ClipPlayer() {
         {moments.slice(0, shown).map((m, i) => (
           <li key={i} className="pl-5 relative">
             <span className={`absolute -left-[5px] top-1.5 w-2.5 h-2.5 rounded-full ${KIND_DOT[m.kind]}`} />
-            <div className="text-[11px] uppercase tracking-wide text-[var(--text-muted)]">{KIND_TITLE[m.kind]}{m.at > 0 ? ` · ${new Date(m.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}</div>
+            <div className="text-[11px] uppercase tracking-wide text-[var(--text-muted)]">{KIND_TITLE[m.kind]}{momentTime(m.at) ? ` · ${momentTime(m.at)}` : ''}</div>
             <div className="text-[15px] text-[var(--text-primary)]">{m.label}</div>
           </li>
         ))}
