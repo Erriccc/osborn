@@ -40,6 +40,5 @@ export async function GET(request: Request) {
   }
 
   // Auth error (GitHub denied, no email, expired code): back to /login with a message, keeping `next`.
-  const rawNext = searchParams.get('next')
-  return NextResponse.redirect(`${origin}${loginErrorPath(searchParams.get('error') ?? 'auth', searchParams.get('error_description'), rawNext && next !== '/' ? next : null)}`)
+  return NextResponse.redirect(`${origin}${loginErrorPath(searchParams.get('error') ?? 'auth', searchParams.get('error_description'), next !== '/' ? next : null)}`)
 }

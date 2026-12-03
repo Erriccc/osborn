@@ -1,4 +1,4 @@
-// Pure rules for the sign-in code controls (EmailOtpLogin). EMAIL_RE is also used by session sharing.
+// Pure rules for sign-in errors (EmailOtpLogin; NETWORK_MESSAGE/isNetwork also github-signin). EMAIL_RE is also used by session sharing.
 // Supabase allows one OTP email per address every 60 seconds by default.
 const RESEND_COOLDOWN_MS = 60_000
 
@@ -7,9 +7,9 @@ export const INVALID_EMAIL_MESSAGE = 'Enter a valid email'
 const CODE_REJECTED_MESSAGE = 'That code did not work. Codes expire, and a new request replaces the old one.'
 const VERIFY_FAILED_MESSAGE = 'Could not check the code. Try again.'
 const CODE_LIMIT_MESSAGE = 'Too many codes requested. Try again later.'
-const NETWORK_MESSAGE = 'Could not reach the server. Check your connection and try again.'
+export const NETWORK_MESSAGE = 'Could not reach the server. Check your connection and try again.'
 
-type AuthErr = { status?: number; code?: string; name?: string; message?: string } | null | undefined
+export type AuthErr = { status?: number; code?: string; name?: string; message?: string } | null | undefined
 
 /** Whole seconds left before a resend is allowed (0 = allowed now). */
 export function cooldownSecondsLeft(sentAt: number | null, now: number): number {
@@ -30,7 +30,7 @@ export function resendLabel(secondsLeft: number, sending: boolean): string {
 /** Email shape: one @, no spaces, a dot in the domain (stricter than the browser's check, which accepts `a@b`). */
 export const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/
 
-const isNetwork = (e: NonNullable<AuthErr>) => e.name === 'AuthRetryableFetchError' || /failed to fetch/i.test(e.message ?? '')
+export const isNetwork = (e: NonNullable<AuthErr>) => e.name === 'AuthRetryableFetchError' || /failed to fetch/i.test(e.message ?? '')
 
 /** Plain-words message for a failed send, never the raw provider string. `waitSeconds` is the server's wait, if it gave one. */
 export function otpSendError(err: AuthErr, kind: 'first' | 'resend'): { message: string; waitSeconds: number | null } {

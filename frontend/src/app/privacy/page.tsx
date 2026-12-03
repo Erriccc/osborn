@@ -61,7 +61,7 @@ export default function PrivacyPage() {
               <li>
                 <strong className="text-[var(--text-primary)] font-medium">Account information.</strong>{' '}
                 We store the email address you sign in with (via our auth
-                provider) so we can identify your account and send you your sign-in code. If you sign in with Google in the mobile app, we also receive your Google account's email and basic profile from Google.
+                provider) so we can identify your account and send you your sign-in code. If you sign in with GitHub, or with Google in the mobile app, we also receive that account's email and basic profile from GitHub or Google.
               </li>
               <li>
                 <strong className="text-[var(--text-primary)] font-medium">Voice and session data.</strong>{' '}

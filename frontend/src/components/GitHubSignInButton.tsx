@@ -1,19 +1,21 @@
 'use client'
 
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { sameSitePath } from '@/lib/signin-href'
-import { githubRedirectTo, githubStartError } from '@/lib/github-signin'
+import { githubRedirectTo, githubStartError, signInReturnError } from '@/lib/github-signin'
 
 /** "Continue with GitHub": Supabase OAuth, no scopes (the provider is a GitHub App). Modelled on the
  *  secondary buttons of EmailOtpLogin's card: same height, border and tokens. */
-export default function GitHubSignInButton({ supabase, error: returnError }: {
-  supabase: SupabaseClient
-  /** Message from a failed return trip (shown with this button's own errors). */
-  error?: string | null
-}) {
+export default function GitHubSignInButton({ supabase }: { supabase: SupabaseClient }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
+  // A failed return trip: /auth/callback sends ?error=…&error_description=… back to /login.
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search)
+    setError(signInReturnError(q.get('error'), q.get('error_description')))
+  }, [])
 
   async function start() {
     if (busy) return
@@ -30,7 +32,6 @@ export default function GitHubSignInButton({ supabase, error: returnError }: {
     }
   }
 
-  const shown = error ?? returnError ?? null
   return (
     <div className="flex flex-col gap-2">
       <div className="flex items-center gap-3" aria-hidden="true">
@@ -49,7 +50,7 @@ export default function GitHubSignInButton({ supabase, error: returnError }: {
         </svg>
         {busy ? 'Opening GitHub…' : 'Continue with GitHub'}
       </button>
-      <p role="alert" className="text-red-400 text-[13px] text-center empty:sr-only">{shown}</p>
+      <p role="alert" className="text-red-400 text-[13px] text-center empty:sr-only">{error}</p>
     </div>
   )
 }

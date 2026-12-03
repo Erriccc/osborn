@@ -10,7 +10,6 @@ import SessionBrowser from '@/components/SessionBrowser'
 import SetupWizard from '@/components/SetupWizard'
 import EmailOtpLogin from '@/components/EmailOtpLogin'
 import GitHubSignInButton from '@/components/GitHubSignInButton'
-import { signInReturnError } from '@/lib/github-signin'
 import { clearSignOutLocalState } from '@/lib/transcript-cache'
 import { sameSitePath } from '@/lib/signin-href'
 
@@ -54,13 +53,6 @@ export default function Home() {
   // Back to where sign-in was asked for (?next=/browser), else the dashboard.
   // Same-site paths only, so the link can't send anyone elsewhere.
   const nextPath = () => sameSitePath(new URLSearchParams(window.location.search).get('next'), window.location.origin)
-
-  // A failed return from GitHub: the callback sends ?error=…&error_description=… here.
-  const [returnError, setReturnError] = useState<string | null>(null)
-  useEffect(() => {
-    const q = new URLSearchParams(window.location.search)
-    setReturnError(signInReturnError(q.get('error'), q.get('error_description')))
-  }, [])
 
   useEffect(() => {
     if (user && !authLoading) {
@@ -296,7 +288,7 @@ export default function Home() {
                 ) : (
                   <>
                     <EmailOtpLogin supabase={supabase} />
-                    <GitHubSignInButton supabase={supabase} error={returnError} />
+                    <GitHubSignInButton supabase={supabase} />
 
                     {connectError && (
                       <p className="text-red-400 text-xs text-center">{connectError}</p>
