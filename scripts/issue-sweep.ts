@@ -398,21 +398,21 @@ export function planStale({ prs, marker = {} as Record<string, StaleEntry>, comm
   const open = new Set(live.map((p) => String(p.number)))
   const next: Record<string, StaleEntry> = Object.fromEntries(Object.entries(marker).filter(([k, e]) => open.has(k) || now - ms(e.at) < 30 * DAY))
   const byNum = new Map(live.map((p) => [p.number, p]))
+  // Once a dispatch's run is seen it stays recorded (saved only with act), so the stop outlives the 3-day run list.
+  for (const p of live) {
+    const k = String(p.number), e = next[k]
+    if (e && !e.ran && ranSince(p, runKind(e.action), e.at)) next[k] = { ...e, ran: true }
+  }
   const replaced = new Map<number, number>()
   for (const p of live) {
     // Only the body line, never a "Superseded by" comment: the rework run must have opened p for o's own issue.
     const o = byNum.get(supersedes(p)), m = o && marker[String(o.number)]
     if (!p.agent || !o?.agent || o.number === p.number || !m || !/^(rework|update)$/.test(m.action)) continue
-    if (!ranSince(o, 'Rework', m.at) || ms(p.created_at) <= ms(m.at)) continue
+    if (!(next[String(o.number)]?.ran || ranSince(o, 'Rework', m.at)) || ms(p.created_at) <= ms(m.at)) continue
     const issue = linkedIssue({ head: { ref: o.headRef }, body: o.body })
     if (!issue || linkedIssue({ head: { ref: p.headRef }, body: p.body }) !== issue) continue
     if (ownerAgents(threadComments(o, comments), owner).some((c) => ms(c.created_at) > ms(m.at))) continue
     if (!humanTouch({ commits: o.commits, runs: o.runs, owner })) replaced.set(o.number, p.number)
-  }
-  // Once a dispatch's run is seen it stays recorded (saved only with act), so the stop outlives the 3-day run list.
-  for (const p of live) {
-    const k = String(p.number), e = next[k]
-    if (e && !e.ran && ranSince(p, runKind(e.action), e.at)) next[k] = { ...e, ran: true }
   }
   for (const p of live) {
     if (replaced.has(p.number)) {
@@ -448,6 +448,8 @@ function staleOne(p, { queueHead, pred, marker, own, comments, waiting, now, own
   if (typeof p.conflict !== 'boolean') return null
   const behindHead = !p.conflict && p.behindBy > 0 && p.number === queueHead
   const sig = p.conflict ? 'conflict' : behindHead ? 'behind main' : p.failing?.length ? `failing: ${p.failing.join(', ')}` : 'no failure, no activity'
+  // Green with nothing failing is waiting on the owner's merge (listed under PRs awaiting merge): no paid restart.
+  if (sig === 'no failure, no activity' && p.green) return null
   const agentSince = Math.max(0, ...ownerAgents(cs, owner).map((c) => ms(c.created_at)))
   const same = !!own && own.sha === p.headSha && own.sig === sig && agentSince <= ms(own.at)
   if (same && own.ran)
