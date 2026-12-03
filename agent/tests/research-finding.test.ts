@@ -18,7 +18,8 @@ globalThis.fetch = (() => { netCalls++; throw new Error('network blocked') }) as
 
 const dirs: string[] = []
 const tmp = () => { const d = mkdtempSync(join(tmpdir(), 'rf-')); dirs.push(d); return d }
-const count = (s: string, sub: string) => s.split(sub).length - 1
+// Index rows naming the file (a row holds the name twice: link text and href).
+const count = (s: string, sub: string) => s.split('\n').filter(l => l.startsWith('|') && l.includes(sub)).length
 
 try {
   // happy path

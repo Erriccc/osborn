@@ -59,6 +59,10 @@ Two axes are kept apart throughout: **project mode** (#663: incognito or public,
 
 Take one real finding in a repo that is a clone of a connected repo. Write it as a `docs/research/` PR with a fake token planted. Confirm the token is blocked and the Private section is not in the diff. Merge, then ask a new session with recall off about it. Repeat in incognito and confirm the writer sends nothing to GitHub.
 
+## Remote storage (owner decision)
+
+No separate store and no separate issue. If findings ever need remote storage (a project with no linked repo, or sharing across machines), extend the existing cloud database (the Supabase Postgres the app already uses, with RLS) rather than adding another service. Not built: it needs a table, a migration and an owner decision on spending and retention.
+
 ## Open questions
 
 - Personal-data scanning beyond `detectSecrets` (emails and paths are scrubbed by the frontend today; names are not).
