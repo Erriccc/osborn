@@ -100,9 +100,15 @@ export const EDIT_TOOLS: ReadonlySet<string> = new Set(['Edit', 'Write', 'MultiE
 export const draftRole = (tools?: string[] | null): Role =>
   (tools || []).some((t) => EDIT_TOOLS.has(String(t).trim())) ? 'writer' : 'reader'
 
-/** The role of a built-in agent (null for any other name). Own keys only. */
-export const coreRole = (name: unknown, core: CoreAgents): Role | null =>
-  typeof name === 'string' && Object.hasOwn(core, name) && isRole(name) ? name : null
+/** Namespace of the Osborn plugin's agents (agent/plugin): the Task subagent_type is `osborn:<name>`. */
+export const PLUGIN_PREFIX = 'osborn:'
+
+/** The role of a built-in agent, bare or `osborn:<name>` (null for any other name). Own keys only. */
+export const coreRole = (name: unknown, core: CoreAgents): Role | null => {
+  if (typeof name !== 'string') return null
+  const n = name.startsWith(PLUGIN_PREFIX) ? name.slice(PLUGIN_PREFIX.length) : name  // plugin agents are namespaced osborn:<name>
+  return Object.hasOwn(core, n) && isRole(n) ? n : null
+}
 
 /** Role of a saved user agent: the one set on it, else its built-in parent's, else reader (never inferred). */
 const resolveRole = (a: { role?: unknown; forkedFrom?: string }, core: CoreAgents): Role =>
