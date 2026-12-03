@@ -108,6 +108,11 @@ export function ChatPanel({
     if (lastUserId !== seenUserId.current) { seenUserId.current = lastUserId; setReplayAt(null) }
   }, [lastUserId])
 
+  // A restore panel belongs to the replay: leaving it (a new turn included) closes the panel unless a restore is running.
+  useEffect(() => {
+    if (!replayAt && fileRestore && fileRestore.phase !== 'restoring') onRestoreStep?.('close', fileRestore.checkpointId)
+  }, [replayAt, fileRestore, onRestoreStep])
+
   // Entering, stepping or leaving a replay lands on the end of what is shown.
   useEffect(() => {
     if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight

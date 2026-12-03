@@ -40,6 +40,7 @@ export function KeyMomentsRail({ rows, scrollRef, replayAt, onReplay, promptChec
   const moments = useMemo(() => deriveMoments(rows), [rows])
   const markdown = useMemo(() => momentsMarkdown(moments), [moments])
   const post = useMemo(() => momentsPost(moments), [moments])
+  const restore = useMemo(() => (replayAt && onRestoreStep && promptCheckpoints?.length ? checkpointAt(rows, replayAt, promptCheckpoints) : null), [rows, replayAt, onRestoreStep, promptCheckpoints])
   if (!moments.length) return null
 
   const jump = (m: KeyMoment) => {
@@ -53,7 +54,6 @@ export function KeyMomentsRail({ rows, scrollRef, replayAt, onReplay, promptChec
 
   const prev = replayAt ? stepMoment(moments, rows, replayAt, -1) : null
   const next = replayAt ? stepMoment(moments, rows, replayAt, 1) : null
-  const restore = replayAt && onRestoreStep && promptCheckpoints?.length ? checkpointAt(rows, replayAt, promptCheckpoints) : null
   const restorePrompt = restore ? clip(promptCheckpoints?.find(c => c.id === restore.checkpointId)?.text ?? '', 60) : ''
   const leave = () => { if (restore) onRestoreStep?.('close', restore.checkpointId); onReplay(null) }
 
