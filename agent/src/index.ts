@@ -5038,7 +5038,7 @@ async function main() {
     if (held) next.events.emit('permission_request', held)
 
     if (!demote) {
-      launchLibraryOnSessionEnd(leftId, leftCwd, 'session_switch', [...liveSessionIds(), target])
+      launchSessionEnd(warmParkKey(left), leftCwd, 'session_switch', [...liveSessionIds(), target])
       cancelPushOf(left)
       left.resetForSessionSwitch()
       return true

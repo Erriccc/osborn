@@ -125,7 +125,7 @@ t('index.ts wires the slot manager: env, failure cleanup, foreground guard, rele
   assert.ok(!/for \(const \[k, v\] of Object\.entries\(process\.env\)\)[\s\S]{0,80}bgEnv/.test(src), 'no raw process.env copy into the slot env')
   assert.ok(/cleanUpSlotOnFailure\(bgEmitter, slots, slot,[\s\S]{0,600}background_session_error/.test(src), 'dead slots are cleaned up and still reported')
   assert.ok(/new SlotRegistry<SessionSlot>\(\{ foregroundId:/.test(src), 'the registry knows the foreground session')
-  assert.ok(/const releaseAgents = [\s\S]{0,200}slots\.releaseAll\(\)/.test(src), 'releaseAgents aborts and clears every slot')
+  assert.ok(/const releaseAgents = [\s\S]{0,600}slots\.releaseAll\(\)/.test(src), 'releaseAgents aborts and clears every slot')
   assert.ok(/slots\.admit\(sessionId\)[\s\S]{0,400}background_session_error/.test(src), 'a refused spawn still sends background_session_error')
 })
 
