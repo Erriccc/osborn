@@ -70,7 +70,7 @@ export async function whoAmI(token: string, f: typeof fetch = fetch): Promise<st
     const r = await f(USER_URL, { headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'osborn' }, signal: AbortSignal.timeout(10_000) })
     if (r.status === 401) return 'revoked'
     if (!r.ok) return null
-    const login = (await r.json().catch(() => null))?.login
+    const login = ((await r.json().catch(() => null)) as { login?: unknown } | null)?.login
     return typeof login === 'string' && /^[A-Za-z0-9-]{1,39}$/.test(login) ? login : null
   } catch { return null }
 }
