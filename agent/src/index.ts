@@ -57,6 +57,7 @@ import { createGunzip } from 'node:zlib'
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = dirname(__filename)
 import { createPatch } from 'diff'
+import { writeSessionSlides } from './session-slides.js'
 import { loadConfig, getMcpServers, getEnabledMcpServerNames, getVoiceMode, getDirectConfig, listSessions, listAllClaudeSessions, extractCwd, slugToPath, getClaudeProjectsDir, getSessionDir, invalidateSessionListCache, getMostRecentSessionId, sessionExists, cleanupOrphanedMetadata, getSessionSummary, getConversationHistory, ensureSessionWorkspace, getSessionWorkspace, getMcpServerStatusList, buildMcpServersForKeys, listWorkspaceArtifacts, listLibraryFiles, type VoiceMode, type SessionInfo, type SessionSummary } from './config.js'
 import { isSafeArtifactPath } from './lib/safe-artifact-path.js'
 import { cleanupHousekeeping } from './housekeeping.js'
@@ -85,6 +86,7 @@ import { hasContentModelKey } from './content/content-llm.js'
 import { resolveIngestConfig } from './content/lens-ingest.js'
 import { storeExists, openStore, recentRows, crossProjectRecallState, setCrossProjectRecall } from './session-store.js'
 import { readCompactionMarkers } from './compaction-log.js'
+import { writeOutcomes } from './outcomes.js'
 import { readStewardRecords, stewardPushRecords, stewardServedRecords } from './steward-verdict.js'
 import { createInterimRelay, wordCount } from './interim-relay.js'
 import { sessionListEntry, cleanHistoryRows, userEchoText, TypedEchoTracker, ClientNoteQueue, parseFavoriteChanged, parseLegacyFavoriteNotice } from './transcript-wiring.js'
@@ -102,7 +104,7 @@ import { AGENT_SELF_IDENTITY, CONNECT_ROOM_MAX_BODY, PHONE_ACTION_TYPES, PHONE_K
 import { SlotRegistry, buildSlotEnv, cleanUpSlotOnFailure, type SessionSlot as SlotRecord } from './slot-manager.js'
 import { PHONE_CODE_HANGUP_GRACE_MS, PHONE_CODE_TIMEOUT_MS, addCodeDigit, checkPhoneCode, heldCode, isPhoneLinePlayer as isLinePlayer, offerPhoneCode, phoneCallerAdmission, phoneCodeAction, removePhoneCaller } from './phone-code.js'
 import { alwaysScope, answerPending, answerPendingWithoutId, approvalModeAnnouncement, approvalModeLabel, autoApproval, describePermission, isAlwaysAllowed, isApprovalMode, newSessionAllows, phoneApprovalPrompt, speakablePermission, type ApprovalMode, type PermissionAnswer } from './approval-policy.js'
-import { filingRepo } from './loops-flush.js'
+import { filingRepo, sweepDue } from './loops-flush.js'
 import { filerApiKey, filerDailyCap } from './issue-filer.js'
 import { isFilingQuestion, sayFiling, matchVoiceAction, phoneMayChangeMode, promptHeard, sayBlocked, sayModeChanged, sayOutputs, saySessions, sayStatus, saySwitchOutcome, type SessionChoice, type VoiceAction } from './phone-voice-actions.js'
 import { readVolumeSyncStatus } from './volume-sync-status.js'
@@ -110,7 +112,7 @@ import { llm } from '@livekit/agents'
 import { z } from 'zod'
 import { closeSessionBounded } from './lib/settle-within.js'
 import { markTranscript, markReplay, markUserState, markSay, markAudio } from './turn-timing.js'
-import { speechTimeline, speechTimelineHold } from './speech-timeline.js'
+import { rambleDelayMs, speechTimeline, speechTimelineHold } from './speech-timeline.js'
 
 // ============================================================
 // PIPELINE MODE: STT (Deepgram) → Claude Agent SDK → TTS
@@ -185,7 +187,7 @@ const STORE_REPLY_TYPES: Record<string, string> = {
 // core prompts, the user's skills and the catalog. Neither answers every site's CORS. The
 // room view's token route (#383) is guarded the same way: its token hears every broadcast.
 const STORE_WRITE_PATHS = new Set(['/skills/fork', '/skills/remove', '/store/install'])
-const STORE_PATHS = new Set([...STORE_WRITE_PATHS, '/packets', '/credits', '/maintainer-runs', '/skills', '/skills/content', '/store/catalog', '/store/entry', '/match/repos', '/agents', '/view-token', '/project-filing', '/recall-scope', '/backlog'])
+const STORE_PATHS = new Set([...STORE_WRITE_PATHS, '/packets', '/credits', '/maintainer-runs', '/skills', '/skills/content', '/store/catalog', '/store/entry', '/match/repos', '/agents', '/view-token', '/project-filing', '/recall-scope', '/backlog', '/slides'])
 
 // Skills shipped with the package (core: maintained by Voice Native).
 const PKG_SKILLS_DIR = join(__dirname, '..', '.claude', 'skills')
@@ -234,6 +236,12 @@ function changeSkill(op: 'add' | 'fork' | 'remove', name: unknown, arg?: unknown
 }
 
 // Generate a short, user-friendly room code
+/** Session ended: write its per-request outcome records (#843), local only, never throws. */
+function launchSessionEnd(sessionId: string | null | undefined, cwd: string | undefined, ...rest: [string, string[]?]): void {
+  launchLibraryOnSessionEnd(sessionId, cwd, ...rest)
+  if (sessionId && cwd) setImmediate(() => { try { writeOutcomes(sessionId, cwd) } catch (err) { console.warn('⚠️ outcomes: write failed:', err instanceof Error ? err.message : err) } })
+}
+
 function generateRoomCode(): string {
   const chars = 'abcdefghjkmnpqrstuvwxyz23456789'
   let code = ''
@@ -921,6 +929,19 @@ function startApiServer(workingDir: string, port: number): void {
       if (typeof body?.key !== 'string' || (body?.state !== 'done' && body?.state !== 'dismissed')) return reply(400, { error: 'send {key, state: done|dismissed}' })
       if (!setBacklogState(dir, body.key, body.state, 'session')) return reply(409, { error: 'unknown item or no change' })
       return reply(200, { dir, items: readProjectBacklog(dir) })
+    }
+
+    if (url.pathname === '/slides') {
+      // "Make slides" (#835): POST {session} writes slides.html from that session's spec.md findings into its workspace (the Outputs drawer lists it).
+      if (unauthorized()) return
+      if (req.method !== 'POST') return reply(405, { error: 'method not allowed' })
+      if (storeRefused()) return
+      let body: any
+      try { body = JSON.parse((await readBodyCapped(req.iterator({ destroyOnReturn: false }), 1024)) ?? '') } catch { return reply(400, { error: 'bad request' }) }
+      if (typeof body?.session !== 'string' || !/^[a-zA-Z0-9._-]{1,100}$/.test(body.session)) return reply(400, { error: 'send {session}' })
+      const out = writeSessionSlides(projectDirHook?.() ?? workingDir, body.session)
+      if (out.ok === false) return reply(out.reason === 'write-failed' ? 500 : 409, { error: out.reason })
+      return reply(200, { path: out.path, slides: out.slides, ms: out.ms })
     }
 
     if (url.pathname === '/recall-scope') {
@@ -2887,6 +2908,15 @@ async function main() {
       void launchLoopsFlush('drain', 'startup')
     } catch { /* fail-open */ }
   }, 120_000).unref()
+  // Periodic sweep (#452): ledgers the live flush missed. Ticks every 5 min; files every 25 min while a session is connected, else daily.
+  let lastLoopsSweep = Date.now()
+  setInterval(() => {
+    try {
+      if (!sweepDue(Date.now(), lastLoopsSweep, !!currentLLM)) return
+      lastLoopsSweep = Date.now()
+      void launchLoopsFlush({ sweep: liveSessionIds() }, 'sweep')
+    } catch { /* fail-open */ }
+  }, 5 * 60_000).unref()
 
   // The outbound events createDirectSession() OWNS the wiring for. Stripped on
   // every (re-)wire so a re-attached subprocess ends up with exactly one
@@ -2973,7 +3003,7 @@ async function main() {
       } catch (err) {
         console.error(`❌ killWarm(${reason}) abort failed:`, err instanceof Error ? err.message : err)
       } finally {
-        launchLibraryOnSessionEnd(warmSessionId, (warmLLM as any)?.workingDirectory || workingDir, `warm_${reason}`)
+        launchSessionEnd(warmSessionId, (warmLLM as any)?.workingDirectory || workingDir, `warm_${reason}`)
       }
     }
     if (warmLLM) console.log(`🧊 [KEEP-WARM] freed warm slot (${reason})`)
@@ -3173,7 +3203,7 @@ async function main() {
     } catch (err) {
       console.error(`❌ killCurrentLLM(${reason}) failed:`, err instanceof Error ? err.message : err)
     } finally {
-      launchLibraryOnSessionEnd(warmParkKey(currentLLM as any), (currentLLM as any)?.workingDirectory || workingDir, reason)
+      launchSessionEnd(warmParkKey(currentLLM as any), (currentLLM as any)?.workingDirectory || workingDir, reason)
     }
   }
 
@@ -3619,6 +3649,7 @@ async function main() {
   // to every permission request (browser and phone calls).
   let approvalMode: ApprovalMode = readApprovalMode()
   let userState = 'listening'  // Track user speech state for queue safety
+  let endpointBaseMs = 500  // the base end-of-turn gap (OSBORN_ENDPOINT_MIN_DELAY_MS), set where the session is built; a long ramble extends it (#581)
   let currentVoiceMode: VoiceMode = voiceMode  // Track active voice mode for data handlers
   // Authenticated Supabase userId from participant metadata. Used to scope
   // workspace artifact uploads to the owner's prefix in Supabase Storage.
@@ -5104,7 +5135,7 @@ async function main() {
       }
 
       // 4. Close the old query (idle, or forced) and clear its resume state.
-      launchLibraryOnSessionEnd(warmParkKey(llmAny), llmAny.workingDirectory || workingDir, 'session_switch', [...liveSessionIds(), target])
+      launchSessionEnd(warmParkKey(llmAny), llmAny.workingDirectory || workingDir, 'session_switch', [...liveSessionIds(), target])
       cancelPushOf(currentLLM)
       currentLLM.resetForSessionSwitch()
 
@@ -5873,6 +5904,7 @@ async function main() {
     }
     const aecWarmupOverrideMs = parseAecWarmupMs(process.env.OSBORN_AEC_WARMUP_MS)
     const endpointMinDelayMs = envWholeNumber(process.env.OSBORN_ENDPOINT_MIN_DELAY_MS)
+    endpointBaseMs = endpointMinDelayMs !== undefined && endpointMinDelayMs <= 2000 ? endpointMinDelayMs : 500
     const interruptionMode = parseInterruptionMode(process.env.OSBORN_INTERRUPTION_MODE)
     const session = new voice.AgentSession({
       turnDetection,
@@ -5906,7 +5938,7 @@ async function main() {
           mode: 'fixed' as any,
           // Wait after STT commits before generating a reply. This is the whole flat `finalToChat` wait (#674) and the
           // mid-thought guard: lowering it cuts people off sooner. OSBORN_ENDPOINT_MIN_DELAY_MS tunes it (0-2000).
-          minDelay: endpointMinDelayMs !== undefined && endpointMinDelayMs <= 2000 ? endpointMinDelayMs : 500,
+          minDelay: endpointBaseMs,
           maxDelay: 2000,   // Force end-of-turn after 2s to prevent hangs
         },
         // Tightened gates: only commit to the pause path when the STT layer is
@@ -6653,6 +6685,11 @@ async function main() {
         const prev = userState
         userState = ev.newState
         if (ev.newState !== 'away') markUserState(ev.newState === 'speaking') // away is the idle timeout, not a stop
+        if (ev.newState !== 'away' && speechTimelineHold()) {
+          // #581: a long ramble gets a longer end-of-turn gap; a short turn keeps the base (#579)
+          const minDelay = rambleDelayMs(endpointBaseMs, speechTimeline.onUserSpeech(ev.newState === 'speaking'))
+          try { sess.updateOptions({ turnHandling: { endpointing: { minDelay, maxDelay: Math.max(2000, minDelay + 500) } } }) } catch {}
+        }
         // On a user onset over the agent's speech, log how far into its speech that landed and whether the AEC warm-up still applied
         // (the VAD path never emits overlapping_speech, so this is the barge-in timing line on a default machine).
         const overAgent = ev.newState === 'speaking' && agentState === 'speaking' && speakingSince > 0

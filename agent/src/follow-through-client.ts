@@ -8,6 +8,7 @@
  */
 import { redactSecrets } from './content/secret-rules.js'
 import { MAX_ITEM_CHARS, type LoopOrigin, type LoopSource } from './loops-ledger.js'
+import type { TangentSnapshot } from './tangent-snapshot.js'
 import type { TestedChangeDetail } from './tested-change.js'
 
 export interface FollowThroughItem {
@@ -20,6 +21,8 @@ export interface FollowThroughItem {
   turn?: number
   /** `tested_change` only: the issue's sections (#373). */
   detail?: TestedChangeDetail
+  /** `tangent` only: decisions, open questions and running work (#884). */
+  snapshot?: TangentSnapshot
 }
 
 export interface FollowThroughResult {
@@ -43,6 +46,11 @@ export function outboundText(text: string): string {
 export const outboundDetail = (d: TestedChangeDetail): TestedChangeDetail => ({
   steps: d.steps.map(outboundText).filter(Boolean), doneWhen: d.doneWhen.map(outboundText).filter(Boolean), tests: d.tests,
   ...(d.unfinished ? { unfinished: outboundText(d.unfinished) } : {}), ...(d.result ? { result: d.result } : {}),
+})
+
+/** A tangent's snapshot lines, redacted and clipped like the item text. */
+export const outboundSnapshot = (s: TangentSnapshot): TangentSnapshot => ({
+  decisions: s.decisions.map(outboundText).filter(Boolean), openQuestions: s.openQuestions.map(outboundText).filter(Boolean), running: s.running.map(outboundText).filter(Boolean),
 })
 
 /** A JSON POST to a follow-through route, signed with the machine's sync token. */
@@ -82,7 +90,7 @@ export async function postFollowThrough(
   onFailure?: (detail: string) => void,
 ): Promise<FollowThroughResult[] | 'error'> {
   // Every item leaves through here, so redaction cannot be bypassed by a caller.
-  const sent = items.map((i) => ({ ...i, text: outboundText(i.text), ...(i.detail ? { detail: outboundDetail(i.detail) } : {}) })).filter((i) => i.text)
+  const sent = items.map((i) => ({ ...i, text: outboundText(i.text), ...(i.detail ? { detail: outboundDetail(i.detail) } : {}), ...(i.snapshot ? { snapshot: outboundSnapshot(i.snapshot) } : {}) })).filter((i) => i.text)
   if (!syncToken || !frontendUrl || !repo || !sent.length) return 'error'
   try {
     const r = await postToFrontend(fetchFn, `${frontendUrl}/api/follow-through`, syncToken, { repo, items: sent }, timeoutMs)
