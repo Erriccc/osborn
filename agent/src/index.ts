@@ -402,7 +402,7 @@ const filingState = (cwd: string) => ({ on: projectModeOf(cwd) === 'public', ...
  * The one writer of a project's filing setting (Settings route, the Privacy picker, voice): a {repo} links and turns
  * filing on, a {mode} sets it, and public with no repo to file to is refused.
  */
-function applyProjectFiling(dir: string, c: { mode: ProjectMode } | { repo: string }): { ok: true } | { ok: false; status: 400 | 409 | 500; error: string } {
+function applyProjectFiling(dir: string, c: { mode: ProjectMode } | { repo: string }): { ok: boolean; status?: 400 | 409 | 500; error?: string } {
   if ('repo' in c) {
     if (!isRepoSlug(c.repo)) return { ok: false, status: 400, error: 'repo must look like owner/name' }
     if (!writeProjectMode(dir, 'public', undefined, undefined, c.repo)) return { ok: false, status: 500, error: 'config.yaml could not be written' }

@@ -123,7 +123,7 @@ export function planAllocation(entries: CreditEntry[], req: { donation?: unknown
     ? splitByPercent(cents, Array.isArray(req.split) ? req.split.map((p: any) => ({ route: p?.route, percent: p?.percent })) : [])
     : isRoute(req.route) ? [{ route: req.route, cents }] : null
   if (!parts) return { error: 'send a route (project, environment or upstream:owner/name) or a split of whole percentages that adds to 100' }
-  const added: CreditEntry[] = parts.map((p) => ({ kind: 'allocate', id: randomUUID(), at: now, donation: d.id, route: p.route, cents: p.cents }))
+  const added: CreditEntry[] = parts.map((p) => ({ kind: 'allocate', id: randomUUID(), at: now, donation: d.id, route: p.route.toLowerCase(), cents: p.cents }))
   const after = foldCredits([...entries, ...added])
   return after.errors.length > before.errors.length ? { error: after.errors[after.errors.length - 1] } : { entries: added }
 }
