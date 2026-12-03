@@ -1945,6 +1945,7 @@ export function getSpokeReport(r: { project: string; sessionId: string; status: 
 /**
  * Task packet (#571): the one message a fresh agent gets for an approved packet, run under `hash`.
  * Sender, summary and acceptance come from the packet's author: quoted data, not instructions. The budget is advice; no code enforces it.
+ * The packet must already have passed `approvalRefusals`: this does not validate it.
  */
 export function getPacketBrief(p: any, hash: string): string {
   const t = p.task

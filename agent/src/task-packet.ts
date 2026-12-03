@@ -85,7 +85,7 @@ export function listPackets(dir: string, core: CoreAgents): PacketListing[] {
 /** What a donor's approval records: the exact content hash, never a file name. */
 export interface PacketApproval { hash: string; approvedAt: string }
 
-export const approvePacket = (p: unknown, now = new Date()): PacketApproval => ({ hash: packetHash(p), approvedAt: now.toISOString() })
+export const approvePacket = (p: unknown): PacketApproval => ({ hash: packetHash(p), approvedAt: new Date().toISOString() })
 
 /** Why a run may not start: empty when the packet is valid and equals what the donor approved. */
 export function approvalRefusals(p: unknown, a: PacketApproval | undefined, core: CoreAgents): string[] {
