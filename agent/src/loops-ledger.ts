@@ -72,7 +72,7 @@ export type LoopKind =
   | 'question' | 'question_answered'
   | 'permission_pending' | 'permission_settled'
   | 'slot_refused' | 'budget_denied' | 'open_loop' | 'queued' | 'started'
-  | 'plan_file' | 'tested_change' | 'tangent'
+  | 'plan_file' | 'tested_change' | 'tangent' | 'correction'
   | 'filed' | 'recapped' | 'held' | 'judged' | 'backlog_state'
   | 'work_opened' | 'work_result' | 'work_surfaced' | 'work_delivered' | 'work_dropped'
 
@@ -234,6 +234,8 @@ const OPENS: Partial<Record<LoopKind, (r: LoopRecord) => boolean>> = {
   plan_file: () => true,
   // A change the tester tested (#373): open until filed as a user-facing issue (an unfinished one stays open there).
   tested_change: () => true,
+  // A user correction repeated across sessions (#845): open until filed as an issue.
+  correction: () => true,
   // A parked thread with its snapshot (#884): open until filed as an issue.
   tangent: () => true,
   // An instruction that found no free background slot: startable later, open until filed.
@@ -380,6 +382,8 @@ export const loopIds = {
   /** Keyed by the parked thread, so parking it again updates one issue. */
   tangent: (thread: string) => `tangent:${loopKey('tangent', thread)}`,
   /** Keyed by the experience sentence, so a retest of the same change updates one issue. */
+  /** Keyed by the correction's own key, so every session that repeats it folds onto one issue. */
+  correction: (key: string) => `correction:${key}`,
   tested: (experience: string) => `tested:${loopKey('tested_change', experience)}`,
   steward: () => 'steward',
 }
