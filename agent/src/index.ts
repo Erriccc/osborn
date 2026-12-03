@@ -1,4 +1,5 @@
 // Load environment variables FIRST before any other imports
+import { foldMaintainer, readMaintainer, sponsorView } from './maintainer-optin.js'
 import 'dotenv/config'
 // Then hydrate volume-persisted user secrets into process.env, BEFORE any
 // module that reads its keys at load time (recall-client's RECALL_REGION const,
@@ -8,12 +9,13 @@ import './boot-secrets.js'
 import { voice, initializeLogger, type Agent } from '@livekit/agents'
 import { CloudTurnDetector } from './turn-detector-shim.js'
 import { SayPacer } from './say-pacer.js'
+import { SpeechLead, formatSpeechLead, type LeadSummary } from './speech-lead.js'
 import { speechRecord, appendSpeechRecord, type SpeechOutcome, type SpeechParts } from './speech-record.js'
 import { staleIdOnConsume, isStaleBlock, heardSlice, playedSeconds, expiredChars, isExpired, ReplayScheduler, takePending, putBack, settleAfterSay, expireDecision, foldsIntoCut, appendBlock, partitionForReplay, liveBlocks, joinBlocks, totalChars, UnheardGap, type SuppressedBlock } from './stale-turn.js'
 import {
   Room, RoomEvent, RemoteParticipant, LocalParticipant, DisconnectReason, ParticipantKind,
 } from '@livekit/rtc-node'
-import { startScreenCapture, stopScreenCapture, isScreenShareVideo } from './screen-frame.js'
+import { startScreenCapture, stopScreenCapture, isScreenShareVideo, trackLabel } from './screen-frame.js'
 import { AccessToken, type VideoGrant } from 'livekit-server-sdk'
 import { cleanupGhostRoom } from './room-ghost.js'
 
@@ -70,12 +72,12 @@ import type { FastBrainPanelResult } from './pipeline-direct-llm.js'
 import { ensureClaudeAuth, applyAuthFallback, replayInFlightAuth, startClaudeAuthOnDemand, isOnDemandAuthInFlight, probeActiveProviderKey, type ActiveProvider, type KeyHealthEntry } from './claude-auth.js'
 import { statusManager } from './status-manager.js'
 import { outboundText } from './follow-through-client.js'
-import { loopIds, noticeThrottled, appendLoopRecord, appendQueuedLoop, markQueuedStarted, pendingDeliveries, staleWork, expiredWork, interruptedWork, readLoopRecords, workLedgerEnabled } from './loops-ledger.js'
+import { loopIds, noticeThrottled, pendingPoints, appendLoopRecord, appendQueuedLoop, markQueuedStarted, pendingDeliveries, staleWork, expiredWork, interruptedWork, readLoopRecords, workLedgerEnabled } from './loops-ledger.js'
 import { makeOfferer } from './loops-offer.js'
 import { decideNextSession, planSwitch, resolveSessionCwd, keepNonConversationItems, recoverySessionId as pickRecoverySessionId, warmParkKey, sessionMessagesDir, createSwitchGuard, scanSlugCwd, connectWorkingDir } from './session-switch.js'
 import { confirmGate, dryRunKey, REWIND_PREVIEW_TTL_MS, type RewindPreviewed } from './rewind-confirm.js'
 import { createSmitheryProxy, destroySmitheryProxy, parseSmitheryUrl, isSmitheryUrl, SmitheryAuthorizationError } from './smithery-proxy.js'
-import { DIRECT_MODE_PROMPT, PHONE_PERMISSION_DENIED, getSpokeReport, getUndeliveredNote, getInterruptedWorkNote, getNoiseCancelNote, getDroppedUnspokenNote, getUnheardGapNote } from './prompts.js'
+import { DIRECT_MODE_PROMPT, PHONE_PERMISSION_DENIED, getSpokeReport, getUndeliveredNote, getInterruptedWorkNote, getNoiseCancelNote, getDroppedUnspokenNote, getUnheardGapNote, getOpenPointsNote } from './prompts.js'
 import { MCP_CATALOG, readApprovalMode, isProjectMode, projectModeOf, writeApprovalMode, writeProjectMode, writeCrossProjectRecall, isRepoSlug } from './config.js'
 import { launchLibraryOnSessionEnd, launchLibrarySweep, librarySweepHealth, setLibraryLiveSessions, isContentLensEnabled, launchLoopsFlush, flushLastSessionThenExit } from './content/lens-launch.js'
 import { hasContentModelKey } from './content/content-llm.js'
@@ -92,7 +94,7 @@ import { envFlagOn, envWholeNumber, missingRequiredEnv, parseAecWarmupMs, parseI
 import { armPermissionPush, handleWatchAck, setWatchResultHandler, osbornFrontendUrl, notifyPhone, isWatchBridgeEnabled, phonePushPending, settlePermissionPush } from './pushover.js'
 import { startWatchGateway } from './watch-gateway.js'
 import { noiseGate, isShhCue } from './noise-gate.js'
-import { installDuck, DUCK_LEVEL } from './duck.js'
+import { installDuck, DUCK_LEVEL, duckRestoreMs } from './duck.js'
 import { meetingAddressing, isRoutableTarget } from './meeting-addressing.js'
 import { listSecretStatus, setSecrets, deleteSecret } from './secrets-store.js'
 import { AGENT_SELF_IDENTITY, CONNECT_ROOM_MAX_BODY, PHONE_ACTION_TYPES, PHONE_KEYPAD_APPROVALS_ENABLED, PHONE_TOOLS_ENABLED, checkControlSender, handlePhoneKeypad, isPhoneCallLive, isViewerIdentity, MEETING_CANVAS_IDENTITY, roomOccupants, VIEWER_IDENTITY_PREFIX, isPhoneRoomName, phoneAnswerAllowed, phoneRequestRoute, planConnectRoom, readBodyCapped, resolveJoin, userIdFromMetadata } from './data-sender-auth.js'
@@ -107,7 +109,7 @@ import { llm } from '@livekit/agents'
 import { z } from 'zod'
 import { closeSessionBounded } from './lib/settle-within.js'
 import { markTranscript, markReplay, markUserState, markSay, markAudio } from './turn-timing.js'
-import { speechTimeline, speechTimelineHold } from './speech-timeline.js'
+import { rambleDelayMs, speechTimeline, speechTimelineHold } from './speech-timeline.js'
 
 // ============================================================
 // PIPELINE MODE: STT (Deepgram) → Claude Agent SDK → TTS
@@ -182,7 +184,7 @@ const STORE_REPLY_TYPES: Record<string, string> = {
 // core prompts, the user's skills and the catalog. Neither answers every site's CORS. The
 // room view's token route (#383) is guarded the same way: its token hears every broadcast.
 const STORE_WRITE_PATHS = new Set(['/skills/fork', '/skills/remove', '/store/install'])
-const STORE_PATHS = new Set([...STORE_WRITE_PATHS, '/packets', '/credits', '/skills', '/skills/content', '/store/catalog', '/store/entry', '/match/repos', '/feed', '/agents', '/view-token', '/project-filing', '/recall-scope', '/backlog'])
+const STORE_PATHS = new Set([...STORE_WRITE_PATHS, '/packets', '/credits', '/maintainer-runs', '/skills', '/skills/content', '/store/catalog', '/store/entry', '/match/repos', '/feed', '/agents', '/view-token', '/project-filing', '/recall-scope', '/backlog'])
 
 // Skills shipped with the package (core: maintained by Voice Native).
 const PKG_SKILLS_DIR = join(__dirname, '..', '.claude', 'skills')
@@ -372,6 +374,7 @@ let intentionalLeave = false
 // Native barge-in duck on the live session's audio output (see duck.ts)
 let currentDuck: ReturnType<typeof installDuck> | null = null
 let duckRestoreTimer: ReturnType<typeof setTimeout> | null = null
+let duckBurstStart = 0 // when the user's current VAD speech began (0 = not speaking)
 // phoneRoom: join this caller's room (a phone call) instead of a fresh one.
 let connectRoomHook: ((phoneRoom?: string) => Promise<string>) | null = null
 // Failed fast-brain lookups are kept out of the chat; the count is on /health, shown in Settings on a cloud machine.
@@ -1057,6 +1060,14 @@ function startApiServer(workingDir: string, port: number): void {
       const { entries, refused } = readCredits(projectDirHook?.() ?? workingDir)
       const state = foldCredits(entries)
       return reply(200, refused ? { ...state, errors: [`credit log ${refused}`] } : state)
+    }
+
+    if (req.method === 'GET' && url.pathname === '/maintainer-runs') {
+      // Maintainer top-up (#567): opt-ins, declines and funded runs folded from the focused project's log (maintainerFile, under $OSBORN_HOME). Read-only; nothing writes the log yet.
+      if (unauthorized() || storeRefused(true)) return
+      const { entries, refused } = readMaintainer(projectDirHook?.() ?? workingDir)
+      const state = foldMaintainer(entries)
+      return reply(200, { ...state, runs: sponsorView(state), errors: refused ? [`maintainer log ${refused}`] : state.errors })
     }
 
     if (req.method === 'GET' && url.pathname === '/agents') {
@@ -3495,7 +3506,25 @@ async function main() {
       currentLLM.chat({ chatCtx: ctx })
     } catch (err) { console.warn(`⚠️ Unheard-text surfacing failed: ${(err as Error).message}`) }
   }
-  setInterval(() => { surfaceUndelivered(); surfaceUnheard() }, 15_000).unref()
+  // Points of a long turn the reply never covered (#455) come back once at the next quiet pause; they stay local rows.
+  function surfaceOpenPoints(): void {
+    try {
+      if (!hubIdle()) return
+      const now = Date.now()
+      if ((noticeTimes.length && now - noticeTimes[noticeTimes.length - 1] < NOTICE_GAP_MS) || now - lastUnheardAt < NOTICE_GAP_MS) return
+      const sid = currentLLM.sessionId
+      const cwd = (currentLLM as any).workingDirectory as string | undefined
+      if (!sid || !cwd) return
+      const rows = pendingPoints(readLoopRecords(sid, cwd), now, { sinceMs: ledgerStartedAt })
+      if (!rows.length) return
+      noticeTimes.push(now)
+      for (const r of rows) (currentLLM as any).recordLoop?.({ kind: 'point_surfaced', id: r.id, source: 'inferred', origin: 'system' }, sid)
+      const ctx = new llm.ChatContext()
+      ctx.addMessage({ role: 'user', content: getOpenPointsNote(rows) })
+      currentLLM.chat({ chatCtx: ctx })
+    } catch (err) { console.warn(`⚠️ Open-points surfacing failed: ${(err as Error).message}`) }
+  }
+  setInterval(() => { surfaceUndelivered(); surfaceUnheard(); surfaceOpenPoints() }, 15_000).unref()
 
   // The hub's `dispatch` tool (dispatch.ts, dispatch-tool.ts): an in-process MCP tool, so a call is structured
   // input that the permission dialog describes as it will run. Not in allowedTools, so canUseTool and the
@@ -3560,6 +3589,7 @@ async function main() {
   // to every permission request (browser and phone calls).
   let approvalMode: ApprovalMode = readApprovalMode()
   let userState = 'listening'  // Track user speech state for queue safety
+  let endpointBaseMs = 500  // the base end-of-turn gap (OSBORN_ENDPOINT_MIN_DELAY_MS), set where the session is built; a long ramble extends it (#581)
   let currentVoiceMode: VoiceMode = voiceMode  // Track active voice mode for data handlers
   // Authenticated Supabase userId from participant metadata. Used to scope
   // workspace artifact uploads to the owner's prefix in Supabase Storage.
@@ -4241,6 +4271,7 @@ async function main() {
   // all pre-queued chunks before going to listen. Safe on 1.8.1 + Soniox WebSocket
   // (the 1.4.x crash path was OpenAI HTTP fetch abort → recoverable:false — gone now).
   const activeSpeechHandles = new Set<any>()
+  const agentSpeaking = () => activeSpeechHandles.size > 0 || agentState === 'speaking'
   // Turns the user cut off: their later tts_say blocks are dropped (#456)
   let staleTurnId: string | null = null
   let bargeInPausedAt: number | null = null  // diagnostic (#483): an overlap paused the agent's audio; set until it resumes or the turn hard-interrupts
@@ -4350,7 +4381,10 @@ async function main() {
   const isCutBlock = (id?: string) => (!!id && cutTurnIds.has(id)) || isStaleBlock(staleTurnId, id, (t) => !!currentLLM?.isRetiredTurnId(t))
   let currentTts: any = null
   const sayPacer = new SayPacer<SayItem>()
+  const speechLead = new SpeechLead()  // #454: how far reply text runs ahead of playback
+  const logLead = (s: LeadSummary | null) => { if (s) console.log(formatSpeechLead(s)) }
   let sayPumpTimer: NodeJS.Timeout | null = null
+  const userTalking = () => userState === 'speaking' || speechTimeline.interimRecent()  // #720: no queued speech within 1.2 s of an interim
   function pumpSay() {
     if (sayPumpTimer) { clearTimeout(sayPumpTimer); sayPumpTimer = null }
     if (!currentSession) {
@@ -4360,13 +4394,13 @@ async function main() {
       return
     }
     while (sayPacer.ready(activeSpeechHandles.size)) {
-      // A live overlap may be a cough the SDK resumes from: wait, never park already-accepted chunks for it.
-      if (userState === 'speaking') break
+      // A live overlap may be a cough the SDK resumes from, or words are still arriving (#720): wait, never park already-accepted chunks for it.
+      if (userTalking()) break
       if (holdSay()) break
       const next = sayPacer.take()!
       if (!staleSay(next)) issueSay(next)
     }
-    if (sayPacer.size && userState === 'speaking') sayPumpTimer = setTimeout(pumpSay, 250)
+    if (sayPacer.size && userTalking()) sayPumpTimer = setTimeout(pumpSay, 250)
   }
   /** One line per outcome in the session's speech.jsonl (#694). */
   function recordSpeech(outcome: SpeechOutcome, p: SpeechParts) { appendSpeechRecord(currentLLM?.sessionId, currentLLM?.workingDirectory || workingDir, speechRecord(outcome, p)) }
@@ -4418,6 +4452,7 @@ async function main() {
   function dropSpeech() {
     currentSpeechHandle = null
     activeSpeechHandles.clear()
+    logLead(speechLead.cut())
     for (const d of sayPacer.clear()) recordSpeech('stale', { messageId: d.messageId, unheard: d.text })
     cutTurnIds.clear()
   }
@@ -4447,6 +4482,7 @@ async function main() {
           const onPlaybackStarted = () => {
             playbackStartedAt = Date.now()
             sayPacer.started()
+            speechLead.audio()
             pumpSay()
             console.log(`🔊 [${sayId}] audio first frame out (playbackStarted)`)
             markAudio()
@@ -4467,9 +4503,11 @@ async function main() {
         handle.addDoneCallback((sh: any) => {
           activeSpeechHandles.delete(sh)
           sayPacer.finished()
+          if (!sh.interrupted) logLead(speechLead.finished(data.text.length))
           if (!sh.interrupted) pumpSay()  // before the settle below: a next chunk becomes currentSpeechHandle
           if (sh.interrupted) {
             console.log(`🔇 [${sayId}] session.say INTERRUPTED`)
+            logLead(speechLead.cut())
             flushQueuedSpeech()
             const audioOutput = (currentSession as any)?.output?.audio
             const sdkTranscript = audioOutput?.lastPlaybackEvent?.synchronizedTranscript
@@ -4598,8 +4636,8 @@ async function main() {
       hasSession: !!currentSession,
       sameInterruption: lastInterruption === captured,
       hasText: !!lastInterruption?.suppressedBlocks.length,
-      agentSpeaking: activeSpeechHandles.size > 0 || agentState === 'speaking',
-      gateTriaging: noiseGate.triaging || speechTimeline.shouldHold(),  // or the user's next chunk will take the text (#581)
+      agentSpeaking: agentSpeaking(),
+      gateTriaging: noiseGate.triaging || speechTimeline.shouldHold() || speechTimeline.interimRecent(),  // or the user's next chunk will take the text (#581)
     }),
     speak: () => speakBuffered('user quiet, no new turn'),
     expire: () => {
@@ -5703,10 +5741,12 @@ async function main() {
       // Older suppressed text still pending: speak it first so a later block never
       // plays before an earlier one, and the earlier one is never lost (#539 B).
       if (lastInterruption?.suppressedBlocks.length) {
+        if (speechTimeline.interimRecent()) { appendSuppressedText(item.text, item.messageId); replayTimer.arm(); return }  // words still arriving (#720): the replay speaks both, in order
         speakBuffered('ahead of a newer block')
       }
 
       sayPacer.enqueue(item)
+      speechLead.enqueued(item.text.length)
       pumpSay()
     })
 
@@ -5804,6 +5844,7 @@ async function main() {
     }
     const aecWarmupOverrideMs = parseAecWarmupMs(process.env.OSBORN_AEC_WARMUP_MS)
     const endpointMinDelayMs = envWholeNumber(process.env.OSBORN_ENDPOINT_MIN_DELAY_MS)
+    endpointBaseMs = endpointMinDelayMs !== undefined && endpointMinDelayMs <= 2000 ? endpointMinDelayMs : 500
     const interruptionMode = parseInterruptionMode(process.env.OSBORN_INTERRUPTION_MODE)
     const session = new voice.AgentSession({
       turnDetection,
@@ -5837,7 +5878,7 @@ async function main() {
           mode: 'fixed' as any,
           // Wait after STT commits before generating a reply. This is the whole flat `finalToChat` wait (#674) and the
           // mid-thought guard: lowering it cuts people off sooner. OSBORN_ENDPOINT_MIN_DELAY_MS tunes it (0-2000).
-          minDelay: endpointMinDelayMs !== undefined && endpointMinDelayMs <= 2000 ? endpointMinDelayMs : 500,
+          minDelay: endpointBaseMs,
           maxDelay: 2000,   // Force end-of-turn after 2s to prevent hangs
         },
         // Tightened gates: only commit to the pause path when the STT layer is
@@ -6074,17 +6115,17 @@ async function main() {
     })
     room.on(RoomEvent.TrackMuted, (publication: any, participant: any) => {
       try {
-        console.log(`🔇 [ROOM-TRACK-MUTED] participant=${participant?.identity} kind=${publication?.kind} source=${publication?.source} sid=${publication?.sid} t=${new Date().toISOString()}`)
+        console.log(`🔇 [ROOM-TRACK-MUTED] participant=${participant?.identity} track=${trackLabel(publication?.kind, publication?.source)} kind=${publication?.kind} source=${publication?.source} sid=${publication?.sid} t=${new Date().toISOString()}`)
       } catch {}
     })
     room.on(RoomEvent.TrackUnmuted, (publication: any, participant: any) => {
       try {
-        console.log(`🔊 [ROOM-TRACK-UNMUTED] participant=${participant?.identity} kind=${publication?.kind} source=${publication?.source} sid=${publication?.sid} t=${new Date().toISOString()}`)
+        console.log(`🔊 [ROOM-TRACK-UNMUTED] participant=${participant?.identity} track=${trackLabel(publication?.kind, publication?.source)} kind=${publication?.kind} source=${publication?.source} sid=${publication?.sid} t=${new Date().toISOString()}`)
       } catch {}
     })
     room.on(RoomEvent.TrackSubscribed, (track: any, publication: any, participant: any) => {
       try {
-        console.log(`📥 [ROOM-TRACK-SUBSCRIBED] participant=${participant?.identity} kind=${track?.kind} source=${publication?.source} sid=${publication?.sid} t=${new Date().toISOString()}`)
+        console.log(`📥 [ROOM-TRACK-SUBSCRIBED] participant=${participant?.identity} track=${trackLabel(track?.kind, publication?.source)} kind=${track?.kind} source=${publication?.source} sid=${publication?.sid} t=${new Date().toISOString()}`)
         if (isScreenShareVideo(track, publication)) startScreenCapture(track, publication.sid)
         // Auth-prompt race fix: the "Connect Claude" prompt is published in the
         // ParticipantConnected handler ~5-6s before the browser's data channel
@@ -6103,7 +6144,7 @@ async function main() {
     })
     room.on(RoomEvent.TrackUnsubscribed, (track: any, publication: any, participant: any) => {
       try {
-        console.log(`📤 [ROOM-TRACK-UNSUBSCRIBED] participant=${participant?.identity} kind=${track?.kind} source=${publication?.source} sid=${publication?.sid} t=${new Date().toISOString()}`)
+        console.log(`📤 [ROOM-TRACK-UNSUBSCRIBED] participant=${participant?.identity} track=${trackLabel(track?.kind, publication?.source)} kind=${track?.kind} source=${publication?.source} sid=${publication?.sid} t=${new Date().toISOString()}`)
         if (isScreenShareVideo(track, publication)) stopScreenCapture(publication.sid)
       } catch {}
     })
@@ -6584,22 +6625,30 @@ async function main() {
         const prev = userState
         userState = ev.newState
         if (ev.newState !== 'away') markUserState(ev.newState === 'speaking') // away is the idle timeout, not a stop
+        if (ev.newState !== 'away' && speechTimelineHold()) {
+          // #581: a long ramble gets a longer end-of-turn gap; a short turn keeps the base (#579)
+          const minDelay = rambleDelayMs(endpointBaseMs, speechTimeline.onUserSpeech(ev.newState === 'speaking'))
+          try { sess.updateOptions({ turnHandling: { endpointing: { minDelay, maxDelay: Math.max(2000, minDelay + 500) } } }) } catch {}
+        }
         // On a user onset over the agent's speech, log how far into its speech that landed and whether the AEC warm-up still applied
         // (the VAD path never emits overlapping_speech, so this is the barge-in timing line on a default machine).
         const overAgent = ev.newState === 'speaking' && agentState === 'speaking' && speakingSince > 0
         console.log(`👤 User state: ${prev} → ${ev.newState} (agent: ${agentState})` + (overAgent ? ` [agentSpeakingForMs ${Date.now() - speakingSince}, aecWarmupRemaining ${(sess as any)._aecWarmupRemaining}]` : ''))
 
         // Native duck: drop agent TTS to DUCK_LEVEL while the user talks over it;
-        // restore 250ms after they go quiet (cancelled if they speak again).
+        // restore duckRestoreMs after they go quiet (cancelled if they speak again).
         if (ev.newState === 'speaking') {
           if (duckRestoreTimer) { clearTimeout(duckRestoreTimer); duckRestoreTimer = null }
+          duckBurstStart = Date.now()
           if (agentState === 'speaking') currentDuck?.setDuck(DUCK_LEVEL, 'user speaking')
         } else {
+          const holdMs = duckRestoreMs(duckBurstStart > 0 ? Date.now() - duckBurstStart : null)
+          duckBurstStart = 0
           if (duckRestoreTimer) clearTimeout(duckRestoreTimer)
           duckRestoreTimer = setTimeout(() => {
             duckRestoreTimer = null
             currentDuck?.setDuck(1, 'user quiet')
-          }, 250)
+          }, holdMs)
         }
 
         if (ev.newState === 'speaking' && agentState === 'speaking') {
@@ -6679,7 +6728,7 @@ async function main() {
         const words = wordCount(t)
         const tag = isFinal ? '📝 FINAL' : '✏️  interim'
         markTranscript(isFinal)
-        speechTimeline.onTranscript(words)
+        speechTimeline.onTranscript(words, Date.now(), isFinal, agentSpeaking())
         interimRelay.onTranscript(t, isFinal)
         console.log(`${tag} transcript (${words}w, ${t.length}c) [${new Date().toISOString()}]: "${t.slice(0, 120)}${t.length > 120 ? '…' : ''}"`)
       })

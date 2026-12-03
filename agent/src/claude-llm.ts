@@ -31,6 +31,7 @@ import { monitorEventLoopDelay } from 'node:perf_hooks'
 import { stewardGate } from './steward-gate.js'
 import { issueGate } from './issue-gate.js'
 import { addressedPoints, turnPoints } from './points.js'
+import { testedChangeRecord } from './tested-change.js'
 import { appendLoopRecord, classifyPromptOrigin, diffTodos, extractAsks, loopIds, MAX_PROMPT_BYTES, namesThread, parkableThreads, planFileRecord, readLoopRecords, takeLoopsRecap, workLedgerEnabled, type LoopRecordInput, type SpokenLine } from './loops-ledger.js'
 import { stripInjected } from './content/lens-strip.js'
 import { outboundText } from './follow-through-client.js'
@@ -2953,7 +2954,7 @@ class ClaudeLLMStream extends llm.LLMStream {
                 } else if (toolName === 'AskUserQuestion' && input?.tool_use_id) {
                   this.#llmRef.recordLoop({ kind: 'question_answered', id: loopIds.question(String(input.tool_use_id)) }, sid)
                 } else if (toolName === 'Write' && isSafeArtifactPath(String((toolInput as any)?.file_path ?? ''))) {
-                  // A plan or findings file written to the session workspace becomes a follow-through item, filed as an issue at the next flush (#451).
+                  // A plan or findings file written to the session workspace becomes a follow-through item (#451); the flush files it as an issue only in public mode, and an inferred item is held for a public repo.
                   const planRec = planFileRecord(String((toolInput as any).file_path), (toolInput as any).content)
                   if (planRec) this.#llmRef.recordLoop(planRec, sid)
                 }
@@ -3446,6 +3447,9 @@ class ClaudeLLMStream extends llm.LLMStream {
                 // A writer's or tester's return as a transcript entry (#212), same sidecar.
                 const result = agentResultRecord(String(at), atRole, msg)
                 if (result) {
+                  // A tested change becomes a follow-through item (#373); the flush files it only for a public project.
+                  const tested = atRole === 'tester' ? testedChangeRecord(msg) : null
+                  if (tested) this.#llmRef.recordLoop(tested, input?.session_id)
                   this.#recordSteward(result)
                   this.#eventEmitter.emit('agent_result', result)
                   if (input?.agent_id) this.#llmRef.noteWorkShown(loopIds.work(String(input.agent_id)), input?.session_id)
