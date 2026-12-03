@@ -87,7 +87,7 @@ export async function flushSession(sessionId: string, cwd: string, deps: FlushDe
     const repoKey = repo.toLowerCase()
     const heldHere = new Set(records.filter((r) => r.kind === 'held' && r.repo?.toLowerCase() === repoKey).map((r) => r.id))
     const repoPublic = heldHere.size > 0
-    const items = orderForDispatch(open.filter((i) => !(repoPublic && i.source !== 'explicit') && !heldHere.has(i.id)))
+    const items = orderForDispatch(open.filter((i) => !(repoPublic && i.source !== 'explicit' && i.kind !== 'tested_change') && !heldHere.has(i.id)))
       .slice(0, MAX_BATCH)
     if (!items.length) return { status: 'nothing', filed: 0 }
     const syncToken = deps.syncToken ?? process.env.OSBORN_SYNC_TOKEN
@@ -101,7 +101,7 @@ export async function flushSession(sessionId: string, cwd: string, deps: FlushDe
       const key = loopKey(it.kind, it.kind === 'plan_file' ? `${sessionId} ${it.id}` : it.text)
       if (byKey.has(key)) continue
       byKey.set(key, it.id)
-      payload.push({ key, kind: it.kind, text: it.text, source: it.source, origin: it.origin, ...(typeof it.turn === 'number' ? { turn: it.turn } : {}) })
+      payload.push({ key, kind: it.kind, text: it.text, source: it.source, origin: it.origin, ...(typeof it.turn === 'number' ? { turn: it.turn } : {}), ...(it.detail ? { detail: it.detail } : {}) })
     }
     if (!payload.length) return { status: 'nothing', filed: 0 }
 

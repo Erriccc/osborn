@@ -8,6 +8,7 @@
  */
 import { redactSecrets } from './content/secret-rules.js'
 import { MAX_ITEM_CHARS, type LoopOrigin, type LoopSource } from './loops-ledger.js'
+import type { TestedChangeDetail } from './tested-change.js'
 
 export interface FollowThroughItem {
   /** loopKey: 12 hex, the dedup key in the issue body. */
@@ -17,6 +18,8 @@ export interface FollowThroughItem {
   source: LoopSource
   origin: LoopOrigin
   turn?: number
+  /** `tested_change` only: the issue's sections (#373). */
+  detail?: TestedChangeDetail
 }
 
 export interface FollowThroughResult {
@@ -35,6 +38,12 @@ export function outboundText(text: string): string {
   const t = redactSecrets(String(text || '')).replace(/\s+/g, ' ').trim()
   return t.length > MAX_ITEM_CHARS ? t.slice(0, MAX_ITEM_CHARS - 1) + '…' : t
 }
+
+/** A tested change's sections, each string redacted and clipped like the item text; test paths pass as they are (the route checks them). */
+export const outboundDetail = (d: TestedChangeDetail): TestedChangeDetail => ({
+  steps: d.steps.map(outboundText).filter(Boolean), doneWhen: d.doneWhen.map(outboundText).filter(Boolean), tests: d.tests,
+  ...(d.unfinished ? { unfinished: outboundText(d.unfinished) } : {}), ...(d.result ? { result: d.result } : {}),
+})
 
 /** A JSON POST to a follow-through route, signed with the machine's sync token. */
 const postToFrontend = (fetchFn: typeof fetch, url: string, syncToken: string, body: unknown, timeoutMs: number) => fetchFn(url, {
@@ -69,7 +78,7 @@ export async function postFollowThrough(
   onFailure?: (detail: string) => void,
 ): Promise<FollowThroughResult[] | 'error'> {
   // Every item leaves through here, so redaction cannot be bypassed by a caller.
-  const sent = items.map((i) => ({ ...i, text: outboundText(i.text) })).filter((i) => i.text)
+  const sent = items.map((i) => ({ ...i, text: outboundText(i.text), ...(i.detail ? { detail: outboundDetail(i.detail) } : {}) })).filter((i) => i.text)
   if (!syncToken || !frontendUrl || !repo || !sent.length) return 'error'
   try {
     const r = await postToFrontend(fetchFn, `${frontendUrl}/api/follow-through`, syncToken, { repo, items: sent }, timeoutMs)
