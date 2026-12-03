@@ -176,6 +176,9 @@ function AgentResultCard({ data }: { data: AgentResultRecord }) {
           <span className="px-1.5 py-0.5 rounded border border-border-subtle text-[10px] text-text-muted shrink-0">{data.role}</span>
         )}
         <span className="min-w-0 flex-1 truncate text-text-primary">{firstLine}</span>
+        {data.checkedBy && (
+          <span className="px-1.5 py-0.5 rounded border border-border-subtle text-[10px] text-text-muted shrink-0" title={`The ${data.checkedBy} checks this before it is relied on; the full text is here now.`}>being checked</span>
+        )}
         {more && (
           <svg className="w-3 h-3 mt-0.5 text-text-muted shrink-0 transition-transform group-open:rotate-90" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden>
             <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
