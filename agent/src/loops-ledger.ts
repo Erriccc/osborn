@@ -26,6 +26,7 @@ import { acquireLock, claudeDir, releaseLock } from './content/lens-paths.js'
 import { clip } from './content/lens-ingest.js'
 import { terms } from './stopwords.js'
 import { githubIssueBase } from './steward-verdict.js'
+import type { TestedChangeDetail } from './tested-change.js'
 
 const LOOPS_FILE = 'loops.jsonl'
 export const LOOPS_LOCK = 'loops.flush.lock'
@@ -70,7 +71,7 @@ export type LoopKind =
   | 'question' | 'question_answered'
   | 'permission_pending' | 'permission_settled'
   | 'slot_refused' | 'budget_denied' | 'open_loop' | 'queued' | 'started'
-  | 'plan_file'
+  | 'plan_file' | 'tested_change'
   | 'filed' | 'recapped' | 'held' | 'judged' | 'backlog_state'
   | 'work_opened' | 'work_result' | 'work_surfaced' | 'work_delivered' | 'work_dropped'
 
@@ -81,6 +82,8 @@ export interface LoopRecord {
   /** The item this record opens or changes. */
   id?: string
   text?: string
+  /** `tested_change`: the issue's steps, done-when, test files and what is left (tested-change.ts). */
+  detail?: TestedChangeDetail
   source?: LoopSource
   origin?: LoopOrigin
   /** Written by the foreground voice session: the only records that may file. */
@@ -125,6 +128,7 @@ export interface LoopItem {
   turn?: number
   at: string
   open: boolean
+  detail?: TestedChangeDetail
   filedUrl?: string
   filedAt?: string
   recapped?: boolean
@@ -224,6 +228,8 @@ const OPENS: Partial<Record<LoopKind, (r: LoopRecord) => boolean>> = {
   open_loop: () => true,
   // A plan, spec or findings file written to the session workspace (#451): open until filed as an issue.
   plan_file: () => true,
+  // A change the tester tested (#373): open until filed as a user-facing issue (an unfinished one stays open there).
+  tested_change: () => true,
   // An instruction that found no free background slot: startable later, open until filed.
   queued: () => true,
   // The queued item was sent (the hub's dispatch matched it): closed, so it is neither offered nor filed.
@@ -289,7 +295,8 @@ export function foldLoops(records: LoopRecord[]): Map<string, LoopItem> {
       id: r.id, kind: r.kind, text: '', source: 'inferred', origin, fg: false, at: r.at, open: true,
     }
     // A plan file rewritten with Write keeps its newest text until it is filed.
-    if (r.text && (!prev || !item.text || (r.kind === 'plan_file' && !item.filedUrl))) item.text = r.text
+    if (r.text && (!prev || !item.text || ((r.kind === 'plan_file' || r.kind === 'tested_change') && !item.filedUrl))) item.text = r.text
+    if (r.detail && !item.filedUrl) item.detail = r.detail
     if (!prev) {
       // Only a user's own words can be explicit.
       item.source = r.source === 'explicit' && origin === 'user_mic' ? 'explicit' : 'inferred'
@@ -360,6 +367,8 @@ export const loopIds = {
   parked: (thread: string) => `parked:${loopKey('parked', thread)}`,
   openLoop: (text: string) => `open_loop:${loopKey('open_loop', text)}`,
   queued: (project: string, instruction: string) => `queued:${loopKey('queued', `${project} ${instruction}`)}`,
+  /** Keyed by the experience sentence, so a retest of the same change updates one issue. */
+  tested: (experience: string) => `tested:${loopKey('tested_change', experience)}`,
   steward: () => 'steward',
 }
 
@@ -657,7 +666,7 @@ export function takeLoopsRecap(workingDir: string, max = RECAP_MAX, skipSession?
         // Filing happens after a session ends, so the live session still hears of its own filed items.
         if (item.filedUrl) filed.push({ sessionId, item })
         // An unfiled plan file (incognito never files it) is no pending work to recap.
-        else if (item.open && sessionId !== skipSession && item.kind !== 'plan_file') unfiled.push({ sessionId, item })
+        else if (item.open && sessionId !== skipSession && item.kind !== 'plan_file' && item.kind !== 'tested_change') unfiled.push({ sessionId, item })
       }
     }
     // Equal timestamps fall back to the id so the order does not depend on directory listing order.
