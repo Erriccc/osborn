@@ -3180,6 +3180,7 @@ function VoiceRoomInner({
           base64 = canvas.toDataURL('image/jpeg', 0.6)
         }
 
+        URL.revokeObjectURL(img.src)
         resolve(base64)
       }
 
