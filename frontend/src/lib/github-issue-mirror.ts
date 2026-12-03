@@ -22,6 +22,7 @@
 
 import { createHash } from 'crypto'
 import { redactSecrets } from './redactSecrets'
+import { githubToken, githubTokenConfigured } from './github-app-token'
 
 export type MirrorReportType = 'bug' | 'feature'
 export type MirrorReportSeverity = 'low' | 'medium' | 'high' | 'critical'
@@ -49,10 +50,8 @@ const GITHUB_API = 'https://api.github.com'
 export const REPO = (process.env.GITHUB_REPO || 'Erriccc/osborn').trim()
 const USER_REPORT_LABEL = 'user-report'
 
-function token(): string | null {
-  const t = (process.env.GITHUB_TOKEN || process.env.GITHUB_PERSONAL_ACCESS_TOKEN || '').trim()
-  return t || null
-}
+// GITHUB_TOKEN when set, else a GitHub App installation token (#949).
+const token = (): Promise<string | null> => githubToken(REPO)
 
 function ghHeaders(tok: string): Record<string, string> {
   return {
@@ -199,7 +198,7 @@ async function findOpenDuplicate(tok: string, fp: string): Promise<number | null
 // succeeded; mirroring is a best-effort downstream sync. No-ops (returns skipped)
 // when no token is configured, so dev/un-configured deploys behave normally.
 export async function mirrorReportToGitHub(report: MirrorReport): Promise<MirrorResult> {
-  const tok = token()
+  const tok = await token()
   if (!tok) return { ok: true, action: 'skipped', reason: 'GITHUB_TOKEN not configured' }
   if (!report?.title || !report?.description) {
     return { ok: true, action: 'skipped', reason: 'missing title/description' }
@@ -393,7 +392,7 @@ async function findFollowUpByLabel(tok: string, repo: string, tokenStr: string):
 export interface KnownIssue { number: number; title: string; state: 'open' | 'closed'; notPlanned?: boolean; url: string }
 /** The repo's 100 most recently updated issues, open and closed (never pull requests), for the issue filer's duplicate check. */
 export async function listKnownIssues(repo: string): Promise<KnownIssue[] | null> {
-  const tok = token()
+  const tok = await token()
   if (!tok) return null
   const rows = await listIssueRows(tok, repo, 'state=all&sort=updated&direction=desc&per_page=100')
   return rows && rows
@@ -409,7 +408,7 @@ export type FollowUpResult = { ok: true; action: 'created' | 'skipped'; url: str
  */
 export async function repoAccess(repo: string): Promise<{ canPush: boolean; isPrivate: boolean }> {
   const none = { canPush: false, isPrivate: false }
-  const tok = token()
+  const tok = await token()
   if (!tok) return none
   try {
     const res = await fetch(`${GITHUB_API}/repos/${repo}`, { headers: ghHeaders(tok), ...withTimeout(FOLLOW_UP_FETCH_MS) })
@@ -421,7 +420,7 @@ export async function repoAccess(repo: string): Promise<{ canPush: boolean; isPr
   }
 }
 
-export const githubConfigured = (): boolean => token() !== null
+export const githubConfigured = (): boolean => githubTokenConfigured()
 
 // One create per (repo, key) at a time in this server process.
 const inFlight = new Map<string, Promise<FollowUpResult>>()
@@ -440,7 +439,7 @@ export function fileFollowUp(repo: string, item: FollowUpItem): Promise<FollowUp
 }
 
 async function fileFollowUpOnce(repo: string, item: FollowUpItem): Promise<FollowUpResult> {
-  const tok = token()
+  const tok = await token()
   if (!tok) return { ok: false, error: 'GITHUB_TOKEN not configured' }
   const tokenStr = fingerprintToken(item.key)
   try {
@@ -482,7 +481,7 @@ export interface FounderItem {
 
 /** Open issues and PRs labelled needs:founder, with their comments newer than `since`. Null on any failure. */
 export async function listFounderQueue(repo: string, since: string | null): Promise<FounderItem[] | null> {
-  const tok = token()
+  const tok = await token()
   if (!tok) return null
   try {
     const res = await fetch(`${GITHUB_API}/repos/${repo}/issues?labels=${encodeURIComponent(FOUNDER_LABEL)}&state=open&sort=updated&direction=desc&per_page=20`, { headers: ghHeaders(tok), ...withTimeout(FOLLOW_UP_FETCH_MS) })
@@ -511,7 +510,7 @@ export type FounderAnswerResult = { ok: true; url: string; labelRemoved: boolean
 
 /** Posts the owner's answer as a comment (which re-triggers the worker's issue_comment run), then removes needs:founder. */
 export async function postFounderAnswer(repo: string, number: number, text: string): Promise<FounderAnswerResult> {
-  const tok = token()
+  const tok = await token()
   if (!tok) return { ok: false, error: 'not configured' }
   try {
     const res = await fetch(`${GITHUB_API}/repos/${repo}/issues/${number}/comments`, {
