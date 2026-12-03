@@ -61,7 +61,8 @@ def ci_gate():
     state = state.split(" ")[0]
     if state != "success":
         deny(f"Refused: the agent-review check is not green on PR #{m.group(1)}'s head ({state or 'not found'}). "
-             "Wait for it with `gh pr checks <pr> --watch`, fix its findings and push; the PR stays a draft until then.")
+             "Do not wait for it: fix its findings if any, push and hand off; the PR stays a draft until then, and a "
+             "wrap-up run marks it ready once every check is green.")
     sys.exit(0)
 CI = os.environ.get("GITHUB_ACTIONS") == "true"
 if not CI and tool == "Bash" and re.search(r"\bGITHUB_ACTIONS\s*=", cmd):
