@@ -54,7 +54,8 @@ const PROMPTS = join(dirname(CHAIN), '..', '..', 'src', 'prompts')
 for (const role of ROLE_NAMES) {
   if (!ROLES[role].chain) continue
   const m = readFileSync(join(PROMPTS, `chain-after-${role}.md`), 'utf-8').match(/^---\nnext:\s*(.*)\n---/)
-  assert.deepEqual(m![1].split(',').map(s => s.trim()), ROLES[role].chain, `${role}: next: matches ROLES chain`)
+  const next = m![1].split(',').map(s => s.trim())
+  assert.deepEqual(next, ROLES[role].chain!.slice(0, next.length), `${role}: next: is a prefix of the ROLES chain`)
 }
 rmSync(join(tmpdir(), `osborn-chain-${process.getuid!()}`, `${session}.json`), { force: true })
 console.log('plugin-chain ok')

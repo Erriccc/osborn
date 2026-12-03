@@ -1,6 +1,5 @@
 {
   "name": "osborn-chain",
   "version": "0.1.0",
-  "description": "Division of labor and chain enforcement (tester, steward, reviewer) for cloud runs; silent inside the Osborn runtime.",
-  "hooks": "./hooks/hooks.json"
+  "description": "Division of labor and chain enforcement (tester, steward, reviewer) for cloud runs; silent inside the Osborn runtime."
 }

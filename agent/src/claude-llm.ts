@@ -2671,8 +2671,7 @@ class ClaudeLLMStream extends llm.LLMStream {
 
       const sdkOptions: Options = {
         cwd: this.#opts.workingDirectory,
-        // osborn-recall reads OSBORN_RECALL_SCOPE as the active project (#657).
-        // OSBORN_RUNTIME silences the cloud plugin's chain hooks: this runtime enforces the chain itself.
+        // osborn-recall reads OSBORN_RECALL_SCOPE as the active project (#657); OSBORN_RUNTIME mutes the cloud chain hooks.
         env: { ...process.env, OSBORN_RUNTIME: '1', ...(this.#opts.workingDirectory ? { OSBORN_RECALL_SCOPE: this.#opts.workingDirectory } : {}) },
         permissionMode: this.#opts.permissionMode,
         allowedTools,

@@ -49,8 +49,11 @@ def chain_file(role):
 
 def state_path(session):
     safe = re.sub(r"[^A-Za-z0-9_-]", "_", session or "none")
-    d = os.path.join(tempfile.gettempdir(), "osborn-chain-%d" % os.getuid())
+    uid = getattr(os, "getuid", lambda: 0)()
+    d = os.path.join(tempfile.gettempdir(), "osborn-chain-%d" % uid)
     os.makedirs(d, mode=0o700, exist_ok=True)
+    if hasattr(os, "getuid") and os.stat(d).st_uid != uid:
+        d = tempfile.mkdtemp(prefix="osborn-chain-")
     return os.path.join(d, "%s.json" % safe)
 
 
@@ -77,10 +80,11 @@ def handle(event, data):
     st = load(session)
     if event == "post-tool":
         tin = data.get("tool_input") or {}
-        if tin.get("run_in_background"):
-            return 0, "", ""
         agent = ALIASES.get(tin.get("subagent_type") or "", tin.get("subagent_type") or "")
         st["owed"] = [s for s in st["owed"] if s != agent]
+        if tin.get("run_in_background"):
+            save(session, st)
+            return 0, "", ""
         found = chain_file(agent)
         out = ""
         if found:
