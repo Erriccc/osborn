@@ -7,6 +7,9 @@ import { terms } from '../agent/src/stopwords.js'
 import { FOLLOW_THROUGH_LABEL, REPO } from '../frontend/src/lib/github-issue-mirror.js'
 
 export const DAY = 864e5
+/** docs/issue-sweep-config.json, and the issues it parks or leaves for a founder decision (no sweep entry, no fan-out run). */
+export const readConfig = () => JSON.parse(readFileSync(new URL('../docs/issue-sweep-config.json', import.meta.url), 'utf8'))
+export const skipSet = (config: { parked?: number[]; founderDecision?: number[] } = {}) => new Set<number>([...(config.parked ?? []), ...(config.founderDecision ?? [])])
 const CLAIM = /^claim:\s+(\S+)\s+(\S+)\s+(\S+?)[.,;]*[ \t]*$/m
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/
 
@@ -34,7 +37,7 @@ const claimed = (i) => labelNames(i).includes('q:claimed')
 
 /** issues: open issues (no PRs); prs: merged PRs {number,title,body}; comments: {[issue#]: [{body,created_at}]}; branches: branch names */
 export function sweep({ issues, prs, openPrs = [] as any[], branches = [] as string[], comments = {}, config = {} as { parked?: number[]; founderDecision?: number[] }, now = Date.now(), dupThreshold = 0.5 }) {
-  const skip = new Set([...(config.parked ?? []), ...(config.founderDecision ?? [])])
+  const skip = skipSet(config)
   const open = issues.filter((i) => !skip.has(i.number))
   const age = (i) => (now - Date.parse(i.created_at)) / DAY
   const idle = (i) => (now - Date.parse(i.updated_at)) / DAY
@@ -513,7 +516,7 @@ export const ghSend = (method: string, path: string, body: object) =>
 const isMain = process.argv[1] === fileURLToPath(import.meta.url)
 if (isMain && process.argv.includes('--continue')) console.log(continueCli(process.argv))
 else if (isMain) {
-  const config = JSON.parse(readFileSync(new URL('../docs/issue-sweep-config.json', import.meta.url), 'utf8'))
+  const config = readConfig()
   const items = gh(`repos/${REPO}/issues?state=open&per_page=100`)
   const issues = items.filter((i) => !i.pull_request)
   const closedPrs = gh(`repos/${REPO}/pulls?state=closed&per_page=100`)

@@ -197,15 +197,17 @@ try {
     // The only gh api allowlisted: the exact comment edit (never a wildcard gh api).
     assert.deepEqual(wf.match(/"Bash\(gh api[^"]*\)"/g), ['"Bash(gh api --method PATCH repos/${{ github.repository }}/issues/comments/* -F body=@scratch/*)"'])
   })
-  t('the claude step lets only the loop App and github-actions[bot] dispatches through', () => {
+  t('the claude step lets only the loop App dispatches through', () => {
     const wf = parseYaml(readFileSync(join(ROOT, '.github', 'workflows', 'issue-agent.yml'), 'utf8'))
     const step = Object.values<any>(wf.jobs).flatMap((j) => j.steps ?? []).find((s: any) => s.id === 'claude')
-    // BOTS (scripts/issue-sweep.ts) is the one list; the workflows cannot import it, so they are checked against it.
-    assert.deepEqual(step.with.allowed_bots.split(',').map((b: string) => `${b}[bot]`).sort(), [...BOTS].sort())
+    // Only the loop App (one of BOTS, scripts/issue-sweep.ts) dispatches: a branch workflow's GITHUB_TOKEN can dispatch
+    // as github-actions[bot], so that bot is not let through.
+    const app = BOTS.filter((b) => b !== 'github-actions[bot]')
+    assert.deepEqual(step.with.allowed_bots.split(',').map((b: string) => `${b}[bot]`).sort(), app)
     // With allowed_bots the action keeps its earlier permission defaults unless auto is set (#784, run 47027091825).
     assert.match(step.with.claude_args, /(^|\s)--permission-mode auto(\s|$)/)
     const gate = String(wf.jobs.target.if)
-    assert.deepEqual([...gate.matchAll(/sender\.login == '([^']+\[bot\])'/g)].map((m) => m[1]).sort(), [...BOTS].sort())
+    assert.deepEqual([...gate.matchAll(/sender\.login == '([^']+\[bot\])'/g)].map((m) => m[1]).sort(), app)
     // Wildcards on the sender only: the user-report label guard (#683) uses contains() on labels.
     assert.doesNotMatch(gate, /(contains|startsWith|endsWith)\((?:[^()]|\([^()]*\))*sender\.login|sender\.login\s*==\s*'[^']*\*/, 'no wildcard bot match')
     const retry = readFileSync(join(ROOT, '.github', 'workflows', 'agent-ci-retry.yml'), 'utf8')
