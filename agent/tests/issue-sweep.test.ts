@@ -74,7 +74,7 @@ assert.deepEqual(notDone('- [ ] before\nNot done\n- [ ] a\n* [ ] b\n- [x] c'), [
 const md = renderLedger(l, [[1, 2]], 'https://github.com/o/r', new Date(now))
 assert.ok(md.startsWith(LEDGER_MARKER))
 assert.match(md, /## Waiting on you \(3\)/)
-assert.match(md, /## Merge next\n\n.*\n\n1\. \[#26\]/)
+assert.match(md, /## Merge next \(2\)\n\n.*\n\n1\. \[#26\]/)
 assert.match(md, /\[#24\]\(https:\/\/github\.com\/o\/r\/pull\/24\) Agent PR: \*\*waiting on you\*\*/)
 assert.match(md, /Merged with Refs: \[#30\]/)
 assert.match(md, /## Likely duplicates \(1\)\n- \[#1\]/)
