@@ -3278,11 +3278,11 @@ class ClaudeLLMStream extends llm.LLMStream {
                 const prepassP = fromSubagent ? null : buildPrepassInjection(sid, this.#opts.workingDirectory, String(input?.prompt || ''), recallP.then(() => recalledIds))
                 const recalled = await recallP
                 const recallMs = Date.now() - hookT0
+                const recallTimedOut = backstopFired // read now: the timer still fires after recall wins, during the pre-pass and nudge waits
                 const prepass = prepassP ? await prepassP : null
                 const prepassBlock = prepass?.block ?? ''
                 if (prepass) console.log(`[prepass] queries=${prepass.queries.length} hit=${prepassBlock ? 'yes' : 'no'} ms=${prepass.ms} addedMs=${Math.max(0, Date.now() - hookT0 - recallMs)}`)
                 sweepStore()
-                const recallTimedOut = backstopFired // read now: the timer still fires after recall wins, during the nudge's wait
                 // Lightweight machine-load nudge (main agent only). Cheap synchronous
                 // snapshot, prepended so it's present even when recall degrades under load.
                 // Advisory only — never caps/refuses a dispatch.
