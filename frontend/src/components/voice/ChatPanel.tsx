@@ -101,6 +101,13 @@ export function ChatPanel({
     // it appears so a request never surfaces off-screen below the fold.
   }, [messages, activeResearch, pendingPermission])
 
+  // A new user turn while replaying ends the replay, so the live answer is never hidden.
+  const lastUserId = useMemo(() => [...allRows].reverse().find(r => r.role === 'user')?.id ?? null, [allRows])
+  const seenUserId = useRef(lastUserId)
+  useEffect(() => {
+    if (lastUserId !== seenUserId.current) { seenUserId.current = lastUserId; setReplayAt(null) }
+  }, [lastUserId])
+
   // Entering, stepping or leaving a replay lands on the end of what is shown.
   useEffect(() => {
     if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight

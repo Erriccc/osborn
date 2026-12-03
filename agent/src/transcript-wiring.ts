@@ -239,6 +239,7 @@ function noteSafe(s: unknown): string {
  */
 export class ClientNoteQueue {
   #favorites = new Map<string, FavoriteChange>()
+  #restored = ''
   constructor(private max = 20) {}
 
   favoriteChanged(raw: FavoriteChange): void {
@@ -259,15 +260,22 @@ export class ClientNoteQueue {
     }
   }
 
-  get size(): number { return this.#favorites.size }
-  clear(): void { this.#favorites.clear() }
+  /** The user restored project files to an earlier prompt (#779): the agent's view of them is stale. */
+  filesRestored(files: string[]): void {
+    const names = files.slice(0, 20).map(noteSafe).filter(Boolean).join(', ')
+    this.#restored = `[files-restored] The user restored project files to an earlier prompt, so edits made after it are gone${names ? ` (files changed back: ${names})` : ''}. Re-read a file before relying on what you wrote earlier.`
+  }
+
+  get size(): number { return this.#favorites.size + (this.#restored ? 1 : 0) }
+  clear(): void { this.#favorites.clear(); this.#restored = '' }
 
   /** Return the pending notes as one hidden-context block and clear them; '' when none. */
   drain(): string {
-    if (this.#favorites.size === 0) return ''
+    if (this.size === 0) return ''
     const lines = [...this.#favorites.values()].map((f) =>
       `[favorited] The user favorited the file ${f.fileName}${f.filePath !== f.fileName ? ` (${f.filePath})` : ''}.`)
-    this.#favorites.clear()
+    if (this.#restored) lines.push(this.#restored)
+    this.clear()
     return [
       '<system-reminder>',
       'Client notices since the last turn (UI actions, not something the user said; no reply needed unless relevant):',

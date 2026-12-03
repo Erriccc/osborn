@@ -59,4 +59,5 @@ assert.equal(checkpointAt(dup, 'da', [{ id: 'cp3', text: 'run the tests' }]), nu
 const long = 'a'.repeat(299) + ' tail of a long prompt'
 assert.deepEqual(checkpointAt([ur('l1', long)], 'l1', [{ id: 'cl', text: long.slice(0, 300), clipped: true }]), { rowId: 'l1', checkpointId: 'cl' })
 assert.equal(checkpointAt([ur('l2', 'fix the bug please')], 'l2', [{ id: 'cs', text: 'fix the bug' }]), null)
+assert.deepEqual(checkpointAt([ur('f1', 'fix this\n\n[File: a.txt]\nhello')], 'f1', [{ id: 'cf', text: 'fix this' }]), { rowId: 'f1', checkpointId: 'cf' }, 'a prompt with an attachment pairs')
 console.log('key-moments replay: ok')

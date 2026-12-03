@@ -29,7 +29,7 @@ function RestorePanel({ checkpointId, prompt, state, onStep }: { checkpointId: s
           <button onClick={() => onStep('close', checkpointId)} className={btn}>Cancel</button>
         </div>
       </div>)}
-      {mine?.phase === 'done' && <div className="flex items-center gap-2"><span>Restore finished (changes made by shell commands are not restored). The chat is unchanged and the agent is not told, so mention it in your next message.</span><button onClick={() => onStep('close', checkpointId)} className={btn}>Close</button></div>}
+      {mine?.phase === 'done' && <div className="flex items-center gap-2"><span>Restore finished (changes made by shell commands are not restored). The chat is unchanged and the agent is told on your next message.</span><button onClick={() => onStep('close', checkpointId)} className={btn}>Close</button></div>}
       {mine?.phase === 'error' && <div className="flex items-center gap-2"><span className="text-red-400">{mine.error}</span><button onClick={() => onStep('close', checkpointId)} className={btn}>Close</button></div>}
     </div>
   )

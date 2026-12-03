@@ -6,6 +6,7 @@ import { clip as clipTo } from './outputs-model'
 import { userBubbleText } from './chat-echo'
 import { redactSecrets } from './redactSecrets'
 import { norm } from './claude-output'
+import { echoMatchKey } from './chat-echo'
 
 export type MomentKind = 'verdict' | 'blocked' | 'result' | 'file' | 'decision' | 'compaction'
 
@@ -118,12 +119,12 @@ export interface PromptCheckpoint { id: string; text: string; clipped?: boolean 
 export function checkpointAt(rows: { id: string; role: string; content: string }[], rowId: string, checkpoints: PromptCheckpoint[]): { rowId: string; checkpointId: string } | null {
   const i = rows.findIndex(r => r.id === rowId)
   const upto = i < 0 ? rows : rows.slice(0, i + 1)
-  const cn = checkpoints.map(c => ({ t: norm(c.text), clipped: c.clipped }))
+  const cn = checkpoints.map(c => ({ t: echoMatchKey(c.text) ?? '', clipped: c.clipped }))
   for (let k = upto.length - 1; k >= 0; k--) {
     const r = upto[k]
     if (r.role !== 'user') continue
-    const text = norm(r.content)
-    if (!text || rows.filter(x => x.role === 'user' && norm(x.content) === text).length > 1) continue
+    const text = echoMatchKey(r.content)
+    if (!text || rows.filter(x => x.role === 'user' && echoMatchKey(x.content) === text).length > 1) continue
     const hits = cn.flatMap((c, n) => (c.t && (c.t === text || (c.clipped && text.startsWith(c.t))) ? [n] : []))
     if (hits.length === 1) return { rowId: r.id, checkpointId: checkpoints[hits[0]].id }
   }
