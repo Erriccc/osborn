@@ -10,8 +10,8 @@ import { envFlagUnlessOff } from './env-keys.js'
 
 /** Post-commit speech younger than this still counts as "the thought continues". */
 export const CONTINUATION_WINDOW_MS = 6_000
-/** A transcript needs this many words to count as speech: echo and noise show up as 1-2 word fragments (index.ts user_input_transcribed). */
-export const MIN_WORDS = 3
+/** A transcript counts as the user's speech only with 3+ words (echo and noise show up as 1-2 word fragments, index.ts user_input_transcribed) and not while the agent speaks (its own echo). */
+export const countsAsSpeech = (words: number, agentSpeaking: boolean): boolean => words >= 3 && !agentSpeaking
 
 /** On unless OSBORN_SPEECH_TIMELINE_HOLD=off|0|false|no (kill switch): hold reply blocks while the user continues, and note it in the next turn. */
 export const speechTimelineHold = (env: NodeJS.ProcessEnv = process.env): boolean => envFlagUnlessOff(env.OSBORN_SPEECH_TIMELINE_HOLD)
@@ -35,7 +35,7 @@ export class SpeechTimeline {
    * of the thought); never under 3 words or while the agent speaks (its own echo).
    */
   onTranscript(words: number, now = Date.now()): void {
-    if (this.#agentSpeaking || this.#answered || words < MIN_WORDS || this.#lastTurnCommitAt === null) return
+    if (!countsAsSpeech(words, this.#agentSpeaking) || this.#answered || this.#lastTurnCommitAt === null) return
     const since = now - this.#lastTurnCommitAt
     if (since > 0 && since < CONTINUATION_WINDOW_MS) this.#spokeAfterAt = now
   }
