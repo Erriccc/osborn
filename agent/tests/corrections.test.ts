@@ -136,6 +136,8 @@ await t('a dismissed correction is not proposed again, in any session', () => {
 
 await t('a dismissed correction stays closed when rewritten in its own session', () => {
   const f = fresh()
+  const project = join(dir, 'proj2')
+  mkdirSync(project)
   noteCorrections(line, 's1', project, f, 1)
   const [rec] = noteCorrections(line, 's2', project, f, 2)
   appendLoopRecord('s9', project, { kind: 'session', cwd: project, fg: true })

@@ -98,7 +98,7 @@ export function noteCorrections(learnings: string, sessionId: string, projectDir
     const counts = correctionCounts(file, projectDir)
     const out: LoopRecordInput[] = []
     // A correction the user dismissed or finished, or that is filed, in any session of this project stays closed.
-    const settled = new Set(readProjectBacklog(projectDir).filter((i) => i.kind === 'correction' && (i.state === 'dismissed' || i.state === 'done' || i.issueUrl)).map((i) => i.key))
+    const settled = new Set(readProjectBacklog(projectDir, true).filter((i) => i.kind === 'correction' && (i.state === 'dismissed' || i.state === 'done' || i.issueUrl)).map((i) => i.key))
     for (const c of parsed) {
       const key = correctionKey(c.wrong, c.wanted)
       if ((counts.get(key)?.count ?? 0) < MIN_REPEAT_SESSIONS) continue
