@@ -15,6 +15,8 @@ const good = () => ({
   provenance: { sender: 'osborn', project: 'osborn', repo: 'Erriccc/osborn', summary: 'Adds the packet validator.' },
 })
 assert.deepEqual(validatePacket(good(), NAMED_AGENTS), [])
+const crlf: any = good(); crlf.agents[0].prompt = 'Fix.\r\nThen test.'
+assert.deepEqual(validatePacket(crlf, NAMED_AGENTS), [], 'CRLF in a prompt is not a hidden character')
 
 // every refusal
 const cases: [string, (p: any) => void][] = [
