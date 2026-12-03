@@ -35,7 +35,7 @@ await t('launchLibraryOnSessionEnd launches the loops flush first, before the le
 
 await t('killWarm path (grace and keep_working_cap) reaches the flush', () => {
   const kill = slice(idx, 'const killWarm = (reason: string): void => {', '\n  }\n')
-  assert.match(kill, /launchLibraryOnSessionEnd\(warmSessionId/)
+  assert.match(kill, /launchSessionEnd\(warmSessionId/)
   assert.match(slice(idx, 'const freeWarm = (reason: string): void => {', '\n  }\n'), /killWarm\(reason\)/)
   assert.match(idx, /freeWarm\('keep_working_cap'\)/)
 })
