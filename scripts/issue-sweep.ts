@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { terms } from '../agent/src/stopwords.js'
-import { CLAIMED_LABEL, claimState, refs, branchIssue } from '../agent/src/claim.js'
+import { CLAIMED_LABEL, claimState, refs, branchIssue, labelNames, openPrRefs, liveBranchIssues } from '../agent/src/claim.js'
 import { FOLLOW_THROUGH_LABEL, REPO } from '../frontend/src/lib/github-issue-mirror.js'
 
 export const DAY = 864e5
@@ -23,7 +23,6 @@ const jaccard = (a, b) => {
   const n = shared(a, b)
   return a.size + b.size - n ? n / (a.size + b.size - n) : 0
 }
-const labelNames = (i) => (i.labels ?? []).map((l) => (typeof l === 'string' ? l : l.name))
 const claimed = (i) => labelNames(i).includes(CLAIMED_LABEL)
 
 /** issues: open issues (no PRs); prs: merged PRs {number,title,body}; comments: {[issue#]: [{body,created_at}]}; branches: branch names */
@@ -40,12 +39,10 @@ export function sweep({ issues, prs, openPrs = [] as any[], branches = [] as str
     if (n !== p.number && !mentioned.has(n)) mentioned.set(n, p.number)
   }
   const refd = new Set(mentioned.keys())
-  const openRef = new Set<number>()
-  for (const p of openPrs) for (const n of refs(`${p.title} ${p.body ?? ''}`)) if (n !== p.number) openRef.add(n)
+  const openRef = openPrRefs(openPrs)
   const note = (i) => labelNames(i).includes(FOLLOW_THROUGH_LABEL)
   // The autopilot network claims with the label plus an auto/<n>-* branch or an open PR, no comment.
-  const onBranch = new Set<number>()
-  for (const b of branches) { const n = linkedIssue({ head: { ref: b } }); if (n) onBranch.add(n) }
+  const onBranch = liveBranchIssues(branches, [])
   const expiredClaims = []
   for (const i of open.filter(claimed)) {
     const { expired } = claimState({ bodies: (comments[i.number] ?? []).map((c) => c.body), labelled: true, openPr: openRef.has(i.number), branch: onBranch.has(i.number), now })

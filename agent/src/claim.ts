@@ -11,7 +11,7 @@ export function parseClaim(body: string) {
 }
 
 /** The claim in the newest comment that has one (bodies oldest first). */
-export const latestClaim = (bodies: string[]) => [...bodies].reverse().map(parseClaim).find(Boolean) ?? null
+const latestClaim = (bodies: string[]) => [...bodies].reverse().map(parseClaim).find(Boolean) ?? null
 
 /**
  * Whether an item is held, by the sweep's rule (docs/issue-flow.md): the `q:claimed` label or an open PR holds it; a
@@ -35,3 +35,19 @@ export const refs = (text: string): number[] => [...text.matchAll(/(?<![\w/])#(\
 
 /** The issue number in an `auto/<n>-*` branch name, else null. */
 export const branchIssue = (name: string): number | null => { const m = /^auto\/(\d+)-/.exec(name); return m ? +m[1] : null }
+
+/** Label names of a GitHub issue or PR (the API gives objects, fixtures strings). */
+export const labelNames = (i: { labels?: any[] }): string[] => (i.labels ?? []).map((l) => (typeof l === 'string' ? l : l?.name)).filter(Boolean)
+
+/** Issues the open PRs name in their title or body (the PR's own number excluded). */
+export function openPrRefs(openPrs: { number?: number; title?: string; body?: string | null }[]): Set<number> {
+  const out = new Set<number>()
+  for (const p of openPrs) for (const n of refs(`${p.title ?? ''} ${p.body ?? ''}`)) if (n !== p.number) out.add(n)
+  return out
+}
+
+/** Issues with a live `auto/<n>-*` branch: a branch whose PR is closed or merged (`doneRefs`, head branch names) is finished work. */
+export function liveBranchIssues(branches: string[], doneRefs: Iterable<string | undefined>): Set<number> {
+  const done = new Set(doneRefs)
+  return new Set(branches.filter((b) => !done.has(b)).map(branchIssue).filter((n): n is number => !!n))
+}

@@ -4,7 +4,7 @@
  * is the read time and a merge leaves the feed on the next call. A repo that cannot be read is named in `errors`.
  */
 import { buildFeed, type FeedEntry, type FeedItem, type Subscription } from './feed.js'
-import { CLAIMED_LABEL, refs, branchIssue } from './claim.js'
+import { CLAIMED_LABEL, labelNames, openPrRefs, liveBranchIssues } from './claim.js'
 import { isRepoSlug } from './config.js'
 import { RateLimited, type GhGet } from './repo-match.js'
 
@@ -13,8 +13,8 @@ export const MAX_FEED_REPOS = 20
 const list = (v: string[] | string | null | undefined) =>
   (Array.isArray(v) ? v : [v ?? '']).flatMap((s) => s.split(',')).map((s) => s.trim()).filter(Boolean)
 
-/** Repos from the env value: owner/name only, deduped, capped. */
-export function parseFeedRepos(raw: string | undefined): string[] {
+/** Repos as owner/name only, deduped, capped. */
+export function parseFeedRepos(raw: string[]): string[] {
   return [...new Set(list(raw).filter(isRepoSlug))].slice(0, MAX_FEED_REPOS)
 }
 
@@ -24,22 +24,25 @@ export function parseSubscription(q: URLSearchParams): Subscription {
   return { topics: get('topic'), repos: get('repo'), languages: get('language'), streamers: get('streamer') }
 }
 
-/** Open items of one repo as feed items; throws on a GitHub failure (the caller names the repo). */
+/** Open items of one repo as feed items (a claim is read from the first 100 comments of a labelled item); throws on a GitHub failure (the caller names the repo). */
 export async function readRepoItems(gh: GhGet, repo: string, now: number): Promise<FeedItem[]> {
-  const [meta, issues, pulls, branches] = await Promise.all([
-    gh(`/repos/${repo}`),
+  const meta = await gh(`/repos/${repo}`)
+  if (!meta) throw new Error('not readable')
+  if (meta.private) throw new Error('private repo skipped')
+  const [issues, pulls, closed, branches] = await Promise.all([
     gh(`/repos/${repo}/issues?state=open&per_page=100&sort=created&direction=desc`),
     gh(`/repos/${repo}/pulls?state=open&per_page=100`),
+    gh(`/repos/${repo}/pulls?state=closed&per_page=100`),
     gh(`/repos/${repo}/branches?per_page=100`),
   ])
-  if (!meta || !Array.isArray(issues)) throw new Error('not readable')
-  if (meta.private) throw new Error('private repo skipped')
-  const openPrFor = new Set<number>((Array.isArray(pulls) ? pulls : []).flatMap((p: any) => [branchIssue(p?.head?.ref ?? ''), ...refs(`${p?.title ?? ''} ${p?.body ?? ''}`).filter((n) => n !== p?.number)].filter((n): n is number => !!n)))
-  const branchFor = new Set<number>((Array.isArray(branches) ? branches : []).map((b: any) => branchIssue(b?.name ?? '')).filter((n): n is number => !!n))
+  if (!Array.isArray(issues)) throw new Error('not readable')
+  // The sweep's rules (claim.ts): an open PR naming the issue, or a branch whose PR is not closed or merged.
+  const openPrFor = openPrRefs(Array.isArray(pulls) ? pulls : [])
+  const branchFor = liveBranchIssues((Array.isArray(branches) ? branches : []).map((b: any) => String(b?.name ?? '')), (Array.isArray(closed) ? closed : []).map((p: any) => p?.head?.ref))
   const topics: string[] = Array.isArray(meta.topics) ? meta.topics : []
   const language: string | undefined = meta.language || undefined
   const items = await Promise.all(issues.map(async (i: any): Promise<FeedItem> => {
-    const labels: string[] = (i.labels ?? []).map((l: any) => (typeof l === 'string' ? l : l?.name)).filter(Boolean)
+    const labels = labelNames(i)
     // A claim comment counts only on a labelled item (claimState), so only those are read.
     const comments = labels.includes(CLAIMED_LABEL) ? await gh(`/repos/${repo}/issues/${i.number}/comments?per_page=100`) : null
     const isPr = !!i.pull_request
@@ -53,7 +56,7 @@ export async function readRepoItems(gh: GhGet, repo: string, now: number): Promi
   return items
 }
 
-export interface FeedResult { entries: FeedEntry[]; repos: string[]; errors: string[] }
+interface FeedResult { entries: FeedEntry[]; repos: string[]; errors: string[] }
 
 /** The feed for a subscription: reads each configured repo (all at once), skips a repo that fails and says so. */
 export async function readFeed(gh: GhGet, repos: string[], subs: Subscription[], opts: { order?: 'newest' | 'funded'; now?: number } = {}): Promise<FeedResult> {
