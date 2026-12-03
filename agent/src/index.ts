@@ -55,6 +55,7 @@ import { createGunzip } from 'node:zlib'
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = dirname(__filename)
 import { createPatch } from 'diff'
+import { writeSessionSlides } from './session-slides.js'
 import { loadConfig, getMcpServers, getEnabledMcpServerNames, getVoiceMode, getDirectConfig, listSessions, listAllClaudeSessions, extractCwd, slugToPath, getClaudeProjectsDir, getSessionDir, invalidateSessionListCache, getMostRecentSessionId, sessionExists, cleanupOrphanedMetadata, getSessionSummary, getConversationHistory, ensureSessionWorkspace, getSessionWorkspace, getMcpServerStatusList, buildMcpServersForKeys, listWorkspaceArtifacts, listLibraryFiles, type VoiceMode, type SessionInfo, type SessionSummary } from './config.js'
 import { isSafeArtifactPath } from './lib/safe-artifact-path.js'
 import { cleanupHousekeeping } from './housekeeping.js'
@@ -184,7 +185,7 @@ const STORE_REPLY_TYPES: Record<string, string> = {
 // core prompts, the user's skills and the catalog. Neither answers every site's CORS. The
 // room view's token route (#383) is guarded the same way: its token hears every broadcast.
 const STORE_WRITE_PATHS = new Set(['/skills/fork', '/skills/remove', '/store/install'])
-const STORE_PATHS = new Set([...STORE_WRITE_PATHS, '/packets', '/credits', '/maintainer-runs', '/skills', '/skills/content', '/store/catalog', '/store/entry', '/match/repos', '/agents', '/view-token', '/project-filing', '/recall-scope', '/backlog'])
+const STORE_PATHS = new Set([...STORE_WRITE_PATHS, '/packets', '/credits', '/maintainer-runs', '/skills', '/skills/content', '/store/catalog', '/store/entry', '/match/repos', '/agents', '/view-token', '/project-filing', '/recall-scope', '/backlog', '/slides'])
 
 // Skills shipped with the package (core: maintained by Voice Native).
 const PKG_SKILLS_DIR = join(__dirname, '..', '.claude', 'skills')
@@ -926,6 +927,19 @@ function startApiServer(workingDir: string, port: number): void {
       if (typeof body?.key !== 'string' || (body?.state !== 'done' && body?.state !== 'dismissed')) return reply(400, { error: 'send {key, state: done|dismissed}' })
       if (!setBacklogState(dir, body.key, body.state, 'session')) return reply(409, { error: 'unknown item or no change' })
       return reply(200, { dir, items: readProjectBacklog(dir) })
+    }
+
+    if (url.pathname === '/slides') {
+      // "Make slides" (#835): POST {session} writes slides.html from that session's spec.md findings into its workspace (the Outputs drawer lists it).
+      if (unauthorized()) return
+      if (req.method !== 'POST') return reply(405, { error: 'method not allowed' })
+      if (storeRefused()) return
+      let body: any
+      try { body = JSON.parse((await readBodyCapped(req.iterator({ destroyOnReturn: false }), 1024)) ?? '') } catch { return reply(400, { error: 'bad request' }) }
+      if (typeof body?.session !== 'string' || !/^[a-zA-Z0-9._-]{1,100}$/.test(body.session)) return reply(400, { error: 'send {session}' })
+      const out = writeSessionSlides(projectDirHook?.() ?? workingDir, body.session)
+      if (out.ok === false) return reply(out.reason === 'write-failed' ? 500 : 409, { error: out.reason })
+      return reply(200, { path: out.path, slides: out.slides, ms: out.ms })
     }
 
     if (url.pathname === '/recall-scope') {
