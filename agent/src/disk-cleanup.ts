@@ -39,8 +39,11 @@ function lastTouched(dir: string, claudeDir: string): number {
     try { for (const e of readdirSync(base)) newest = Math.max(newest, mtime(join(base, e))) } catch {}
   }
   // A session resumed later needs the folder: its history counts as use.
-  const sessions = join(claudeDir, 'projects', projectPathToSlug(dir))
-  try { for (const e of readdirSync(sessions)) if (e.endsWith('.jsonl')) newest = Math.max(newest, mtime(join(sessions, e))) } catch {}
+  // Claude Code's folder name turns every non-alphanumeric into '-'; projectPathToSlug handles '/' only, so check both.
+  for (const slug of new Set([projectPathToSlug(dir), dir.replace(/[^a-zA-Z0-9]/g, '-')])) {
+    const sessions = join(claudeDir, 'projects', slug)
+    try { for (const e of readdirSync(sessions)) if (e.endsWith('.jsonl')) newest = Math.max(newest, mtime(join(sessions, e))) } catch {}
+  }
   return newest
 }
 

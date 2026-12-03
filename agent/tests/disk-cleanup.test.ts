@@ -41,6 +41,10 @@ writeFileSync(join(sess, 'a.jsonl'), '{}')
 assert.equal(await keepReason(idle, Date.now(), git as any, claude), 'used recently')
 old(join(sess, 'a.jsonl'), 20)
 assert.equal(await keepReason(idle, Date.now(), git as any, claude), null)
+// A folder name with punctuation: Claude Code's own slug (every non-alphanumeric is '-') must find its session.
+const dotted = checkout('my.repo_x', 20); const dsess = join(claude, 'projects', dotted.replace(/[^a-zA-Z0-9]/g, '-')); mkdirSync(dsess, { recursive: true })
+writeFileSync(join(dsess, 'b.jsonl'), '{}')
+assert.equal(await keepReason(dotted, Date.now(), git as any, claude), 'used recently')
 // A linked worktree lists its siblings; that alone must not keep it, and it is unregistered from its main checkout.
 const linked = checkout('linked', 20); rmSync(join(linked, '.git'), { recursive: true })
 writeFileSync(join(linked, '.git'), `gitdir: ${join(root, 'main', '.git', 'worktrees', 'linked')}\n`); old(join(linked, '.git'), 20); old(linked, 20)
