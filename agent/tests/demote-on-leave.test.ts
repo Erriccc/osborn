@@ -1,15 +1,10 @@
 // #832: demote-on-leave. Switching away from a busy session leaves it running in a background slot,
-// its result lands in the work ledger, a switch back re-attaches the same live session, and a full
-// slot cap refuses the switch with a clear reason.
+// a switch back re-attaches the same live session, and a full slot cap defers the switch (Switch now still closes).
 // Run: npx tsx agent/tests/demote-on-leave.test.ts
-//
-// Written from the issue contract before the implementation. Seams not yet public are marked CONTRACT:
-// the seat field name on SwitchPlanContext is tolerated under several aliases (see ctxWith), and the
-// re-attach flag is read as plan.reattach. Adapt those two names once the writer's code lands.
 import assert from 'node:assert/strict'
 import { decideNextSession, planSwitch, type SwitchPlanContext } from '../src/session-switch.js'
-import { SlotRegistry, demoteCapError, type SessionSlot } from '../src/slot-manager.js'
-import { foldLoops, loopIds, type LoopRecord } from '../src/loops-ledger.js'
+import { EventEmitter } from 'node:events'
+import { SlotRegistry, moveListeners, type SessionSlot } from '../src/slot-manager.js'
 
 let pass = 0
 const t = (name: string, fn: () => unknown) => {
@@ -24,16 +19,8 @@ const busyLeave = () => decideNextSession({
   liveSessionId: OLD, queryResumeTarget: OLD, resumeTarget: NEW, hasLiveQuery: true, turnInFlight: true,
 })
 
-// CONTRACT: the seat result (SlotRegistry.admit shape) rides on the plan context under a writer-chosen name.
-function ctxWith(seat: { ok: boolean; reason?: string; error?: string }, over: Record<string, unknown> = {}): SwitchPlanContext {
-  const base: any = {
-    permissionPending: false, meetingActive: false, targetSlot: 'none', force: false, demoteSupported: true,
-    ...over,
-  }
-  for (const k of ['slotSeat', 'demoteSeat', 'seat', 'leaveSeat', 'bgSeat']) base[k] = seat
-  base.slotFree = seat.ok
-  base.seatFree = seat.ok
-  return base
+function ctxWith(seat: { ok: boolean }, over: Partial<SwitchPlanContext> = {}): SwitchPlanContext {
+  return { permissionPending: false, meetingActive: false, targetSlot: 'none', force: false, demoteSupported: true, demoteSeat: seat, ...over }
 }
 
 t('busy leave decision is background', () => {
@@ -44,7 +31,7 @@ t('busy leave decision is background', () => {
 
 t('free seat: busy session is demoted (execute/demote/background), not deferred or closed', () => {
   const r = new SlotRegistry({ max: 2, foregroundId: () => OLD })
-  const seat = r.demoteSeat(OLD)
+  const seat = r.admit(OLD, { leaving: true })
   assert.equal(seat.ok, true)
   const p = planSwitch(busyLeave(), ctxWith(seat))
   assert.equal(p.kind, 'execute')
@@ -52,31 +39,29 @@ t('free seat: busy session is demoted (execute/demote/background), not deferred 
   assert.equal(p.leave, 'background')
 })
 
-t('full slot cap: switch is rejected with reason slot_cap and the cap text is the clear message', () => {
+t('full slot cap: the busy switch is deferred (Switch now stays offered), nothing evicted', () => {
   const r = new SlotRegistry({ max: 2, foregroundId: () => OLD })
   r.add(mk('aaaaaaaa-1')); r.add(mk('bbbbbbbb-2'))
-  const seat = r.demoteSeat(OLD)
+  const seat = r.admit(OLD, { leaving: true })
   assert.equal(seat.ok, false)
   assert.equal(seat.reason, 'cap')
-  assert.equal(seat.error, demoteCapError(2, 2))
-  assert.match(seat.error!, /full \(2\/2/)
+  assert.match(seat.error!, /\(2\/2/)
   const p = planSwitch(busyLeave(), ctxWith(seat))
-  assert.equal(p.kind, 'reject')
-  assert.equal(p.reason, 'slot_cap')
+  assert.equal(p.kind, 'defer')
+  assert.equal(p.reason, 'busy')
   assert.equal(r.size, 2, 'nothing evicted to make room')
 })
 
-t('cap of 0 slots refuses every demote', () => {
+t('cap of 0 slots never demotes', () => {
   const r = new SlotRegistry({ max: 0, foregroundId: () => OLD })
-  const p = planSwitch(busyLeave(), ctxWith(r.demoteSeat(OLD)))
-  assert.equal(p.kind, 'reject')
-  assert.equal(p.reason, 'slot_cap')
+  const p = planSwitch(busyLeave(), ctxWith(r.admit(OLD, { leaving: true })))
+  assert.equal(p.kind, 'defer')
 })
 
 t('full cap + force: still executes as forced and closes the old session', () => {
   const r = new SlotRegistry({ max: 1, foregroundId: () => OLD })
   r.add(mk('aaaaaaaa-1'))
-  const p = planSwitch(busyLeave(), ctxWith(r.demoteSeat(OLD), { force: true }))
+  const p = planSwitch(busyLeave(), ctxWith(r.admit(OLD, { leaving: true }), { force: true }))
   assert.equal(p.kind, 'execute')
   assert.equal(p.reason, 'forced')
   assert.equal(p.leave, 'close')
@@ -125,25 +110,44 @@ t('re-attach regression: a plain idle background slot still stops first (old beh
   assert.equal(p.stopSlotFirst, true)
 })
 
-t('work ledger: demoted session result is recorded and folds to result_ready on the left session id', () => {
-  const id = loopIds.work(`demote:${OLD}`)
-  const recs: LoopRecord[] = [
-    { v: 1, at: '2026-12-03T10:00:00.000Z', kind: 'work_opened', id, text: 'demoted session: refactor', owner: 'main', via: 'dispatch' },
-    { v: 1, at: '2026-12-03T10:05:00.000Z', kind: 'work_result', id, result: 'refactor finished, tests pass' },
-  ]
-  const item = foldLoops(recs).get(id)!
-  assert.ok(item, 'row exists')
-  assert.equal(item.result, 'refactor finished, tests pass')
-  assert.equal(item.resultAt, '2026-12-03T10:05:00.000Z')
-  assert.equal((item as any).workState ?? (item as any).state, 'result_ready')
+t('a pending approval is answered first; forced, it moves with the session', () => {
+  assert.equal(planSwitch(busyLeave(), ctxWith({ ok: true }, { permissionPending: true })).reason, 'needs_you')
+  assert.equal(planSwitch(busyLeave(), ctxWith({ ok: true }, { permissionPending: true, force: true })).reason, 'demote')
 })
 
-t('work ledger: a demoted row with no result yet stays opened, never delivered', () => {
-  const id = loopIds.work(`demote:${OLD}`)
-  const item = foldLoops([{ v: 1, at: '2026-12-03T10:00:00.000Z', kind: 'work_opened', id, text: 'x', owner: 'main' }]).get(id)!
-  assert.ok(item)
-  assert.notEqual((item as any).workState ?? (item as any).state, 'delivered')
-  assert.equal(item.result, undefined)
+t('admit(leaving): the foreground rule is skipped, a slot already holding it and the cap still apply, freeing counts back', () => {
+  const r = new SlotRegistry({ max: 1, foregroundId: () => OLD })
+  assert.equal(r.admit(OLD).ok, false)
+  assert.equal(r.admit(OLD, { leaving: true }).ok, true)
+  r.add(mk(NEW))
+  assert.equal(r.admit(OLD, { leaving: true }).ok, false)
+  assert.equal(r.admit(OLD, { leaving: true, freeing: NEW }).ok, true, 'the slot moving back frees its seat')
+  r.add(mk(OLD))
+  assert.equal((r.admit(OLD, { leaving: true }) as any).reason, 'duplicate')
+})
+
+t('detach drops a slot without aborting it and marks it reattached; `only` guards a newer slot', () => {
+  const r = new SlotRegistry({ max: 2, foregroundId: () => NEW })
+  let aborted = 0
+  const slot = mk(OLD); (slot.llm as any) = { abortQuery() { aborted++ }, closeSession() { aborted++ } }
+  r.add(slot)
+  assert.equal(r.detach(OLD, mk(OLD)), undefined, 'not the registered object')
+  assert.equal(r.detach(OLD, slot), slot)
+  assert.equal(slot.reattached, true)
+  assert.equal(r.has(OLD), false)
+  assert.equal(aborted, 0)
+})
+
+t('moveListeners moves on and once listeners, keeps once as once, leaves other events alone', () => {
+  const a = new EventEmitter(), b = new EventEmitter()
+  const got: string[] = []
+  a.on('x', (v) => got.push('on:' + v)); a.once('x', (v) => got.push('once:' + v)); a.on('keep', () => got.push('keep'))
+  moveListeners(a, b, ['x'])
+  assert.equal(a.listenerCount('x'), 0)
+  b.emit('x', 1); b.emit('x', 2)
+  assert.deepEqual(got, ['on:1', 'once:1', 'on:2'])
+  a.emit('keep')
+  assert.equal(got.at(-1), 'keep')
 })
 
 console.log(`\n${pass} passed`)

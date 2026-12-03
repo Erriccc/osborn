@@ -11,9 +11,9 @@
  * padded by the bar's height so it covers no content.
  */
 
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
-import { useLocalParticipant, useMaybeRoomContext } from '@livekit/components-react'
+import { useDataChannel, useLocalParticipant, useMaybeRoomContext } from '@livekit/components-react'
 import { ArrowUUpLeft, Microphone, MicrophoneSlash, PhoneDisconnect } from '@phosphor-icons/react'
 import { useChatSession } from './ChatSessionProvider'
 import { callBarLabel, callBarVisible, liveChatUrl } from '@/lib/call-shell'
@@ -32,10 +32,19 @@ export default function CallBar() {
 
 function LiveCallBar() {
   const router = useRouter()
-  const { disconnect, chatSearch } = useChatSession()
+  const { disconnect, chatSearch, held } = useChatSession()
+  // The agent is blocked on an approval only the chat can show: say so, never leave it silent.
+  const [approvalWaiting, setApprovalWaiting] = useState(!!held.current.permission)
+  useDataChannel('osborn-updates', (msg) => {
+    try {
+      const t = JSON.parse(new TextDecoder().decode(msg.payload))?.type
+      if (t === 'permission_request') setApprovalWaiting(true)
+      else if (t === 'permission_response' || t === 'permission_auto_approved') setApprovalWaiting(false)
+    } catch {}
+  })
   const { localParticipant, isMicrophoneEnabled } = useLocalParticipant()
   const search = chatSearch()
-  const label = callBarLabel(sessionParamsFromSearch(search).workingDirectory)
+  const label = approvalWaiting ? 'Approval waiting' : callBarLabel(sessionParamsFromSearch(search).workingDirectory)
 
   useEffect(() => {
     const body = document.body
@@ -47,7 +56,7 @@ function LiveCallBar() {
   const toggleMic = () => {
     localParticipant.setMicrophoneEnabled(!isMicrophoneEnabled).catch((err) => console.warn('[call-bar] mic', err))
   }
-  const returnToCall = () => router.push(liveChatUrl({ search }))
+  const returnToCall = () => router.push(liveChatUrl(search))
 
   return (
     <div

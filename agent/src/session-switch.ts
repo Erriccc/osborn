@@ -93,8 +93,8 @@ export function decideNextSession(state: SessionSwitchState): SessionSwitchDecis
 // ── Executor plan (S3): what to DO with a decision, given live context ────────
 //
 // With demote (canDemote, #832) a busy session being left moves to a background
-// slot and keeps working; with no free seat the switch is refused (slot_cap)
-// unless forced. Without demote: FINISH-THEN-SWITCH. A switch requested while
+// slot and keeps working; with no free seat the switch waits for idle
+// (deferred) unless forced. Without demote: FINISH-THEN-SWITCH. A switch requested while
 // the current session is busy is deferred until it goes idle (its turn finishes
 // normally), unless the user forces it ("Switch now": the old session's work stops).
 // A pending permission is never queued silently: the user answers it or forces.
@@ -125,7 +125,7 @@ export interface SwitchPlanContext {
   force: boolean
   /** Phase 2: a busy session can be demoted to the background instead of closed (canDemote). */
   demoteSupported: boolean
-  /** The seat for the session being left (SlotRegistry.demoteSeat). Absent or null = a seat is free. */
+  /** The seat for the session being left (SlotRegistry.admit with leaving). Absent or null = a seat is free. */
   demoteSeat?: { ok: boolean } | null
 }
 
@@ -140,7 +140,6 @@ export type SwitchPlanReason =
   | 'idle'
   | 'no_live_query'
   | 'demote'
-  | 'slot_cap'
 
 export interface SwitchPlan {
   kind: SwitchPlanKind
@@ -174,7 +173,7 @@ export function planSwitch(decision: SessionSwitchDecision, ctx: SwitchPlanConte
       if (ctx.permissionPending && !ctx.force) return plan('reject', 'needs_you')
       if (ctx.demoteSeat?.ok !== false) return plan('execute', 'demote', 'background')
       if (ctx.force) return plan('execute', 'forced', 'close')
-      return plan('reject', 'slot_cap')
+      return plan('defer', 'busy')
     }
     if (ctx.force) return plan('execute', 'forced', 'close')
     if (ctx.permissionPending) return plan('reject', 'needs_you')

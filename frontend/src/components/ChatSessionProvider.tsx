@@ -29,7 +29,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { connectWorkingDirectory as pickConnectCwd, liveSessionKey, sessionParamsFromSearch, takeoverSessionUrl } from '@/lib/chat-url'
-import { LiveKitRoom, RoomAudioRenderer, useRoomContext, useVoiceAssistant } from '@livekit/components-react'
+import { LiveKitRoom, RoomAudioRenderer, useDataChannel, useRoomContext, useVoiceAssistant } from '@livekit/components-react'
 import { DisconnectReason, type Room } from 'livekit-client'
 import '@livekit/components-styles'
 import { MIC_DENIED_EVENT, isMicDenied, roomAudioOptions, reconcileMicDenied, type MicPermissionState } from '@/lib/mic-permission'
@@ -37,7 +37,7 @@ import { TAB_LOCK_NAME, TAB_LOCK_RETRY_MS, controlsEnabled, lockOutcomeAfterRest
 import { CONNECT_WATCHDOG_MS, connectProgressText, connectTimeoutMessage, isAwaitingAgent, nextAuthRequired, flushQueue, isAgentIdentity, rejoinMode, roomHasAgent, roomVerdict, sendOrQueue, unsentNotice, type AgentHealthProbe, type ConnectStage, type QueuedText } from '@/lib/connect-gate'
 import { createSupabaseBrowser } from '@/lib/supabase-browser'
 import { isLocalAgentUrl } from '@/lib/agent-read'
-import { callKeepAlive, callTargetChanged, shouldConnectOnRoute } from '@/lib/call-shell'
+import { callKeepAlive, callTargetChanged, holdAgentMessage, shouldConnectOnRoute, type HeldAgentState } from '@/lib/call-shell'
 
 interface ChatSessionContextValue {
   // ── Connection state ───────────────────────
@@ -103,6 +103,8 @@ interface ChatSessionContextValue {
   // The query string of the /chat URL this call lives on (the live one while
   // on /chat, the last one seen once the user navigated away).
   chatSearch: () => string
+  /** Modes and an unanswered approval the agent sent once, kept while no chat is mounted (a chat that mounts again replays them). */
+  held: React.MutableRefObject<HeldAgentState>
 }
 
 const HEARTBEAT_MS = 5 * 60 * 1000
@@ -150,13 +152,18 @@ const agentInRoom = (room: Room): boolean =>
 // Off /chat no VoiceRoom is mounted (#831): this keeps the mounted Room for the
 // foreground room check, and, while `reportActivity`, counts the agent's state
 // changes as voice activity for the idle timer, as VoiceRoom does on /chat.
-function CallRoomTracker({ roomRef, reportActivity, onActivity }: {
+function CallRoomTracker({ roomRef, held, reportActivity, onActivity }: {
   roomRef: React.MutableRefObject<Room | null>
+  held: React.MutableRefObject<HeldAgentState>
   reportActivity: boolean
   onActivity: () => void
 }) {
   const room = useRoomContext()
   const { state } = useVoiceAssistant()
+  // agent_ready and permission_request come once: with no chat mounted, an approval is kept for the next one.
+  useDataChannel('osborn-updates', (msg) => {
+    try { holdAgentMessage(held.current, JSON.parse(new TextDecoder().decode(msg.payload))) } catch {}
+  })
   useEffect(() => {
     roomRef.current = room
     return () => { if (roomRef.current === room) roomRef.current = null }
@@ -195,6 +202,7 @@ export function ChatSessionProvider({ children, onChatRoute = true, onKeepAliveC
   // Re-entering /chat while the call is live: the same call reuses the room;
   // another ?session= (or a seeded launch) starts a new call, as opening /chat
   // always did. Decided in render so the old room never paints the new URL.
+  const heldRef = useRef<HeldAgentState>({})
   const wasOnChatRef = useRef(onChatRoute)
   const restartCall = onChatRoute && !wasOnChatRef.current && callTargetChanged(lastChatSearchRef.current, params.toString())
   useLayoutEffect(() => { wasOnChatRef.current = onChatRoute })
@@ -1262,6 +1270,7 @@ export function ChatSessionProvider({ children, onChatRoute = true, onKeepAliveC
     liveSessionId,
     isController: controlsEnabled(tabRole),
     chatSearch,
+    held: heldRef,
   }
 
   const keepAlive = callKeepAlive({ ended, connecting, hasToken: !!token })
@@ -1404,7 +1413,7 @@ export function ChatSessionProvider({ children, onChatRoute = true, onKeepAliveC
           className={onChatRoute ? 'w-full flex justify-center' : 'contents'}
         >
           <RoomAudioRenderer />
-          <CallRoomTracker roomRef={liveRoomRef} reportActivity={!onChatRoute} onActivity={markVoiceActivity} />
+          <CallRoomTracker roomRef={liveRoomRef} held={heldRef} reportActivity={!onChatRoute} onActivity={markVoiceActivity} />
           {children}
         </LiveKitRoom>
       ) : (

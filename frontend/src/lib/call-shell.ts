@@ -7,7 +7,7 @@
 
 import { ONE_SHOT_PARAMS } from './chat-url'
 
-export const CHAT_PATH = '/chat'
+const CHAT_PATH = '/chat'
 
 function pathOnly(pathname: string | null | undefined): string {
   return (pathname || '').split(/[?#]/)[0]
@@ -34,16 +34,10 @@ export function callBarVisible(s: { pathname: string | null | undefined; connect
   return s.connected && !shouldConnectOnRoute(s.pathname)
 }
 
-/**
- * "Return to call": the /chat URL of the live call. Starts from the last /chat
- * query the call was on (`search`), drops the one-shot launch params (a seed
- * must not ride back), and pins `sessionId` / `workingDirectory` when given.
- */
-export function liveChatUrl(live: { search?: string | null; sessionId?: string | null; workingDirectory?: string | null }): string {
-  const p = new URLSearchParams(live.search || '')
+/** "Return to call": the /chat URL of the live call: its last /chat query without the one-shot launch params (a seed must not ride back). */
+export function liveChatUrl(search: string | null | undefined): string {
+  const p = new URLSearchParams(search || '')
   for (const k of ONE_SHOT_PARAMS) p.delete(k)
-  if (live.sessionId) p.set('session', live.sessionId)
-  if (live.workingDirectory) p.set('workingDirectory', live.workingDirectory)
   const qs = p.toString()
   return qs ? `${CHAT_PATH}?${qs}` : CHAT_PATH
 }
@@ -65,4 +59,35 @@ export function callTargetChanged(liveSearch: string | null | undefined, targetS
 export function callBarLabel(workingDirectory: string | null | undefined): string {
   const name = (workingDirectory || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop()
   return name ? `Connected to ${name}` : 'Call live'
+}
+
+/**
+ * What the agent sent once and only the mounted chat reads: the approval and privacy modes
+ * (agent_ready, then their echoes) and an unanswered permission_request. The call outlives
+ * the chat page (#831), so the shell keeps them and a chat that mounts again is handed them.
+ */
+export interface HeldAgentState {
+  approvalMode?: string
+  projectMode?: string
+  permission?: Record<string, any> | null
+}
+
+export function holdAgentMessage(held: HeldAgentState, data: any): void {
+  if (!data || typeof data !== 'object') return
+  if (data.type === 'agent_ready') {
+    if (data.approvalMode) held.approvalMode = data.approvalMode
+    if (data.projectMode) held.projectMode = data.projectMode
+  } else if (data.type === 'approval_mode' && data.mode) held.approvalMode = data.mode
+  else if (data.type === 'project_mode' && data.mode) held.projectMode = data.mode
+  else if (data.type === 'permission_request') held.permission = data
+  else if (data.type === 'permission_response' || data.type === 'permission_auto_approved') held.permission = null
+}
+
+/** The messages that restore a mounting chat to what it missed (empty when nothing is held). */
+export function heldReplay(held: HeldAgentState): Array<Record<string, any>> {
+  const out: Array<Record<string, any>> = []
+  if (held.approvalMode) out.push({ type: 'approval_mode', mode: held.approvalMode })
+  if (held.projectMode) out.push({ type: 'project_mode', mode: held.projectMode })
+  if (held.permission) out.push(held.permission)
+  return out
 }

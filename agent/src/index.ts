@@ -2714,6 +2714,12 @@ async function main() {
     hostActive = false
     hostSessionId = null
     hostWorkingDir = null
+    // A session a switch left running (#832) stops with the hang-up: say so on the phone, never silently.
+    const stopped = slots.values().filter((x: any) => x.demoted && !(x.llm?.busyState?.()?.idle ?? true)).map((x: any) => basename(x.workingDir))
+    if (stopped.length > 0) {
+      console.warn(`🛑 Hang-up stopped work a switch left running: ${stopped.join(', ')}`)
+      void notifyPhone(`Osborn stopped work left running in ${stopped.join(', ')} when the call ended. Reconnect and switch back to continue it.`)
+    }
     slots.releaseAll()
   }
 
@@ -3368,6 +3374,7 @@ async function main() {
       try { await spawnBackgroundSession(targetSessionId, opts.cwd) } catch (err) { return fail(err instanceof Error ? err.message : String(err)) }
     }
     const slot = slots.get(targetSessionId)
+    if (slot?.demoted) return fail('That session was left running by a switch: switch back to it to send it work')
     if (!slot || !slot.emitter || !slot.sdkOptions) return fail('Slot not ready')
     if (opts.report) {
       if (slot.reportPending) return fail('That project is already working on an earlier dispatch')
@@ -4930,7 +4937,6 @@ async function main() {
     meeting_active: 'Leave the meeting first — the meeting is attached to this session.',
     target_busy_in_background: 'That session is busy in the background. Wait for it to finish or stop it first.',
     needs_you: 'This session is waiting on your answer to a permission prompt. Answer it, or choose Switch now.',
-    slot_cap: 'Background sessions are full. Stop one or wait for it to finish, or choose Switch now to stop this session\'s work.',
     not_found: 'Session not found',
   }
 
@@ -4967,7 +4973,7 @@ async function main() {
     const demote = plan.reason === 'demote'
     if (demote && !leftId) return false
     // The seat the plan counted must still be there (a re-attach frees the target's).
-    if (demote && !slots.demoteSeat(leftId!, plan.reattach ? findSlotKey(target) : null).ok) return false
+    if (demote && !slots.admit(leftId!, { leaving: true, freeing: plan.reattach ? findSlotKey(target) : null }).ok) return false
     let next: any
     if (plan.reattach) {
       const key = findSlotKey(target)
@@ -4994,7 +5000,7 @@ async function main() {
       left.resetForSessionSwitch()
       return true
     }
-    const slot = slots.add({ id: leftId!, llm: left, isFocused: false, workingDir: leftCwd, emitter: left.events, sdkOptions: slotSdkOptions(leftId!, leftCwd), kickoffDone: true, demoted: true })
+    const slot = slots.add({ id: leftId!, llm: left, isFocused: false, workingDir: leftCwd, emitter: left.events, kickoffDone: true, demoted: true })
     wireSlotEvents(leftId!, left.events)
     forwardStewardEvents(left.events, leftId!)
     left.events.on('permission_request', (d: any) => holdSlotPermission(leftId!, left, leftCwd, d))
@@ -5010,7 +5016,7 @@ async function main() {
     const workId = loopIds.work(`demote:${project}:${Date.now().toString(36)}`)
     const hub = { sid: target, cwd }
     hubLedgerWrite(hub, { kind: 'work_opened', id: workId, owner: `local:${project}`, via: 'dispatch', text: outboundText(`Left running in ${project} (session ${leftId!.slice(0, 8)})`) })
-    reportSlotWhenIdle(slot, project, false, workId, hub)
+    reportSlotWhenIdle(slot, project, true, workId, hub)  // finished work frees its seat, as a spoke's does
     void reply({ type: 'background_session_spawned', slotId: leftId, workingDir: leftCwd })
     console.log(`🔲 Demoted session ${leftId!.slice(0, 8)} to a background slot (${slots.size}/${slots.max}); it keeps working`)
     return true
@@ -5071,7 +5077,7 @@ async function main() {
     const swappable = typeof llmAny.swapInner === 'function' && typeof llmAny.newInner === 'function'
     const reattach = swappable && !!(targetKey && slots.get(targetKey)?.demoted)
     const demote = canDemote({ swappable, leftSessionId: leftId })
-    const seat = demote ? slots.demoteSeat(leftId!, reattach ? targetKey : null) : null
+    const seat = demote ? slots.admit(leftId!, { leaving: true, freeing: reattach ? targetKey : null }) : null
     const plan = planSwitch(decision, {
       permissionPending: !!busy.permissionPending,
       meetingActive: !!activeMeetingBotId,
@@ -5090,7 +5096,7 @@ async function main() {
     if (plan.kind === 'reject') {
       await sendToFrontend({
         type: 'session_switched', sessionId: target, success: false, reason: plan.reason,
-        error: (plan.reason === 'slot_cap' && seat?.error) || SWITCH_REJECT_COPY[plan.reason] || 'Could not switch sessions',
+        error: SWITCH_REJECT_COPY[plan.reason] || 'Could not switch sessions',
       })
       return 'reject'
     }
@@ -5143,7 +5149,13 @@ async function main() {
     // Single-flight: only the teardown/arm/notify section holds the guard; the
     // spoken acknowledgment runs after it is released (a say() that never
     // resolves must not wedge every later switch).
+    let seatTaken = false
     const outcome = await switchGuard.run(async (): Promise<string | null> => {
+      // The seat the plan counted was taken meanwhile: nothing is torn down; the switch is planned again (and defers).
+      if (plan.reason === 'demote') {
+        const leftKey = warmParkKey(currentLLM as any)
+        if (!leftKey || !slots.admit(leftKey, { leaving: true, freeing: plan.reattach ? findSlotKey(target) : null }).ok) { seatTaken = true; return null }
+      }
       if (pendingSwitch) { clearInterval(pendingSwitch.timer); pendingSwitch = null }
       clientNotes.dropRestored()
       const llmAny = currentLLM as any
@@ -5271,6 +5283,10 @@ async function main() {
         .catch((err) => console.log('⚠️ Switch acknowledgment failed:', err))
     })
 
+    if (seatTaken) {
+      await requestSessionSwitch(target, cwd, { origin, reply })
+      return
+    }
     if (!outcome.ran) {
       console.warn(`⚠️ Switch to ${target.slice(0, 8)} dropped — another switch is executing`)
       await sendToFrontend({

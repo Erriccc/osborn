@@ -7,7 +7,7 @@
  *   - buildSlotEnv: the environment a slot's subprocess gets (no platform secrets)
  *   - maxBgSlots / capError: the slot cap (default 2, OSBORN_MAX_BG_SLOTS overrides)
  *   - SlotRegistry: admit / add / remove / findKey / list / releaseAll, and for a
- *     session demoted on a switch (#832) demoteSeat / detach (+ moveListeners)
+ *     session demoted on a switch (#832) admit(leaving) / detach (+ moveListeners)
  *   - cleanUpSlotOnFailure: a slot whose consumer dies or whose resume fails is
  *     dropped from the registry (and aborted) so it stops holding a cap seat
  *
@@ -90,11 +90,6 @@ export function maxBgSlots(env: NodeJS.ProcessEnv | Record<string, string | unde
 export function capError(inUse: number, max: number): string | null {
   if (inUse < max) return null
   return `Background session cap reached (${inUse}/${max} slots in use). Kill an existing background slot before spawning a new one.`
-}
-
-/** The switch refusal when the session being left has no seat to keep working in (#832). */
-export function demoteCapError(inUse: number, max: number): string {
-  return `Background sessions are full (${inUse}/${max}). Stop one or wait for it to finish, or choose Switch now to stop this session's work.`
 }
 
 /**
@@ -185,32 +180,21 @@ export class SlotRegistry<S extends SessionSlot<any> = SessionSlot> {
     return [...this.#slots.keys()].find((k) => k.startsWith(id) || id.startsWith(k))
   }
 
-  /** Whether `id` may become a slot now: not the foreground session, not already a slot, under the cap. */
-  admit(id: string): AdmitResult {
+  /**
+   * Whether `id` may become a slot now: not the foreground session, not already a slot, under the cap.
+   * `leaving` (#832): `id` is the foreground session being left for a seat, so the foreground rule does not
+   * apply; `freeing` is a slot moving back to the foreground in the same switch and does not count toward the cap.
+   */
+  admit(id: string, opts: { leaving?: boolean; freeing?: string | null } = {}): AdmitResult {
     const fg = this.#foregroundId()
-    if (fg && id === fg) {
+    if (!opts.leaving && fg && id === fg) {
       return { ok: false, reason: 'foreground', error: `Session ${id.substring(0, 8)} is the active foreground session — pick a different session to background` }
     }
     if (this.#slots.has(id)) {
       return { ok: false, reason: 'duplicate', error: `Session ${id.substring(0, 8)} is already running as a background slot` }
     }
-    const err = capError(this.#slots.size, this.#max())
+    const err = capError(this.#slots.size - (opts.freeing && this.#slots.has(opts.freeing) ? 1 : 0), this.#max())
     if (err) return { ok: false, reason: 'cap', error: err }
-    return { ok: true }
-  }
-
-  /**
-   * A seat for the foreground session being left (#832): the foreground rule does not
-   * apply (it is leaving), a slot already holding it does, and `freeing` (a slot moving
-   * back to the foreground in the same switch) does not count toward the cap.
-   */
-  demoteSeat(id: string, freeing?: string | null): AdmitResult {
-    if (this.#slots.has(id)) {
-      return { ok: false, reason: 'duplicate', error: `Session ${id.substring(0, 8)} is already running as a background slot` }
-    }
-    const inUse = this.#slots.size - (freeing && this.#slots.has(freeing) ? 1 : 0)
-    const max = this.#max()
-    if (inUse >= max) return { ok: false, reason: 'cap', error: demoteCapError(inUse, max) }
     return { ok: true }
   }
 

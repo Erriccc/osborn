@@ -15,6 +15,7 @@ import ModelBadge from './ModelBadge'
 import AgentHealthNotice from './AgentHealthNotice'
 import type { KeyHealthEntry } from '@/lib/agent-health'
 import { fastBrainLabel } from '@/lib/modelBadge'
+import { heldReplay } from '@/lib/call-shell'
 import { LogsDrawer, MachineChipBadge, IDE_DOT_CLASS, IDE_STATE_LABEL, CODE_ICON_PATH, type MachineData } from './LogsDrawer'
 import { ApprovalPicker } from './voice/ApprovalPicker'
 import { PrivacyPicker, type ProjectMode } from './voice/PrivacyPicker'
@@ -1671,6 +1672,7 @@ function VoiceRoomInner({
   }, [agentState, state, micEnabled, isMuted])
 
   const { send: sendToAgent } = useDataChannel('user-input')
+  const { held } = useChatSession()
   const onRoomCheckRef = useRef(onRoomCheck)
   onRoomCheckRef.current = onRoomCheck
 
@@ -2989,6 +2991,11 @@ function VoiceRoomInner({
 
   // Subscribe to data channel with callback - this fires for EVERY message
   useDataChannel('osborn-updates', handleDataMessage)
+  // The call outlived the chat page (#831): what the agent sent once while it was away (modes, an unanswered approval).
+  useEffect(() => {
+    for (const m of heldReplay(held.current)) handleDataMessage({ payload: new TextEncoder().encode(JSON.stringify(m)) })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   // Poll process list via data channel every 4s when the Machine tab is active.
   // Sends list_processes; agent replies with process_list on osborn-updates.
@@ -3443,6 +3450,7 @@ function VoiceRoomInner({
   const handlePermissionResponse = useCallback((response: 'allow' | 'deny' | 'always_allow') => {
     const toolName = pendingPermission?.toolName || 'tool'
     setPendingPermission(null)
+    held.current.permission = null
     addMessageRef.current?.('system', `Permission ${response}: ${toolName}`)
 
     // The agent settles only the request this card showed (requestId), never a newer one.
