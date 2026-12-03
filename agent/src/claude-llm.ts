@@ -42,6 +42,7 @@ import { isOwnApiCurl } from './canvas-key.js'
 import { currentIdOnPush } from './stale-turn.js'
 import { markPush, markHookDone } from './turn-timing.js'
 import { envWholeNumber } from './env-keys.js'
+import { parseCorrectionLines, recordCorrections, correctionsFile, promoteForProject } from './corrections.js'
 import { latestScreenImage, turnTakesFrame, screenShareLive, MAX_FRAMES_PER_SHARE, MAX_TOTAL_FRAMES, MAX_TOTAL_FRAME_BYTES, shareEpoch, sessionFrameTotals, type ScreenImage } from './screen-frame.js'
 
 // Directory of this module — used to locate co-located prompt files (e.g., compact-learnings instruction).
@@ -3300,6 +3301,17 @@ class ClaudeLLMStream extends llm.LLMStream {
                     skillsWritten++
                     skillNames.push('learned-behaviors')
                     progress('Wrote skill', 'learned-behaviors')
+                    // #845: structured corrections are counted across sessions; a repeat is filed once.
+                    try {
+                      const parsed = parseCorrectionLines(learnings)
+                      if (parsed.length) {
+                        recordCorrections(correctionsFile(), sessionId, parsed)
+                        const { filed } = await promoteForProject(this.#opts.workingDirectory || process.cwd())
+                        if (filed) console.log(`🧠 PostCompact: filed ${filed} repeated correction(s)`)
+                      }
+                    } catch (corrErr) {
+                      console.error('⚠️ PostCompact: corrections record failed:', corrErr instanceof Error ? corrErr.message : corrErr)
+                    }
                   } else {
                     console.log('🧠 PostCompact: no BEHAVIORAL_LEARNINGS section found or too short — skipping')
                   }
