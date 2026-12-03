@@ -1234,6 +1234,7 @@ function VoiceRoomInner({
     let lastLevelPub = 0
 
     // Log a missing agent track / setVolume once per state change, not per frame.
+    // iOS/iPadOS: WebKit ignores el.volume, so the duck there is the agent's (agent/src/duck.ts); no Web Audio mix (#881 muted the agent on swipe-away).
     let lastMissing: string | null = null
     const applyVolume = (v: number, quiet = false) => {
       const t = agentAudioTrackRef.current as { setVolume?: (v: number) => void } | null
@@ -2941,7 +2942,7 @@ function VoiceRoomInner({
         // A named sub-agent finished (#212): persisted by the agent, rebuilt on reload by buildPriorItems.
         const at = typeof data.at === 'string' ? data.at : new Date().toISOString()
         setMessages(prev => [...prev, agentResultRow(`agent-result-${Date.now()}-${Math.random()}`, {
-          agent: String(data.agent), ...(data.role ? { role: String(data.role) } : {}), result: data.result, at,
+          agent: String(data.agent), ...(data.role ? { role: String(data.role) } : {}), result: data.result, at, ...(data.checkedBy ? { checkedBy: String(data.checkedBy) } : {}),
         })])
       } else if (data.type === 'steward_gate') {
         // The steward sign-off gate advised on or refused a commit / push / PR. Persisted by the agent (#254).

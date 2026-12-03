@@ -55,6 +55,7 @@ import { createGunzip } from 'node:zlib'
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = dirname(__filename)
 import { createPatch } from 'diff'
+import { writeSessionSlides } from './session-slides.js'
 import { loadConfig, getMcpServers, getEnabledMcpServerNames, getVoiceMode, getDirectConfig, listSessions, listAllClaudeSessions, extractCwd, slugToPath, getClaudeProjectsDir, getSessionDir, invalidateSessionListCache, getMostRecentSessionId, sessionExists, cleanupOrphanedMetadata, getSessionSummary, getConversationHistory, ensureSessionWorkspace, getSessionWorkspace, getMcpServerStatusList, buildMcpServersForKeys, listWorkspaceArtifacts, listLibraryFiles, type VoiceMode, type SessionInfo, type SessionSummary } from './config.js'
 import { isSafeArtifactPath } from './lib/safe-artifact-path.js'
 import { cleanupHousekeeping } from './housekeeping.js'
@@ -78,12 +79,13 @@ import { decideNextSession, planSwitch, resolveSessionCwd, keepNonConversationIt
 import { confirmGate, dryRunKey, REWIND_PREVIEW_TTL_MS, type RewindPreviewed } from './rewind-confirm.js'
 import { createSmitheryProxy, destroySmitheryProxy, parseSmitheryUrl, isSmitheryUrl, SmitheryAuthorizationError } from './smithery-proxy.js'
 import { DIRECT_MODE_PROMPT, PHONE_PERMISSION_DENIED, getSpokeReport, getUndeliveredNote, getInterruptedWorkNote, getNoiseCancelNote, getDroppedUnspokenNote, getUnheardGapNote, getOpenPointsNote } from './prompts.js'
-import { MCP_CATALOG, readApprovalMode, isProjectMode, projectModeOf, writeApprovalMode, writeProjectMode, writeCrossProjectRecall, isRepoSlug } from './config.js'
+import { MCP_CATALOG, readApprovalMode, isProjectMode, projectModeOf, readPublicSince, writeApprovalMode, writeProjectMode, writeCrossProjectRecall, isRepoSlug, type ProjectMode } from './config.js'
 import { launchLibraryOnSessionEnd, launchLibrarySweep, librarySweepHealth, setLibraryLiveSessions, isContentLensEnabled, launchLoopsFlush, flushLastSessionThenExit } from './content/lens-launch.js'
 import { hasContentModelKey } from './content/content-llm.js'
 import { resolveIngestConfig } from './content/lens-ingest.js'
 import { storeExists, openStore, recentRows, crossProjectRecallState, setCrossProjectRecall } from './session-store.js'
 import { readCompactionMarkers } from './compaction-log.js'
+import { writeOutcomes } from './outcomes.js'
 import { readStewardRecords, stewardPushRecords, stewardServedRecords } from './steward-verdict.js'
 import { createInterimRelay, wordCount } from './interim-relay.js'
 import { sessionListEntry, cleanHistoryRows, userEchoText, TypedEchoTracker, ClientNoteQueue, parseFavoriteChanged, parseLegacyFavoriteNotice } from './transcript-wiring.js'
@@ -101,8 +103,9 @@ import { AGENT_SELF_IDENTITY, CONNECT_ROOM_MAX_BODY, PHONE_ACTION_TYPES, PHONE_K
 import { SlotRegistry, buildSlotEnv, cleanUpSlotOnFailure, type SessionSlot as SlotRecord } from './slot-manager.js'
 import { PHONE_CODE_HANGUP_GRACE_MS, PHONE_CODE_TIMEOUT_MS, addCodeDigit, checkPhoneCode, heldCode, isPhoneLinePlayer as isLinePlayer, offerPhoneCode, phoneCallerAdmission, phoneCodeAction, removePhoneCaller } from './phone-code.js'
 import { alwaysScope, answerPending, answerPendingWithoutId, approvalModeAnnouncement, approvalModeLabel, autoApproval, describePermission, isAlwaysAllowed, isApprovalMode, newSessionAllows, phoneApprovalPrompt, speakablePermission, type ApprovalMode, type PermissionAnswer } from './approval-policy.js'
-import { filingRepo } from './loops-flush.js'
+import { filingRepo, sweepDue } from './loops-flush.js'
 import { filerApiKey, filerDailyCap } from './issue-filer.js'
+import { matchFilingCommand, planFiling, filingAnswer, sayFilingChanged, noRepoNotice, type FilingPending } from './filing-voice.js'
 import { isFilingQuestion, sayFiling, matchVoiceAction, phoneMayChangeMode, promptHeard, sayBlocked, sayModeChanged, sayOutputs, saySessions, sayStatus, saySwitchOutcome, type SessionChoice, type VoiceAction } from './phone-voice-actions.js'
 import { readVolumeSyncStatus } from './volume-sync-status.js'
 import { llm } from '@livekit/agents'
@@ -184,7 +187,7 @@ const STORE_REPLY_TYPES: Record<string, string> = {
 // core prompts, the user's skills and the catalog. Neither answers every site's CORS. The
 // room view's token route (#383) is guarded the same way: its token hears every broadcast.
 const STORE_WRITE_PATHS = new Set(['/skills/fork', '/skills/remove', '/store/install'])
-const STORE_PATHS = new Set([...STORE_WRITE_PATHS, '/packets', '/credits', '/maintainer-runs', '/skills', '/skills/content', '/store/catalog', '/store/entry', '/match/repos', '/feed', '/agents', '/view-token', '/project-filing', '/recall-scope', '/backlog'])
+const STORE_PATHS = new Set([...STORE_WRITE_PATHS, '/packets', '/credits', '/maintainer-runs', '/skills', '/skills/content', '/store/catalog', '/store/entry', '/match/repos', '/feed', '/agents', '/view-token', '/project-filing', '/recall-scope', '/backlog', '/slides'])
 
 // Skills shipped with the package (core: maintained by Voice Native).
 const PKG_SKILLS_DIR = join(__dirname, '..', '.claude', 'skills')
@@ -233,6 +236,12 @@ function changeSkill(op: 'add' | 'fork' | 'remove', name: unknown, arg?: unknown
 }
 
 // Generate a short, user-friendly room code
+/** Session ended: write its per-request outcome records (#843), local only, never throws. */
+function launchSessionEnd(sessionId: string | null | undefined, cwd: string | undefined, ...rest: [string, string[]?]): void {
+  launchLibraryOnSessionEnd(sessionId, cwd, ...rest)
+  if (sessionId && cwd) setImmediate(() => { try { writeOutcomes(sessionId, cwd) } catch (err) { console.warn('⚠️ outcomes: write failed:', err instanceof Error ? err.message : err) } })
+}
+
 function generateRoomCode(): string {
   const chars = 'abcdefghjkmnpqrstuvwxyz23456789'
   let code = ''
@@ -390,6 +399,21 @@ let canvasKey: string | null = null
 let projectDirHook: (() => string) | null = null
 /** Whether the project files to GitHub and where: the follow-through route's own target (`filingRepo`). */
 const filingState = (cwd: string) => ({ on: projectModeOf(cwd) === 'public', ...filingRepo(cwd), ...(filerDailyCap() && !filerApiKey() ? { blocked: 'no-key' as const } : {}) })
+/**
+ * The one writer of a project's filing setting (Settings route, the Privacy picker, voice): a {repo} links and turns
+ * filing on, a {mode} sets it, and public with no repo to file to is refused.
+ */
+function applyProjectFiling(dir: string, c: { mode: ProjectMode } | { repo: string }): { ok: true } | { ok: false; status: 400 | 409 | 500; error: string } {
+  if ('repo' in c) {
+    if (!isRepoSlug(c.repo)) return { ok: false, status: 400, error: 'repo must look like owner/name' }
+    if (!writeProjectMode(dir, 'public', undefined, undefined, c.repo)) return { ok: false, status: 500, error: 'config.yaml could not be written' }
+  } else {
+    if (c.mode === 'public' && !filingState(dir).repo) return { ok: false, status: 409, error: 'no repo to file to: confirm one first' }
+    if (!writeProjectMode(dir, c.mode)) return { ok: false, status: 500, error: 'config.yaml could not be written' }
+  }
+  console.log(`🕶️ Project filing: ${JSON.stringify(filingState(dir))}`)
+  return { ok: true }
+}
 // Read-only room view (#383): what the live session is doing, and with
 // `withToken` a hidden, subscribe-only LiveKit token (`viewer-*`) to watch its
 // broadcast stream. Null when no room is live. Set from main().
@@ -894,14 +918,10 @@ function startApiServer(workingDir: string, port: number): void {
       if (storeRefused()) return
       let body: any
       try { body = JSON.parse((await readBodyCapped(req.iterator({ destroyOnReturn: false }), 4096)) ?? '') } catch { return reply(400, { error: 'bad request' }) }
-      if (body?.repo !== undefined) {
-        if (!isRepoSlug(body.repo)) return reply(400, { error: 'repo must look like owner/name' })
-        if (!writeProjectMode(dir, 'public', undefined, undefined, body.repo)) return reply(500, { error: 'config.yaml could not be written' })
-      } else if (isProjectMode(body?.mode)) {
-        if (body.mode === 'public' && !filingState(dir).repo) return reply(409, { error: 'no repo to file to: confirm one first' })
-        if (!writeProjectMode(dir, body.mode)) return reply(500, { error: 'config.yaml could not be written' })
-      } else return reply(400, { error: 'send {mode} or {repo}' })
-      console.log(`🕶️ Project filing: ${JSON.stringify(filingState(dir))}`)
+      const applied = body?.repo !== undefined ? applyProjectFiling(dir, { repo: body.repo })
+        : isProjectMode(body?.mode) ? applyProjectFiling(dir, { mode: body.mode }) : null
+      if (!applied) return reply(400, { error: 'send {mode} or {repo}' })
+      if (!applied.ok) return reply(applied.status, { error: applied.error })
       return reply(200, { ...filingState(dir), dir })
     }
 
@@ -920,6 +940,19 @@ function startApiServer(workingDir: string, port: number): void {
       if (typeof body?.key !== 'string' || (body?.state !== 'done' && body?.state !== 'dismissed')) return reply(400, { error: 'send {key, state: done|dismissed}' })
       if (!setBacklogState(dir, body.key, body.state, 'session')) return reply(409, { error: 'unknown item or no change' })
       return reply(200, { dir, items: readProjectBacklog(dir) })
+    }
+
+    if (url.pathname === '/slides') {
+      // "Make slides" (#835): POST {session} writes slides.html from that session's spec.md findings into its workspace (the Outputs drawer lists it).
+      if (unauthorized()) return
+      if (req.method !== 'POST') return reply(405, { error: 'method not allowed' })
+      if (storeRefused()) return
+      let body: any
+      try { body = JSON.parse((await readBodyCapped(req.iterator({ destroyOnReturn: false }), 1024)) ?? '') } catch { return reply(400, { error: 'bad request' }) }
+      if (typeof body?.session !== 'string' || !/^[a-zA-Z0-9._-]{1,100}$/.test(body.session)) return reply(400, { error: 'send {session}' })
+      const out = writeSessionSlides(projectDirHook?.() ?? workingDir, body.session)
+      if (out.ok === false) return reply(out.reason === 'write-failed' ? 500 : 409, { error: out.reason })
+      return reply(200, { path: out.path, slides: out.slides, ms: out.ms })
     }
 
     if (url.pathname === '/recall-scope') {
@@ -2894,6 +2927,15 @@ async function main() {
       void launchLoopsFlush('drain', 'startup')
     } catch { /* fail-open */ }
   }, 120_000).unref()
+  // Periodic sweep (#452): ledgers the live flush missed. Ticks every 5 min; files every 25 min while a session is connected, else daily.
+  let lastLoopsSweep = Date.now()
+  setInterval(() => {
+    try {
+      if (!sweepDue(Date.now(), lastLoopsSweep, !!currentLLM)) return
+      lastLoopsSweep = Date.now()
+      void launchLoopsFlush({ sweep: liveSessionIds() }, 'sweep')
+    } catch { /* fail-open */ }
+  }, 5 * 60_000).unref()
 
   // The outbound events createDirectSession() OWNS the wiring for. Stripped on
   // every (re-)wire so a re-attached subprocess ends up with exactly one
@@ -2980,7 +3022,7 @@ async function main() {
       } catch (err) {
         console.error(`❌ killWarm(${reason}) abort failed:`, err instanceof Error ? err.message : err)
       } finally {
-        launchLibraryOnSessionEnd(warmSessionId, (warmLLM as any)?.workingDirectory || workingDir, `warm_${reason}`)
+        launchSessionEnd(warmSessionId, (warmLLM as any)?.workingDirectory || workingDir, `warm_${reason}`)
       }
     }
     if (warmLLM) console.log(`🧊 [KEEP-WARM] freed warm slot (${reason})`)
@@ -3180,7 +3222,7 @@ async function main() {
     } catch (err) {
       console.error(`❌ killCurrentLLM(${reason}) failed:`, err instanceof Error ? err.message : err)
     } finally {
-      launchLibraryOnSessionEnd(warmParkKey(currentLLM as any), (currentLLM as any)?.workingDirectory || workingDir, reason)
+      launchSessionEnd(warmParkKey(currentLLM as any), (currentLLM as any)?.workingDirectory || workingDir, reason)
     }
   }
 
@@ -3524,7 +3566,7 @@ async function main() {
       currentLLM.chat({ chatCtx: ctx })
     } catch (err) { console.warn(`⚠️ Open-points surfacing failed: ${(err as Error).message}`) }
   }
-  setInterval(() => { surfaceUndelivered(); surfaceUnheard(); surfaceOpenPoints() }, 15_000).unref()
+  setInterval(() => { surfaceUndelivered(); surfaceUnheard(); surfaceOpenPoints(); tellNoRepoOnce() }, 15_000).unref()
 
   // The hub's `dispatch` tool (dispatch.ts, dispatch-tool.ts): an in-process MCP tool, so a call is structured
   // input that the permission dialog describes as it will run. Not in allowedTools, so canUseTool and the
@@ -5075,7 +5117,7 @@ async function main() {
       }
 
       // 4. Close the old query (idle, or forced) and clear its resume state.
-      launchLibraryOnSessionEnd(warmParkKey(llmAny), llmAny.workingDirectory || workingDir, 'session_switch', [...liveSessionIds(), target])
+      launchSessionEnd(warmParkKey(llmAny), llmAny.workingDirectory || workingDir, 'session_switch', [...liveSessionIds(), target])
       cancelPushOf(currentLLM)
       currentLLM.resetForSessionSwitch()
 
@@ -8494,6 +8536,57 @@ async function main() {
     return replies
   }
 
+  // "Link this project to owner/name", "turn filing on/off" (#909): read back, then a yes writes the same per-project
+  // setting as Settings. A change waits one turn for its yes/no, a minute at most.
+  let filingPending: { change: FilingPending; dir: string; expires: number } | null = null
+  function takeFilingCommand(text: string): boolean {
+    const pending = filingPending && Date.now() < filingPending.expires ? filingPending.change : null
+    const filingPendingDir = filingPending?.dir ?? workingDir
+    filingPending = null
+    const say = (line: string) => void (currentSession as any)?.say?.(line)
+    if (pending) {
+      const ans = filingAnswer(text)
+      if (ans === false) { say('Okay, nothing changed.'); return true }
+      if (ans === true) {
+        const dir = filingPendingDir
+        const res = applyProjectFiling(dir, pending.kind === 'link' ? { repo: pending.repo } : { mode: pending.mode })
+        sendToFrontend({ type: 'project_mode', mode: projectModeOf(dir), ...(res.ok ? {} : { error: res.error }) })
+        say(sayFilingChanged(pending, res.ok, filingState(dir).repo))
+        return true
+      }
+    }
+    const cmd = matchFilingCommand(text)
+    if (!cmd) return false
+    // A call is not a confirmed second factor: it may only switch filing off.
+    if (inPhoneRoom() && cmd.kind !== 'off') { say('I can change what gets filed to GitHub only in the app, not on a call. You can switch filing off here.'); return true }
+    // A waiting read-out permission request would take the caller's yes or no too.
+    if (pendingPermissionHolder()) { say('Answer the permission request first, then ask me again.'); return true }
+    const plan = planFiling(cmd, filingState(workingDir), workingDir)
+    if (plan.pending) filingPending = { change: plan.pending, dir: workingDir, expires: Date.now() + 60_000 }
+    say(plan.say)
+    return true
+  }
+
+  // Told once per process and project: items wait but no repo is linked, so the flush would stop at `no-repo` (#909).
+  const noRepoToldFor = new Set<string>()
+  function tellNoRepoOnce(): void {
+    try {
+      // Only into a quiet room, never on a call (the link command is refused there); the 15 s tick tries again.
+      if (!hubQuiet() || inPhoneRoom()) return
+      const dir = workingDir
+      if (noRepoToldFor.has(dir) || projectModeOf(dir) !== 'public') return
+      const st = filingState(dir)
+      if (st.repo) return
+      const since = readPublicSince(dir)
+      const n = readProjectBacklog(dir).filter((i) => i.state === 'open' && (!since || i.at >= since)).length
+      if (!n) return
+      noRepoToldFor.add(dir)
+      const line = noRepoNotice(n)
+      void sendToFrontend({ type: 'system', text: line })
+      void (currentSession as any)?.say?.(line)
+    } catch {}
+  }
+
   /** Spoken commands handled before the model turn: the phone actions, then "shh" (#587, any room; the gate's 'state' event tells the frontend). */
   function takeVoiceCommand(text: string): boolean {
     if (takePhoneVoiceAction(text)) return true
@@ -8501,6 +8594,7 @@ async function main() {
       void (currentSession as any)?.say?.(sayFiling(filingState(workingDir)))
       return true
     }
+    if (takeFilingCommand(text)) return true
     // On a call the caller gets no confirmation and has no voice way off: the classifier would drop directed speech.
     if (inPhoneRoom() || !isShhCue(text)) return false
     console.log('🤫 [shh] side-conversation filter on, no reply')
