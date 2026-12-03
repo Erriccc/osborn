@@ -150,7 +150,7 @@ async function buildPrepassInjection(sessionId: string | null, workingDir: strin
       return await runPrepass(said, {
         plan: fastBrainPlan,
         skipIds,
-        search: (q) => recall(db, q, { mode: embed ? 'hybrid' : 'keyword', topK: 4, embed, scopeCwd: workingDir }),
+        search: (q) => recall(db, q, { mode: embed ? 'hybrid' : 'keyword', topK: 4, embed, scopeCwd: workingDir, msgTypes: ['user', 'assistant'] }),
       })
     } finally { db.close() }
   } catch { return null }

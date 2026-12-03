@@ -26,11 +26,16 @@ writeFileSync(join(dir, `${sid}.jsonl`), [
   rec('user', A, 'We decided: invoices use postgres advisory locks, not redis locks', 1),
   rec('assistant', A, `Decision recorded: advisory locks for invoices. key ${SECRET}`, 2),
   rec('user', B, 'invoices advisory locks secret plan of project B', 3),
+  // tool output with the same words must not take a slot from the decision rows
+  ...[4, 5, 6, 7, 8].map((n) => JSON.stringify({
+    type: 'user', uuid: `t${n}`, timestamp: `2026-11-19T10:00:${String(n + 10).padStart(2, '0')}.000Z`, sessionId: sid, cwd: A,
+    message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `x${n}`, content: `grep hit: invoices advisory locks advisory locks invoices ${n}` }] },
+  }) + '\n'),
 ].join(''))
 await updateSessionStore(sid, A)
 
 const db = openStore(getStorePath(sid, A), { readonly: true })
-const search = (q: string) => recall(db, q, { mode: 'keyword', topK: 4, scopeCwd: A })
+const search = (q: string) => recall(db, q, { mode: 'keyword', topK: 4, scopeCwd: A, msgTypes: ['user', 'assistant'] })
 
 // the plan parser tolerates fences and junk, and drops repeats and non-strings
 const asked: string[] = []

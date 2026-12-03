@@ -79,10 +79,8 @@ export async function runPrepass(
       const prev = byId.get(h.id)
       if (!prev || h.score > prev.score) byId.set(h.id, h)
     }
-    // Earlier decisions are stated by people or the assistant; tool output and thinking are noise here.
-    const hits = [...byId.values()]
-      .filter((h) => h.msgType === 'user' || h.msgType === 'assistant')
-      .sort((a, b) => b.score - a.score)
+    // The search keeps only user and assistant rows (decisions are stated there; tool output and thinking are noise).
+    const hits = [...byId.values()].sort((a, b) => b.score - a.score)
     return { block: formatPrepass(hits), queries, ms: Date.now() - t0 }
   })().catch(() => empty())
   try {

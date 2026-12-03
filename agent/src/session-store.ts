@@ -602,6 +602,8 @@ export interface RecallOpts {
   embed?: Embedder
   /** Active project dir: rows recorded outside it are dropped unless cross-project recall is on (#657). */
   scopeCwd?: string
+  /** Keep only rows of these message types; applied before the topK count, so other types never fill the slots. */
+  msgTypes?: string[]
 }
 
 /** Config `crossProjectRecall` lets recall reach other projects; default off (#657). OSBORN_CROSS_PROJECT_RECALL, when set, overrides it (dev/test). */
@@ -732,6 +734,7 @@ export async function recall(
     if (hits.length >= topK) break
     const row = getRow.get(id) as any
     if (!row || !rowInScope(row.cwd, scope)) continue
+    if (opts?.msgTypes && !opts.msgTypes.includes(row.msg_type)) continue
     hits.push({
       id: row.id,
       source: row.source,
