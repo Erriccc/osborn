@@ -6680,9 +6680,9 @@ async function main() {
 
       // Error handler
       sess.on('error' as any, (ev: any) => {
-        const msg = ev.error?.message || String(ev.error)
-        const errType = ev.type || 'unknown'
-        const recoverable = ev.recoverable
+        const msg = ev.error?.error?.message || String(ev.error?.label ?? ev.error)
+        const errType = ev.error?.type || 'unknown'  // ev.type is always 'error'; ev.error is the TTS/STT/LLM/realtime error {type, label, error, recoverable}
+        const recoverable = ev.error?.recoverable
 
         // 0.9.68: counter mirror — increment for recoverable:false same as SDK does
         if (recoverable === false) {
@@ -6701,8 +6701,8 @@ async function main() {
         }
         // TTS abort from user interruption is normal — not an error
         if (msg.includes('Request was aborted') || msg.includes('APIUserAbortError') || msg.includes('aborted')) {
-          console.log('⚠️ LLM request aborted (user interrupted)')
-          return
+          console.log(`⚠️ ${errType} aborted: ${msg.slice(0, 160)}`)
+          if (recoverable !== false) return  // an unrecoverable one counts toward closing the session: show it in full below
         }
         console.error('❌ Session error:', ev.error)
       })
