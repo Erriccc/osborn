@@ -2,8 +2,8 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { useEffect, useRef, useState } from 'react'
+import OAuthSignInButton from '@/components/OAuthSignInButton'
 import { SIGN_IN_BUTTON_STYLE } from '@/components/SignInCard'
-import { nextAfterSignIn } from '@/lib/signin-href'
 import { EMAIL_RE, INVALID_EMAIL_MESSAGE, OTP_NEWEST_NOTE, cooldownSecondsLeft, isCodeLimitError, otpSendError, otpVerifyError, resendLabel, sentAtForWait } from '@/lib/otp-resend'
 
 /**
@@ -13,7 +13,7 @@ import { EMAIL_RE, INVALID_EMAIL_MESSAGE, OTP_NEWEST_NOTE, cooldownSecondsLeft, 
  *
  * Requires the Supabase "Magic Link" email template to include {{ .Token }}.
  */
-export default function EmailOtpLogin({ supabase }: { supabase: SupabaseClient }) {
+export default function EmailOtpLogin({ supabase, onOAuthStart }: { supabase: SupabaseClient; onOAuthStart?: () => void }) {
   const [step, setStep] = useState<'email' | 'code'>('email')
   const [email, setEmail] = useState('')
   const [code, setCode] = useState('')
@@ -65,18 +65,7 @@ export default function EmailOtpLogin({ supabase }: { supabase: SupabaseClient }
     codeRef.current?.focus()
   }
 
-  async function googleSignIn() {
-    setError(null)
-    const to = `${window.location.origin}/auth/callback?next=${encodeURIComponent(nextAfterSignIn())}`
-    const { error } = await supabase.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: to } })
-    if (error) setError('Could not start Google sign-in. Try again.')
-  }
-
-  const googleButton = codesUsedUp && (
-    <button type="button" onClick={googleSignIn} className="w-full h-11 rounded-lg font-semibold text-[15px] border border-[var(--border)] text-[var(--text-primary)] transition-all active:scale-[0.98]">
-      Continue with Google
-    </button>
-  )
+  const googleButton = codesUsedUp && <OAuthSignInButton supabase={supabase} provider="google" onStart={onOAuthStart} />
 
   async function verify(value: string) {
     if (value.length < 6 || verifying) return

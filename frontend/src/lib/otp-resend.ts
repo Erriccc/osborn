@@ -1,4 +1,4 @@
-// Pure rules for the sign-in code controls (EmailOtpLogin). EMAIL_RE is also used by session sharing.
+// Pure rules for sign-in errors (EmailOtpLogin, OAuthSignInButton). EMAIL_RE is also used by session sharing.
 // Supabase allows one OTP email per address every 60 seconds by default.
 const RESEND_COOLDOWN_MS = 60_000
 
@@ -8,6 +8,9 @@ const CODE_REJECTED_MESSAGE = 'That code did not work. Codes expire, and a new r
 const VERIFY_FAILED_MESSAGE = 'Could not check the code. Try again.'
 const CODE_LIMIT_MESSAGE = 'Email codes are used up for now. Continue with Google instead, or try again later.'
 const NETWORK_MESSAGE = 'Could not reach the server. Check your connection and try again.'
+const OAUTH_FAILED_MESSAGE = 'Sign-in did not finish. Try again, or use an email code.'
+const OAUTH_DENIED_MESSAGE = 'Sign-in was cancelled. Try again, or use an email code.'
+const OAUTH_NO_EMAIL_MESSAGE = 'The sign-in provider did not share an email address. Use an email code instead.'
 
 type AuthErr = { status?: number; code?: string; name?: string; message?: string } | null | undefined
 
@@ -72,4 +75,17 @@ export function otpVerifyError(err: AuthErr): string {
   if (isWrongCodeError(err)) return CODE_REJECTED_MESSAGE
   if (isNetwork(err)) return NETWORK_MESSAGE
   return VERIFY_FAILED_MESSAGE
+}
+
+/** Message for an error from starting an OAuth sign-in (`signInWithOAuth`). */
+export function oauthStartError(err: AuthErr): string {
+  return err && isNetwork(err) ? NETWORK_MESSAGE : OAUTH_FAILED_MESSAGE
+}
+
+/** Message for the `error` / `error_description` the provider or Supabase put on the way back (or the callback's own `error=auth`), else null. */
+export function signInReturnError(error: string | null | undefined, description?: string | null): string | null {
+  if (!error) return null
+  if (error === 'access_denied') return OAUTH_DENIED_MESSAGE
+  if (/user email from external provider/i.test(description ?? '')) return OAUTH_NO_EMAIL_MESSAGE
+  return OAUTH_FAILED_MESSAGE
 }
