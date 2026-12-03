@@ -69,7 +69,7 @@ function getApiToken(): string {
   return token
 }
 
-function getOrgSlug(): string {
+export function getOrgSlug(): string {
   return process.env.FLY_ORG_SLUG || 'personal'
 }
 
