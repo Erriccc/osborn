@@ -14,7 +14,7 @@ import { saveSessionMetadata, getSessionWorkspace, previewUserText } from './con
 import { statusManager } from './status-manager.js'
 import { getResearchSystemPrompt, getDirectModeResearchPrompt, getTurnShapeReminder, SPEAK_CADENCE_N, getSpeakCadenceNudge, getStewardPrompt, getChainReminder, getGroundingBlock, getRecalledContextBlock, getFollowThroughRecap, getPointsChecklist, getLongLocalWriteNote, PHONE_TOOLS_DENIED, SCREEN_NO_FRAME_NOTE, getScreenFrameCapNote } from './prompts.js'
 import { dispatchCallRefusal, DISPATCH_TOOL } from './dispatch.js'
-import { steersTurn } from './content/transcript-sanitizer.js'
+import { steersTurn, cleanTurnText } from './content/transcript-sanitizer.js'
 import { phoneToolPolicy } from './data-sender-auth.js'
 import { openStore, recall, storeExists, updateSessionStore, getStorePath, type RecallHit } from './session-store.js'
 import { appendCompactionRecord, countTranscriptRows } from './compaction-log.js'
@@ -1238,7 +1238,7 @@ async function buildMachineNudge(): Promise<string> {
 
 /** The text of a real user prompt (not a tool result, not a sub-agent turn), else ''. */
 function realPromptText(message: any): string {
-  return message.parent_tool_use_id ? '' : (previewUserText(message.message?.content) ?? '').replace(/\s+/g, ' ').trim()
+  return message.parent_tool_use_id ? '' : (cleanTurnText(previewUserText(message.message?.content) ?? '', 'user') ?? '').replace(/\s+/g, ' ').trim()
 }
 
 export class ClaudeLLM extends llm.LLM {
@@ -2022,8 +2022,7 @@ export class ClaudeLLM extends llm.LLM {
     const q: any = this.#persistentQuery
     if (!q || typeof q.rewindFiles !== 'function') return { canRewind: false, error: 'no live session to rewind' }
     try {
-      const r = await q.rewindFiles(checkpointId, { dryRun: true })
-      return { canRewind: !!r?.canRewind, error: r?.error, filesChanged: r?.filesChanged, insertions: r?.insertions, deletions: r?.deletions }
+      return await q.rewindFiles(checkpointId, { dryRun: true })
     } catch (err: any) {
       return { canRewind: false, error: String(err?.message || err) }
     }

@@ -2837,7 +2837,7 @@ async function main() {
   ] as const
 
   // The restore point a dry run last approved, for the confirm step (#779).
-  let rewindPreviewed: { id: string; at: number } | null = null
+  let rewindPreviewed: { id: string; at: number; files: string } | null = null
 
   // ── KEEP WORKING AFTER HANG-UP ──
   // When the user ends the call while the agent is mid-task and chooses "Keep
@@ -7562,13 +7562,17 @@ async function main() {
         const reply = (r: Record<string, unknown>) => sendToFrontend({ ...r, checkpointId: id }, opts.sender)
         if (!id || typeof llm?.previewRewind !== 'function') await reply({ type: 'rewind_files_result', ok: false, error: 'No live session to restore.' })
         else if (data.type === 'rewind_files_preview') {
-          const p = await llm.previewRewind(id)
-          if (p.canRewind) rewindPreviewed = { id, at: Date.now() }
+          const idle = llm.busyState?.()?.idle ?? false
+          const p = idle ? await llm.previewRewind(id) : { canRewind: false, error: 'The agent is working. Wait for it to finish, then preview.' }
+          if (p.canRewind) rewindPreviewed = { id, at: Date.now(), files: JSON.stringify([...(p.filesChanged || [])].sort()) }
           await reply({ type: 'rewind_files_preview_result', ...p })
         } else if (!rewindPreviewed || rewindPreviewed.id !== id || Date.now() - rewindPreviewed.at > 120_000) {
           await reply({ type: 'rewind_files_result', ok: false, error: 'Preview the restore first; it expires after 2 minutes.' })
         } else if (!(llm.busyState?.()?.idle ?? false)) {
           await reply({ type: 'rewind_files_result', ok: false, error: 'The agent is working. Wait for it to finish, then preview again.' })
+        } else if (JSON.stringify([...((await llm.previewRewind(id)).filesChanged || [])].sort()) !== rewindPreviewed.files) {
+          rewindPreviewed = null
+          await reply({ type: 'rewind_files_result', ok: false, error: 'Files changed since the preview. Preview again.' })
         } else {
           rewindPreviewed = null
           const ok = await (llm.rewindAgent ? llm.rewindAgent(id) : llm.rewindToCheckpoint?.(id))

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { cleanTurnText } from '../src/content/transcript-sanitizer.js'
 import { CONTROL_MESSAGE_TYPES, READ_ONLY_MESSAGE_TYPES } from '../src/data-sender-auth.js'
 
 const src = (f: string) => readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'src', f), 'utf-8')
@@ -21,4 +22,8 @@ assert.ok(handler.indexOf('rewindPreviewed = null') < handler.indexOf('rewindAge
 assert.match(llm, /rewindFiles\(checkpointId, \{ dryRun: true \}\)/, 'preview is a dry run')
 assert.match(llm, /callbacks\.onCheckpoint\(msg\.uuid, realPromptText\(msg\)\)/, 'the persistent session (direct and pipeline) records prompt restore points')
 assert.match(llm, /unknown restore point/,'only a recorded prompt checkpoint can be previewed')
+assert.match(handler, /Files changed since the preview/, 'a confirm re-checks the file list')
+assert.match(llm, /cleanTurnText\(previewUserText/, 'restore point text is sanitized')
+assert.equal(cleanTurnText('[time: 2026-12-03 10:00 local] fix the bug', 'user'), 'fix the bug', 'typed turns match their chat row')
+assert.ok(!cleanTurnText('[NOTIFICATION] spoke report', 'user'), 'injected turns are not restore points')
 console.log('rewind-files: ok')
