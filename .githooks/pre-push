@@ -1,5 +1,5 @@
 #!/bin/sh
-# Refuse a branch push without the steward marker for the pushed commit (auto/*: and the pre-PR review marker). Enabled by core.hooksPath=.githooks.
+# Refuse a branch push without the steward marker for the pushed commit (auto/*: and the pre-PR review or pre-pr-findings-open marker). Enabled by core.hooksPath=.githooks.
 zero=0000000000000000000000000000000000000000
 gd=$(git rev-parse --absolute-git-dir) || exit 0
 bad=0
@@ -11,8 +11,8 @@ while read -r lref lsha rref rsha; do
     bad=1
   fi
   case "$rref" in refs/heads/auto/*)
-    if [ "$(cat "$gd/pre-pr-reviewed" 2>/dev/null)" != "$lsha" ]; then
-      echo "pre-push: refused $rref: no pre-PR review for $lsha. Run the pre-pr-reviewer, fix its findings, then: .claude/hooks/record-review.sh pre-pr-reviewed (with $lsha checked out). (A person can push with --no-verify.)" >&2
+    if [ "$(cat "$gd/pre-pr-reviewed" 2>/dev/null)" != "$lsha" ] && [ "$(cat "$gd/pre-pr-findings-open" 2>/dev/null)" != "$lsha" ]; then
+      echo "pre-push: refused $rref: no pre-PR review for $lsha. Run the pre-pr-reviewer, fix its findings, then: .claude/hooks/record-review.sh pre-pr-reviewed (with $lsha checked out); if the fix rounds ran out, record pre-pr-findings-open instead and open the PR as a draft. (A person can push with --no-verify.)" >&2
       bad=1
     fi ;;
   esac

@@ -125,21 +125,28 @@ export const notDone = (body: string): string[] => {
   return s.slice(at).split('\n').map((l) => /^\s*[-*] \[ \]\s+(.+)$/.exec(l)?.[1]).filter(Boolean) as string[]
 }
 
+/** #710's rule: the newest bot "Question for owner:" comment with no later owner comment, else null. */
+export const openQuestion = (comments: any[], owner = OWNER) => {
+  const cs = [...comments].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
+  // Only the agent's own questions: anyone can comment on a public repo.
+  const qi = cs.map((c) => c.user?.login === BOT && String(c.body ?? '').includes(QUESTION)).lastIndexOf(true)
+  if (qi < 0) return null
+  // The agent edits its progress comment to add the question, so time it from the edit.
+  const asked = Date.parse(cs[qi].updated_at ?? cs[qi].created_at)
+  return cs.slice(qi + 1).some((c) => c.user?.login === owner && Date.parse(c.created_at) >= asked) ? null : cs[qi]
+}
+
 /**
  * items: open issues AND PRs (the issues API shape: number, title, created_at, labels, pull_request?);
  * openPrs: open PRs {number,title,draft,created_at}; mergedPrs: {number,title,body,merged_at};
- * comments: {[number]: [{user:{login},body,created_at}]}. #710's rule: the newest "Question for owner:"
- * comment with no later owner comment, plus `needs:founder`.
+ * comments: {[number]: [{user:{login},body,created_at}]}. Waiting on you: openQuestion(), plus `needs:founder`.
  */
 export function ledger({ items, openPrs = [] as any[], mergedPrs = [] as any[], comments = {} as Record<number, any[]>, owner = OWNER, skip = [] as number[] }) {
   const own = new Set(skip)
   const live = items.filter((i) => !own.has(i.number))
   const waiting = []
   for (const i of live) {
-    const cs = [...(comments[i.number] ?? [])].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
-    // Only the agent's own questions: anyone can comment on a public repo.
-    const qi = cs.map((c) => c.user?.login === BOT && String(c.body ?? '').includes(QUESTION)).lastIndexOf(true)
-    const q = qi >= 0 && !cs.slice(qi + 1).some((c) => c.user?.login === owner) ? cs[qi] : null
+    const q = openQuestion(comments[i.number] ?? [], owner)
     const founder = labelNames(i).includes('needs:founder')
     if (!q && !founder) continue
     const line = q ? String(q.body).split('\n').find((l) => l.includes(QUESTION))!.replace(/^.*?Question for owner:/, '') : ''
@@ -192,6 +199,59 @@ export function writeLedger(self: { number: number } | undefined, body: string, 
   return `Created #${send('POST', `repos/${REPO}/issues`, { title: LEDGER_TITLE, body }).number}`
 }
 
+// ---- Auto-continue (issue-agent.yml `continue` job): start the next run from this run's hand-off. ----
+/** Continuations per owner `/agent` (each up to 60 min). A judgement, not a measurement: revise from real runs. */
+export const MAX_CONTINUES = 5
+const isHandoff = (c) => {
+  const b = String(c.body ?? '')
+  return c.user?.login === BOT && b.includes('Not done') && !b.startsWith('Issue agent result') && !/<!-- agent-(ci-retry|continue)/.test(b)
+}
+const sameSet = (a: string[], b: string[]) => {
+  const x = new Set(a.map((s) => s.trim())), y = new Set(b.map((s) => s.trim()))
+  return x.size === y.size && [...x].every((s) => y.has(s))
+}
+
+/**
+ * comments: the issue's and its PR's comments {user:{login},body,created_at,updated_at};
+ * trigger: 'owner' (owner opened the issue or commented /agent), 'continue' or 'ci-retry'; moved: the PR head moved in
+ * this run; runStartedAt: this run's start; continueRuns: created_at of issue-agent runs titled "Continue pr-<pr> ".
+ * No `needs:founder` check: nothing removes that label after an owner /agent (#719 unapplied), so it would stop every
+ * later chain on the issue; openQuestion() is the stop.
+ */
+export function continueDecision({ comments, trigger, moved, runStartedAt, continueRuns = [] as string[], owner = OWNER, max = MAX_CONTINUES }: { comments: any[]; trigger: string; moved: boolean; runStartedAt: string; continueRuns?: string[]; owner?: string; max?: number }): { action: 'dispatch'; attempt: number } | { action: 'stop' | 'skip'; reason: string } {
+  if (trigger !== 'owner' && trigger !== 'continue') return { action: 'skip', reason: 'only an owner-started run or a continuation continues, never a CI fix run' }
+  const cs = [...comments].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
+  const since = cs.filter((c) => c.user?.login === owner && String(c.body ?? '').startsWith('/agent')).at(-1)?.created_at
+  // That /agent started its own run, queued behind this one, and its continue job carries the chain.
+  if (since && !(Date.parse(since) < Date.parse(runStartedAt))) return { action: 'skip', reason: 'a newer owner /agent started its own run' }
+  const hand = cs.filter(isHandoff)
+  const cur = hand.at(-1)
+  if (!cur || !(Date.parse(cur.updated_at ?? cur.created_at) >= Date.parse(runStartedAt))) return { action: 'skip', reason: 'this run left no hand-off' }
+  const left = notDone(cur.body)
+  if (!left.length) return { action: 'skip', reason: 'Not done is empty' }
+  if (!String(cur.body).includes('Left off at:')) return { action: 'skip', reason: 'no "Left off at:" line' }
+  if (openQuestion(cs, owner)) return { action: 'skip', reason: 'a question for the owner is open' }
+  const prev = hand.at(-2)
+  if (!moved && prev && sameSet(notDone(prev.body), left)) return { action: 'stop', reason: 'no progress: the branch did not move and Not done is unchanged' }
+  const used = continueRuns.filter((t) => !since || Date.parse(t) > Date.parse(since)).length
+  if (used >= max) return { action: 'stop', reason: `${max} automatic continuations since the last /agent` }
+  return { action: 'dispatch', attempt: used + 1 }
+}
+
+/** `--continue --pr P [--issue N] --moved true|false --run-id ID --trigger T`: prints "dispatch <k>", "stop <reason>" or "skip <reason>". */
+function continueCli(argv: string[]) {
+  const arg = (k: string) => { const i = argv.indexOf(k); return i >= 0 ? String(argv[i + 1] ?? '') : '' }
+  const pr = arg('--pr'), issue = arg('--issue'), runId = arg('--run-id')
+  if (!/^\d+$/.test(pr) || !/^\d+$/.test(runId) || (issue && !/^\d+$/.test(issue))) return 'skip bad arguments'
+  const nums = [...new Set([pr, issue].filter(Boolean))]
+  const comments = nums.flatMap((n) => gh(`repos/${REPO}/issues/${n}/comments?per_page=100`))
+  const runStartedAt = gh(`repos/${REPO}/actions/runs/${runId}`)[0]?.run_started_at
+  const continueRuns = gh(`repos/${REPO}/actions/workflows/issue-agent.yml/runs?event=workflow_dispatch&per_page=100`)
+    .flatMap((p) => p.workflow_runs ?? []).filter((r) => String(r.display_title ?? '').startsWith(`Continue pr-${pr} `)).map((r) => r.created_at)
+  const d = continueDecision({ comments, trigger: arg('--trigger'), moved: arg('--moved') === 'true', runStartedAt, continueRuns })
+  return d.action === 'dispatch' ? `dispatch ${d.attempt}` : `${d.action} ${d.reason}`
+}
+
 export const gh = (path) => {
   const out = execFileSync('gh', ['api', '--paginate', '--slurp', path], { encoding: 'utf8', maxBuffer: 1 << 28 })
   return JSON.parse(out).flat()
@@ -200,7 +260,9 @@ export const gh = (path) => {
 export const ghSend = (method: string, path: string, body: object) =>
   JSON.parse(execFileSync('gh', ['api', '-X', method, path, '--input', '-'], { input: JSON.stringify(body), encoding: 'utf8', maxBuffer: 1 << 26 }))
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+const isMain = process.argv[1] === fileURLToPath(import.meta.url)
+if (isMain && process.argv.includes('--continue')) console.log(continueCli(process.argv))
+else if (isMain) {
   const config = JSON.parse(readFileSync(new URL('../docs/issue-sweep-config.json', import.meta.url), 'utf8'))
   const items = gh(`repos/${REPO}/issues?state=open&per_page=100`)
   const issues = items.filter((i) => !i.pull_request)
