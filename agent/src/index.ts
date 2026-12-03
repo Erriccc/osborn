@@ -7590,18 +7590,25 @@ async function main() {
       else if (data.type === 'attention_suggest' || data.type === 'attention_optout') {
         // Attention funding (#575): only when the streamer asks, never on a timer. The card
         // answers with what was heard recently matched to open issues that need help.
-        if (data.type === 'attention_optout') {
-          const ok = typeof data.repo === 'string' && setOptOut(data.repo, data.out !== false)
-          await sendToFrontend({ type: 'attention_optout_result', ok, optedOut: readOptOut() }, opts.sender)
-        } else {
-          const topic = typeof data.topic === 'string' ? data.topic.slice(0, 200) : ''
-          const talk = attentionTalk.text()
-          try {
-            const r = talk && (topic || talk) ? await suggestFromTalk(talk, topic || talk.slice(-200)) : null
-            await sendToFrontend({ type: 'attention_cards', ok: !!r, author: r?.result.author ?? [], review: r?.result.review ?? [], text: r?.text ?? '', notes: r ? r.notes : ['Nothing has been said yet.'] }, opts.sender)
-          } catch (e: any) {
-            await sendToFrontend({ type: 'attention_cards', ok: false, author: [], review: [], text: '', notes: [String(e?.message || e).slice(0, 200)] }, opts.sender)
+        const cards = (r: Record<string, unknown>) => sendToFrontend({ type: 'attention_cards', ok: false, author: [], review: [], text: '', notes: [], ...r }, opts.sender)
+        try {
+          if (data.type === 'attention_optout') {
+            const ok = typeof data.repo === 'string' && setOptOut(data.repo, data.out !== false)
+            await sendToFrontend({ type: 'attention_optout_result', ok, optedOut: readOptOut() }, opts.sender)
+          } else {
+            const topic = typeof data.topic === 'string' ? data.topic.trim().slice(0, 200) : ''
+            const talk = attentionTalk.text()
+            if (!topic) await cards({ notes: ['Give a topic.'] })
+            else if (!talk) await cards({ notes: ['Nothing has been said yet.'] })
+            else {
+              const r = await suggestFromTalk(talk, topic)
+              await cards({ ok: true, author: r.result.author, review: r.result.review, text: r.text, notes: r.notes })
+            }
           }
+        } catch (e: any) {
+          const note = String(e?.message || e).slice(0, 200)
+          if (data.type === 'attention_optout') await sendToFrontend({ type: 'attention_optout_result', ok: false, optedOut: [], error: note }, opts.sender)
+          else await cards({ notes: [note] })
         }
       }
       else if (data.type === 'keep_working') {
