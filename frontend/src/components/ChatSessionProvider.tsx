@@ -31,7 +31,7 @@ import { connectWorkingDirectory as pickConnectCwd, liveSessionKey, sessionParam
 import { LiveKitRoom, RoomAudioRenderer } from '@livekit/components-react'
 import { DisconnectReason, type Room } from 'livekit-client'
 import '@livekit/components-styles'
-import { MIC_DENIED_EVENT, isMicDenied, reconcileMicDenied, type MicPermissionState } from '@/lib/mic-permission'
+import { MIC_DENIED_EVENT, isMicDenied, roomAudioOptions, reconcileMicDenied, type MicPermissionState } from '@/lib/mic-permission'
 import { TAB_LOCK_NAME, TAB_LOCK_RETRY_MS, controlsEnabled, lockOutcomeAfterRestore, shouldConnectOnTransition, shouldRetryLockProbe, tabGuardCopy, tabGuardReducer, type TabRole } from '@/lib/tab-guard'
 import { CONNECT_WATCHDOG_MS, connectProgressText, connectTimeoutMessage, isAwaitingAgent, nextAuthRequired, flushQueue, isAgentIdentity, rejoinMode, roomHasAgent, roomVerdict, sendOrQueue, unsentNotice, type AgentHealthProbe, type ConnectStage, type QueuedText } from '@/lib/connect-gate'
 import { createSupabaseBrowser } from '@/lib/supabase-browser'
@@ -1253,6 +1253,11 @@ export function ChatSessionProvider({ children }: { children: React.ReactNode })
       status?.removeEventListener('change', onChange)
     }
   }, [])
+  // Fixed per page load: a changing options object would reconnect the room.
+  const roomOptions = useMemo(
+    () => (typeof navigator === 'undefined' ? {} : roomAudioOptions({ ua: navigator.userAgent, maxTouchPoints: navigator.maxTouchPoints })),
+    [],
+  )
   const audioCapture = useMemo(
     // AEC rationale (moved from the LiveKitRoom prop):
     // Browser-side Acoustic Echo Cancellation (AEC) — strips the agent's
@@ -1322,6 +1327,7 @@ export function ChatSessionProvider({ children }: { children: React.ReactNode })
           connect={true}
           audio={audioCapture}
           video={enableVideo}
+          options={roomOptions}
           onDisconnected={disconnectFromLiveKitLifecycle}
           className="w-full flex justify-center"
         >
