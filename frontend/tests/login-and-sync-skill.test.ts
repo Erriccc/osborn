@@ -1,4 +1,4 @@
-// /login offers the email-code sign-in (GitHub is its own component); the sync skill (v5) has the email-code option.
+// /login's email form is the code sign-in only (the GitHub button is its own component); the sync skill (v5) has the email-code option.
 // npx tsx frontend/tests/login-and-sync-skill.test.ts
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'

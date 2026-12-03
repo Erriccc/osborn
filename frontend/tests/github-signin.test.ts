@@ -3,18 +3,18 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { githubRedirectTo, githubStartError, loginErrorPath, signInReturnError } from '../src/lib/github-signin'
+import { oauthRedirectTo, githubStartError, loginErrorPath, signInReturnError } from '../src/lib/github-signin'
 import { NETWORK_MESSAGE } from '../src/lib/otp-resend'
 
 // Always sends next: the callback's own default is / (the marketing page), not the dashboard.
-assert.equal(githubRedirectTo('https://www.voice-native.com', '/dashboard'), 'https://www.voice-native.com/auth/callback?next=%2Fdashboard')
-assert.equal(githubRedirectTo('http://localhost:3000', '/browser?a=1'), 'http://localhost:3000/auth/callback?next=%2Fbrowser%3Fa%3D1')
+assert.equal(oauthRedirectTo('https://www.voice-native.com', '/dashboard'), 'https://www.voice-native.com/auth/callback?next=%2Fdashboard')
+assert.equal(oauthRedirectTo('http://localhost:3000', '/browser?a=1'), 'http://localhost:3000/auth/callback?next=%2Fbrowser%3Fa%3D1')
 
 assert.equal(signInReturnError(null), null)
 const failed = signInReturnError('auth')
 assert.match(failed!, /did not finish/)
 assert.match(signInReturnError('access_denied', 'The user denied')!, /cancelled/)
-assert.match(signInReturnError('server_error', 'Error getting user email from external provider')!, /verified email/)
+assert.match(signInReturnError('server_error', 'Error getting user email from external provider')!, /email address/)
 assert.equal(githubStartError({ message: 'Failed to fetch' }), NETWORK_MESSAGE)
 assert.equal(githubStartError({ name: 'AuthRetryableFetchError', message: '' }), NETWORK_MESSAGE)
 assert.equal(githubStartError({ message: 'Unsupported provider: provider is not enabled' }), failed)
@@ -32,4 +32,5 @@ assert.match(src('app/login/page.tsx'), /<GitHubSignInButton /)
 assert.match(btn, /signInReturnError\(q\.get\('error'\), q\.get\('error_description'\)\)/)
 assert.match(src('app/auth/callback/route.ts'), /loginErrorPath/)
 assert.doesNotMatch(src('app/auth/callback/route.ts'), /\/\?error=auth/)
+assert.match(btn, /history\.replaceState/)
 console.log('github-signin: ok')

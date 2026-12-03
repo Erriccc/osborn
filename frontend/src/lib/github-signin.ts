@@ -4,15 +4,15 @@ import { NETWORK_MESSAGE, isNetwork, type AuthErr } from '@/lib/otp-resend'
 
 /** Where Supabase sends the browser after GitHub; /auth/callback exchanges the code and applies `next`
  *  (always sent: the callback's own default is `/`, the marketing page, not the dashboard). */
-export function githubRedirectTo(origin: string, next: string): string {
+export function oauthRedirectTo(origin: string, next: string): string {
   const url = new URL('/auth/callback', origin)
   url.searchParams.set('next', next)
   return url.toString()
 }
 
-const FAILED_MESSAGE = 'GitHub sign-in did not finish. Try again, or use an email code.'
-const DENIED_MESSAGE = 'GitHub sign-in was cancelled. Try again, or use an email code.'
-const NO_EMAIL_MESSAGE = 'GitHub did not share a verified email. Make one public in your GitHub settings, or use an email code.'
+const FAILED_MESSAGE = 'Sign-in did not finish. Try again, or use an email code.'
+const DENIED_MESSAGE = 'Sign-in was cancelled. Try again, or use an email code.'
+const NO_EMAIL_MESSAGE = 'The sign-in provider did not share an email address. Use an email code instead.'
 
 /** Message for an error from starting the GitHub sign-in (`signInWithOAuth`). */
 export function githubStartError(err: AuthErr): string {

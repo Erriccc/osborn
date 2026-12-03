@@ -3,7 +3,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { useEffect, useState } from 'react'
 import { nextAfterSignIn } from '@/lib/signin-href'
-import { githubRedirectTo, githubStartError, signInReturnError } from '@/lib/github-signin'
+import { oauthRedirectTo, githubStartError, signInReturnError } from '@/lib/github-signin'
 
 /** "Continue with GitHub": Supabase OAuth, no scopes (the provider is a GitHub App). Modelled on
  *  EmailOtpLogin's email field: same height, border and tokens. */
@@ -14,7 +14,13 @@ export default function GitHubSignInButton({ supabase }: { supabase: SupabaseCli
   // A failed return trip: /auth/callback sends ?error=…&error_description=… back to /login.
   useEffect(() => {
     const q = new URLSearchParams(window.location.search)
-    setError(signInReturnError(q.get('error'), q.get('error_description')))
+    const msg = signInReturnError(q.get('error'), q.get('error_description'))
+    setError(msg)
+    if (msg) { // shown once: drop it from the URL so a reload or a shared link does not repeat it
+      q.delete('error'); q.delete('error_description')
+      const rest = q.toString()
+      window.history.replaceState(null, '', window.location.pathname + (rest ? `?${rest}` : ''))
+    }
   }, [])
 
   async function start() {
@@ -23,7 +29,7 @@ export default function GitHubSignInButton({ supabase }: { supabase: SupabaseCli
     try {
       const { error } = await supabase.auth.signInWithOAuth({
         provider: 'github',
-        options: { redirectTo: githubRedirectTo(window.location.origin, nextAfterSignIn()) },
+        options: { redirectTo: oauthRedirectTo(window.location.origin, nextAfterSignIn()) },
       })
       if (error) { setError(githubStartError(error)); setBusy(false) }
       // success: the browser is leaving for github.com
