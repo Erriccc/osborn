@@ -3600,7 +3600,7 @@ async function main() {
       founderRead = new Date(now).toISOString()
       founderItems = items
       const fresh = unreadItems(items, founderTold)
-      if (!fresh.length || !hubIdle()) return  // the user started talking during the read: next gap
+      if (!fresh.length || !hubIdle() || attention.holding()) return  // the user started talking, or a video started, during the read: next gap
       for (const i of items) founderTold.set(i.number, founderRead)
       noticeTimes.push(Date.now())
       const ctx = new llm.ChatContext()
