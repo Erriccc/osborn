@@ -2953,7 +2953,7 @@ class ClaudeLLMStream extends llm.LLMStream {
                 } else if (toolName === 'AskUserQuestion' && input?.tool_use_id) {
                   this.#llmRef.recordLoop({ kind: 'question_answered', id: loopIds.question(String(input.tool_use_id)) }, sid)
                 } else if (toolName === 'Write' && isSafeArtifactPath(String((toolInput as any)?.file_path ?? ''))) {
-                  // A plan or findings file written to the session workspace becomes a follow-through item, filed as an issue at the next flush (#451).
+                  // A plan or findings file written to the session workspace becomes a follow-through item (#451); the flush files it as an issue only in public mode, and an inferred item is held for a public repo.
                   const planRec = planFileRecord(String((toolInput as any).file_path), (toolInput as any).content)
                   if (planRec) this.#llmRef.recordLoop(planRec, sid)
                 }

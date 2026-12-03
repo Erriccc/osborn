@@ -10,7 +10,7 @@
  * prompts are never backlog items.
  */
 import { statSync } from 'node:fs'
-import { appendLoopRecord, foldLoops, isParkedId, loopKey, projectLedgers, readLoopRecordsAt, type BacklogHandler, type LoopItem, type LoopKind, type LoopRecord } from './loops-ledger.js'
+import { appendLoopRecord, foldLoops, isParkedId, itemKey, projectLedgers, readLoopRecordsAt, type BacklogHandler, type LoopItem, type LoopKind, type LoopRecord } from './loops-ledger.js'
 
 type BacklogState = 'open' | 'in_progress' | 'done' | 'dismissed'
 const BACKLOG_STATES: BacklogState[] = ['open', 'in_progress', 'done', 'dismissed']
@@ -44,6 +44,8 @@ function rowsOf(records: LoopRecord[]): Array<{ item: LoopItem; state: BacklogSt
   const out: Array<{ item: LoopItem; state: BacklogState; handler?: BacklogHandler }> = []
   for (const item of foldLoops(records).values()) {
     // Delegated work is tracked for delivery (work ledger), not a backlog entry; a sub-agent run is its own record.
+    // An unfiled plan file is not pending work (as in the recap): incognito never files it.
+    if (item.kind === 'plan_file' && !item.filedUrl) continue
     if (!item.fg || !item.text || item.kind.startsWith('work_') || item.kind.startsWith('dispatch_') || isParkedId(item.id)) continue
     const m = moved.get(item.id)
     let state: BacklogState = item.open ? 'open' : 'done'
@@ -69,7 +71,7 @@ export function mergeBacklog(ledgers: LoopRecord[][]): BacklogItem[] {
   const byKey = new Map<string, BacklogItem>()
   for (const records of ledgers) {
     for (const { item, state, handler } of rowsOf(records)) {
-      const key = loopKey(item.kind, item.text)
+      const key = itemKey(item)
       const prev = byKey.get(key)
       if (!prev) {
         byKey.set(key, { key, ids: [item.id], kind: item.kind, text: item.text, source: item.source, at: item.at, state, ...(handler ? { handler } : {}), ...(item.filedUrl ? { issueUrl: item.filedUrl } : {}) })
@@ -120,7 +122,7 @@ export function setBacklogState(cwd: string, key: string, to: BacklogState, hand
   let n = 0
   for (const l of ledgers) {
     for (const { item } of rowsOf(readLoopRecordsAt(l.path))) {
-      if (loopKey(item.kind, item.text) !== key) continue
+      if (itemKey(item) !== key) continue
       if (appendLoopRecord(l.sessionId, cwd, { kind: 'backlog_state', id: item.id, status: to, ...(handler ? { handler } : {}) })) n++
     }
   }
