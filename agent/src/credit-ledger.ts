@@ -1,9 +1,12 @@
 /**
- * Donation credit ledger (#570, #565): an append-only log in `<project>/.osborn/credits.jsonl`. A donor pays a payment
+ * Donation credit ledger (#570, #565): a log in `$OSBORN_HOME/credits/<hash of project dir>.jsonl` (machine-side, outside the project tree: the agent's pre-approved Bash can write the project tree, a cloned repo can ship a file there, and donor names would be committed). Nothing enforces append-only on the file yet; a payment webhook must be its only writer. A donor pays a payment
  * partner (merchant of record, never us); the confirmed payment becomes a `donate` entry, and agent runs `spend` it.
  * Nobody's API key is held. A balance is always the fold of the log; a spend draws from the oldest donations first and
  * records which, so each donation shows where its credit went. Amounts are whole US cents.
  */
+import { createHash } from 'node:crypto'
+import { statSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { readJsonlLines } from './jsonl-sidecar.js'
 
@@ -64,5 +67,13 @@ export function foldCredits(entries: CreditEntry[], opts: { perIssueCapCents?: n
   return { balance: live().reduce((n, d) => n + d.remaining, 0), donations, errors }
 }
 
-/** The project's log; a torn or blank line is skipped. */
-export const readCredits = (dir: string): CreditEntry[] => readJsonlLines(join(dir, '.osborn', 'credits.jsonl')) as CreditEntry[]
+/** Where a project's log lives: machine-side, keyed by the project dir. */
+export const creditsFile = (dir: string): string =>
+  join((process.env.OSBORN_HOME || '').trim() || join(homedir(), '.osborn'), 'credits', createHash('sha256').update(dir).digest('hex').slice(0, 16) + '.jsonl')
+
+/** The project's log; a torn or blank line is skipped, a non-regular file (a FIFO, /dev/zero) or one over 1 MB reads as empty. */
+export function readCredits(dir: string): CreditEntry[] {
+  const path = creditsFile(dir)
+  try { const st = statSync(path); if (!st.isFile() || st.size > 1_000_000) return [] } catch { return [] }
+  return readJsonlLines(path) as CreditEntry[]
+}

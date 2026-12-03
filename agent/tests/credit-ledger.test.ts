@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { foldCredits, readCredits, type CreditEntry } from '../src/credit-ledger.js'
+import { foldCredits, readCredits, creditsFile, type CreditEntry } from '../src/credit-ledger.js'
 
 const d = (id: string, cents: number, ref = id): CreditEntry => ({ kind: 'donate', id, at: '', donor: 'ann', cents, ref })
 const s = (id: string, cents: number, issue?: number): CreditEntry => ({ kind: 'spend', id, at: '', cents, run: 'r-' + id, issue })
@@ -56,8 +56,9 @@ for (let t = 0; t < 300; t++) {
 
 // file reader skips torn lines and a missing file
 const dir = mkdtempSync(join(tmpdir(), 'credits-'))
+process.env.OSBORN_HOME = mkdtempSync(join(tmpdir(), 'credits-home-'))
 assert.deepEqual(readCredits(dir), [])
-mkdirSync(join(dir, '.osborn'))
-writeFileSync(join(dir, '.osborn', 'credits.jsonl'), JSON.stringify(d('a', 5)) + '\n{torn\n')
+mkdirSync(join(process.env.OSBORN_HOME, 'credits'))
+writeFileSync(creditsFile(dir), JSON.stringify(d('a', 5)) + '\n{torn\n')
 assert.equal(readCredits(dir).length, 1)
 console.log('credit-ledger ok')
