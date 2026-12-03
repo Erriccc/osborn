@@ -316,10 +316,11 @@ function parseMessageParts(content: string): MessagePart[] {
 // Render text content with inline image support
 function MessageContent({ content }: { content: string }) {
   const IMAGE_EXTS = /\.(png|jpg|jpeg|gif|webp|svg|bmp)$/i
+  const VIDEO_EXTS = /\.(mp4|mov|webm|m4v)(\?|$)/i
   // Match [Image: name](url) and [File: name](url)
   const attachRegex = /\[(?:Image|File):\s*([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g
 
-  const parts: { type: 'text' | 'image' | 'file'; text?: string; url?: string; name?: string }[] = []
+  const parts: { type: 'text' | 'image' | 'video' | 'file'; text?: string; url?: string; name?: string }[] = []
   let lastIndex = 0
   let match
 
@@ -331,7 +332,7 @@ function MessageContent({ content }: { content: string }) {
     const name = match[1]
     const url = match[2]
     const isImage = IMAGE_EXTS.test(name) || IMAGE_EXTS.test(url)
-    parts.push({ type: isImage ? 'image' : 'file', url, name })
+    parts.push({ type: isImage ? 'image' : VIDEO_EXTS.test(name) || VIDEO_EXTS.test(url) ? 'video' : 'file', url, name })
     lastIndex = match.index + match[0].length
   }
   if (lastIndex < content.length) {
@@ -351,6 +352,15 @@ function MessageContent({ content }: { content: string }) {
               <img src={p.url} alt={p.name || 'Image'}
                 className="max-w-full max-h-64 sm:max-h-80 rounded-lg object-contain cursor-pointer hover:opacity-90 transition-opacity"
                 onClick={() => window.open(p.url, '_blank')} loading="lazy" />
+              {p.name && <p className="text-[10px] text-gray-500 mt-1 truncate">{p.name}</p>}
+            </div>
+          )
+        }
+        if (p.type === 'video') {
+          return (
+            <div key={i} className="rounded-lg overflow-hidden">
+              <video src={p.url} controls preload="metadata" playsInline
+                className="max-w-full max-h-64 sm:max-h-80 rounded-lg bg-black" />
               {p.name && <p className="text-[10px] text-gray-500 mt-1 truncate">{p.name}</p>}
             </div>
           )
