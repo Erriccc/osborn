@@ -1128,7 +1128,7 @@ function VoiceRoomInner({
 
           if (!result.success) {
             console.error('Upload failed:', result.error)
-            addMessageRef.current?.('system', `Upload failed: ${result.error || 'Unknown error'}.${(result.errorCode === 'too_large' || /mime type/i.test(result.error || '')) ? '' : ' Check Supabase Dashboard → Storage → osborn-storage bucket policies.'}`)
+            addMessageRef.current?.('system', `Upload failed: ${result.error || 'Unknown error'}.${result.errorCode ? '' : ' Check Supabase Dashboard → Storage → osborn-storage bucket policies.'}`)
           }
 
           setAttachedFiles((prev) => prev.map((f) =>

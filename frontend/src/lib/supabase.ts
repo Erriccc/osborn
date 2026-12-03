@@ -15,8 +15,8 @@ export interface UploadResult {
   success: boolean
   url?: string
   error?: string
-  /** Set when the file is over MAX_UPLOAD_BYTES, so callers need not re-check the size. */
-  errorCode?: 'too_large'
+  /** Set when the file is over MAX_UPLOAD_BYTES or the bucket refuses its type (migration 025), so callers need not parse the error. */
+  errorCode?: 'too_large' | 'type_refused'
   fileName?: string
   fileType?: string
   size?: number
@@ -52,7 +52,7 @@ export async function uploadFile(file: File, folder: string = 'uploads'): Promis
 
     if (error) {
       console.error('Supabase upload error:', error)
-      return { success: false, error: error.message }
+      return { success: false, error: error.message, errorCode: /mime type/i.test(error.message) ? 'type_refused' : undefined }
     }
 
     // Get public URL
