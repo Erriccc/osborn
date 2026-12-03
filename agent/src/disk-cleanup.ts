@@ -92,6 +92,7 @@ export function scheduleDiskCleanup(): void {
     if (r.deleted.length || r.wouldDelete.length) {
       console.log(`[disk-cleanup] ${apply ? 'deleted' : 'would delete (OSBORN_DISK_CLEANUP unset)'}: ${[...r.deleted, ...r.wouldDelete].join(', ')}`)
     }
+    if (r.kept.length) console.log(`[disk-cleanup] kept: ${r.kept.map((k) => `${k.path} (${k.reason})`).join(', ')}`)
   }
   const safeRun = () => { run().catch((e) => console.warn('[disk-cleanup] failed:', e?.message || e)) }
   setTimeout(safeRun, 5 * 60_000).unref()
