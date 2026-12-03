@@ -73,6 +73,7 @@ const fakeGh = (issues: Record<string, any[]>) => async (p: string): Promise<any
     return { items: Object.keys(issues).map((r) => ({ full_name: r, name: r.split('/')[1], owner: { login: r.split('/')[0] }, topics: ['rust'], description: 'rust parser', stargazers_count: 100, archived: false })) }
   }
   for (const r of Object.keys(issues)) if (p.includes(`/repos/${r}/issues`) && p.includes('help%20wanted')) return issues[r]
+  for (const r of Object.keys(issues)) if (p === `/repos/${r}/labels?per_page=100`) return [{ name: 'status: Help Wanted' }]
   return null
 }
 const stubMatch = (repos: string[]) => (async (topic: string) => ({ topic, matches: repos.map((repo) => ({ repo, language: '' })), excluded: [], notes: [] })) as any
@@ -99,15 +100,6 @@ test('suggestFromTalk never returns closed, assigned or opted-out items', async 
   assert.ok(r.some((m) => m.number === 1))
   assert.ok(!r.some((m) => m.repo === 'no/thanks'))
   assert.ok(!r.some((m) => m.number === 2 || m.number === 3))
-})
-
-test('attention messages are controller-only', async () => {
-  const { checkControlSender, CONTROL_MESSAGE_TYPES } = await import('../src/data-sender-auth.js')
-  for (const type of ['attention_suggest', 'attention_optout']) {
-    assert.ok(CONTROL_MESSAGE_TYPES.has(type))
-    assert.equal(checkControlSender(type, 'user-ctrl', 'user-ctrl').ok, true)
-    assert.equal(checkControlSender(type, 'user-other', 'user-ctrl').ok, false)
-  }
 })
 
 let failed = 0

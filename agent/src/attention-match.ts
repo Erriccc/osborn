@@ -6,7 +6,7 @@
  * apart from those that need an author, because review labour is the scarce one.
  */
 
-import { SPEECH_STOPWORDS } from './stopwords.js'
+import { SPEECH_STOPWORDS, terms } from './stopwords.js'
 
 export interface AttentionCandidate {
   repo: string // owner/name
@@ -36,7 +36,7 @@ export interface AttentionResult { review: AttentionMatch[]; author: AttentionMa
 
 const STOP = new Set([...SPEECH_STOPWORDS, 'fix', 'add', 'issue', 'bug', 'help', 'wanted', 'support', 'use', 'new', 'open', 'source'])
 
-const words = (s: string): string[] => s.toLowerCase().split(/[^a-z0-9+#.]+/).map((w) => w.replace(/^\.+|\.+$/g, '')).filter(Boolean)
+const words = (s: string): string[] => [...terms(s)]
 
 /** Distinct terms an issue can be recognised by: its vetted topics (strong), the words of its repo name and title (weak). */
 function termsOf(c: AttentionCandidate): { term: string; strong: boolean }[] {

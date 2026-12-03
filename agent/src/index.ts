@@ -88,7 +88,6 @@ import { getRecallClient } from './recall-client.js'
 import { synthMeetingAudio, selectMeetingTtsProviders, isSonioxLimit } from './meeting-tts.js'
 import { MeetingTranscriptPoller } from './meeting-transcript-poller.js'
 import { envFlagOn, envWholeNumber, missingRequiredEnv, parseAecWarmupMs, parseInterruptionMode } from './env-keys.js'
-import { readOptOut, setOptOut, suggestFromTalk } from './attention-source.js'
 import { armPermissionPush, handleWatchAck, setWatchResultHandler, osbornFrontendUrl, notifyPhone, isWatchBridgeEnabled, phonePushPending, settlePermissionPush } from './pushover.js'
 import { startWatchGateway } from './watch-gateway.js'
 import { noiseGate, isShhCue } from './noise-gate.js'
@@ -7642,30 +7641,6 @@ async function main() {
         const busy = (currentLLM as any)?.busyState?.()
         const parks = KEEP_WARM && !activeMeetingBotId && !!warmParkKey(currentLLM as any)
         await sendToFrontend({ type: 'busy_state', idle: (busy?.idle ?? true) || !!busy?.permissionPending, capMin: parks ? IDLE_EXIT_GRACE_MS / 60000 : 0, phone: isWatchBridgeEnabled() }, opts.sender)
-      }
-      else if (data.type === 'attention_suggest' || data.type === 'attention_optout') {
-        // Attention funding (#575): only when the streamer asks, never on a timer. The card
-        // answers with the text it was sent matched to open issues that need help.
-        const cards = (r: Record<string, unknown>) => sendToFrontend({ type: 'attention_cards', ok: false, author: [], review: [], text: '', notes: [], ...r }, opts.sender)
-        try {
-          if (data.type === 'attention_optout') {
-            const ok = typeof data.repo === 'string' && setOptOut(data.repo, data.out !== false)
-            await sendToFrontend({ type: 'attention_optout_result', ok, optedOut: readOptOut() }, opts.sender)
-          } else {
-            const topic = typeof data.topic === 'string' ? data.topic.trim().slice(0, 200) : ''
-            const talk = typeof data.text === 'string' ? data.text.slice(0, 4000) : ''
-            if (!topic) await cards({ notes: ['Give a topic.'] })
-            else if (!talk) await cards({ notes: ['Send the text to match.'] })
-            else {
-              const r = await suggestFromTalk(talk, topic)
-              await cards({ ok: true, author: r.result.author, review: r.result.review, text: r.text, notes: r.notes })
-            }
-          }
-        } catch (e: any) {
-          const note = String(e?.message || e).slice(0, 200)
-          if (data.type === 'attention_optout') await sendToFrontend({ type: 'attention_optout_result', ok: false, optedOut: [], error: note }, opts.sender)
-          else await cards({ notes: [note] })
-        }
       }
       else if (data.type === 'keep_working') {
         keepWorkingRequested = true

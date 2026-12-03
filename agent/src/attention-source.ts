@@ -1,14 +1,14 @@
 // Attention funding (#575): the I/O around the pure matcher in attention-match.ts. Live candidates read
 // from GitHub (state read now, never cached), the maintainer opt-out list, and the card text. Nothing
-// here keeps what was said, posts or speaks on its own: the streamer asks (`attention_suggest`, with the
-// text to match), the agent answers with `attention_cards`.
+// here keeps what was said, posts or speaks on its own: the streamer asks (`suggestFromTalk`, with the
+// text to match).
 import { mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { type AttentionCandidate, type AttentionResult, matchTranscript } from './attention-match.js'
 import { isRepoSlug } from './config.js'
 import { writeAtomic } from './content/content-manifest.js'
 import { osbornHomeDir } from './lib/safe-artifact-path.js'
-import { type GhGet, makeGh, matchRepos, RateLimited } from './repo-match.js'
+import { type GhGet, HELP_WANTED, makeGh, matchRepos, RateLimited } from './repo-match.js'
 
 // ── Opt-out list (maintainers who asked not to be promoted) ──────────────────
 
@@ -67,12 +67,10 @@ export async function liveCandidates(topic: string, opts: { gh?: GhGet; optedOut
   const stop = notes.slice()
   for (const m of matches.filter((x) => !out.has(x.repo.toLowerCase())).slice(0, CANDIDATE_REPOS)) {
     try {
-      const [wanted, wantedDash, pulls] = await Promise.all([
-        gh(`/repos/${m.repo}/issues?state=open&labels=${encodeURIComponent('help wanted')}&per_page=${PER_REPO}`),
-        gh(`/repos/${m.repo}/issues?state=open&labels=help-wanted&per_page=${PER_REPO}`),
-        gh(`/repos/${m.repo}/pulls?state=open&per_page=${PER_REPO}`),
-      ])
-      for (const it of [...(wanted || []), ...(wantedDash || [])]) {
+      const [labelList, pulls] = await Promise.all([gh(`/repos/${m.repo}/labels?per_page=100`), gh(`/repos/${m.repo}/pulls?state=open&per_page=${PER_REPO}`)])
+      const label = (Array.isArray(labelList) ? labelList : []).map((l: any) => String(l?.name ?? '')).find((n) => HELP_WANTED.test(n))
+      const wanted = label ? await gh(`/repos/${m.repo}/issues?state=open&labels=${encodeURIComponent(label)}&per_page=${PER_REPO}`) : []
+      for (const it of wanted || []) {
         if (it.user?.type === 'Bot' || it.pull_request) continue
         const c = toCandidate(m.repo, [], it)
         if (c) candidates.push(c)
