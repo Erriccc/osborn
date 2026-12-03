@@ -9,7 +9,7 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey)
 const BUCKET_NAME = 'osborn-storage'
 
 /** Per-file upload cap; matches the bucket's file_size_limit (migration 024). */
-export const MAX_UPLOAD_BYTES = 50 * 1024 * 1024
+const MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 
 export interface UploadResult {
   success: boolean
