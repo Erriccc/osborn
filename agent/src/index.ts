@@ -9,7 +9,7 @@ import { voice, initializeLogger, type Agent } from '@livekit/agents'
 import { CloudTurnDetector } from './turn-detector-shim.js'
 import { SayPacer } from './say-pacer.js'
 import { speechRecord, appendSpeechRecord, type SpeechOutcome, type SpeechParts } from './speech-record.js'
-import { USER_QUIET_MS, transcriptRecent, interimStamp, staleIdOnConsume, isStaleBlock, heardSlice, expiredChars, isExpired, ReplayScheduler, takePending, putBack, settleAfterSay, expireDecision, appendBlock, partitionForReplay, liveBlocks, joinBlocks, totalChars, type SuppressedBlock } from './stale-turn.js'
+import { transcriptRecent, interimStamp, staleIdOnConsume, isStaleBlock, heardSlice, expiredChars, isExpired, ReplayScheduler, takePending, putBack, settleAfterSay, expireDecision, appendBlock, partitionForReplay, liveBlocks, joinBlocks, totalChars, type SuppressedBlock } from './stale-turn.js'
 import {
   Room, RoomEvent, RemoteParticipant, LocalParticipant, DisconnectReason, ParticipantKind,
 } from '@livekit/rtc-node'
@@ -83,7 +83,7 @@ import { envWholeNumber, missingRequiredEnv, parseAecWarmupMs, parseInterruption
 import { armPermissionPush, handleWatchAck, setWatchResultHandler, osbornFrontendUrl, notifyPhone, isWatchBridgeEnabled, phonePushPending, settlePermissionPush } from './pushover.js'
 import { startWatchGateway } from './watch-gateway.js'
 import { noiseGate, isShhCue } from './noise-gate.js'
-import { installDuck, DUCK_LEVEL } from './duck.js'
+import { installDuck, DUCK_LEVEL, duckRestoreMs } from './duck.js'
 import { meetingAddressing, isRoutableTarget } from './meeting-addressing.js'
 import { listSecretStatus, setSecrets, deleteSecret } from './secrets-store.js'
 import { AGENT_SELF_IDENTITY, CONNECT_ROOM_MAX_BODY, PHONE_ACTION_TYPES, PHONE_KEYPAD_APPROVALS_ENABLED, PHONE_TOOLS_ENABLED, checkControlSender, handlePhoneKeypad, isPhoneCallLive, isViewerIdentity, MEETING_CANVAS_IDENTITY, roomOccupants, VIEWER_IDENTITY_PREFIX, isPhoneRoomName, phoneAnswerAllowed, phoneRequestRoute, planConnectRoom, readBodyCapped, resolveJoin, userIdFromMetadata } from './data-sender-auth.js'
@@ -6450,14 +6450,13 @@ async function main() {
         console.log(`👤 User state: ${prev} → ${ev.newState} (agent: ${agentState})` + (overAgent ? ` [agentSpeakingForMs ${Date.now() - speakingSince}, aecWarmupRemaining ${(sess as any)._aecWarmupRemaining}]` : ''))
 
         // Native duck: drop agent TTS to DUCK_LEVEL while the user talks over it;
-        // restore USER_QUIET_MS after they go quiet (cancelled if they speak again).
+        // restore duckRestoreMs after they go quiet (cancelled if they speak again).
         if (ev.newState === 'speaking') {
           if (duckRestoreTimer) { clearTimeout(duckRestoreTimer); duckRestoreTimer = null }
           duckBurstStart = Date.now()
           if (agentState === 'speaking') currentDuck?.setDuck(DUCK_LEVEL, 'user speaking')
         } else {
-          // A burst under 600 ms (cough, click, echo) restores at once; only sustained speech holds the duck (same split as the browser's VoiceRoom).
-          const holdMs = duckBurstStart > 0 && Date.now() - duckBurstStart < 600 ? 250 : USER_QUIET_MS
+          const holdMs = duckRestoreMs(duckBurstStart > 0 ? Date.now() - duckBurstStart : null)
           duckBurstStart = 0
           if (duckRestoreTimer) clearTimeout(duckRestoreTimer)
           duckRestoreTimer = setTimeout(() => {

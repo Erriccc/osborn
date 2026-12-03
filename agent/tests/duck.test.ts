@@ -122,4 +122,13 @@ await t('throw in gain path forwards original frame', async () => {
   assert.equal(out.frames[0], bad)
 })
 
+await t('duck restore: short burst at once, sustained speech holds the quiet window (#720)', async () => {
+  const { duckRestoreMs } = await import('../src/duck.js')
+  const { USER_QUIET_MS } = await import('../src/stale-turn.js')
+  assert.equal(duckRestoreMs(300), 250, 'cough or echo restores fast')
+  assert.equal(duckRestoreMs(599), 250)
+  assert.equal(duckRestoreMs(600), USER_QUIET_MS, 'sustained speech holds')
+  assert.equal(duckRestoreMs(null), USER_QUIET_MS, 'onset not seen: hold')
+})
+
 console.log(`\n${pass} passed${process.exitCode ? ', some FAILED' : ''}`)
