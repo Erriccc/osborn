@@ -43,7 +43,7 @@ assert.ok(src.includes('const authSend = (type: string, payload: unknown) => sen
 assert.equal((src.match(/(ensureClaudeAuth|replayInFlightAuth|startClaudeAuthOnDemand)\(\(/g) ?? []).length, 0, 'no auth callback bypasses sendAuthEvent')
 
 const page = readFileSync(new URL('../../frontend/src/app/meeting-canvas/page.tsx', import.meta.url), 'utf8')
-assert.equal((page.match(/canvas-token\?k=\$\{k\}/g) ?? []).length, 2, 'both canvas-token fetches send the page key')
+assert.equal((page.match(/canvas-token\?k=\$\{k\}/g) ?? []).length, 1, 'the page joins LiveKit once and sends its key')
 assert.ok(page.includes("const k = encodeURIComponent(params.get('k') || '')"), 'the page parses its key once')
 assert.ok(/sendToFrontend\(\{ type: 'ide_ready', url: ideUrl \}, opts\.sender\)/.test(src), 'the editor token URL goes only to the requester')
 const join = src.slice(src.indexOf('Recall.ai join error'), src.indexOf('Recall.ai join error') + 200)
