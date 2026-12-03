@@ -7,15 +7,14 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { NAMED_AGENTS } from '../src/claude-llm.js'
 import { loadAgentDef } from '../src/prompts.js'
+import { parseFrontMatter } from '../src/agent-store.js'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const SHARED = ['researcher', 'planner', 'writer', 'tester', 'reasoner'] as const
 const front = (text: string) => {
-  const m = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(text)
-  assert.ok(m, 'file has front matter')
-  const fm: Record<string, string> = {}
-  for (const l of m![1].split('\n')) { const i = l.indexOf(': '); if (i > 0) fm[l.slice(0, i)] = l.slice(i + 2) }
-  return { fm, body: m![2] }
+  const { meta, body } = parseFrontMatter(text)
+  assert.ok(Object.keys(meta).length, 'file has front matter')
+  return { fm: meta as Record<string, any>, body }
 }
 
 for (const n of SHARED) {
@@ -23,7 +22,7 @@ for (const n of SHARED) {
   const { fm, body } = front(file)
   const a = (NAMED_AGENTS as any)[n]
   assert.equal(a.prompt, body.trimEnd(), `${n}: loaded prompt equals the file`)
-  assert.equal(a.description, JSON.parse(fm.description), `${n}: description`)
+  assert.equal(a.description, fm.description, `${n}: description`)
   assert.equal(a.model, fm.model, `${n}: model`)
   assert.deepEqual(a.tools, fm.tools.split(', '), `${n}: tools`)
   assert.deepEqual(loadAgentDef(n), a, `${n}: NAMED_AGENTS entry is the loaded definition`)
