@@ -4,12 +4,11 @@
 import { execFile } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync, readlinkSync, statSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { envFlagOn } from './env-keys.js'
 import { DAY_MS } from './housekeeping.js'
-import { projectPathToSlug } from './session-access.js'
+import { projectPathToSlug, resolveClaudeDir } from './session-access.js'
 
 const CHECKOUT_IDLE_MS = 14 * DAY_MS
 const CHECKOUT_ROOTS = ['/workspace/wt', '/workspace/lanes']
@@ -21,7 +20,6 @@ const execFileP = promisify(execFile)
 // GIT_OPTIONAL_LOCKS=0: our own status check must not rewrite .git/index, which would read as "used recently".
 const realGit: Git = async (cwd, args) => (await execFileP('git', args, { cwd, encoding: 'utf8', timeout: 20_000, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } })).stdout
 
-const defaultClaudeDir = () => process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')
 const mtime = (p: string) => { try { return statSync(p).mtimeMs } catch { return 0 } }
 
 /** Working folders of running processes (Linux /proc): a live session or dev server inside a checkout keeps it. */
@@ -57,7 +55,7 @@ function linkedGit(dir: string): { gitdir: string; main: string } | null {
 }
 
 /** Why a checkout must be kept, or null when nothing in it is lost by deleting it. */
-export async function keepReason(dir: string, now: number, git: Git = realGit, claudeDir = defaultClaudeDir()): Promise<string | null> {
+export async function keepReason(dir: string, now: number, git: Git = realGit, claudeDir = resolveClaudeDir()): Promise<string | null> {
   if (!existsSync(join(dir, '.git'))) return 'not a git checkout'
   if (now - lastTouched(dir, claudeDir) < CHECKOUT_IDLE_MS) return 'used recently'
   if (existsSync(join(dir, '.gitmodules'))) return 'has submodules'

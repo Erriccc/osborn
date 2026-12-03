@@ -277,7 +277,7 @@ export interface SessionTranscripts {
 // PATH RESOLUTION
 // ============================================================
 
-function resolveClaudeDir(opts?: SessionAccessOptions): string {
+export function resolveClaudeDir(opts?: SessionAccessOptions): string {
   return opts?.claudeDir || process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')
 }
 
