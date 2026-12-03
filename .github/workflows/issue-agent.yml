@@ -508,13 +508,15 @@ jobs:
             -f pr="$PR" -f sha="$SHA" -f attempt="$ATTEMPT" -f reason="Continue from the hand-off"
 
   # "/agent each" (target's fanout output): the clusters to start, from scripts/issue-fanout.ts on the
-  # default branch's code, with a read-only token; no model, no App token.
+  # default branch's code, with a read-only token; no model, no App token. It reads the live issue-agent
+  # runs (actions: read) so issues one already works on are not started again.
   fanout:
     needs: target
     if: needs.target.outputs.fanout != ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
+      actions: read
       contents: read
       issues: read
       pull-requests: read
@@ -585,6 +587,8 @@ jobs:
               note=$(grep -qx "$first" "$RUNNER_TEMP/failed" 2>/dev/null && echo "could not start" || echo "${url:-started}")
               echo "- [ ] $(sed -E 's/([0-9]+)/#\1/g' <<< "$first${rest:+ $rest}"): $note"
             done < "$RUNNER_TEMP/clusters"
+            # A checklist line with the live run's link, so the next "/agent each" still sees these as running.
+            jq -r '(.running // [])[] | "- [ ] \(.issues | map("#\(.)") | join(" ")): \(.url) (already running)"' <<< "$PLAN"
             jq -r '.skipped[] | "- not started: #\(.number) (\(.reason))"' <<< "$PLAN"
             jq -r 'select(.error) | "- not started: \(.error)"' <<< "$PLAN"
           } > "$RUNNER_TEMP/fanout.md"
