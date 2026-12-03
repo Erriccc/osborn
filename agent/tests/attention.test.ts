@@ -18,7 +18,7 @@ assert.equal(parseAttention(null), null)
 assert.equal(parseAttention({ kind: 'audio', state: 'playing' }), null)
 assert.equal(parseAttention({ kind: 'video', state: 'rewinding' }), null)
 assert.deepEqual(parseAttention({ kind: 'video', state: 'playing' }), { kind: 'video', state: 'playing' })
-assert.equal(parseAttention({ kind: 'deck', state: 'paused', summary: 'a\u0000b\n\nc' })!.summary, 'a b c')
+assert.equal(parseAttention({ kind: 'deck', state: 'paused', summary: 'abc' })!.summary, 'abc')
 assert.equal(parseAttention({ kind: 'deck', state: 'paused', summary: 'x'.repeat(5000) })!.summary!.length, 600)
 
 // no signal: nothing held, nothing on screen

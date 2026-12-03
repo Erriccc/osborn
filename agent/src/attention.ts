@@ -18,12 +18,10 @@ const SUMMARY_MAX = 600
 const KINDS: ReadonlySet<string> = new Set(['video', 'deck', 'visual'])
 const STATES: ReadonlySet<string> = new Set(['playing', 'paused', 'closed'])
 
-/** Validate a data-channel payload; control characters out, summary clipped. */
+/** Validate a data-channel payload; the summary is clipped (the reader sanitizes it with `recapText`). */
 export function parseAttention(data: any): AttentionReport | null {
   if (!data || !KINDS.has(data.kind) || !STATES.has(data.state)) return null
-  const summary = typeof data.summary === 'string'
-    ? data.summary.replace(/[\u0000-\u001f\u007f-\u009f‪-‮⁦-⁩]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, SUMMARY_MAX)
-    : ''
+  const summary = typeof data.summary === 'string' ? data.summary.slice(0, SUMMARY_MAX) : ''
   return { kind: data.kind, state: data.state, ...(summary ? { summary } : {}) }
 }
 

@@ -8098,6 +8098,10 @@ async function main() {
         const name = String(data.name || '')
         await sendToFrontend({ type: STORE_REPLY_TYPES.get_agent_prompt, name, prompt: coreRole(name, NAMED_AGENTS) ? (NAMED_AGENTS as Record<string, { prompt: string }>)[name].prompt : null })
       }
+      // What the user is watching (#836): hold spoken replies while media plays; the held text replays when it stops.
+      else if (data.type === 'user_attention') {
+        if (attention.set(parseAttention(data))) replayTimer.arm()
+      }
       // Noise cancellation (noise gate) — UI toggle. Meeting chunks auto-engage
       // it pipeline-side; this is the explicit button next to mute.
       // FORWARD COUPLING: the agent's loaded meeting skill already knows how to
@@ -8105,10 +8109,6 @@ async function main() {
       // rooms without Recall) — so the toggle also tells the agent, via a
       // non-interrupting [SYSTEM note (never priority 'now'), to switch its
       // conversational behavior in the same direction.
-      // What the user is watching (#836): hold spoken replies while media plays; the held text replays when it stops.
-      else if (data.type === 'user_attention') {
-        if (attention.set(parseAttention(data))) replayTimer.arm()
-      }
       else if (data.type === 'noise_cancel') {
         const turningOn = !!data.enabled
         setNoiseGate(turningOn, { quiet: false })
