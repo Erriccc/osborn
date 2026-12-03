@@ -5,7 +5,7 @@
  *
  * Purely presentational now — all session state (LiveKit token, connect
  * flow, SSE keepalive, idle timer, sandbox state) lives one layer up in
- * <ChatSessionProvider> (see app/chat/layout.tsx). That layout-level
+ * <ChatSessionProvider> (mounted by the app-level CallShell, #831). That
  * provider is stable across Fast Refresh, so edits to this file no
  * longer tear down the WebRTC connection or force the browser to
  * re-prompt for microphone access.

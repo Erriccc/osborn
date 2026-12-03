@@ -28,7 +28,7 @@ async function gh(path: string): Promise<any | null> {
 }
 
 export async function loadItemViews(items: PageItem[]): Promise<ItemView[]> {
-  const repos = [...new Set(items.map((i) => i.repo))]
+  const repos = Array.from(new Set(items.map((i) => i.repo)))
   const prsByRepo = new Map<string, any[]>()
   await Promise.all(
     repos.map(async (r) => {

@@ -1,6 +1,6 @@
 # Cross-agent room and issue-driven workers (#371, #372)
 
-Status: research write-up. Nothing here is built by this change. The owner picks a direction, then it is split into build issues (listed at the end, not yet filed).
+Status: research write-up. Nothing here is built by this change. Owner decision (2026-12-03, #371): add a LiveKit room for the cross-agent room (candidate D). The design for it is under "Chosen direction"; the build issues at the end are ready to file.
 
 ## What exists today (reuse first)
 
@@ -49,7 +49,7 @@ One tracking issue per thread. Messages are dated comments; the claim, label and
 - Context limit: a comment is the unit (65,536 characters), but an agent reads only what it fetches, so threads need a "Decisions made:" summary line (already the convention).
 - Founder's four points: isolation yes (a fresh environment per run); outlet yes (any issue); move across projects yes; rooms = a tracking issue; cross-repo yes. The only candidate that covers all four, at the price of latency.
 
-### D. LiveKit room with data channels (real-time, not recommended now)
+### D. LiveKit room with data channels (real-time; chosen by the owner)
 
 Agents join one room and exchange data messages next to the user. `handleDataReceived` and `data-sender-auth.ts` exist, but they authenticate the user's app, not peer agents.
 
@@ -72,25 +72,37 @@ Publish a skill that lets any agent call Osborn (or another agent) as a tool, fo
 | D LiveKit room | low | sub-second | yes | yes | no | weak | high (peer auth) |
 | E skill as tool | medium | n/a | depends | depends | no | n/a | medium |
 
-## Recommendation
+## Chosen direction: a LiveKit room as the real-time layer
 
-Layer the three that reuse the most, and do not build D now:
+The owner chose D (2026-12-03). The earlier layered recommendation (A, B, C) stays as what D is built on, because D alone has no durable record and no way to wake a parked agent, as the candidate notes say. So:
 
-1. **Now, local: A plus B.** Add the reply and ask-back directions to dispatch, and record one `decision` row per finished round-trip, readable by sessions in the same room (a per-room cross-project read, not the global switch). That meets "How to check it" steps 1 to 4 on one machine.
-2. **Durable and cross-repo: C.** When a thread must outlive the session, cross a machine or reach another repo, the hub files or updates one tracking issue (the #457 filer already checks for an existing issue first and updates it) and workers continue it by label as in #619. The hub reads it back at a pause through the existing ledger.
-3. **Revisit D** only if a measured need for sub-second agent to agent traffic appears; it needs a durable log and peer authentication first.
+1. **D is the live transport.** Agents of one thread join one LiveKit room next to the user and exchange data messages on a new topic `osborn-agents` (separate from `osborn-updates` and `user-input`, so the user-app gates in `data-sender-auth.ts` are untouched). A room is the set of sessions on a thread; moving an agent across sessions or projects is leaving one room and joining another with its own isolated context.
+2. **B is the durable record.** Every message that changes what an agent should do or know is also written as a `decision` row (one short line, thread id, from, to) in the recall store, so a late joiner or an agent that was parked reads the room instead of replaying it. Cross-project reads are per room, not the global switch.
+3. **C is the outlet beyond the room.** A thread that must outlive the session, reach a machine with no seat in the room, or touch another repo goes to one tracking issue, filed or updated by the existing dedupe rule; the issue is the fallback when a peer is absent.
+4. **A is the local fast path.** Same-machine spokes keep using `mcp__dispatch__send`/`ask` and need no seat; the room carries them to peers only when they are on another machine or need a live conversation.
 
-Rooms are then a thread id: the set of sessions and issues that carry it. No new service.
+### Design constraints for D (from this repo's code and docs)
+
+- **Peer identity and auth.** Today the only data senders are the controller (`user-*`), viewers (`viewer-*`, refused for everything) and the canvas bot. Add an `agent-*` identity minted by `/api/token` only for a room the owner owns and carrying the owner's signed `userId` (the same binding `canBecomeController` uses). A peer message is an instruction to an agent that can run commands, so it is never treated as the user: it arrives as a quoted-data turn like `[NOTIFICATION]` (`steersTurn` already keeps those from aborting a live turn), and any tool use still goes through the approval mode. Fail closed: an unknown identity or topic is dropped.
+- **Message envelope.** `{thread, id, from, to | 'room', kind: ask|answer|note|join|leave, text, replyTo?}` with `text` bounded like a dispatch report (1500 characters) and redacted before sending. `id` is a per-sender counter, so receivers drop duplicates and see gaps.
+- **Ordering and replay.** LiveKit data is reliable-ordered per sender only. After a drop, a peer reads the `decision` rows since its last seen `id` (B), not the room.
+- **Parked or hibernating agents.** A message to a seat that is not there is not lost: the sender records the row and, when the thread has an issue, a comment (C). The Sprites warm-wake restart already reconnects the process; it rejoins the rooms its session lists.
+- **Privacy.** An incognito project (#663) neither sends nor receives room messages and its rows stay local; a public-mode project may share a thread only with rooms the owner's token covers. No secret or private path in `text` (redaction as for dispatch).
+- **Cost.** One LiveKit participant per agent in the room (agents on one machine share one seat per room, not one per spoke); one extra turn on the receiving session per message; room size cap (proposed 6) and a per-thread message budget.
+- **Loop control.** An answer never triggers an answer; each `ask` carries a hop count and is dropped at 3; the work ledger throttle bounds how often a message interrupts the user.
 
 ### Open decisions for the owner
 
-- Is a per-room read of other projects acceptable, or should cross-project reads stay global and off? (Recommended: per room, off elsewhere, same redaction.)
-- Do spokes get to ask the hub questions unprompted, or only answer? (Recommended: ask, with the hub's existing throttle and the approval mode on any tool use.)
+These remain; each has a recommended default so the build can start:
+
+- Per-room cross-project read, or global and off? (Recommended: per room, off elsewhere, same redaction.)
+- May spokes ask the hub unprompted? (Recommended: yes, with the hub's throttle and the approval mode on any tool use.)
 - May the hub file or comment on another repo's issue from a conversation? (Existing gates: incognito refuses it, public mode with a confirmed repo allows it.)
+- Room cap and message budget values above, and whether a room may include a person other than the owner (recommended: no, owner only).
 
 ## #372: issue-driven workers across repos
 
-Depends on the choice above; the recommended one makes it mostly composition of what exists.
+Depends on the choice above; with the room, the durable record and the issue outlet in place it is mostly composition of what exists.
 
 | Done-when item | Reuse | Gap |
 |---|---|---|
@@ -102,12 +114,15 @@ Depends on the choice above; the recommended one makes it mostly composition of 
 
 Recommended order: finish the #619 pilot on this repo, then add a second repo as a config entry, then generalise.
 
-## Proposed build issues (to file once the owner picks)
+## Proposed build issues (file now that the owner has picked)
 
-1. Dispatch ask and answer: `mcp__dispatch__ask`, a spoke-side `ask hub` tool, message envelope with thread id (A).
-2. `decision` rows for finished round-trips and a per-room cross-project read (B).
-3. Hub files or updates one tracking issue per thread on another repo, with the dedupe rule (C).
-4. Spoken "what is waiting for me?" over the Backlog ledger and PR list (#372).
-5. Subscription list and central dispatcher for repos other than this one (#372, after #619).
-6. Per-repo worker environment definition and isolation check (#372).
-7. Cost and concurrency budget wired to the credit ledger (#372).
+1. Peer identity: `agent-*` token in `/api/token`, `osborn-agents` topic and its sender gate in `data-sender-auth.ts`, with tests that a viewer, canvas bot or unsigned identity is dropped (D).
+2. Room message envelope, redaction, dedupe by `id`, hop limit and room size cap; peer messages enter as quoted-data turns (D).
+3. `decision` rows for finished round-trips and the catch-up read after a drop, with a per-room cross-project read (B).
+4. Rooms as threads: join, leave and move an agent between rooms, rejoin after a warm-wake restart (D).
+5. Dispatch ask and answer on the same envelope, so same-machine spokes need no seat (A).
+6. Hub files or updates one tracking issue per thread on another repo, as the fallback for an absent peer, with the dedupe rule (C).
+7. Spoken "what is waiting for me?" over the Backlog ledger and PR list (#372).
+8. Subscription list and central dispatcher for repos other than this one (#372, after #619).
+9. Per-repo worker environment definition and isolation check (#372).
+10. Cost and concurrency budget wired to the credit ledger (#372).

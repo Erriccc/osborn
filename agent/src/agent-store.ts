@@ -5,10 +5,16 @@
 // through /agents and agents_status; it keeps no copy.
 import { existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync, cpSync, rmSync } from 'node:fs'
 import { join, dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { homedir } from 'node:os'
 import { parse as parseYaml } from 'yaml'
 import { storeName } from './store-name.js'
 export { storeName }
+
+/** The packaged `osborn` plugin (agent/plugin): its skills are core and load prefixed `osborn:`. Resolves the same from src/ and dist/. */
+export const PLUGIN_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'plugin')
+/** The SDK `plugins` option for a query; one place, so every session loads the same plugin. */
+export const OSBORN_PLUGINS = [{ type: 'local' as const, path: PLUGIN_DIR }]
 
 export interface AgentDef { description: string; prompt: string; tools?: string[]; model?: string; grounded?: boolean }
 /** The built-in agents (claude-llm.ts NAMED_AGENTS): each holds the role of its own name. */
@@ -58,7 +64,7 @@ interface RoleSpec {
   historyFirst?: boolean
   /** Its final message is parsed into a steward verdict card. */
   verdict?: boolean
-  /** Its final message shows in chat as a result entry (roles whose findings the orchestrator does not relay). */
+  /** Its final message shows in chat as a result entry with the full text (#837): every role except the steward, whose verdict has its own card. */
   resultCard?: boolean
   /** Verifier chain: who runs after it. The text pushed to the orchestrator when it
    *  finishes is a prompt: prompts/chain-after-<role>.md (getChainReminder). */
@@ -66,13 +72,15 @@ interface RoleSpec {
 }
 
 export const ROLES: Record<Role, RoleSpec> = {
-  reader: { summary: 'Reads and reports. Writes notes in the session workspace only.', icon: 'robot', write: 'workspace' },
+  reader: { resultCard: true, summary: 'Reads and reports. Writes notes in the session workspace only.', icon: 'robot', write: 'workspace' },
   researcher: {
+    resultCard: true,
     summary: 'Digs through your code and the web to gather facts; a reasoner checks them before they are used.',
     icon: 'search', write: 'workspace', chain: ['reasoner'],
   },
-  reasoner: { summary: 'Thinks through hard problems, writes plans and gates research. Writes notes in the session workspace only.', icon: 'brain', write: 'workspace' },
+  reasoner: { resultCard: true, summary: 'Thinks through hard problems, writes plans and gates research. Writes notes in the session workspace only.', icon: 'brain', write: 'workspace' },
   planner: {
+    resultCard: true,
     summary: 'Breaks a task into ordered steps; the steward checks the plan for things that already exist.',
     icon: 'list', write: 'workspace', chain: ['steward', 'writer'],
   },
@@ -87,7 +95,7 @@ export const ROLES: Record<Role, RoleSpec> = {
     icon: 'shield', write: 'anywhere',  // refactors the writer's diff in place
     verdict: true,
   },
-  reviewer: { summary: 'Reviews the final diff for problems before it ships. May write documentation files only.', icon: 'eye', write: { extensions: /\.(md|markdown|mdx|txt|rst|adoc)$/i, label: 'documentation' } },
+  reviewer: { resultCard: true, summary: 'Reviews the final diff for problems before it ships. May write documentation files only.', icon: 'eye', write: { extensions: /\.(md|markdown|mdx|txt|rst|adoc)$/i, label: 'documentation' } },
 }
 
 /** Tools that edit files: the write gate covers each of them, and a catalog draft with one is a writer. */
@@ -98,9 +106,15 @@ export const EDIT_TOOLS: ReadonlySet<string> = new Set(['Edit', 'Write', 'MultiE
 export const draftRole = (tools?: string[] | null): Role =>
   (tools || []).some((t) => EDIT_TOOLS.has(String(t).trim())) ? 'writer' : 'reader'
 
-/** The role of a built-in agent (null for any other name). Own keys only. */
-export const coreRole = (name: unknown, core: CoreAgents): Role | null =>
-  typeof name === 'string' && Object.hasOwn(core, name) && isRole(name) ? name : null
+/** Namespace of the Osborn plugin's agents (agent/plugin): the Task subagent_type is `osborn:<name>`. */
+export const PLUGIN_PREFIX = 'osborn:'
+
+/** The role of a built-in agent, bare or `osborn:<name>` (null for any other name). Own keys only. */
+export const coreRole = (name: unknown, core: CoreAgents): Role | null => {
+  if (typeof name !== 'string') return null
+  const n = name.startsWith(PLUGIN_PREFIX) ? name.slice(PLUGIN_PREFIX.length) : name  // plugin agents are namespaced osborn:<name>
+  return Object.hasOwn(core, n) && isRole(n) ? n : null
+}
 
 /** Role of a saved user agent: the one set on it, else its built-in parent's, else reader (never inferred). */
 const resolveRole = (a: { role?: unknown; forkedFrom?: string }, core: CoreAgents): Role =>
@@ -319,28 +333,6 @@ export function coreSkillNames(pkgSkillsDir: string): Set<string> {
   try {
     return new Set(readdirSync(pkgSkillsDir).filter((n) => existsSync(join(pkgSkillsDir, n, 'SKILL.md'))))
   } catch { return new Set() }
-}
-
-/** Packaged skills a local install needs on disk; every installed skill enters the system prompt, so this stays small. */
-const BOOT_INSTALLED_SKILLS = ['dispatch']
-const INSTALLED_MARKER = join(homedir(), '.osborn', 'installed-core-skills.json')
-
-/** Copies each allowlisted packaged skill once. An existing folder is never touched, and a name
- *  already recorded in the marker is never reinstalled, so a skill the user removed stays removed. */
-export function installMissingCoreSkills(skillsDir: string, pkgSkillsDir: string, markerPath = INSTALLED_MARKER): string[] {
-  let done: string[] = []
-  try { const v = JSON.parse(readFileSync(markerPath, 'utf-8')); if (Array.isArray(v)) done = v.map(String) } catch { /* none yet */ }
-  const added: string[] = [], known = done.length
-  for (const name of BOOT_INSTALLED_SKILLS) {
-    const src = join(pkgSkillsDir, name), dst = join(skillsDir, name)
-    if (done.includes(name) || !existsSync(src)) continue
-    if (!existsSync(dst)) {
-      try { mkdirSync(skillsDir, { recursive: true }); cpSync(src, dst, { recursive: true }); added.push(name) } catch { continue }
-    }
-    done.push(name)
-  }
-  if (done.length > known) try { mkdirSync(dirname(markerPath), { recursive: true }); writeFileSync(markerPath, JSON.stringify(done), 'utf-8') } catch { /* best effort */ }
-  return added
 }
 
 const FORK_MARKER = '.forked-from'

@@ -15,6 +15,7 @@ import ModelBadge from './ModelBadge'
 import AgentHealthNotice from './AgentHealthNotice'
 import type { KeyHealthEntry } from '@/lib/agent-health'
 import { fastBrainLabel } from '@/lib/modelBadge'
+import { heldReplay } from '@/lib/call-shell'
 import { LogsDrawer, MachineChipBadge, IDE_DOT_CLASS, IDE_STATE_LABEL, CODE_ICON_PATH, type MachineData } from './LogsDrawer'
 import { ApprovalPicker } from './voice/ApprovalPicker'
 import { PrivacyPicker, type ProjectMode } from './voice/PrivacyPicker'
@@ -1234,6 +1235,7 @@ function VoiceRoomInner({
     let lastLevelPub = 0
 
     // Log a missing agent track / setVolume once per state change, not per frame.
+    // iOS/iPadOS: WebKit ignores el.volume, so the duck there is the agent's (agent/src/duck.ts); no Web Audio mix (#881 muted the agent on swipe-away).
     let lastMissing: string | null = null
     const applyVolume = (v: number, quiet = false) => {
       const t = agentAudioTrackRef.current as { setVolume?: (v: number) => void } | null
@@ -1671,6 +1673,7 @@ function VoiceRoomInner({
   }, [agentState, state, micEnabled, isMuted])
 
   const { send: sendToAgent } = useDataChannel('user-input')
+  const { held } = useChatSession()
   const onRoomCheckRef = useRef(onRoomCheck)
   onRoomCheckRef.current = onRoomCheck
 
@@ -2941,7 +2944,7 @@ function VoiceRoomInner({
         // A named sub-agent finished (#212): persisted by the agent, rebuilt on reload by buildPriorItems.
         const at = typeof data.at === 'string' ? data.at : new Date().toISOString()
         setMessages(prev => [...prev, agentResultRow(`agent-result-${Date.now()}-${Math.random()}`, {
-          agent: String(data.agent), ...(data.role ? { role: String(data.role) } : {}), result: data.result, at,
+          agent: String(data.agent), ...(data.role ? { role: String(data.role) } : {}), result: data.result, at, ...(data.checkedBy ? { checkedBy: String(data.checkedBy) } : {}),
         })])
       } else if (data.type === 'steward_gate') {
         // The steward sign-off gate advised on or refused a commit / push / PR. Persisted by the agent (#254).
@@ -2989,6 +2992,11 @@ function VoiceRoomInner({
 
   // Subscribe to data channel with callback - this fires for EVERY message
   useDataChannel('osborn-updates', handleDataMessage)
+  // The call outlived the chat page (#831): what the agent sent once while it was away (modes, an unanswered approval).
+  useEffect(() => {
+    for (const m of heldReplay(held.current)) handleDataMessage({ payload: new TextEncoder().encode(JSON.stringify(m)) })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   // Poll process list via data channel every 4s when the Machine tab is active.
   // Sends list_processes; agent replies with process_list on osborn-updates.
@@ -3443,6 +3451,7 @@ function VoiceRoomInner({
   const handlePermissionResponse = useCallback((response: 'allow' | 'deny' | 'always_allow') => {
     const toolName = pendingPermission?.toolName || 'tool'
     setPendingPermission(null)
+    held.current.permission = null
     addMessageRef.current?.('system', `Permission ${response}: ${toolName}`)
 
     // The agent settles only the request this card showed (requestId), never a newer one.
@@ -5025,15 +5034,6 @@ function VoiceRoomInner({
                 </div>
                 <AudioControls compact />
               </div>
-
-              {/* Sessions */}
-              <button onClick={() => { handleLoadSessions(); setShowMobileMenu(false) }}
-                className="w-full flex items-center gap-3 px-3 py-3 rounded-xl hover:bg-gray-800 transition-colors text-left">
-                <svg className="w-5 h-5 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-                </svg>
-                <span className="text-sm text-gray-200">Session History</span>
-              </button>
 
               {/* No Disconnect row (3-6-9, 2026-10-24): the red End pill is a
                   permanent primary control in the composer strip, so a tray

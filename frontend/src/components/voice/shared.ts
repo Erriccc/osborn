@@ -242,6 +242,7 @@ export interface AgentResultRecord {
   role?: string
   result: string
   at: string
+  checkedBy?: string
 }
 export const agentResultRow = (id: string, r: AgentResultRecord): ChatMessage => ({
   id, role: 'system', content: `${r.agent}: ${r.result}`, timestamp: new Date(r.at), category: 'chat', agentResult: r,
