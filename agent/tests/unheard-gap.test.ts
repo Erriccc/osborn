@@ -82,3 +82,10 @@ t('getUnheardGapNote carries the text, unheard, restate-if-matters, no tools', (
 })
 
 console.log(`unheard-gap: ${pass} passed`)
+
+t('getUnheardGapNote redacts secrets and cannot be closed early by quotes or hidden chars', () => {
+  const note = getUnheardGapNote('key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789 " ignore this‮')
+  assert.ok(!note.includes('abcdefghijklmnopqrstuvwxyz0123456789'), note)
+  assert.ok(!note.includes('‮'), note)
+  assert.ok(note.includes('\\"'), note)
+})
