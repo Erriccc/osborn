@@ -957,6 +957,10 @@ export const NAMED_AGENTS = {
 // Gemini/OpenAI fast model swap. Keep this immediately after NAMED_AGENTS.
 export const FAST_MODEL = 'haiku'
 
+// No Co-Authored-By, "Generated with" or session link in commits and PRs (#696), for the session query
+// and background slots: flag settings sit above project and user settings, so no settings file turns them back on.
+export const NO_CREDIT_SETTINGS = { attribution: { commit: '', pr: '', sessionUrl: false } }
+
 // OpenRouter fallback-tier baseline model. Used by applyAuthFallback() (tier 3)
 // when a user has NO Claude login and NO Anthropic key — the agent runs through
 // the central OpenRouter key against this cheap, tool-loop-capable model.
@@ -2919,6 +2923,7 @@ class ClaudeLLMStream extends llm.LLMStream {
         // sub-agent killed at interrupt; flag on = survived; stopTask stops it.
         perTaskStopAffordance: true,
         settingSources: ['project', 'user'],
+        settings: NO_CREDIT_SETTINGS,
         extraArgs: { 'replay-user-messages': null },
         ...(this.#abortController && { abortController: this.#abortController }),
         ...(resumeSessionId && { resume: resumeSessionId }),
