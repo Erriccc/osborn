@@ -88,7 +88,7 @@ const flat = (r: any): any[] => Array.isArray(r) ? r : [...(r?.review ?? []), ..
 
 test('liveCandidates reads help wanted issues and skips opted-out repos', async () => {
   const gh = fakeGh({ 'ok/repo': [issue(7, 'Rust parser crash')], 'no/thanks': [issue(8, 'Rust parser bug')] })
-  const r = await liveCandidates('rust parser', { gh, optedOut: ['no/thanks'] })
+  const r = (await liveCandidates('rust parser', { gh, optedOut: ['no/thanks'] })).candidates
   assert.ok(r.some((c: any) => c.repo === 'ok/repo' && c.number === 7))
   assert.ok(!r.some((c: any) => c.repo === 'no/thanks'))
 })
