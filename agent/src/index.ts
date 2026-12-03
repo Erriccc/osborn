@@ -42,6 +42,8 @@ import { createRequire } from 'node:module'
 // 0.9.71: createRequire for resolving package.json versions inside ESM
 const __sdkVersionRequire = createRequire(import.meta.url)
 import { homedir, tmpdir, totalmem, freemem } from 'node:os'
+import { readDiskHealth } from './disk-health.js'
+import { runDiskCleanupLogged } from './disk-cleanup.js'
 import { PassThrough } from 'node:stream'
 import { createGunzip } from 'node:zlib'
 
@@ -1072,6 +1074,8 @@ function startApiServer(workingDir: string, port: number): void {
         },
         // Whole-machine memory — what the OOM killer watches. All values in MB.
         memory: { totalMb, usedMb, availableMb, usedPct, processRssMb },
+        // The volume holding user data (#429); null when unreadable.
+        disk: readDiskHealth(workingDir),
         // The entrypoint's boot-time volume sync to the image's osborn (null off a sandbox):
         // a failed update reads why here (disk_full / npm_failed, free vs needed MB).
         volumeSync: readVolumeSyncStatus(),
@@ -3932,9 +3936,8 @@ async function main() {
     try {
       const envDryRun = process.env.OSBORN_HOUSEKEEPING_DRYRUN !== '0'
       const activeSessionId = currentLLM?.sessionId ?? currentResumeSessionId ?? null
-      // Force dry-run whenever NO session is active (e.g. the boot run): with activeSessionId
-      // null the in-use-session guards are inert, so only LOG then — real deletion waits until
-      // a session is established (the periodic 6h runs), when the guards are meaningful.
+      // cleanupHousekeeping only: force dry-run whenever NO session is active (e.g. the boot run),
+      // since its in-use-session guards are inert then. Disk cleanup below follows its own switch.
       const dryRun = envDryRun || !activeSessionId
       const res = cleanupHousekeeping({ dryRun, activeSessionId })
       if (!dryRun && (res.subagentsRemoved.length > 0 || res.corruptSlugsRemoved.length > 0)) {
@@ -3943,8 +3946,9 @@ async function main() {
     } catch (e) {
       console.warn('🧹 housekeeping failed:', e)
     }
+    void runDiskCleanupLogged() // idle checkouts; its own switch is OSBORN_DISK_CLEANUP=on, not the dry-run flag above
   }
-  // PERF (sub-second-connect initiative): the BOOT run is always forced dry-run
+  // PERF (sub-second-connect initiative): the BOOT run of cleanupHousekeeping is forced dry-run
   // (no active session yet) — it scans thousands of artifacts purely to LOG them,
   // which blocked the listen port on every cold start. Defer it off the critical
   // path so boot reaches "ready" first; the periodic 6h runs (when a session
