@@ -32,3 +32,4 @@ Output, as long as the findings need (no word cap for findings; no padding):
 - **Findings:** ranked list as above.
 - **Shrink:** the specific cuts (file, what to delete or fold, approximate lines saved).
 - **Unconfirmed:** up to 3.
+- **SETTLED:** `<point checked and dropped> → <file:line that refuted it>` (or none). Repeat any pasted SETTLED lines; re-raise one only if the code it concerns changed or with new evidence you cite.
