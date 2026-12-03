@@ -25,12 +25,10 @@ t('take returns the text and empties queue', () => {
   assert.equal(g.take(T0 + 2), 'one')
   assert.equal(g.take(T0 + 10 * 60_000 - 1), null)
 })
-t('each item is clipped to 300 chars', () => {
-  const g = new UnheardGap()
-  g.add('x'.repeat(1000), T0)
-  const out = g.take(T0)!
-  assert.ok(out.length <= 300, String(out.length))
-  assert.ok(out.length > 0)
+t('the note clips long text to 300 chars', () => {
+  const note = getUnheardGapNote('x'.repeat(1000))
+  assert.ok(!note.includes('x'.repeat(301)), 'clipped')
+  assert.ok(note.includes('x'.repeat(300)))
 })
 t('keeps only the newest', () => {
   const g = new UnheardGap()

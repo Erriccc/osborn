@@ -1418,8 +1418,9 @@ export class ClaudeLLM extends llm.LLM {
       let points: string[] = []
       let pointsTotal = 0
       if (origin === 'user_mic') {
-        this.#parkTangents(stripInjected(String(prompt || ''), 'user').text, sessionId)
-        this.#lastAsk = stripInjected(String(prompt || ''), 'user').text.replace(/\s+/g, ' ').trim().slice(0, 160)
+        const said = stripInjected(String(prompt || ''), 'user').text
+        this.#parkTangents(said, sessionId)
+        this.#lastAsk = said.replace(/\s+/g, ' ').trim().slice(0, 160)
         this.#lastAskSid = sessionId || this.#sessionId
         const asks = extractAsks(prompt)
         for (const ask of asks) this.recordLoop({ kind: 'ask', id: loopIds.ask(ask), text: ask, source: 'explicit', origin }, sessionId)

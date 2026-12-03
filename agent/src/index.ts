@@ -3450,8 +3450,7 @@ async function main() {
       if (noticeTimes.length && Date.now() - noticeTimes[noticeTimes.length - 1] < 20_000) return
       const text = unheardGap.take(Date.now())
       if (!text) return
-      droppedUnspokenChars = 0  // told here; the next user turn must not restate it again
-      noticeTimes.push(Date.now())
+      droppedUnspokenChars = Math.max(0, droppedUnspokenChars - text.length)  // told here: the next user turn's dropped-text note must not count it again
       const ctx = new llm.ChatContext()
       ctx.addMessage({ role: 'user', content: getUnheardGapNote(text) })
       currentLLM.chat({ chatCtx: ctx })
@@ -4298,7 +4297,13 @@ async function main() {
   /** Buffered blocks past the max age will never be spoken: counted for the next turn's note and recorded as stale. */
   function dropExpired(blocks: SuppressedBlock[], now: number) {
     droppedUnspokenChars += expiredChars(blocks, now)
-    for (const b of blocks) if (isExpired(b.at, now)) { recordSpeech('stale', { messageId: b.turnId, unheard: b.text }); if (!(b.turnId && cutTurnIds.has(b.turnId)) && !isStaleBlock(staleTurnId, b.turnId, (id) => !!currentLLM?.isRetiredTurnId(id))) unheardGap.add(b.text, now) }
+    const heardNever: string[] = []
+    for (const b of blocks) {
+      if (!isExpired(b.at, now)) continue
+      recordSpeech('stale', { messageId: b.turnId, unheard: b.text })
+      if (!(b.turnId && cutTurnIds.has(b.turnId)) && !isStaleBlock(staleTurnId, b.turnId, (id) => !!currentLLM?.isRetiredTurnId(id))) heardNever.push(b.text)
+    }
+    if (heardNever.length) unheardGap.add(heardNever.join(' '), now)
   }
   /** A late block from a turn the user already cut off (#456): dropped, never buffered, or the 1.2s replay could still speak it. */
   function staleSay(d: SayItem): boolean {

@@ -280,12 +280,15 @@ export function foldLoops(records: LoopRecord[]): Map<string, LoopItem> {
   return items
 }
 
+/** A parked tangent (#612) is moot once no delegated work for its thread is in flight (told or dropped): neither filed nor recapped. */
+function parkedMoot(item: LoopItem, items: LoopItem[]): boolean {
+  return item.id.startsWith('parked:') && !items.some((w) => w.open && isWorkKind(w.kind) && !!w.thread && loopIds.parked(w.thread) === item.id)
+}
+
 /** Items still open and not yet filed. */
 export function openLoops(records: LoopRecord[]): LoopItem[] {
   const items = [...foldLoops(records).values()]
-  // A parked tangent (#612) stays only while delegated work for its thread is in flight; once that work is told or dropped it is moot.
-  const live = new Set(items.filter((i) => i.open && isWorkKind(i.kind) && i.thread).map((i) => loopIds.parked(i.thread!)))
-  return items.filter((i) => i.open && !i.filedUrl && !i.judged && !!i.text && (!i.id.startsWith('parked:') || live.has(i.id)))
+  return items.filter((i) => i.open && !i.filedUrl && !i.judged && !!i.text && !parkedMoot(i, items))
 }
 
 /** Open items this machine may file: written by the foreground voice session only. */
@@ -423,10 +426,11 @@ export function parkableThreads(records: LoopRecord[], userText: string, max = 2
   const now = terms(userText)
   if (now.size < PARK_MIN_TERMS) return []
   const out: string[] = []
-  for (const i of foldLoops(records).values()) {
+  const folded = foldLoops(records)
+  for (const i of folded.values()) {
     if (!(i.fg && i.open && i.thread && (i.state === 'opened' || i.state === 'result_ready'))) continue
     const th = terms(`${i.thread} ${i.text}`)
-    if ([...now].some((t) => th.has(t)) || out.includes(i.thread)) continue
+    if ([...now].some((t) => th.has(t)) || out.includes(i.thread) || folded.get(loopIds.parked(i.thread))?.open) continue
     out.push(i.thread)
     if (out.length >= max) break
   }
@@ -569,7 +573,9 @@ export function takeLoopsRecap(workingDir: string, max = RECAP_MAX, skipSession?
     const unfiled: Array<{ sessionId: string; item: LoopItem }> = []
     for (const { sessionId, path } of ledgersIn(osbDir)) {
       const folded = foldLoops(readLoopRecordsAt(path))
-      for (const item of folded.values()) {
+      const all = [...folded.values()]
+      for (const item of all) {
+        if (parkedMoot(item, all)) continue
         // One line per delegation: an open dispatch:<id> row ("Unfinished … run", "cut off") already says its work:<id>.
         if (item.id.startsWith('work:') && folded.get(loopIds.dispatch(item.id.slice(5)))?.open) continue
         // Foreground items only, as for filing: a background slot keeps its ledger local.
