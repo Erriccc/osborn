@@ -48,3 +48,38 @@ export function textMessages(body: unknown): { id: string; from: string; text: s
   }
   return out
 }
+
+/** Meta's text body limit is 4096 characters. */
+export const WHATSAPP_MAX_TEXT = 4000
+
+/**
+ * Sends a free-form text through the Cloud API. Allowed only inside Meta's 24-hour
+ * window, which the sender's own message just opened (a reply to a text).
+ */
+export async function sendWhatsAppText(
+  phoneNumberId: string, accessToken: string, toDigits: string, text: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<boolean> {
+  const r = await fetchImpl(`https://graph.facebook.com/v21.0/${encodeURIComponent(phoneNumberId)}/messages`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ messaging_product: 'whatsapp', to: toDigits, type: 'text', text: { body: text.slice(0, WHATSAPP_MAX_TEXT) } }),
+    signal: AbortSignal.timeout(15000),
+  })
+  return r.ok
+}
+
+/** Asks the user's agent for one read-only reply to a text; null when it failed or said nothing. */
+export async function askAgentForReply(
+  agentUrl: string, syncToken: string, text: string, fetchImpl: typeof fetch = fetch,
+): Promise<string | null> {
+  const r = await fetchImpl(`${agentUrl}/text-turn`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${syncToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text }),
+    signal: AbortSignal.timeout(120000),
+  })
+  if (!r.ok) return null
+  const d = (await r.json().catch(() => null)) as { reply?: unknown } | null
+  return typeof d?.reply === 'string' && d.reply.trim() ? d.reply : null
+}
