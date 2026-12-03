@@ -23,6 +23,8 @@ assert.equal(await keepReason(idle, Date.now(), git as any), null)
 assert.equal(await keepReason(dirty, Date.now(), git as any), 'uncommitted or untracked files')
 assert.equal(await keepReason(idle, Date.now(), ((c: string, a: string[]) => a[0] === 'log' ? 'abc commit' : clean(c, a)) as any), 'unpushed commits')
 assert.equal(await keepReason(idle, Date.now(), ((c: string, a: string[]) => a.includes('--ignored') ? '!! .env\n' : clean(c, a)) as any), 'ignored file .env')
+// status.showUntrackedFiles=no hides ignored files too unless the ignored check also asks for untracked files.
+assert.equal(await keepReason(idle, Date.now(), ((c: string, a: string[]) => a.includes('--ignored') && a.includes('--untracked-files=normal') ? '!! .env\n' : clean(c, a)) as any), 'ignored file .env')
 assert.equal(await keepReason(idle, Date.now(), ((c: string, a: string[]) => a.includes('--ignored') ? '!! node_modules/\n' : clean(c, a)) as any), null)
 assert.equal(await keepReason(idle, Date.now(), (() => { throw new Error('x') }) as any), 'git could not be read')
 assert.equal(await keepReason(idle, Date.now(), ((c: string, a: string[]) => a.includes('--ignored') ? '!! agent/node_modules/\n!! frontend/.next/\n' : clean(c, a)) as any), null)

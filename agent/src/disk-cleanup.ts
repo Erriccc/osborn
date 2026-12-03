@@ -50,7 +50,8 @@ export async function keepReason(dir: string, now: number, git: Git = realGit): 
     if ((await git(dir, ['worktree', 'list', '--porcelain'])).split('\n').filter((l) => l.startsWith('worktree ')).length > 1) return 'has linked worktrees'
     // HEAD too: commits on a detached HEAD are on no branch.
     if ((await git(dir, ['log', '--branches', 'HEAD', '--not', '--remotes', '--oneline', '-1'])).trim()) return 'unpushed commits'
-    for (const line of (await git(dir, ['status', '--porcelain', '--ignored'])).split('\n')) {
+    // --untracked-files here too: with status.showUntrackedFiles=no git lists no ignored files either.
+    for (const line of (await git(dir, ['status', '--porcelain', '--untracked-files=normal', '--ignored'])).split('\n')) {
       if (!line.startsWith('!! ')) continue
       const path = line.slice(3).replace(/\/$/, '')
       // Any build-output folder on the path (agent/node_modules in a monorepo), not only at the top.
