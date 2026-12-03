@@ -8,7 +8,7 @@
  */
 
 import { llm, shortuuid, DEFAULT_API_CONNECT_OPTIONS, type APIConnectOptions, type ToolContextLike } from '@livekit/agents'
-import { query, type Options, type McpServerConfig, type SDKMessage, type SDKUserMessage, type Query as SDKQuery } from '@anthropic-ai/claude-agent-sdk'
+import { query, type Options, type McpServerConfig, type SDKMessage, type SDKUserMessage, type Query as SDKQuery, type RewindFilesResult } from '@anthropic-ai/claude-agent-sdk'
 import { EventEmitter } from 'events'
 import { saveSessionMetadata, getSessionWorkspace, previewUserText } from './config.js'
 import { statusManager } from './status-manager.js'
@@ -2017,7 +2017,7 @@ export class ClaudeLLM extends llm.LLM {
   }
 
   /** What a rewind to this prompt would change, without changing anything (#779). */
-  async previewRewind(checkpointId: string): Promise<{ canRewind: boolean; error?: string; filesChanged?: string[]; insertions?: number; deletions?: number }> {
+  async previewRewind(checkpointId: string): Promise<RewindFilesResult> {
     if (!this.#promptCheckpoints.includes(checkpointId)) return { canRewind: false, error: 'unknown restore point' }
     const q: any = this.#persistentQuery
     if (!q || typeof q.rewindFiles !== 'function') return { canRewind: false, error: 'no live session to rewind' }
