@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { parseIntentCases, scoreIntentPass, type IntentOutput } from '../src/intent-eval.js'
+import { parseIntentCases, scoreIntentPass, type IntentOutput } from '../scripts/intent-eval.js'
 
 const dir = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'intent-eval')
 const cases = parseIntentCases(readFileSync(join(dir, 'synthetic.jsonl'), 'utf8'))
@@ -28,9 +28,9 @@ console.log('pass: ask recall in read-backs 1/2')
 // agreements with the right proposal: c2 yes, c4 no (wrong agreesWith)
 assert.equal(s.shortYesAccuracy, 1 / 2)
 console.log('pass: short-yes accuracy 1/2')
-// filed neither ask nor agreement: c3 (idea). c6 was filed as an ask, so it counts as an ask.
-assert.equal(s.filedWithoutYes, 1)
-console.log('pass: filed without a yes 1')
+// filed matching no ask/agreement label: c3 (idea) and c6 (tagged ask, but labelled none)
+assert.equal(s.filedWithoutYes, 2)
+console.log('pass: filed without a yes 2')
 
 // empty denominators
 const e = scoreIntentPass([], [])
@@ -40,3 +40,5 @@ console.log('pass: empty input')
 assert.throws(() => parseIntentCases('{"id":1}'), /line 1/)
 assert.throws(() => parseIntentCases('nope'), /line 1: not JSON/)
 console.log('pass: bad fixture lines refused')
+assert.throws(() => parseIntentCases([cases[0], cases[0]].map((c) => JSON.stringify(c)).join('\n')), /line 2: duplicate id/)
+console.log('pass: duplicate id refused')

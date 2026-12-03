@@ -1,6 +1,6 @@
 # Intent eval cases (#461, #851)
 
-One JSON object per line in `*.jsonl`. Scored by `agent/src/intent-eval.ts`.
+One JSON object per line in `*.jsonl`. Scored by `agent/scripts/intent-eval.ts`.
 
 | field | meaning |
 |---|---|

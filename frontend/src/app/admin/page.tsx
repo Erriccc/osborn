@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useDocumentTitle } from '@/lib/use-document-title'
 import Link from 'next/link'
+import MigrateOrg from '@/components/MigrateOrg'
 
 /**
  * /admin — admin-only users view (standalone route, deliberately not linked
@@ -176,6 +177,8 @@ export default function AdminPage() {
             </Link>
           </div>
         </div>
+
+        {!loading && !denied && <MigrateOrg />}
 
         {/* ── Loading ────────────────────────────────────────── */}
         {loading && (

@@ -34,7 +34,7 @@ const DROP_PREFIXES: RegExp[] = [
   /^\[favorited\]/,
   /^\[welcome-back\]/,
   /^\[(?:SCRIPT|PROACTIVE|NOTIFICATION)\]/,
-  /^\[SYSTEM(?:\]|\s*[—:-])/,
+  /^\[SYSTEM(?:\]|\s*[—:-]|\s+note\b)/,
   /^This session is being continued/,
   /^Conversation compacted\b/,
   /^<system-reminder>/,

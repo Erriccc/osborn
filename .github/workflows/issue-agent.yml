@@ -268,7 +268,7 @@ jobs:
           # Allow the GitHub writes the job exists for: the auto-mode check
           # blocked `gh issue comment` in the first two runs. Auto mode is set explicitly: allowed_bots turns off the action's auto default.
           claude_args: >-
-            --permission-mode auto --max-turns ${{ inputs.mode == 'wrapup' && '60' || '200' }}
+            --plugin-dir agent/plugin --permission-mode auto --max-turns ${{ inputs.mode == 'wrapup' && '60' || '200' }}
             --disallowedTools "Bash(gh pr merge:*)" "Bash(gh pr close:*)" "Bash(git push origin main:*)"
             "Bash(gh issue close:*)" "Bash(git push origin HEAD:main:*)" "Bash(git push -f:*)" "Bash(git push --force:*)"
             --allowedTools "Bash(gh issue comment:*)" "Bash(gh issue edit:*)" "Bash(gh pr create:*)" "Bash(gh pr edit:*)" "Bash(gh issue view:*)" "Bash(gh issue list:*)" "Bash(gh issue create:*)" "Bash(gh pr view:*)" "Bash(gh pr diff:*)" "Bash(gh pr list:*)" "Bash(gh pr checks:*)" "Bash(gh run view:*)" "Bash(gh run list:*)" "Bash(date:*)" "Bash(.claude/hooks/record-review.sh comment-id:*)" "Bash(gh pr ready:*)" "Bash(gh api --method PATCH repos/${{ github.repository }}/issues/comments/* -F body=@scratch/*)" "Bash(curl -sS --max-time 600 -H Content-Type:application/json --data-binary @scratch/live-check.json http://127.0.0.1:8790/check)"
@@ -366,8 +366,8 @@ jobs:
   # pull_request and whose paths filter matches the PR's files. A PR that
   # edits a workflow keeps the click, so its new workflow code runs only once
   # approved. This is its own job so only this token has actions: write.
-  # Once the loop App token is live, the agent's pushes start these checks
-  # natively, so this job becomes redundant; kept until that is seen working.
+  # The loop App token's pushes start these checks natively: a workflow with a
+  # pull_request run on the head not held for approval is skipped (API error: run).
   ci-dispatch:
     needs: [target, agent]
     if: always() && (needs.target.outputs.issue || needs.target.outputs.pr)
@@ -443,6 +443,8 @@ jobs:
             on_pr=$(yq '.on | has("pull_request")' "$wf")
             [ "$on_pr" = true ] || continue
             if matches "$wf"; then
+              n=$(gh api "repos/$GH_REPO/actions/workflows/${wf##*/}/runs?head_sha=$sha&event=pull_request&per_page=20" --jq '[.workflow_runs[] | select(.status != "action_required" and .conclusion != "action_required")] | length' 2>/dev/null) || n=0
+              if [ "${n:-0}" -gt 0 ] 2>/dev/null; then echo "Skipped ${wf##*/}: pull_request run exists for $sha"; continue; fi
               gh workflow run "${wf##*/}" --ref "$branch" || failed=1
             else
               echo "Skipped ${wf##*/}: no changed file matches its paths."

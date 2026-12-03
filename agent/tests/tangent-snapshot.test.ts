@@ -60,4 +60,19 @@ await t('incognito projects file nothing', async () => {
   assert.equal(out.status, 'incognito')
 })
 
+await t('running is limited to the parked thread', () => {
+  rec({ kind: 'work_opened', id: L.loopIds.work('a2'), owner: 'local:researcher', role: 'researcher', via: 'task', text: 'other work', thread: 'another thread', source: 'inferred', origin: 'tool' })
+  const s = buildTangentSnapshot(L.readLoopRecords(sid, cwd), spec, 'why is the disk full')
+  assert.ok(s.running.length === 1 && !s.running[0].includes('another thread'))
+})
+
+await t('a dismissed tangent stays closed when the thread is parked again', () => {
+  const r = tangentRecord('why is the disk full', buildTangentSnapshot(L.readLoopRecords(sid, cwd), spec))!
+  rec(r)
+  rec({ kind: 'backlog_state', id: r.id, status: 'dismissed', handler: 'session' })
+  rec(r)
+  const item = L.foldLoops(L.readLoopRecords(sid, cwd)).get(r.id)!
+  assert.equal(item.open, false)
+})
+
 console.log(`${pass} passed`)
