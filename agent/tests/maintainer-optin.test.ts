@@ -37,7 +37,7 @@ assert.ok(makeOptin('../etc', file('o/r'), admin, T, 'x').refused)
 // accept, run one workflow with credit, sponsor sees spend and PR link
 const credits: CreditEntry[] = [{ kind: 'donate', id: 'd1', at: T, donor: 'ann', cents: 1000, ref: 'p1' }]
 const bal = () => foldCredits(credits).balance
-const log: MaintainerEntry[] = [optin('O/R')]
+const log: MaintainerEntry[] = [makeOptin('O/R', file('O/R', { maxDayCents: 400 }), admin, T, id()).entry!]
 st = foldMaintainer(log)
 assert.equal(mayAct(st, 'o/r', 'issue').ok, true)
 assert.equal(mayAct(st, 'o/r', 'run', { cents: 400, balance: bal(), now: T }).reason, 'over the per-run cap')
