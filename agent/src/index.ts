@@ -7577,8 +7577,8 @@ async function main() {
           if (step === 'go') {
             rewindPreviewed = null
             const ok = await llm.rewindToPrompt?.(id)
-            if (ok) clientNotes.filesRestored(ok.filesChanged)
-            console.log(`🔄 [REWIND] files restored to ${id.substring(0, 8)}: ${ok}`)
+            if (ok) clientNotes.filesRestored(ok.filesChanged ?? [])
+            console.log(`🔄 [REWIND] files restored to ${id.substring(0, 8)}: ${ok ? `${ok.filesChanged?.length ?? 0} changed, ${ok.skippedLinks ?? 0} links skipped` : false}`)
             await reply({ type: 'rewind_files_result', ok: !!ok, skippedLinks: ok ? ok.skippedLinks : undefined, error: ok ? undefined : 'The restore failed.' })
           } else {
             if (step === 'files_changed') rewindPreviewed = null
