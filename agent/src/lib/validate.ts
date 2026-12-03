@@ -4,7 +4,7 @@
 export const posInt = (n: unknown): n is number => Number.isInteger(n) && (n as number) > 0
 
 /** Control characters other than tab and newline: NUL, C0/C1 (incl. U+0085, U+009B), bidi marks and overrides (U+200E/F, U+202A-E, U+2066-9). */
-export const CONTROL_OR_BIDI = new RegExp('[\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]')
+const CONTROL_OR_BIDI = new RegExp('[\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]')
 
 /** Non-blank text of at most `max` characters with no control characters (newline and tab allowed). */
 export const safeText = (v: unknown, max: number): v is string =>
