@@ -2,7 +2,7 @@
 // Run: npx tsx agent/tests/duck.test.ts
 import assert from 'node:assert/strict'
 
-const { applyGain, installDuck, DUCK_LEVEL } = await import('../src/duck.js')
+const { applyGain, installDuck, DUCK_LEVEL, DUCK_HOLD_MS } = await import('../src/duck.js')
 
 let pass = 0
 const t = async (name: string, fn: () => unknown) => {
@@ -120,6 +120,10 @@ await t('throw in gain path forwards original frame', async () => {
   const bad = { data: null, sampleRate: 24000, channels: 1, samplesPerChannel: 2 }
   await out.captureFrame(bad)
   assert.equal(out.frames[0], bad)
+})
+
+await t('duck holds 1.2-1.5 s after VAD quiet (#720 item 4)', () => {
+  assert.ok(DUCK_HOLD_MS >= 1200 && DUCK_HOLD_MS <= 1500)
 })
 
 console.log(`\n${pass} passed${process.exitCode ? ', some FAILED' : ''}`)
