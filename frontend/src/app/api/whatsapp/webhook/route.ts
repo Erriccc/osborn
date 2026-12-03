@@ -76,7 +76,7 @@ export async function POST(request: Request) {
     const e164 = toUsE164(m.from)
     if (e164) bySender.set(e164, [...(bySender.get(e164) ?? []), { phoneNumberId: m.phoneNumberId, from: m.from, text: m.text }])
   }
-  for (const [from, texts] of bySender) {
+  for (const [from, texts] of Array.from(bySender.entries())) {
     void wakeFor(from, texts).catch((e) => console.error(`[whatsapp] wake failed: ${(e as Error).message}`))
   }
   return NextResponse.json({ ok: true })
