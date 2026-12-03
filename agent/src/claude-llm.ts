@@ -30,6 +30,7 @@ import { homedir, loadavg, totalmem, freemem, cpus } from 'node:os'
 import { monitorEventLoopDelay } from 'node:perf_hooks'
 import { stewardGate } from './steward-gate.js'
 import { issueGate } from './issue-gate.js'
+import { creditLineRefusal } from './credit-line-gate.js'
 import { addressedPoints, turnPoints } from './points.js'
 import { appendLoopRecord, classifyPromptOrigin, diffTodos, extractAsks, loopIds, MAX_PROMPT_BYTES, namesThread, parkableThreads, planFileRecord, readLoopRecords, takeLoopsRecap, workLedgerEnabled, type LoopRecordInput, type SpokenLine } from './loops-ledger.js'
 import { stripInjected } from './content/lens-strip.js'
@@ -2834,6 +2835,11 @@ class ClaudeLLMStream extends llm.LLMStream {
               let stewardNote: string | null = null  // advise mode: rides the allow tail below
               let askUser = false  // issue gate: the call goes to the approval dialog, through the shared tail
               if (toolName === 'Bash') {
+                const credit = creditLineRefusal(String(toolInput.command || ''), this.#opts.workingDirectory || process.cwd())
+                if (credit) {
+                  this.#eventEmitter.emit('tool_blocked', { name: toolName, reason: credit, agent: agentType ?? 'main' })
+                  return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny' }, reason: credit }
+                }
                 // First (a refusal here needs no steward run): an issue, PR, push or new repo (#651, #689): incognito keeps the work local; public asks the user.
                 const filing = issueGate(String(toolInput.command || ''), this.#opts.workingDirectory || process.cwd())
                 if (filing.decision === 'deny') {
