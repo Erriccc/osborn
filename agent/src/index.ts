@@ -86,6 +86,7 @@ import { getRecallClient } from './recall-client.js'
 import { synthMeetingAudio, selectMeetingTtsProviders, isSonioxLimit } from './meeting-tts.js'
 import { MeetingTranscriptPoller } from './meeting-transcript-poller.js'
 import { envWholeNumber, missingRequiredEnv, parseAecWarmupMs, parseInterruptionMode } from './env-keys.js'
+import { TranscriptWindow, readOptOut, setOptOut, suggestFromTalk } from './attention-source.js'
 import { armPermissionPush, handleWatchAck, setWatchResultHandler, osbornFrontendUrl, notifyPhone, isWatchBridgeEnabled, phonePushPending, settlePermissionPush } from './pushover.js'
 import { startWatchGateway } from './watch-gateway.js'
 import { noiseGate, isShhCue } from './noise-gate.js'
@@ -3543,6 +3544,7 @@ async function main() {
 
   // LIVE meeting transcript → LLM (buffered webhook finals). See recall.on('transcript').
   const meetingTranscriptBuffer: string[] = []
+  const attentionTalk = new TranscriptWindow() // #575: recent talk for attention_suggest
   // Phase C routing target: the Tier-2 worker the most recent addressed turn
   // named (@researcher …). Captured in recall.on('transcript') when addressing
   // is enabled, consumed (and cleared) by the next addressed flushMeetingBuffer,
@@ -4075,6 +4077,7 @@ async function main() {
         }
         const isNewSpeaker = !meetingSpeakers.has(speaker)
         meetingTranscriptBuffer.push(`${speaker}: ${text.trim()}`)
+        attentionTalk.add(text)
         // Addressed by name → flush NOW (don't wait the 20s batch) and tag it so
         // the agent replies out loud into the meeting. This is the chat-mode path:
         // named/asked → prompt response. Un-addressed chunks stay in the silent
@@ -6401,6 +6404,7 @@ async function main() {
         if (!clientMsgId && normalized === lastSentUserTranscript) return
 
         console.log(`📝 User (${source}, ${transcript.length} chars): "${transcript}"`)
+        attentionTalk.add(text)
         sendToFrontend(clientMsgId
           ? { type: 'user_transcript', text, clientMsgId }
           : { type: 'user_transcript', text })
@@ -7582,6 +7586,23 @@ async function main() {
         const busy = (currentLLM as any)?.busyState?.()
         const parks = KEEP_WARM && !activeMeetingBotId && !!warmParkKey(currentLLM as any)
         await sendToFrontend({ type: 'busy_state', idle: (busy?.idle ?? true) || !!busy?.permissionPending, capMin: parks ? IDLE_EXIT_GRACE_MS / 60000 : 0, phone: isWatchBridgeEnabled() }, opts.sender)
+      }
+      else if (data.type === 'attention_suggest' || data.type === 'attention_optout') {
+        // Attention funding (#575): only when the streamer asks, never on a timer. The card
+        // answers with what was heard recently matched to open issues that need help.
+        if (data.type === 'attention_optout') {
+          const ok = typeof data.repo === 'string' && setOptOut(data.repo, data.out !== false)
+          await sendToFrontend({ type: 'attention_optout_result', ok, optedOut: readOptOut() }, opts.sender)
+        } else {
+          const topic = typeof data.topic === 'string' ? data.topic.slice(0, 200) : ''
+          const talk = attentionTalk.text()
+          try {
+            const r = talk && (topic || talk) ? await suggestFromTalk(talk, topic || talk.slice(-200)) : null
+            await sendToFrontend({ type: 'attention_cards', ok: !!r, author: r?.result.author ?? [], review: r?.result.review ?? [], text: r?.text ?? '', notes: r ? r.notes : ['Nothing has been said yet.'] }, opts.sender)
+          } catch (e: any) {
+            await sendToFrontend({ type: 'attention_cards', ok: false, author: [], review: [], text: '', notes: [String(e?.message || e).slice(0, 200)] }, opts.sender)
+          }
+        }
       }
       else if (data.type === 'keep_working') {
         keepWorkingRequested = true
