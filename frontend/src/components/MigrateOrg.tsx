@@ -117,7 +117,7 @@ export default function MigrateOrg() {
           else if (code === 'backup-mismatch') throw new Error(`${c.data?.error}. If any rows were flipped, use Restore backup to roll back; then run this step again.`)
           throw new Error(c.data?.error || `Cutover failed (HTTP ${c.status})`)
         }
-        setCutoverAt((prev) => prev ?? c.data.cutoverAt)
+        setCutoverAt((prev) => (prev && !deleteOldGate(prev).open ? prev : c.data.cutoverAt)) // a retry keeps its first time; a time whose gate already opened is an earlier migration's
         set(id, { phase: 'done', msg: `${c.data.applied.length} flipped, ${c.data.repaired.length} repaired, ${c.data.pool} pool rows` })
       } else {
         const r = await post(`/api/admin/migrate/${id}`, { srcToken, dstToken, namemap })

@@ -56,6 +56,10 @@ const live = async () => true
   await assert.rejects(commitCutover({ backup, secret: SECRET, namemap: nm, store: a.store, deployLive: async (items) => { seen = items.map((x) => x.to); return false }, sleep }), (e: any) => e.code === 'not-live')
   assert.ok(seen.length > 0 && a.writes.length === 0)
 
+  // refuses a backup that lacks a live pool row
+  const noPool = makeBackup(rows(), poolRows().slice(1), SECRET)
+  await assert.rejects(commitCutover({ backup: noPool, secret: SECRET, namemap: nm, store: a.store, deployLive: live, sleep }), (e: any) => e.code === 'backup-mismatch')
+
   // refuses a backup that lacks a live row
   const stale = makeBackup(rows().slice(1), poolRows(), SECRET)
   await assert.rejects(commitCutover({ backup: stale, secret: SECRET, namemap: nm, store: a.store, deployLive: live, sleep }), (e: any) => e.code === 'backup-mismatch')

@@ -154,7 +154,10 @@ export async function commitCutover(o: CommitOptions): Promise<CommitResult> {
     const b = backup.rows.find((x) => x.user_id === r.user_id)
     return !b || (b.sandbox_id !== r.sandbox_id && planned.get(r.user_id) !== r.sandbox_id)
   })
-  if (uncovered.length) throw new CutoverRefusal('backup-mismatch', `Backup no longer matches ${uncovered.length} row(s); take a new one`)
+  const poolSeen = new Set(poolItems.flatMap((p) => [String(p.id)]))
+  const poolUncovered = (await o.store.listPool()).filter((p) => !poolSeen.has(String(p.id)) && !(backup.pool ?? []).some((b) => String(b.id) === String(p.id)))
+  if (uncovered.length || poolUncovered.length) throw new CutoverRefusal('backup-mismatch', `Backup no longer matches ${uncovered.length + poolUncovered.length} row(s); take a new one`)
+  if (!items.length && !poolItems.length) throw new CutoverRefusal('nothing-to-flip', 'The backup has no row to flip (all skipped or empty); check the namemap')
   if (!(await o.deployLive(items))) throw new CutoverRefusal('not-live', 'The new deploy is not serving yet; flipping rows now would wipe them')
 
   const sleep = o.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)))
@@ -177,7 +180,7 @@ export async function commitCutover(o: CommitOptions): Promise<CommitResult> {
     }
     const poolNow = new Map((await o.store.listPool()).map((p) => [String(p.id), p.app_name]))
     for (const it of poolItems) {
-      if (poolNow.get(String(it.id)) === it.to) continue
+      if (!poolNow.has(String(it.id)) || poolNow.get(String(it.id)) === it.to) continue
       await o.store.updatePool(it.id, it.to)
       wrote = true
     }
