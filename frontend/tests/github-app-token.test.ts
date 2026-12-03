@@ -42,6 +42,14 @@ assert.equal(githubTokenConfigured(env), true)
 assert.equal(githubTokenConfigured({ LOOP_APP_CLIENT_ID: 'only' }), false)
 
 ;(async () => {
+  // the cache is per repo
+  resetAppTokenCache()
+  const two = fakeFetch('2026-12-03T13:00:00Z')
+  const ta = await githubToken("o/a", env, two.f, NOW)
+  const b2 = await githubToken('o/b', env, two.f, NOW)
+  assert.notEqual(ta, b2)
+  assert.equal(await githubToken('o/a', env, two.f, NOW), ta)
+
   // override order: explicit token wins, no network
   resetAppTokenCache()
   const none = fakeFetch('2026-12-03T13:00:00Z')

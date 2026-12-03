@@ -5,9 +5,15 @@
 
 import { createSign } from 'crypto'
 
-const GITHUB_API = 'https://api.github.com'
 const REFRESH_MARGIN_MS = 5 * 60 * 1000
 const FETCH_TIMEOUT_MS = 10_000
+
+export const GITHUB_API = 'https://api.github.com'
+
+/** The request headers every GitHub call here shares. */
+export function ghHeaders(tok: string, userAgent = 'voice-native-github-app'): Record<string, string> {
+  return { Authorization: `Bearer ${tok}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': userAgent }
+}
 
 type Env = Record<string, string | undefined>
 type Fetch = typeof fetch
@@ -38,20 +44,16 @@ export function signAppJwt(clientId: string, privateKey: string, nowMs: number =
   return `${head}.${body}.${b64url(sig)}`
 }
 
-let cached: { token: string; expiresAtMs: number } | null = null
-let inflight: Promise<string | null> | null = null
+// One installation token per repo (each repo has its own installation).
+const cached = new Map<string, { token: string; expiresAtMs: number }>()
+const inflight = new Map<string, Promise<string | null>>()
 
 /** Test hook: forget the cached installation token. */
-export function resetAppTokenCache(): void { cached = null; inflight = null }
+export function resetAppTokenCache(): void { cached.clear(); inflight.clear() }
 
 async function mint(creds: { clientId: string; privateKey: string }, repo: string, f: Fetch, nowMs: number): Promise<string | null> {
   try {
-    const headers = {
-      Authorization: `Bearer ${signAppJwt(creds.clientId, creds.privateKey, nowMs)}`,
-      Accept: 'application/vnd.github+json',
-      'X-GitHub-Api-Version': '2022-11-28',
-      'User-Agent': 'voice-native-github-app',
-    }
+    const headers = ghHeaders(signAppJwt(creds.clientId, creds.privateKey, nowMs))
     const inst = await f(`${GITHUB_API}/repos/${repo}/installation`, { headers, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) })
     if (!inst.ok) return null
     const id = ((await inst.json()) as { id?: unknown })?.id
@@ -61,8 +63,8 @@ async function mint(creds: { clientId: string; privateKey: string }, repo: strin
     const data = (await res.json()) as { token?: unknown; expires_at?: unknown }
     if (typeof data?.token !== 'string' || !data.token) return null
     const exp = typeof data.expires_at === 'string' ? Date.parse(data.expires_at) : NaN
-    cached = { token: data.token, expiresAtMs: Number.isFinite(exp) ? exp : nowMs + 55 * 60 * 1000 }
-    return cached.token
+    cached.set(repo, { token: data.token, expiresAtMs: Number.isFinite(exp) ? exp : nowMs + 55 * 60 * 1000 })
+    return data.token
   } catch {
     return null
   }
@@ -77,7 +79,9 @@ export async function githubToken(repo: string, env: Env = process.env, f: Fetch
   if (explicit) return explicit
   const creds = appCredentials(env)
   if (!creds) return null
-  if (cached && cached.expiresAtMs - REFRESH_MARGIN_MS > nowMs) return cached.token
-  if (!inflight) inflight = mint(creds, repo, f, nowMs).finally(() => { inflight = null })
-  return inflight
+  const hit = cached.get(repo)
+  if (hit && hit.expiresAtMs - REFRESH_MARGIN_MS > nowMs) return hit.token
+  let p = inflight.get(repo)
+  if (!p) { p = mint(creds, repo, f, nowMs).finally(() => inflight.delete(repo)); inflight.set(repo, p) }
+  return p
 }
