@@ -21,7 +21,7 @@ Two axes are kept apart throughout: **project mode** (#663: incognito or public,
 
 1. **Format.** One file per finding: `docs/research/YYYY-MM-DD-<slug>.md`. Frontmatter: `title`, `date`, `session`, `id` (a stable key, so a rewritten finding updates its file), `sources`, and `superseded_by` when replaced. Review state is not stored in the file: an open PR is under review, a merged PR is accepted. The file's repo decides visibility.
 2. **Index.** No committed INDEX.md in v1 (concurrent PRs would conflict on it). Reading back greps the frontmatter; an index can be generated on merge later.
-3. **Public/private split.** Each file has a `Findings` section (sourced facts) and a `Private` section (strategy, margins, legal-risk analysis). A private repo in a public-mode project commits both. A public repo never gets the Private section in the diff (v1 keeps it in a local, git-ignored file), needs explicit approval, and holds security-sounding findings with the same rule as follow-through (`mayFile` / `looksSecurityRelated`).
+3. **Public/private split.** Each file has a `Findings` section (sourced facts) and a `Private` section (strategy, margins, legal-risk analysis). A private repo in a public-mode project commits both. A public repo never gets the Private section in the diff (v1 keeps it in a local, git-ignored file), needs explicit approval, and holds security-sounding findings with the same rule as follow-through (`mayFile` plus `securityHeld`, `frontend/src/lib/security-hold.ts`).
 4. **Write path.**
    - Public-mode project with a linked repo: branch `osborn/research/<slug>`, then a PR labelled `research`, then at most one link comment on the related issue. The owner merges. Only findings recorded at or after the project's `since` are written; nothing is back-filled.
    - Incognito or no repo: write the same file locally. No commits. The session panel shows the path.
@@ -35,8 +35,8 @@ Two axes are kept apart throughout: **project mode** (#663: incognito or public,
 ## Reuse (do not rebuild)
 
 - Project mode: `readPublicSince` (`agent/src/config.ts`), as used by `flushSession` (`agent/src/loops-flush.ts`) and `issueGate` (`agent/src/issue-gate.ts`).
-- Repo visibility: `repoAccess` (`frontend/src/lib/github-issue-mirror.ts`, returns `{canPush, isPrivate}`, fails closed). Public-repo hold: `mayFile` / `looksSecurityRelated` (`frontend/src/lib/follow-through.ts`).
-- Repo resolution: `repoFromCwd` (`loops-ledger.ts`) and the `no-repo` outcome. `OSBORN_FOLLOW_THROUGH_DEFAULT_REPO` is documented as the repo follow-through files into; research gets its own setting rather than widening it.
+- Repo visibility: `repoAccess` (`frontend/src/lib/github-issue-mirror.ts`, returns `{canPush, isPrivate}`, fails closed). Public-repo hold: `mayFile` plus `securityScreen` (`frontend/src/lib/security-hold.ts`) (`frontend/src/lib/follow-through.ts`).
+- Repo resolution: follow-through files into the repo the user confirmed for the project on the server (`projectIdFor` in `agent/src/project-id.ts`, `/api/project-repo`, #653) and stops at `needs-link` without one; `repoFromCwd` (`loops-ledger.ts`) is only a suggestion. There is no shared default repo; research gets its own setting.
 - Secret scan: `detectSecrets` (`agent/src/content/secret-rules.ts`, the same rules as `redactSecrets`). The guard rejects on any hit; it does not rewrite the file.
 - Frontend-held GitHub token: `postFollowThrough` goes through `/api/follow-through`, which uses one server-wide token and answers 403 to non-admins (per-user GitHub is #463). The PR path would be a sibling route with the same limits. Non-admin users get the local file only until #463.
 - Stable `id`: #451's fingerprint is a content hash (`loopKey`, `reportFingerprint` style) and changes when the finding is rewritten, so it only detects exact duplicates. `id` is the slug (or session plus topic) and survives edits.

@@ -73,8 +73,8 @@ import { clearPipelineFastBrainSession, prewarmBM25Index, probeFastBrain, fastBr
 import type { FastBrainPanelResult } from './pipeline-direct-llm.js'
 import { ensureClaudeAuth, applyAuthFallback, replayInFlightAuth, startClaudeAuthOnDemand, isOnDemandAuthInFlight, probeActiveProviderKey, type ActiveProvider, type KeyHealthEntry } from './claude-auth.js'
 import { statusManager } from './status-manager.js'
-import { outboundText } from './follow-through-client.js'
-import { loopIds, noticeThrottled, pendingPoints, appendLoopRecord, appendQueuedLoop, markQueuedStarted, pendingDeliveries, staleWork, expiredWork, interruptedWork, readLoopRecords, workLedgerEnabled } from './loops-ledger.js'
+import { outboundText, projectRepoCall } from './follow-through-client.js'
+import { loopIds, noticeThrottled, pendingPoints, appendLoopRecord, appendQueuedLoop, markQueuedStarted, pendingDeliveries, staleWork, expiredWork, interruptedWork, readLoopRecords, workLedgerEnabled, projectLedgers, readLoopRecordsAt } from './loops-ledger.js'
 import { makeOfferer } from './loops-offer.js'
 import { decideNextSession, planSwitch, resolveSessionCwd, keepNonConversationItems, recoverySessionId as pickRecoverySessionId, warmParkKey, sessionMessagesDir, createSwitchGuard, scanSlugCwd, connectWorkingDir } from './session-switch.js'
 import { confirmGate, dryRunKey, REWIND_PREVIEW_TTL_MS, type RewindPreviewed } from './rewind-confirm.js'
@@ -103,9 +103,11 @@ import { AGENT_SELF_IDENTITY, CONNECT_ROOM_MAX_BODY, PHONE_ACTION_TYPES, PHONE_K
 import { SlotRegistry, buildSlotEnv, cleanUpSlotOnFailure, type SessionSlot as SlotRecord } from './slot-manager.js'
 import { PHONE_CODE_HANGUP_GRACE_MS, PHONE_CODE_TIMEOUT_MS, addCodeDigit, checkPhoneCode, heldCode, isPhoneLinePlayer as isLinePlayer, offerPhoneCode, phoneCallerAdmission, phoneCodeAction, removePhoneCaller } from './phone-code.js'
 import { alwaysScope, answerPending, answerPendingWithoutId, approvalModeAnnouncement, approvalModeLabel, autoApproval, describePermission, isAlwaysAllowed, isApprovalMode, newSessionAllows, phoneApprovalPrompt, speakablePermission, type ApprovalMode, type PermissionAnswer } from './approval-policy.js'
-import { filingRepo, sweepDue } from './loops-flush.js'
+import { suggestedRepo, sweepDue } from './loops-flush.js'
+import { projectIdFor } from './project-id.js'
+import { planLinkOffer, runLinkPending, type LinkPending } from './project-link-flow.js'
 import { filerApiKey, filerDailyCap } from './issue-filer.js'
-import { matchFilingCommand, planFiling, filingAnswer, sayFilingChanged, noRepoNotice, type FilingPending } from './filing-voice.js'
+import { matchFilingCommand, planFiling, filingAnswer, sayFilingChanged, noRepoNotice, heldNotice, type FilingPending } from './filing-voice.js'
 import { isFilingQuestion, sayFiling, matchVoiceAction, phoneMayChangeMode, promptHeard, sayBlocked, sayModeChanged, sayOutputs, saySessions, sayStatus, saySwitchOutcome, type SessionChoice, type VoiceAction } from './phone-voice-actions.js'
 import { readVolumeSyncStatus } from './volume-sync-status.js'
 import { llm } from '@livekit/agents'
@@ -393,8 +395,20 @@ let canvasTokenHook: (() => Promise<{ token: string; url: string; room: string }
 let canvasKey: string | null = null
 // The live project folder (set in main), for routes that act on the focused project (#685).
 let projectDirHook: (() => string) | null = null
-/** Whether the project files to GitHub and where: the follow-through route's own target (`filingRepo`). */
-const filingState = (cwd: string) => ({ on: projectModeOf(cwd) === 'public', ...filingRepo(cwd), ...(filerDailyCap() && !filerApiKey() ? { blocked: 'no-key' as const } : {}) })
+/**
+ * Whether the project files to GitHub, its project id and the repo a link would be offered for (`suggestedRepo`: the
+ * origin, else the locally confirmed repo). The filing target is the server's confirmed link (#653): `linkedFilingState`.
+ */
+const filingState = (cwd: string) => ({ on: projectModeOf(cwd) === 'public', projectId: projectIdFor(cwd), ...suggestedRepo(cwd), ...(filerDailyCap() && !filerApiKey() ? { blocked: 'no-key' as const } : {}) })
+/** One /api/project-repo call for a project, with this machine's sync token. */
+const projectRepo = (body: Record<string, unknown>) => projectRepoCall(osbornFrontendUrl(), process.env.OSBORN_SYNC_TOKEN, body)
+/** For "is filing on?": the repo the server has confirmed for the project, best effort (none when it cannot be read). */
+async function linkedFilingState(cwd: string): Promise<{ on: boolean; repo?: string; blocked?: 'no-key' }> {
+  const { on, blocked } = filingState(cwd)
+  const st = await projectRepo({ action: 'status', projectId: projectIdFor(cwd) }).catch(() => null)
+  const repo = st?.ok && st.data.linked === true && typeof st.data.repo === 'string' && isRepoSlug(st.data.repo) ? st.data.repo : undefined
+  return { on, ...(repo ? { repo } : {}), ...(blocked ? { blocked } : {}) }
+}
 /**
  * The one writer of a project's filing setting (Settings route, the Privacy picker, voice): a {repo} links and turns
  * filing on, a {mode} sets it, and public with no repo to file to is refused.
@@ -914,6 +928,12 @@ function startApiServer(workingDir: string, port: number): void {
       if (storeRefused()) return
       let body: any
       try { body = JSON.parse((await readBodyCapped(req.iterator({ destroyOnReturn: false }), 4096)) ?? '') } catch { return reply(400, { error: 'bad request' }) }
+      // Filing reads the server's link (#653), so a repo confirmed in Settings is confirmed there first; only then is it saved here.
+      if (body?.repo !== undefined) {
+        if (!isRepoSlug(body.repo)) return reply(400, { error: 'repo must look like owner/name' })
+        const linked = await projectRepo({ action: 'confirm', projectId: projectIdFor(dir), repo: body.repo, confirmed: true })
+        if ('detail' in linked) return reply(409, { error: `could not confirm ${body.repo} on the server: ${linked.detail}` })
+      }
       const applied = body?.repo !== undefined ? applyProjectFiling(dir, { repo: body.repo })
         : isProjectMode(body?.mode) ? applyProjectFiling(dir, { mode: body.mode }) : null
       if (!applied) return reply(400, { error: 'send {mode} or {repo}' })
@@ -3553,7 +3573,7 @@ async function main() {
       currentLLM.chat({ chatCtx: ctx })
     } catch (err) { console.warn(`⚠️ Open-points surfacing failed: ${(err as Error).message}`) }
   }
-  setInterval(() => { surfaceUndelivered(); surfaceUnheard(); surfaceOpenPoints(); tellNoRepoOnce() }, 15_000).unref()
+  setInterval(() => { surfaceUndelivered(); surfaceUnheard(); surfaceOpenPoints(); void offerProjectLinkOnce(); tellHeldOnce() }, 15_000).unref()
 
   // The hub's `dispatch` tool (dispatch.ts, dispatch-tool.ts): an in-process MCP tool, so a call is structured
   // input that the permission dialog describes as it will run. Not in allowedTools, so canUseTool and the
@@ -3577,13 +3597,13 @@ async function main() {
   let founderRead: string | null = null  // when the queue was last read; comments after it count as new
   let founderLastAt = 0
   const FOUNDER_GAP_MS = 10 * 60_000
-  const founderClient = (): ReturnType<typeof frontendFounderClient> | null => {
+  const founderClient = async (): Promise<ReturnType<typeof frontendFounderClient> | null> => {
     const cwd = (currentLLM as any)?.workingDirectory as string | undefined
-    const repo = cwd ? filingRepo(cwd).repo : undefined
+    const repo = cwd ? ((await linkedFilingState(cwd)).repo ?? suggestedRepo(cwd).repo) : undefined  // the server link, else the origin or local link
     return repo ? frontendFounderClient(osbornFrontendUrl(), process.env.OSBORN_SYNC_TOKEN, repo, fetch, (d) => console.warn(`⚠️ [founder-queue] ${d}`)) : null
   }
   const founderAnswers = new FounderAnswers(
-    { list: async (s) => founderClient()?.list(s) ?? null, answer: async (n, t) => founderClient()?.answer(n, t) ?? null },
+    { list: async (s) => (await founderClient())?.list(s) ?? null, answer: async (n, t) => (await founderClient())?.answer(n, t) ?? null },
     () => founderItems)
   async function surfaceFounderQueue(): Promise<void> {
     try {
@@ -3591,7 +3611,7 @@ async function main() {
       if (!hubIdle() || now - founderLastAt < FOUNDER_GAP_MS || inPhoneRoom()) return
       if ((noticeTimes.length && now - noticeTimes[noticeTimes.length - 1] < NOTICE_GAP_MS) || now - lastUnheardAt < NOTICE_GAP_MS) return
       if (process.env.OSBORN_FOUNDER_QUEUE === 'off') return
-      const client = founderClient()
+      const client = await founderClient()
       if (!client) return
       founderLastAt = now  // a failed read waits out the gap too
       const items = await client.list(founderRead)
@@ -8560,54 +8580,139 @@ async function main() {
     return replies
   }
 
-  // "Link this project to owner/name", "turn filing on/off" (#909): read back, then a yes writes the same per-project
-  // setting as Settings. A change waits one turn for its yes/no, a minute at most.
-  let filingPending: { change: FilingPending; dir: string; expires: number } | null = null
+  // "Link this project to owner/name", "turn filing on/off" (#909), and the server link offer (#653): read back, then a
+  // yes makes the change. A change waits one turn for its yes/no, a minute at most. `andPublic`: a confirmed server
+  // link also turns filing on ("turn filing on" in a folder with no repo to suggest).
+  let filingPending: { change: FilingPending; dir: string; expires: number; andPublic?: boolean } | null = null
+  const sayLine = (line: string) => void (currentSession as any)?.say?.(line)
+  /** The confirmed server link or create (#653); with `andPublic`, a linked repo is also saved locally, which turns filing on. */
+  async function confirmServerLink(dir: string, change: LinkPending, andPublic: boolean): Promise<void> {
+    const res = await runLinkPending(change, projectRepo)
+    console.log(`🕶️ Project link: ${JSON.stringify({ projectId: change.projectId, kind: change.kind, ok: res.ok, repo: res.repo ?? null })}`)
+    if (res.ok && res.repo && andPublic) {
+      const saved = applyProjectFiling(dir, { repo: res.repo })
+      sendToFrontend({ type: 'project_mode', mode: projectModeOf(dir), ...('error' in saved ? { error: saved.error } : {}) })
+      sayLine(!('error' in saved) ? `${res.say} Filing is on.` : `${res.say} ${sayFilingChanged({ kind: 'mode', mode: 'public' }, false)}`)
+      return
+    }
+    sayLine(res.say)
+  }
   function takeFilingCommand(text: string): boolean {
-    const pending = filingPending && Date.now() < filingPending.expires ? filingPending.change : null
-    const filingPendingDir = filingPending?.dir ?? workingDir
+    const held = filingPending && Date.now() < filingPending.expires ? filingPending : null
     filingPending = null
-    const say = (line: string) => void (currentSession as any)?.say?.(line)
+    const pending = held?.change ?? null
     if (pending) {
       const ans = filingAnswer(text)
-      if (ans === false) { say('Okay, nothing changed.'); return true }
+      if (ans === false) { sayLine(pending.kind === 'server-link' || pending.kind === 'server-create' ? 'Okay, nothing is linked. Your follow-through items stay in your local backlog.' : 'Okay, nothing changed.'); return true }
       if (ans === true) {
-        const dir = filingPendingDir
+        const dir = held!.dir
+        // A call is not a confirmed second factor: it may not link or create a repo (the same rule as other changes).
+        if ((pending.kind === 'server-link' || pending.kind === 'server-create') && inPhoneRoom()) { sayLine('I can link a repo only in the app, not on a call. Nothing is linked.'); return true }
+        if (pending.kind === 'server-link' || pending.kind === 'server-create') { void confirmServerLink(dir, pending, !!held!.andPublic); return true }
         const res = applyProjectFiling(dir, pending.kind === 'link' ? { repo: pending.repo } : { mode: pending.mode })
         sendToFrontend({ type: 'project_mode', mode: projectModeOf(dir), ...('error' in res ? { error: res.error } : {}) })
-        say(sayFilingChanged(pending, res.ok, filingState(dir).repo))
+        // The spoken link also confirms it on the server, where filing reads it: one yes for both.
+        if (res.ok && pending.kind === 'link') { void confirmServerLink(dir, { kind: 'server-link', projectId: projectIdFor(dir), repo: pending.repo }, false); return true }
+        sayLine(sayFilingChanged(pending, res.ok, filingState(dir).repo))
+        // Filing just went on: offer the server link now rather than at the next quiet tick.
+        if (res.ok && pending.kind === 'mode' && pending.mode === 'public') { linkOfferAt.delete(dir); void offerProjectLinkOnce({ force: true }) }
         return true
       }
     }
     const cmd = matchFilingCommand(text)
     if (!cmd) return false
     // A call is not a confirmed second factor: it may only switch filing off.
-    if (inPhoneRoom() && cmd.kind !== 'off') { say('I can change what gets filed to GitHub only in the app, not on a call. You can switch filing off here.'); return true }
+    if (inPhoneRoom() && cmd.kind !== 'off') { sayLine('I can change what gets filed to GitHub only in the app, not on a call. You can switch filing off here.'); return true }
     // A waiting read-out permission request would take the caller's yes or no too.
-    if (pendingPermissionHolder()) { say('Answer the permission request first, then ask me again.'); return true }
-    const plan = planFiling(cmd, filingState(workingDir), workingDir)
+    if (pendingPermissionHolder()) { sayLine('Answer the permission request first, then ask me again.'); return true }
+    const state = filingState(workingDir)
+    // Nothing to suggest: offer the server's repos (or a new private one) instead of asking for a name; the yes also turns filing on.
+    if (cmd.kind === 'on' && !state.on && !state.repo) { void offerProjectLink(workingDir, { andPublic: true, ask: true }); return true }
+    const plan = planFiling(cmd, state, workingDir)
     if (plan.pending) filingPending = { change: plan.pending, dir: workingDir, expires: Date.now() + 60_000 }
-    say(plan.say)
+    sayLine(plan.say)
     return true
   }
 
-  // Told once per process and project: items wait but no repo is linked, so the flush would stop at `no-repo` (#909).
-  const noRepoToldFor = new Set<string>()
-  function tellNoRepoOnce(): void {
+  /**
+   * Asks the server whether `dir` has a confirmed repo link and, if not, offers one (planLinkOffer) and holds the
+   * change for a spoken yes. Returns whether the project is linked, unlinked (offered or told), or unknown.
+   */
+  async function offerProjectLink(dir: string, o: { andPublic?: boolean; ask?: boolean; force?: boolean; items?: number } = {}): Promise<'linked' | 'offered' | 'unknown'> {
+    const projectId = projectIdFor(dir)
+    const st = await projectRepo({ action: 'status', projectId })
+    if (!st.ok) {
+      if (o.ask) sayLine(planFiling({ kind: 'on' }, { on: false }, dir).say)
+      return 'unknown'
+    }
+    if (st.data.linked === true) {
+      // Linked on the server but filing is off here: read back turning it on with that repo (a yes saves it locally too).
+      if (o.ask && isRepoSlug(st.data.repo)) {
+        filingPending = { change: { kind: 'link', repo: st.data.repo }, dir, expires: Date.now() + 60_000 }
+        sayLine(planFiling({ kind: 'on' }, { on: false, repo: st.data.repo }, dir).say)
+      }
+      return 'linked'
+    }
+    const name = dir.split('/').filter(Boolean).pop() || dir
+    const originRepo = suggestedRepo(dir).repo
+    const sug = await projectRepo({ action: 'suggest', projectId, name, ...(originRepo ? { originRepo } : {}) })
+    // The room may have changed while the server answered: only speak into the quiet room it was asked from.
+    if (!o.ask && ((!o.force && !hubQuiet()) || inPhoneRoom() || dir !== workingDir)) return 'unknown'
+    if (!sug.ok) {
+      const line = o.items ? noRepoNotice(o.items) : planFiling({ kind: 'on' }, { on: false }, dir).say
+      void sendToFrontend({ type: 'system', text: line })
+      sayLine(line)
+      return 'offered'
+    }
+    const plan = planLinkOffer({ linked: false, projectId }, sug.data as any, name, projectId)
+    if (!plan.say) return 'linked'
+    if (plan.pending) filingPending = { change: plan.pending, dir, expires: Date.now() + 60_000, ...(o.andPublic ? { andPublic: true } : {}) }
+    if (!o.ask) void sendToFrontend({ type: 'system', text: plan.say })
+    sayLine(plan.say)
+    return 'offered'
+  }
+
+  // Offered once per process and project: a public project has open items since it went public but no confirmed repo
+  // link on the server, so the flush stops at `needs-link` (#653). An unreachable server is retried after 10 minutes.
+  const linkOfferAt = new Map<string, number>()
+  let linkOfferBusy = false
+  async function offerProjectLinkOnce(o: { force?: boolean } = {}): Promise<void> {
+    if (linkOfferBusy) return
     try {
-      // Only into a quiet room, never on a call (the link command is refused there); the 15 s tick tries again.
-      if (!hubQuiet() || inPhoneRoom()) return
+      // Only into a quiet room, never on a call (a link cannot be confirmed there); the 15 s tick tries again.
+      if (!o.force && !hubQuiet()) return
+      if (inPhoneRoom()) return
       const dir = workingDir
-      if (noRepoToldFor.has(dir) || projectModeOf(dir) !== 'public') return
-      const st = filingState(dir)
-      if (st.repo) return
+      if ((linkOfferAt.get(dir) ?? 0) > Date.now() || projectModeOf(dir) !== 'public') return
+      if (!process.env.OSBORN_SYNC_TOKEN || filingPending) return
       const since = readPublicSince(dir)
       const n = readProjectBacklog(dir).filter((i) => i.state === 'open' && (!since || i.at >= since)).length
       if (!n) return
-      noRepoToldFor.add(dir)
-      const line = noRepoNotice(n)
+      linkOfferBusy = true
+      linkOfferAt.set(dir, Infinity)
+      const out = await offerProjectLink(dir, { items: n, force: o.force })
+      if (out === 'unknown') linkOfferAt.set(dir, Date.now() + 10 * 60_000)
+    } catch {} finally { linkOfferBusy = false }
+  }
+
+  // Told once per process: the server kept security-sounding items off GitHub (#653). They stay local items.
+  const heldTold = new Set<string>()
+  function tellHeldOnce(): void {
+    try {
+      if (!hubQuiet() || inPhoneRoom()) return
+      const dir = workingDir
+      if (projectModeOf(dir) !== 'public') return  // an incognito project never files, so nothing is held (and no ledger reads)
+      // The last day only, so a restart does not repeat an old notice forever.
+      const after = new Date(Date.now() - 24 * 60 * 60_000).toISOString()
+      const fresh = new Set<string>()
+      for (const l of projectLedgers(dir)) {
+        for (const r of readLoopRecordsAt(l.path)) if (r.kind === 'held' && r.why === 'security' && r.id && r.at >= after && !heldTold.has(r.id)) fresh.add(r.id)
+      }
+      if (!fresh.size) return
+      for (const id of fresh) heldTold.add(id)
+      const line = heldNotice(fresh.size)
       void sendToFrontend({ type: 'system', text: line })
-      void (currentSession as any)?.say?.(line)
+      sayLine(line)
     } catch {}
   }
 
@@ -8616,7 +8721,7 @@ async function main() {
     founderAnswers.noteUserTurn(text)  // #885: the confirm tool posts only after a yes that is the very next turn
     if (takePhoneVoiceAction(text)) return true
     if (isFilingQuestion(text)) {
-      void (currentSession as any)?.say?.(sayFiling(filingState(workingDir)))
+      void linkedFilingState(workingDir).then((st) => sayLine(sayFiling(st)), () => {})
       return true
     }
     if (takeFilingCommand(text)) return true

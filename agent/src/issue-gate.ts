@@ -14,8 +14,8 @@ import { ISSUE_GATE_DENIED } from './prompts.js'
 
 export type IssueGateResult = { decision: 'allow' | 'ask' | 'deny'; message?: string }
 
-/** The same test seams as the follow-through flush (loops-flush.ts), which applies the same public-mode rule. */
-export type IssueGateDeps = Pick<FlushDeps, 'publicSince' | 'repoFor'>
+/** The follow-through flush's public-mode seam (loops-flush.ts applies the same rule), and the cwd's origin (default: repoFromCwd). */
+export type IssueGateDeps = Pick<FlushDeps, 'publicSince'> & { repoFor?: (cwd: string) => string | undefined }
 
 /** The value of `--repo X` / `-R X` / `--repo=X` in a gh argument list. */
 function repoArg(args: string[]): string | undefined {

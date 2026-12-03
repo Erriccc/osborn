@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import { buildTangentContent } from '../src/lib/github-issue-mirror'
 import { cleanItem, mayFile } from '../src/lib/follow-through'
+import { securityHeld } from '../src/lib/security-hold'
 
 const raw = {
   key: 'abcdef012345', kind: 'tangent', text: 'why is the disk full', source: 'inferred', origin: 'system',
@@ -18,5 +19,8 @@ assert.ok(!body.includes('a@b.com') && !body.includes('ghp_abcdef'), 'scrubbed')
 assert.equal(cleanItem({ ...raw, snapshot: undefined }), null, 'no snapshot, no item')
 assert.equal(cleanItem({ ...raw, snapshot: { decisions: [], openQuestions: [], running: [] } }), null, 'empty snapshot')
 assert.equal(mayFile(item, false), true, 'public repo ok')
-assert.equal(mayFile(cleanItem({ ...raw, snapshot: { ...raw.snapshot, decisions: ['rotate the leaked api key'] } })!, false), false, 'security held')
-console.log('ok')
+const sec = cleanItem({ ...raw, snapshot: { ...raw.snapshot, decisions: ['rotate the leaked api key'] } })!
+securityHeld([sec], { classify: async () => '1: SAFE' }).then((h) => {
+  assert.ok(h.has(sec.key), 'security held')
+  console.log('ok')
+})

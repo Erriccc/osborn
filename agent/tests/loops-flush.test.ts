@@ -11,7 +11,8 @@ process.env.HOME = home // the saved project mode is read from ~/.osborn/config.
 const cwd = join(home, 'proj')
 mkdirSync(cwd, { recursive: true })
 const L = await import('../src/loops-ledger.js')
-const { flushSession, filingRepo, sweepDue, sweepable } = await import('../src/loops-flush.js')
+const { flushSession, suggestedRepo, sweepDue, sweepable } = await import('../src/loops-flush.js')
+const { projectIdFor } = await import('../src/project-id.js')
 const { readPublicSince, ignoredModeReason } = await import('../src/config.js')
 const { acquireLock, releaseLock } = await import('../src/content/lens-paths.js')
 
@@ -32,7 +33,9 @@ const routeStub = (mode: 'ok' | 'fail' = 'ok') => (async (_url: string, init: an
     : { key: i.key, action: 'held' })
   return new Response(JSON.stringify({ results }), { status: 200 })
 }) as unknown as typeof fetch
-const deps = (extra: any = {}) => ({ publicSince: () => '2000-01-01T00:00:00.000Z', syncToken: 'tok-0123456789abcdef', frontendUrl: 'https://f', repoFor: () => 'o/r', fetchFn: routeStub(), filerCap: null, ...extra })
+const deps = (extra: any = {}) => ({ publicSince: () => '2000-01-01T00:00:00.000Z', syncToken: 'tok-0123456789abcdef', frontendUrl: 'https://f', fetchFn: routeStub(), filerCap: null, ...extra })
+// The project every record under `cwd` is stamped with (#653): not a git checkout, so a dir: id.
+const P = projectIdFor(cwd)
 
 function seed(sid: string) {
   L.appendLoopRecord(sid, cwd, { kind: 'prompt', text: 'remind me to ship', origin: 'user_mic', fg: true })
@@ -55,11 +58,14 @@ await t('posts only unfiled items; explicit-only for public repos', async () => 
   assert.equal(again.status, 'nothing')
   assert.equal(sent.length, 0)
   const held = L.readLoopRecords('s1', cwd).filter((x) => x.kind === 'held')
-  assert.deepEqual(held.map((h) => [h.id, h.repo]), [[L.loopIds.todo('wire the route'), 'o/r']])
-  // A different repo has not held it: it would be sent there.
+  assert.deepEqual(held.map((h) => [h.id, h.projectId]), [[L.loopIds.todo('wire the route'), P]])
+  // A different project has not held it: it would be sent for this one.
+  L.appendLoopRecord('s1-other', cwd, { kind: 'todo', id: L.loopIds.todo('wire the route'), text: 'wire the route', status: 'pending', source: 'inferred', origin: 'tool', fg: true })
+  L.appendLoopRecord('s1-other', cwd, { kind: 'held', id: L.loopIds.todo('wire the route'), projectId: 'git:o/other' })
   sent = []
-  await flushSession('s1', cwd, deps({ repoFor: () => 'o/other' }))
+  await flushSession('s1-other', cwd, deps())
   assert.deepEqual(sent[0].items.map((i: any) => i.kind), ['todo'])
+  assert.equal(sent[0].projectId, P)
 })
 
 await t('explicit asks are never starved: 25 inferred then 1 ask, through the public stand-in', async () => {
@@ -117,11 +123,14 @@ await t('stale flush lock (over the 90s TTL, shorter than the 120s startup drain
   assert.equal(r.status, 'done')
 })
 
-await t('no repo derivable (not github.com) leaves items open', async () => {
+await t('no confirmed repo link (409 needs link) leaves items open', async () => {
   seed('s5'); sent = []
-  const r = await flushSession('s5', cwd, deps({ repoFor: () => undefined }))
-  assert.equal(r.status, 'no-repo')
-  assert.equal(sent.length, 0)
+  const needsLink = (async (_u: string, init: any) => { sent.push(JSON.parse(init.body)); return new Response(JSON.stringify({ error: 'needs link' }), { status: 409 }) }) as unknown as typeof fetch
+  const r = await flushSession('s5', cwd, deps({ fetchFn: needsLink }))
+  assert.equal(r.status, 'needs-link')
+  assert.deepEqual(r.needsLink, [P])
+  assert.equal(sent.length, 1, 'the one post the route answered 409')
+  assert.equal(L.readLoopRecords('s5', cwd).filter((x) => x.kind === 'filed' || x.kind === 'held').length, 0)
   assert.equal(L.fileableLoops(L.readLoopRecords('s5', cwd)).length, 2)
 })
 
@@ -143,40 +152,19 @@ await t('a background session\'s items stay local (nothing to send)', async () =
   assert.equal(sent.length, 0)
 })
 
-await t('no origin in the cwd: the configured default repo is used and reported; none set keeps no-repo', async () => {
-  seed('s-def'); sent = []
-  const none = await flushSession('s-def', cwd, deps({ repoFor: () => undefined, defaultRepo: undefined }))
-  assert.equal(none.status, 'no-repo')
-  assert.equal(sent.length, 0)
-  const r = await flushSession('s-def', cwd, deps({ repoFor: () => undefined, defaultRepo: 'o/default' }))
-  assert.equal(r.status, 'done')
-  assert.equal(sent[0].repo, 'o/default')
-  assert.deepEqual([r.repo, r.via], ['o/default', 'default'])
-  // A cwd with its own origin never uses the default.
-  seed('s-own'); sent = []
-  const own = await flushSession('s-own', cwd, deps({ defaultRepo: 'o/default' }))
-  assert.deepEqual([sent[0].repo, own.via], ['o/r', 'origin'])
-})
-
-await t('no origin: the repo the user confirmed (#685) is used before the default', async () => {
+await t('a locally confirmed repo (#685) is never sent: the body carries the project id only', async () => {
   seed('s-link'); sent = []
-  const r = await flushSession('s-link', cwd, deps({ repoFor: () => undefined, linkedRepo: () => 'o/linked', defaultRepo: 'o/default' }))
+  const r = await flushSession('s-link', cwd, deps())
   assert.equal(r.status, 'done')
-  assert.deepEqual([sent[0].repo, r.via], ['o/linked', 'link'])
+  assert.deepEqual([sent[0].projectId, 'repo' in sent[0], r.projectId], [P, false, P])
 })
 
-await t('filingRepo (#685): origin, then link, then default; none is empty', () => {
-  assert.deepEqual(filingRepo(cwd, { repoFor: () => 'o/r', linkedRepo: () => 'o/l' }), { repo: 'o/r', via: 'origin' })
-  assert.deepEqual(filingRepo(cwd, { repoFor: () => undefined, linkedRepo: () => 'o/l', defaultRepo: 'o/d' }), { repo: 'o/l', via: 'link' })
-  assert.deepEqual(filingRepo(cwd, { repoFor: () => undefined, linkedRepo: () => undefined, defaultRepo: 'o/d' }), { repo: 'o/d', via: 'default' })
-})
-
-await t('the env default is used when no seam is given', async () => {
-  seed('s-env'); sent = []
-  process.env.OSBORN_FOLLOW_THROUGH_DEFAULT_REPO = ' o/env '
+await t('suggestedRepo (#653): origin, then link; none is empty, whatever the env says', () => {
+  assert.deepEqual(suggestedRepo(cwd, { repoFor: () => 'o/r', linkedRepo: () => 'o/l' }), { repo: 'o/r', via: 'origin' })
+  assert.deepEqual(suggestedRepo(cwd, { repoFor: () => undefined, linkedRepo: () => 'o/l' }), { repo: 'o/l', via: 'link' })
+  process.env.OSBORN_FOLLOW_THROUGH_DEFAULT_REPO = 'o/d'
   try {
-    const r = await flushSession('s-env', cwd, deps({ repoFor: () => undefined }))
-    assert.deepEqual([sent[0].repo, r.via], ['o/env', 'default'])
+    assert.deepEqual(suggestedRepo(cwd, { repoFor: () => undefined, linkedRepo: () => undefined }), {})
   } finally { delete process.env.OSBORN_FOLLOW_THROUGH_DEFAULT_REPO }
 })
 
@@ -191,20 +179,22 @@ await t('an ask the repo held (security-sounding) is not re-sent to that repo', 
   const again = await flushSession('s-sec', cwd, deps({ fetchFn: holdAll }))
   assert.equal(again.status, 'nothing')
   assert.equal(sent.length, 1)
-  // Another repo may still take it.
-  await flushSession('s-sec', cwd, deps({ repoFor: () => 'o/private' }))
-  assert.equal(sent[1].repo, 'o/private')
+  // Another project's hold does not stop it here.
+  seed('s-sec2')
+  for (const r of L.readLoopRecords('s-sec', cwd).filter((x) => x.kind === 'held')) L.appendLoopRecord('s-sec2', cwd, { kind: 'held', id: r.id, projectId: 'git:o/private' })
+  await flushSession('s-sec2', cwd, deps())
+  assert.equal(sent[1].projectId, P)
 })
 
-await t('a git checkout without a github origin never uses the default repo', async () => {
+await t('a git checkout without a github origin files under its own dir: project id', async () => {
   const gitCwd = join(home, 'gl'); mkdirSync(join(gitCwd, '.git'), { recursive: true })
   L.appendLoopRecord('s-gl', gitCwd, { kind: 'ask', id: L.loopIds.ask('remind me gl'), text: 'remind me gl', source: 'explicit', origin: 'user_mic', fg: true })
-  const r = await flushSession('s-gl', gitCwd, deps({ repoFor: () => undefined, defaultRepo: 'o/default' }))
-  assert.equal(r.status, 'no-repo')
-  // A subfolder of that checkout is still inside it.
-  const sub = join(gitCwd, 'pkg'); mkdirSync(sub, { recursive: true })
-  L.appendLoopRecord('s-gl2', sub, { kind: 'ask', id: L.loopIds.ask('remind me sub'), text: 'remind me sub', source: 'explicit', origin: 'user_mic', fg: true })
-  assert.equal((await flushSession('s-gl2', sub, deps({ repoFor: () => undefined, defaultRepo: 'o/default' }))).status, 'no-repo')
+  sent = []
+  const r = await flushSession('s-gl', gitCwd, deps())
+  assert.equal(r.status, 'done')
+  assert.match(sent[0].projectId, /^dir:[0-9a-f]{16}$/)
+  assert.equal(sent[0].projectId, projectIdFor(gitCwd))
+  assert.ok(!('repo' in sent[0]))
 })
 
 await t('a refused post reports why', async () => {
@@ -279,7 +269,7 @@ await t('plan_file: two sessions writing the same file name send distinct keys; 
   for (const sid of ['s-plan-a', 's-plan-b']) L.appendLoopRecord(sid, cwd, { ...rec, fg: true })
   const keysFor = async (sid: string) => {
     sent = []
-    await flushSession(sid, cwd, deps({ repoFor: () => `o/${sid}`, fetchFn: routeStub('fail') }))
+    await flushSession(sid, cwd, deps({ fetchFn: routeStub('fail') }))
     return sent[0].items.map((i: any) => i.key)
   }
   const a = await keysFor('s-plan-a')

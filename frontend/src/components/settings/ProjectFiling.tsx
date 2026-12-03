@@ -8,7 +8,7 @@ import type { AgentRequest } from '@/lib/agent-read'
 // The focused project's GitHub filing (#685, #663): on/off and the repo it files to. The first "on" with no
 // repo is the one-time confirmation, which also turns filing on. What a public repo may receive is the
 // follow-through route's rule (`mayFile`); nothing here changes the repo's own visibility.
-export interface ProjectFilingState { on: boolean; repo?: string; via?: 'origin' | 'link' | 'default'; dir?: string; blocked?: 'no-key' }
+export interface ProjectFilingState { on: boolean; repo?: string; via?: 'origin' | 'link'; dir?: string; blocked?: 'no-key' }
 
 const projectName = (dir?: string) => dir?.split('/').filter(Boolean).pop() || 'this project'
 

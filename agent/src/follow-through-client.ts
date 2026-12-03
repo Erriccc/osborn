@@ -7,6 +7,7 @@
  * anything but a clean reply.
  */
 import { redactSecrets } from './content/secret-rules.js'
+import { isRepoSlug } from './config.js'
 import { MAX_ITEM_CHARS, type LoopOrigin, type LoopSource } from './loops-ledger.js'
 import type { TangentSnapshot } from './tangent-snapshot.js'
 import type { TestedChangeDetail } from './tested-change.js'
@@ -29,11 +30,18 @@ export interface FollowThroughResult {
   key: string
   action: 'created' | 'skipped' | 'held' | 'error'
   url?: string
+  /** `held`: why the server kept it off GitHub (#653). */
+  why?: 'security' | 'public'
 }
+
+/** The route's results; `repo` is the project's linked repo as the server reports it (informational, logged only). */
+export type FollowThroughResults = FollowThroughResult[] & { repo?: string }
 
 const KEY_RE = /^[0-9a-f]{12}$/
 const GITHUB_URL_RE = /^https:\/\/github\.com\//
 const ACTIONS = new Set(['created', 'skipped', 'held', 'error'])
+const WHYS = new Set(['security', 'public'])
+const DETAIL_MAX = 200
 const FOLLOW_THROUGH_TIMEOUT_MS = 15_000
 
 /** Redacted, one line, short: what may leave the machine for an item. The frontend scrubs paths and emails again. */
@@ -61,73 +69,129 @@ export const postToFrontend = (fetchFn: typeof fetch, url: string, syncToken: st
   signal: AbortSignal.timeout(timeoutMs),
 })
 
+/**
+ * A failure detail safe to log: one line (control characters become spaces), secrets redacted, the sync token
+ * removed wherever it appears, length capped. Every `onFailure` detail goes through it.
+ */
+export function safeDetail(s: string, syncToken?: string): string {
+  let t = String(s ?? '')
+  if (syncToken) t = t.split(syncToken).join('[sync token]')
+  t = redactSecrets(t.replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ')).replace(/\s+/g, ' ').trim()
+  if (syncToken) t = t.split(syncToken).join('[sync token]')
+  return t.length > DETAIL_MAX ? t.slice(0, DETAIL_MAX - 1) + '…' : t
+}
+
 /** A refused reply as a log detail: the HTTP status and the route's own reason ("not allowed", "repo not allowed", ...). */
 export const refusalDetail = (status: number, body: any): string =>
   `http ${status}${typeof body?.error === 'string' ? `: ${body.error.slice(0, 80)}` : ''}`
 
-/** The frontend's answer to POST /api/follow-through, read strictly: anything unexpected is an error. */
-export function readFollowThroughReply(status: number, body: unknown): FollowThroughResult[] | 'error' {
+/** The route's answer when the project has no confirmed repo link (#653): nothing was sent to GitHub. */
+const isNeedsLink = (status: number, body: any): boolean => status === 409 && body?.error === 'needs link'
+
+/** The `onFailure` detail of a needs-link answer, so a caller can tell it from other failures. */
+export const NEEDS_LINK_DETAIL = 'http 409: needs link'
+
+const failureMessage = (err: unknown): string => `request failed: ${err instanceof Error ? err.message : 'unknown'}`
+
+/** The frontend's answer to POST /api/follow-through, read strictly: anything unexpected is an error; 409 `needs link` is its own answer. */
+export function readFollowThroughReply(status: number, body: unknown): FollowThroughResults | 'error' | 'needs-link' {
+  if (isNeedsLink(status, body)) return 'needs-link'
   if (status !== 200) return 'error'
   const results = (body as { results?: unknown } | null)?.results
   if (!Array.isArray(results)) return 'error'
-  const out: FollowThroughResult[] = []
+  const out: FollowThroughResults = []
   for (const r of results as any[]) {
     if (!r || typeof r.key !== 'string' || !KEY_RE.test(r.key) || !ACTIONS.has(r.action)) return 'error'
     if ((r.action === 'created' || r.action === 'skipped') && !(typeof r.url === 'string' && GITHUB_URL_RE.test(r.url))) return 'error'
-    out.push({ key: r.key, action: r.action, ...(typeof r.url === 'string' ? { url: r.url } : {}) })
+    out.push({ key: r.key, action: r.action, ...(typeof r.url === 'string' ? { url: r.url } : {}), ...(WHYS.has(r.why) ? { why: r.why } : {}) })
   }
+  const repo = (body as { repo?: unknown }).repo
+  if (typeof repo === 'string' && isRepoSlug(repo)) out.repo = repo
   return out
 }
 
-/** Asks the frontend to file `items` into `repo`. The machine's sync token proves which account is asking. */
+/**
+ * Asks the frontend to file `items` for project `projectId`. The server files into the repo the user confirmed for
+ * that project (#653); no repo is ever sent. The machine's sync token proves which account is asking.
+ */
 export async function postFollowThrough(
   frontendUrl: string,
   syncToken: string | undefined,
-  repo: string,
+  projectId: string,
   items: FollowThroughItem[],
   fetchFn: typeof fetch = fetch,
   timeoutMs = FOLLOW_THROUGH_TIMEOUT_MS,
   onFailure?: (detail: string) => void,
-): Promise<FollowThroughResult[] | 'error'> {
+): Promise<FollowThroughResults | 'error' | 'needs-link'> {
   // Every item leaves through here, so redaction cannot be bypassed by a caller.
   const sent = items.map((i) => ({ ...i, text: outboundText(i.text), ...(i.detail ? { detail: outboundDetail(i.detail) } : {}), ...(i.snapshot ? { snapshot: outboundSnapshot(i.snapshot) } : {}) })).filter((i) => i.text)
-  if (!syncToken || !frontendUrl || !repo || !sent.length) return 'error'
+  if (!syncToken || !frontendUrl || !projectId || !sent.length) return 'error'
   try {
-    const r = await postToFrontend(fetchFn, `${frontendUrl}/api/follow-through`, syncToken, { repo, items: sent }, timeoutMs)
+    const r = await postToFrontend(fetchFn, `${frontendUrl}/api/follow-through`, syncToken, { projectId, items: sent }, timeoutMs)
     const body = await r.json().catch(() => null)
     const reply = readFollowThroughReply(r.status, body)
-    // "not allowed" = not an admin account, "repo not allowed" = bad name or no push access.
-    if (reply === 'error') onFailure?.(refusalDetail(r.status, body))
+    // "not allowed" = not an admin account, "repo not allowed" = the linked repo lost push or issues access.
+    if (reply === 'error') onFailure?.(safeDetail(refusalDetail(r.status, body), syncToken))
     return reply
   } catch (err) {
-    onFailure?.(`request failed: ${err instanceof Error ? err.message.slice(0, 80) : 'unknown'}`)
+    onFailure?.(safeDetail(failureMessage(err), syncToken))
     return 'error'
   }
 }
 
 export interface KnownIssue { number: number; title: string; state: 'open' | 'closed'; notPlanned?: boolean; url: string }
 
-/** The repo's recent issues, open and closed, for the issue filer's duplicate check. Null on any failure (the flush then files nothing). */
+/**
+ * The linked repo's recent issues, open and closed, for the issue filer's duplicate check. Null on any failure (the
+ * flush then files nothing); a project with no link calls `onFailure` with NEEDS_LINK_DETAIL.
+ */
 export async function fetchKnownIssues(
   frontendUrl: string,
   syncToken: string | undefined,
-  repo: string,
+  projectId: string,
   fetchFn: typeof fetch = fetch,
   timeoutMs = FOLLOW_THROUGH_TIMEOUT_MS,
   onFailure?: (detail: string) => void,
 ): Promise<KnownIssue[] | null> {
-  if (!syncToken || !frontendUrl || !repo) return null
+  if (!syncToken || !frontendUrl || !projectId) return null
   try {
-    const r = await postToFrontend(fetchFn, `${frontendUrl}/api/follow-through/known`, syncToken, { repo }, timeoutMs)
+    const r = await postToFrontend(fetchFn, `${frontendUrl}/api/follow-through/known`, syncToken, { projectId }, timeoutMs)
     const body: any = await r.json().catch(() => null)
-    if (r.status !== 200 || !Array.isArray(body?.issues)) { onFailure?.(refusalDetail(r.status, body)); return null }
+    if (isNeedsLink(r.status, body)) { onFailure?.(NEEDS_LINK_DETAIL); return null }
+    if (r.status !== 200 || !Array.isArray(body?.issues)) { onFailure?.(safeDetail(refusalDetail(r.status, body), syncToken)); return null }
     const out: KnownIssue[] = []
     for (const i of body.issues) {
       if (!Number.isInteger(i?.number) || typeof i?.title !== 'string' || (i.state !== 'open' && i.state !== 'closed') || typeof i?.url !== 'string' || !GITHUB_URL_RE.test(i.url)) return null
       out.push({ number: i.number, title: i.title, state: i.state, ...(i.notPlanned === true ? { notPlanned: true } : {}), url: i.url })
     }
     return out
-  } catch {
+  } catch (err) {
+    onFailure?.(safeDetail(failureMessage(err), syncToken))
     return null
+  }
+}
+
+export type ProjectRepoReply = { ok: true; data: Record<string, unknown> } | { ok: false; detail: string }
+
+/**
+ * One call to POST /api/project-repo (#653): `status`, `suggest`, `confirm` or `create` for a project id. The server
+ * decides what may be linked; a `confirm` or `create` is sent only after the user's spoken yes (project-link-flow.ts).
+ */
+export async function projectRepoCall(
+  frontendUrl: string,
+  syncToken: string | undefined,
+  body: Record<string, unknown>,
+  fetchFn: typeof fetch = fetch,
+  timeoutMs = FOLLOW_THROUGH_TIMEOUT_MS,
+): Promise<ProjectRepoReply> {
+  if (!syncToken) return { ok: false, detail: 'no sync token' }
+  if (!frontendUrl) return { ok: false, detail: 'no frontend url' }
+  try {
+    const r = await postToFrontend(fetchFn, `${frontendUrl}/api/project-repo`, syncToken, body, timeoutMs)
+    const data: any = await r.json().catch(() => null)
+    if (r.status !== 200 || !data || typeof data !== 'object' || Array.isArray(data)) return { ok: false, detail: safeDetail(refusalDetail(r.status, data), syncToken) }
+    return { ok: true, data }
+  } catch (err) {
+    return { ok: false, detail: safeDetail(failureMessage(err), syncToken) }
   }
 }
