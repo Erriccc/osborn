@@ -2,8 +2,8 @@
  * Feed of open issues and PRs for subscribed developers (#568, slice of #562). A view, never a store: the caller passes
  * items just read from GitHub (`checkedAt`) and this folds them against subscriptions. An item that is not open, or whose
  * state was read more than `FEED_MAX_AGE_MS` ago, is dropped; a merge leaves the feed once the caller re-reads GitHub.
- * Claims follow the sweep's rule (`claimState` in claim.ts). Not wired yet: the GitHub reader and the route that
- * serves it are the next part of #568 (topics and streamer come from #563).
+ * Claims follow the sweep's rule (`claimState` in claim.ts). `feed-fetch.ts` reads GitHub and `GET /feed` serves it;
+ * subscription storage and the UI are later parts of #568 (streamer comes from #563).
  */
 import { CLAIMED_LABEL, claimState } from './claim.js'
 
