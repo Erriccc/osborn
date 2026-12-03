@@ -102,7 +102,7 @@ export async function runIssueFiler(
 ): Promise<FilerDecision[] | null> {
   const apiKey = opts.apiKey ?? filerApiKey()
   if (!items.length) return null
-  if (!apiKey) { console.warn('[issue-filer] no ANTHROPIC_API_KEY for api.anthropic.com; nothing filed, items stay open'); return null }
+  if (!apiKey) return null
   try {
     const r = await (opts.fetchFn ?? fetch)('https://api.anthropic.com/v1/messages', {
       method: 'POST',
