@@ -288,12 +288,14 @@ export function foldLoops(records: LoopRecord[]): Map<string, LoopItem> {
     items.set(r.id, item)
   }
   // A parked tangent (#612) is moot once no delegated work for its thread is in flight (told or dropped).
-  const all = [...items.values()]
-  for (const item of all) {
-    if (item.open && item.id.startsWith('parked:') && !all.some((w) => w.open && isWorkKind(w.kind) && !!w.thread && loopIds.parked(w.thread) === item.id)) item.open = false
-  }
+  const inFlight = new Set<string>()
+  for (const w of items.values()) if (w.open && isWorkKind(w.kind) && w.thread) inFlight.add(loopIds.parked(w.thread))
+  for (const item of items.values()) if (item.open && isParkedId(item.id) && !inFlight.has(item.id)) item.open = false
   return items
 }
+
+/** A parked-tangent row (#612): local only, never filed, recapped or listed in the backlog. */
+export const isParkedId = (id: string): boolean => id.startsWith('parked:')
 
 /** Items still open and not yet filed. */
 export function openLoops(records: LoopRecord[]): LoopItem[] {
@@ -305,7 +307,7 @@ export function fileableLoops(records: LoopRecord[]): LoopItem[] {
   // A point inferred from a long turn stays local until a read-back exists (#461).
   // Delegated work is tracked for delivery here, never filed.
   // A parked row is a local reminder: its text is the user's own speech and its claim ("work in flight") expires.
-  return openLoops(records).filter((i) => i.fg && i.kind !== 'point' && !isWorkKind(i.kind) && !i.id.startsWith('parked:'))
+  return openLoops(records).filter((i) => i.fg && i.kind !== 'point' && !isWorkKind(i.kind) && !isParkedId(i.id))
 }
 
 function isLoopRecord(o: any): o is LoopRecord {
@@ -593,7 +595,7 @@ export function takeLoopsRecap(workingDir: string, max = RECAP_MAX, skipSession?
       const folded = foldLoops(readLoopRecordsAt(path))
       for (const item of folded.values()) {
         // A parked tangent (#612) is open only while its work row is, and that row is recapped (or told) itself.
-        if (item.id.startsWith('parked:')) continue
+        if (isParkedId(item.id)) continue
         // One line per delegation: an open dispatch:<id> row ("Unfinished … run", "cut off") already says its work:<id>.
         if (item.id.startsWith('work:') && folded.get(loopIds.dispatch(item.id.slice(5)))?.open) continue
         // Foreground items only, as for filing: a background slot keeps its ledger local.

@@ -1439,7 +1439,7 @@ export class ClaudeLLM extends llm.LLM {
       let points: string[] = []
       let pointsTotal = 0
       if (origin === 'user_mic') {
-        const said = stripInjected(String(prompt || ''), 'user').text
+        const said = stripInjected(String(prompt || ''), 'user').text ?? ''
         this.#parkTangents(said, sessionId)
         if (namesThread(said)) {
           this.#lastAsk = said.replace(/\s+/g, ' ').trim().slice(0, 160)

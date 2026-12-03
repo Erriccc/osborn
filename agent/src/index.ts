@@ -3434,6 +3434,7 @@ async function main() {
   // agent is idle and listening and the user is quiet, as one bounded [NOTIFICATION]. Never interrupts, never
   // gates anything (busyState does not read the ledger), expired rows are dropped.
   const ledgerStartedAt = Date.now()  // a result from before this agent process started is never surfaced
+  let lastUnheardAt = 0  // the unheard-text restatement holds work notices off too
   const noticeTimes: number[] = []  // notices sent by this process, across session switches
   // A person is in the room, the agent is listening, the user is quiet, nothing is queued to speak, no meeting.
   const hubQuiet = (): boolean =>
@@ -3455,7 +3456,7 @@ async function main() {
       for (const id of expiredWork(records, now)) currentLLM.recordWork?.({ kind: 'work_dropped', id, reason: 'ttl' })
       const spoken = currentLLM.recentSpoken?.() ?? []
       for (const d of staleWork(records, now, { sinceMs: ledgerStartedAt, spoken })) currentLLM.recordWork?.({ kind: 'work_dropped', id: d.id, reason: d.reason })
-      if (noticeThrottled(records, now, noticeTimes)) return
+      if (noticeThrottled(records, now, noticeTimes) || now - lastUnheardAt < 20_000) return
       // Work an earlier process opened with no result died with the restart: closed as interrupted and told once (first).
       const cut = interruptedWork(records, now, ledgerStartedAt)
       const rows = cut.length ? [] : pendingDeliveries(records, now, { sinceMs: ledgerStartedAt, spoken })
@@ -3477,6 +3478,7 @@ async function main() {
       if (noticeTimes.length && Date.now() - noticeTimes[noticeTimes.length - 1] < 20_000) return
       const text = unheardGap.take(Date.now())
       if (!text) return
+      lastUnheardAt = Date.now()
       droppedUnspokenChars = Math.max(0, droppedUnspokenChars - unheardGap.takenChars)  // told here: the next user turn's dropped-text note must not count it again
       const ctx = new llm.ChatContext()
       ctx.addMessage({ role: 'user', content: getUnheardGapNote(text) })

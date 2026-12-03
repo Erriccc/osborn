@@ -12,6 +12,7 @@ process.env.OSBORN_WORK_LEDGER = 'on'
 const cwd = join(home, 'proj')
 mkdirSync(cwd, { recursive: true })
 const L = await import('../src/loops-ledger.js')
+const { mergeBacklog } = await import('../src/project-backlog.js')
 const { getUndeliveredNote, getInterruptedWorkNote } = await import('../src/prompts.js')
 const { createClaudeLLM } = await import('../src/claude-llm.js')
 const { createPipelineDirectLLM } = await import('../src/pipeline-direct-llm.js')
@@ -340,6 +341,7 @@ t('interruptedWork: only rows opened before this process with no result; closes 
     assert.equal(L.openLoops([withThread, parked, rec(5, { kind: 'work_delivered', id: tid, by: 'spoken' })]).some((i) => i.id === L.loopIds.parked(th)), false)
     assert.equal(L.foldLoops([withThread, parked, rec(5, { kind: 'work_delivered', id: tid, by: 'spoken' })]).get(L.loopIds.parked(th))!.open, false)
     assert.equal(L.fileableLoops([withThread, parked]).some((i) => i.id === L.loopIds.parked(th)), false)
+    assert.equal(mergeBacklog([[withThread, parked]]).some((b: any) => b.text.startsWith('Parked thread')), false)
     assert.equal(L.parkableThreads([withThread, parked], 'can you open the pull request for the login ticket').length, 0)
   })
   t('the late-result notice names the thread', () => {
