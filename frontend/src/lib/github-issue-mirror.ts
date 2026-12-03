@@ -53,7 +53,6 @@ const USER_REPORT_LABEL = 'user-report'
 const token = (): Promise<string | null> => githubToken(REPO)
 
 const ghJson = (tok: string): Record<string, string> => ({ ...ghHeaders(tok, 'voice-native-report-mirror'), 'Content-Type': 'application/json' })
-}
 
 // Stable dedup key: same report type + semantically-equal title collapse together.
 // Short hash keeps the body marker compact while staying collision-safe enough for
