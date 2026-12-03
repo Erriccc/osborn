@@ -112,8 +112,7 @@ export function planCutover(backup: Backup, namemap: NameMap): { items: CutoverP
         sandbox_id: to,
         server_url: swap(r.server_url),
         sandbox_url: swap(r.sandbox_url),
-        ...rowDefaults(r),
-        instance_type: 'cloud',
+        ...rowDefaults({ ...r, instance_type: 'cloud' }),
       },
     })
   }
@@ -148,14 +147,16 @@ export type CommitResult = { applied: string[]; repaired: string[]; pool: number
 export async function commitCutover(o: CommitOptions): Promise<CommitResult> {
   if (!backupIsValid(o.backup, o.secret)) throw new CutoverRefusal('no-backup', 'Cutover needs a row backup taken first')
   const live = await o.store.listInstances()
-  const liveIds = new Set(live.map((r) => r.user_id))
   const backup = o.backup
   const { items, pool: poolItems, skipped } = planCutover(backup, o.namemap)
-  // The backup must cover what is in the table now: a row it lacks cannot be repaired if a 404 clears it.
-  const uncovered = [...liveIds].filter((id) => live.find((r) => r.user_id === id)?.sandbox_id && !backup.rows.some((b) => b.user_id === id))
-  const poolKept = new Set(backup.pool.map((p) => String(p.id)))
-  const uncoveredPool = (await o.store.listPool()).filter((p) => !poolKept.has(String(p.id)))
-  if (uncovered.length || uncoveredPool.length) throw new CutoverRefusal('backup-mismatch', `Backup is missing ${uncovered.length + uncoveredPool.length} row(s); take a new one`)
+  // The backup must match the table now: a row it lacks, or one whose machine changed since, cannot be repaired if a 404 clears it.
+  const planned = new Map(items.map((it) => [it.userId, it.to]))
+  const uncovered = live.filter((r) => {
+    if (!r.sandbox_id) return false
+    const b = backup.rows.find((x) => x.user_id === r.user_id)
+    return !b || (b.sandbox_id !== r.sandbox_id && planned.get(r.user_id) !== r.sandbox_id)
+  })
+  if (uncovered.length) throw new CutoverRefusal('backup-mismatch', `Backup no longer matches ${uncovered.length} row(s); restore it, then take a new one`)
   if (!(await o.deployLive())) throw new CutoverRefusal('not-live', 'The new deploy is not serving yet; flipping rows now would wipe them')
 
   const sleep = o.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)))

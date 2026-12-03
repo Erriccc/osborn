@@ -26,6 +26,20 @@ async function post(path: string, body: unknown): Promise<{ ok: boolean; status:
 
 const KEEP = 'osborn-migrate-org'
 
+/** migrate.py writes `src dst` per line; JSON is accepted too. */
+function parseNamemap(raw: string): NameMap {
+  const text = raw.trim()
+  if (text.startsWith('{')) {
+    try { return JSON.parse(text) } catch {}
+  }
+  const map: NameMap = {}
+  for (const line of text.split('\n')) {
+    const [src, dst] = line.trim().split(/\s+/)
+    if (src && dst) map[src] = dst
+  }
+  return map
+}
+
 function dot(phase: Phase): string {
   if (phase === 'done') return 'var(--voice-speaking)'
   if (phase === 'error') return 'var(--voice-error)'
@@ -85,11 +99,7 @@ export default function MigrateOrg() {
         }
         const c = await post('/api/admin/migrate/cutover', { action: 'commit', backup: kept, namemap, expectOrg })
         if (!c.ok) {
-          // A backup that no longer covers the table would fail the same way forever: drop it so the next run takes a new one.
-          if (c.data?.code === 'backup-mismatch') {
-            setBackup(null)
-            localStorage.removeItem(KEEP)
-          }
+          // The backup stays: after a partial flip it is the only rollback. Restore it, then the next run takes a new one.
           throw new Error(c.data?.error || `Cutover failed (HTTP ${c.status})`)
         }
         setCutoverAt(c.data.cutoverAt)
@@ -102,16 +112,14 @@ export default function MigrateOrg() {
             set(id, { phase: 'idle', msg: 'Not available on this build yet' })
             return
           }
+          if (id === 'delete') {
+            set(id, { phase: 'idle', msg: 'Not available on this build; delete the old org outside the app' })
+            return
+          }
           if (Object.keys(namemap).length === 0) {
             // The cutover skips every pool app without this map.
-            const raw = window.prompt('Paste the namemap JSON migrate.py wrote (old app -> new app), or leave empty if there is none.') || ''
-            try {
-              const parsed = raw.trim() ? JSON.parse(raw) : {}
-              if (parsed && typeof parsed === 'object') setNamemap(parsed)
-            } catch {
-              set(id, { phase: 'idle', msg: 'That was not valid JSON' })
-              return
-            }
+            const raw = window.prompt('Paste the contents of namemap.txt migrate.py wrote (one "old new" pair per line, or JSON), or leave empty if there is none.') || ''
+            setNamemap(parseNamemap(raw))
           }
           set(id, { phase: 'done', msg: 'Marked done (run outside the app)' })
           return
@@ -128,6 +136,12 @@ export default function MigrateOrg() {
   async function restore() {
     if (!backup || !window.confirm('Put the backed-up rows back? Do this only if the cutover went wrong.')) return
     const r = await post('/api/admin/migrate/cutover', { action: 'restore', backup })
+    if (r.ok) {
+      // A rolled-back cutover must not open the delete gate or keep a spent backup.
+      setBackup(null)
+      setCutoverAt(null)
+      localStorage.removeItem(KEEP)
+    }
     set('cutover', { phase: r.ok ? 'idle' : 'error', msg: r.ok ? `Restored ${r.data.restored} rows` : r.data?.error || 'Restore failed' })
   }
 

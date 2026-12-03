@@ -56,9 +56,9 @@ const live = async () => true
   const stale = makeBackup(rows().slice(1), poolRows(), SECRET)
   await assert.rejects(commitCutover({ backup: stale, secret: SECRET, namemap: nm, store: a.store, deployLive: live, sleep }), (e: any) => e.code === 'backup-mismatch')
 
-  // refuses a backup that lacks a live pool row
-  const noPool = makeBackup(rows(), poolRows().slice(1), SECRET)
-  await assert.rejects(commitCutover({ backup: noPool, secret: SECRET, namemap: nm, store: a.store, deployLive: live, sleep }), (e: any) => e.code === 'backup-mismatch')
+  // refuses a backup whose machine for a live row has since changed
+  const moved = rows().map((r) => (r.user_id === 'u1' ? { ...r, sandbox_id: 'other-app' } : r))
+  await assert.rejects(commitCutover({ backup: makeBackup(moved, poolRows(), SECRET), secret: SECRET, namemap: nm, store: a.store, deployLive: live, sleep }), (e: any) => e.code === 'backup-mismatch')
 
   // re-applies the right name to a row cleared mid-cutover
   const b = fakeStore(rows(), 'u1')
