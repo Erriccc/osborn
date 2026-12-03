@@ -8,7 +8,7 @@ import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { envFlagOn } from './env-keys.js'
 import { DAY_MS } from './housekeeping.js'
-import { projectPathToSlug, resolveClaudeDir } from './session-access.js'
+import { projectPathToSlug, claudeCodeSlug, resolveClaudeDir } from './session-access.js'
 
 const CHECKOUT_IDLE_MS = 14 * DAY_MS
 const CHECKOUT_ROOTS = ['/workspace/wt', '/workspace/lanes']
@@ -41,7 +41,7 @@ function lastTouched(dir: string, claudeDir: string): number {
   // A session resumed later needs the folder: its history counts as use.
   // Claude Code's folder name turns every non-alphanumeric into '-'; projectPathToSlug handles '/' only, so check both.
   // A session started in a subfolder (<dir>/agent) has the longer slug; matching the prefix over-keeps, never under-keeps.
-  const slugs = new Set([projectPathToSlug(dir), dir.replace(/[^a-zA-Z0-9]/g, '-')])
+  const slugs = new Set([projectPathToSlug(dir), claudeCodeSlug(dir)])
   const projects = join(claudeDir, 'projects')
   let names: string[] = []
   try { names = readdirSync(projects) } catch {}

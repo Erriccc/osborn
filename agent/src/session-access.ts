@@ -285,6 +285,11 @@ export function projectPathToSlug(projectPath: string): string {
   return projectPath.replace(/\//g, '-')
 }
 
+/** Claude Code's own folder name: every non-alphanumeric becomes '-' (projectPathToSlug maps '/' only). */
+export function claudeCodeSlug(projectPath: string): string {
+  return projectPath.replace(/[^a-zA-Z0-9]/g, '-')
+}
+
 /**
  * Resolve all artifact paths for a session.
  * Does NOT read any files — just computes paths and checks existence.

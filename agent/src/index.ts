@@ -3935,9 +3935,8 @@ async function main() {
     try {
       const envDryRun = process.env.OSBORN_HOUSEKEEPING_DRYRUN !== '0'
       const activeSessionId = currentLLM?.sessionId ?? currentResumeSessionId ?? null
-      // Force dry-run whenever NO session is active (e.g. the boot run): with activeSessionId
-      // null the in-use-session guards are inert, so only LOG then — real deletion waits until
-      // a session is established (the periodic 6h runs), when the guards are meaningful.
+      // cleanupHousekeeping only: force dry-run whenever NO session is active (e.g. the boot run),
+      // since its in-use-session guards are inert then. Disk cleanup below follows its own switch.
       const dryRun = envDryRun || !activeSessionId
       const res = cleanupHousekeeping({ dryRun, activeSessionId })
       if (!dryRun && (res.subagentsRemoved.length > 0 || res.corruptSlugsRemoved.length > 0)) {
@@ -3948,7 +3947,7 @@ async function main() {
     }
     void runDiskCleanupLogged() // idle checkouts; its own switch is OSBORN_DISK_CLEANUP=on, not the dry-run flag above
   }
-  // PERF (sub-second-connect initiative): the BOOT run is always forced dry-run
+  // PERF (sub-second-connect initiative): the BOOT run of cleanupHousekeeping is forced dry-run
   // (no active session yet) — it scans thousands of artifacts purely to LOG them,
   // which blocked the listen port on every cold start. Defer it off the critical
   // path so boot reaches "ready" first; the periodic 6h runs (when a session
