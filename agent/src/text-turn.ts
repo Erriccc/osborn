@@ -5,7 +5,10 @@
  * denied, no shell, no edits, no resumed session. The text is data.
  */
 import { query, type Options } from '@anthropic-ai/claude-agent-sdk'
+import { resolve, relative, isAbsolute, basename } from 'node:path'
+import { realpathSync } from 'node:fs'
 import { NO_CREDIT_SETTINGS } from './claude-llm.js'
+import { redactSecrets } from './content/secret-rules.js'
 
 export const TEXT_TURN_TOOLS = ['Read', 'Glob', 'Grep'] as const
 export const TEXT_TURN_MAX_INPUT = 4000
@@ -27,6 +30,25 @@ export function clipReply(text: string, max = TEXT_TURN_MAX_REPLY): string {
   return `${t.slice(0, max).trimEnd()}\n\n(Cut short. Ask in the app for the rest.)`
 }
 
+const SECRET_NAME = /(^|[\\/])(\.env[^\\/]*|\.git[\\/]config|\.npmrc|\.netrc|\.ssh|\.aws|\.gnupg|\.credentials\.json|credentials[^\\/]*|config\.yaml|id_(rsa|ed25519|ecdsa)[^\\/]*|[^\\/]*\.(pem|key|p12|pfx))([\\/]|$)/i
+
+/** True when a Read/Glob/Grep target stays inside the project folder and is not a secrets file. */
+export function textTurnPathOk(target: unknown, cwd: string): boolean {
+  if (typeof target !== 'string' || !target) return true // no path: the tool defaults to cwd
+  try {
+    const abs = resolve(cwd, target)
+    let real = abs
+    try { real = realpathSync(abs) } catch { /* not created yet: judge the lexical path */ }
+    const root = (() => { try { return realpathSync(cwd) } catch { return resolve(cwd) } })()
+    for (const p of [abs, real]) {
+      const rel = relative(root, p)
+      if (rel.startsWith('..') || isAbsolute(rel)) return false
+      if (SECRET_NAME.test(rel) || SECRET_NAME.test(basename(p))) return false
+    }
+    return true
+  } catch { return false }
+}
+
 export function textTurnOptions(cwd: string, abortController: AbortController): Options {
   return {
     cwd,
@@ -35,9 +57,15 @@ export function textTurnOptions(cwd: string, abortController: AbortController): 
     allowedTools: [...TEXT_TURN_TOOLS],
     disallowedTools: ['Bash', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'WebFetch', 'WebSearch', 'Task'],
     permissionMode: 'default',
-    canUseTool: async (toolName, input) => (TEXT_TURN_TOOLS as readonly string[]).includes(toolName)
-      ? { behavior: 'allow', updatedInput: input }
-      : { behavior: 'deny', message: 'Not available over text.' },
+    canUseTool: async (toolName, input) => {
+      if (!(TEXT_TURN_TOOLS as readonly string[]).includes(toolName)) return { behavior: 'deny', message: 'Not available over text.' }
+      const i = (input ?? {}) as Record<string, unknown>
+      // Glob patterns and Grep globs can name a path too: a pattern that climbs out of the folder is refused.
+      const pat = [i.pattern, i.glob].filter((v) => typeof v === 'string') as string[]
+      const climbs = toolName === 'Glob' && pat.some((v) => v.includes('..') || isAbsolute(v))
+      if (climbs || !textTurnPathOk(i.file_path ?? i.path, cwd)) return { behavior: 'deny', message: 'Only project files, and not secrets, can be read over text.' }
+      return { behavior: 'allow', updatedInput: input }
+    },
     settingSources: ['project'],
     settings: NO_CREDIT_SETTINGS,
     systemPrompt: TEXT_TURN_PROMPT,
@@ -54,7 +82,7 @@ export async function runTextTurn(text: string, cwd: string): Promise<string> {
     for await (const m of query({ prompt: text.slice(0, TEXT_TURN_MAX_INPUT), options: textTurnOptions(cwd, ac) })) {
       if (m.type === 'result' && m.subtype === 'success') out = m.result
     }
-    return clipReply(out)
+    return clipReply(redactSecrets(out))
   } finally {
     clearTimeout(timer)
   }
