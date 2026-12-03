@@ -237,6 +237,23 @@ jobs:
           permission-contents: write
           permission-issues: write
           permission-pull-requests: write
+      # The live-site check helper (scripts/post-merge-check.ts --serve): started
+      # from the default-branch code before the agent edits anything. It holds the
+      # engine token and the test account email, read from stdin, so the agent never sees them; the agent gets
+      # only POST /check on loopback. A failure here only costs live checks.
+      - name: Start the live-site check helper
+        continue-on-error: true
+        env:
+          OSBORN_ENGINE_TOKEN: ${{ secrets.OSBORN_ENGINE_TOKEN }}
+          OSBORN_TEST_ACCOUNT_EMAIL: ${{ secrets.OSBORN_TEST_ACCOUNT_EMAIL }}
+          TARGET: ${{ needs.target.outputs.issue || needs.target.outputs.pr }}
+        run: |
+          [ -n "$OSBORN_ENGINE_TOKEN" ] && [ -n "$OSBORN_TEST_ACCOUNT_EMAIL" ] || { echo "No engine or test account secret; live checks off."; exit 0; }
+          npx --yes tsx@4.23.15 --version >/dev/null
+          printf '%s\n%s\n' "$OSBORN_ENGINE_TOKEN" "$OSBORN_TEST_ACCOUNT_EMAIL" | env -u OSBORN_ENGINE_TOKEN -u OSBORN_TEST_ACCOUNT_EMAIL nohup npx --yes tsx@4.23.15 \
+            scripts/post-merge-check.ts --serve 8790 --driver "$TARGET" > "$RUNNER_TEMP/live-helper.log" 2>&1 &
+          for _ in $(seq 1 30); do curl -s -o /dev/null http://127.0.0.1:8790/ && break; sleep 1; done
+          cat "$RUNNER_TEMP/live-helper.log"
       - id: claude
         uses: anthropics/claude-code-action@v1
         # Read by .claude/hooks/pre-pr-gate.py and .githooks/pre-push: this PR's branch counts as the agent's own.
@@ -251,10 +268,10 @@ jobs:
           # Allow the GitHub writes the job exists for: the auto-mode check
           # blocked `gh issue comment` in the first two runs. Auto mode is set explicitly: allowed_bots turns off the action's auto default.
           claude_args: >-
-            --permission-mode auto --max-turns ${{ inputs.mode == 'wrapup' && '60' || '200' }}
+            --plugin-dir agent/plugin --permission-mode auto --max-turns ${{ inputs.mode == 'wrapup' && '60' || '200' }}
             --disallowedTools "Bash(gh pr merge:*)" "Bash(gh pr close:*)" "Bash(git push origin main:*)"
             "Bash(gh issue close:*)" "Bash(git push origin HEAD:main:*)" "Bash(git push -f:*)" "Bash(git push --force:*)"
-            --allowedTools "Bash(gh issue comment:*)" "Bash(gh issue edit:*)" "Bash(gh pr create:*)" "Bash(gh pr edit:*)" "Bash(gh issue view:*)" "Bash(gh issue list:*)" "Bash(gh issue create:*)" "Bash(gh pr view:*)" "Bash(gh pr diff:*)" "Bash(gh pr list:*)" "Bash(gh pr checks:*)" "Bash(gh run view:*)" "Bash(gh run list:*)" "Bash(date:*)" "Bash(.claude/hooks/record-review.sh comment-id:*)" "Bash(gh pr ready:*)" "Bash(gh api --method PATCH repos/${{ github.repository }}/issues/comments/* -F body=@scratch/*)"
+            --allowedTools "Bash(gh issue comment:*)" "Bash(gh issue edit:*)" "Bash(gh pr create:*)" "Bash(gh pr edit:*)" "Bash(gh issue view:*)" "Bash(gh issue list:*)" "Bash(gh issue create:*)" "Bash(gh pr view:*)" "Bash(gh pr diff:*)" "Bash(gh pr list:*)" "Bash(gh pr checks:*)" "Bash(gh run view:*)" "Bash(gh run list:*)" "Bash(date:*)" "Bash(.claude/hooks/record-review.sh comment-id:*)" "Bash(gh pr ready:*)" "Bash(gh api --method PATCH repos/${{ github.repository }}/issues/comments/* -F body=@scratch/*)" "Bash(curl -sS --max-time 600 -H Content-Type:application/json --data-binary @scratch/live-check.json http://127.0.0.1:8790/check)"
           # Commits authored as the owner (CLAUDE.md), not the default claude[bot].
           bot_id: '97201349'
           bot_name: Erriccc
@@ -280,6 +297,11 @@ jobs:
             ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'wrapup' && 'Wrap-up: agent-review and every other check passed on the PR head; finish as the Wrap-up paragraph says.' || '' }}
             ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'rework' && format('Rework: automatic rework {0}. The PR conflicts with main or could not be updated from it: redo it on fresh main.', inputs.attempt) || '' }}
             Follow .github/issue-agent-prompt.md for this issue.
+      - name: Stop the live-site check helper
+        if: always()
+        run: |
+          pkill -f 'post-merge-check.ts --serve' || true
+          cat "$RUNNER_TEMP/live-helper.log" 2>/dev/null || true
       # The action does not post its final answer in agent mode. Post the
       # final result as one comment so every run leaves a visible outcome:
       # on the PR when /agent was commented on one (with a Refs line to its
@@ -344,8 +366,8 @@ jobs:
   # pull_request and whose paths filter matches the PR's files. A PR that
   # edits a workflow keeps the click, so its new workflow code runs only once
   # approved. This is its own job so only this token has actions: write.
-  # Once the loop App token is live, the agent's pushes start these checks
-  # natively, so this job becomes redundant; kept until that is seen working.
+  # The loop App token's pushes start these checks natively: a workflow with a
+  # pull_request run on the head not held for approval is skipped (API error: run).
   ci-dispatch:
     needs: [target, agent]
     if: always() && (needs.target.outputs.issue || needs.target.outputs.pr)
@@ -421,6 +443,8 @@ jobs:
             on_pr=$(yq '.on | has("pull_request")' "$wf")
             [ "$on_pr" = true ] || continue
             if matches "$wf"; then
+              n=$(gh api "repos/$GH_REPO/actions/workflows/${wf##*/}/runs?head_sha=$sha&event=pull_request&per_page=20" --jq '[.workflow_runs[] | select(.status != "action_required" and .conclusion != "action_required")] | length' 2>/dev/null) || n=0
+              if [ "${n:-0}" -gt 0 ] 2>/dev/null; then echo "Skipped ${wf##*/}: pull_request run exists for $sha"; continue; fi
               gh workflow run "${wf##*/}" --ref "$branch" || failed=1
             else
               echo "Skipped ${wf##*/}: no changed file matches its paths."

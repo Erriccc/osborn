@@ -19,6 +19,18 @@ import { orderForDispatch } from './project-backlog.js'
 import { osbornFrontendUrl } from './pushover.js'
 import { ignoredModeReason, readProjectLink, readPublicSince } from './config.js'
 
+/** Periodic sweep (#452): a second net for ledgers the live flush missed (a crash, a forgotten session). */
+export const SWEEP_ACTIVE_MS = 25 * 60_000
+export const SWEEP_QUIET_MS = 24 * 60 * 60_000
+
+/** Every 25 minutes while a session is connected, else once a day. */
+export const sweepDue = (now: number, lastAt: number, active: boolean): boolean =>
+  now - lastAt >= (active ? SWEEP_ACTIVE_MS : SWEEP_QUIET_MS)
+
+/** A ledger the sweep may file: not written for `idleMs` and not a live session's. */
+export const sweepable = (mtimeMs: number, now: number, idleMs: number, live: ReadonlySet<string>, sessionId: string): boolean =>
+  now - mtimeMs >= idleMs && !live.has(sessionId)
+
 export type FlushStatus = 'locked' | 'incognito' | 'nothing' | 'no-repo' | 'no-token' | 'error' | 'capped' | 'done'
 
 export interface FlushDeps {
@@ -87,7 +99,7 @@ export async function flushSession(sessionId: string, cwd: string, deps: FlushDe
     const repoKey = repo.toLowerCase()
     const heldHere = new Set(records.filter((r) => r.kind === 'held' && r.repo?.toLowerCase() === repoKey).map((r) => r.id))
     const repoPublic = heldHere.size > 0
-    const items = orderForDispatch(open.filter((i) => !(repoPublic && i.source !== 'explicit') && !heldHere.has(i.id)))
+    const items = orderForDispatch(open.filter((i) => !(repoPublic && i.source !== 'explicit' && i.kind !== 'tested_change' && i.kind !== 'tangent') && !heldHere.has(i.id)))
       .slice(0, MAX_BATCH)
     if (!items.length) return { status: 'nothing', filed: 0 }
     const syncToken = deps.syncToken ?? process.env.OSBORN_SYNC_TOKEN
@@ -101,7 +113,7 @@ export async function flushSession(sessionId: string, cwd: string, deps: FlushDe
       const key = loopKey(it.kind, it.kind === 'plan_file' ? `${sessionId} ${it.id}` : it.text)
       if (byKey.has(key)) continue
       byKey.set(key, it.id)
-      payload.push({ key, kind: it.kind, text: it.text, source: it.source, origin: it.origin, ...(typeof it.turn === 'number' ? { turn: it.turn } : {}) })
+      payload.push({ key, kind: it.kind, text: it.text, source: it.source, origin: it.origin, ...(typeof it.turn === 'number' ? { turn: it.turn } : {}), ...(it.detail ? { detail: it.detail } : {}), ...(it.snapshot ? { snapshot: it.snapshot } : {}) })
     }
     if (!payload.length) return { status: 'nothing', filed: 0 }
 

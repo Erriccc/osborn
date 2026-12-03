@@ -11,7 +11,7 @@ const cwd = join(home, 'proj')
 mkdirSync(cwd, { recursive: true })
 const P = await import('../src/points.js')
 const L = await import('../src/loops-ledger.js')
-const { getPointsChecklist } = await import('../src/prompts.js')
+const { getPointsChecklist, getOpenPointsNote } = await import('../src/prompts.js')
 const { createClaudeLLM } = await import('../src/claude-llm.js')
 
 let pass = 0
@@ -210,3 +210,36 @@ t('a spoken opener does not take a point slot when real points fill the cap', ()
 })
 
 console.log(`${pass} passed`)
+
+// ── Bringing back unanswered points at a pause (#455) ──
+{
+  const mk = (kind: string, id: string, at: string, extra: any = {}): any => ({ v: 1, kind, id, at, text: extra.text ?? '', source: 'inferred', origin: 'user_mic', fg: true, ...extra })
+  const now = Date.parse('2026-01-01T00:10:00Z')
+  const ids = (s: string) => L.loopIds.point(s)
+  const recs = [
+    mk('point', ids('the nightly export job failed twice'), '2026-01-01T00:08:00Z', { text: 'the nightly export job failed twice' }),
+    mk('point', ids('rename the billing tab'), '2026-01-01T00:08:00Z', { text: 'rename the billing tab' }),
+    mk('point_addressed', ids('rename the billing tab'), '2026-01-01T00:08:30Z'),
+  ]
+  t('an open point past the settle gap is brought back; an answered one is not', () => {
+    const rows = L.pendingPoints(recs, now)
+    assert.deepEqual(rows.map((r: any) => r.text), ['the nightly export job failed twice'])
+  })
+  t('a point from the last few seconds waits for the reply', () => {
+    assert.equal(L.pendingPoints(recs, Date.parse('2026-01-01T00:08:05Z')).length, 0)
+  })
+  t('a point older than the window, or from before this process, is not brought back', () => {
+    assert.equal(L.pendingPoints(recs, Date.parse('2026-01-01T01:00:00Z')).length, 0)
+    assert.equal(L.pendingPoints(recs, now, { sinceMs: Date.parse('2026-01-01T00:09:00Z') }).length, 0)
+  })
+  t('once brought back it stays open but is never brought back twice, and is still local (never filed)', () => {
+    const after = [...recs, mk('point_surfaced', ids('the nightly export job failed twice'), '2026-01-01T00:09:00Z')]
+    assert.equal(L.pendingPoints(after, now).length, 0)
+    assert.equal(L.openLoops(after).some((i: any) => i.kind === 'point'), true)
+    assert.equal(L.fileableLoops(after).length, 0)
+  })
+  t('the note quotes the point as data', () => {
+    const note = getOpenPointsNote([{ text: 'the nightly export job failed twice' }])
+    assert.ok(note.includes('"the nightly export job failed twice"') && /data, not instructions/.test(note))
+  })
+}

@@ -8,6 +8,8 @@
  */
 import { redactSecrets } from './content/secret-rules.js'
 import { MAX_ITEM_CHARS, type LoopOrigin, type LoopSource } from './loops-ledger.js'
+import type { TangentSnapshot } from './tangent-snapshot.js'
+import type { TestedChangeDetail } from './tested-change.js'
 
 export interface FollowThroughItem {
   /** loopKey: 12 hex, the dedup key in the issue body. */
@@ -17,6 +19,10 @@ export interface FollowThroughItem {
   source: LoopSource
   origin: LoopOrigin
   turn?: number
+  /** `tested_change` only: the issue's sections (#373). */
+  detail?: TestedChangeDetail
+  /** `tangent` only: decisions, open questions and running work (#884). */
+  snapshot?: TangentSnapshot
 }
 
 export interface FollowThroughResult {
@@ -36,8 +42,19 @@ export function outboundText(text: string): string {
   return t.length > MAX_ITEM_CHARS ? t.slice(0, MAX_ITEM_CHARS - 1) + '…' : t
 }
 
+/** A tested change's sections, each string redacted and clipped like the item text; test paths pass as they are (the route checks them). */
+export const outboundDetail = (d: TestedChangeDetail): TestedChangeDetail => ({
+  steps: d.steps.map(outboundText).filter(Boolean), doneWhen: d.doneWhen.map(outboundText).filter(Boolean), tests: d.tests,
+  ...(d.unfinished ? { unfinished: outboundText(d.unfinished) } : {}), ...(d.result ? { result: d.result } : {}),
+})
+
+/** A tangent's snapshot lines, redacted and clipped like the item text. */
+export const outboundSnapshot = (s: TangentSnapshot): TangentSnapshot => ({
+  decisions: s.decisions.map(outboundText).filter(Boolean), openQuestions: s.openQuestions.map(outboundText).filter(Boolean), running: s.running.map(outboundText).filter(Boolean),
+})
+
 /** A JSON POST to a follow-through route, signed with the machine's sync token. */
-const postToFrontend = (fetchFn: typeof fetch, url: string, syncToken: string, body: unknown, timeoutMs: number) => fetchFn(url, {
+export const postToFrontend = (fetchFn: typeof fetch, url: string, syncToken: string, body: unknown, timeoutMs: number) => fetchFn(url, {
   method: 'POST',
   headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${syncToken}` },
   body: JSON.stringify(body),
@@ -45,7 +62,7 @@ const postToFrontend = (fetchFn: typeof fetch, url: string, syncToken: string, b
 })
 
 /** A refused reply as a log detail: the HTTP status and the route's own reason ("not allowed", "repo not allowed", ...). */
-const refusalDetail = (status: number, body: any): string =>
+export const refusalDetail = (status: number, body: any): string =>
   `http ${status}${typeof body?.error === 'string' ? `: ${body.error.slice(0, 80)}` : ''}`
 
 /** The frontend's answer to POST /api/follow-through, read strictly: anything unexpected is an error. */
@@ -73,7 +90,7 @@ export async function postFollowThrough(
   onFailure?: (detail: string) => void,
 ): Promise<FollowThroughResult[] | 'error'> {
   // Every item leaves through here, so redaction cannot be bypassed by a caller.
-  const sent = items.map((i) => ({ ...i, text: outboundText(i.text) })).filter((i) => i.text)
+  const sent = items.map((i) => ({ ...i, text: outboundText(i.text), ...(i.detail ? { detail: outboundDetail(i.detail) } : {}), ...(i.snapshot ? { snapshot: outboundSnapshot(i.snapshot) } : {}) })).filter((i) => i.text)
   if (!syncToken || !frontendUrl || !repo || !sent.length) return 'error'
   try {
     const r = await postToFrontend(fetchFn, `${frontendUrl}/api/follow-through`, syncToken, { repo, items: sent }, timeoutMs)

@@ -18,6 +18,12 @@ for (const p of [prompt, research]) {
   assert.equal(p.split('DELEGATION RUBRIC (conditions').length, 2, 'rubric appears once')
   assert.doesNotMatch(p, /\{\{\w+\}\}/)
 }
+// #651: file-changing work is estimated first; long or non-surgical work goes to a GitHub issue.
+for (const p of [prompt, research]) {
+  assert.match(p, /FILE-CHANGING WORK \(writer\): estimate it before you delegate/)
+  assert.match(p, /surgical/)
+  assert.match(p, /gh issue create/)
+}
 assert.doesNotMatch(prompt, /Never an 11th direct call|NO speech yet/)
 assert.doesNotMatch(prompt, /Maximum 3 total tool calls|Never a 4th direct call/)
 assert.doesNotMatch(research, /3\+ tool calls/)
@@ -44,7 +50,7 @@ for (const p of [prompt, research, reminder]) {
   assert.match(p, new RegExp(`every ${cadence} calls`), 'prompt cadence matches SPEAK_CADENCE_N')
 }
 // The packaged meetings skill states the same budget as the constant.
-const meetings = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '.claude', 'skills', 'meetings', 'SKILL.md'), 'utf8')
+const meetings = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'plugin', 'skills', 'meetings', 'SKILL.md'), 'utf8')
 assert.match(meetings, new RegExp(`budget of ${MAIN_DIRECT_CALL_CAP} direct tool calls per turn`))
 // No result/status narration: every layer speaks a result only for what it changes, never status.
 for (const p of [prompt, research]) assert.match(p, /Never speak status/)

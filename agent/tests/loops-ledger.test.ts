@@ -235,5 +235,13 @@ t('plan file write: spec.md, other files and non-text content are not recorded',
   assert.equal(L.planFileRecord('/x/osb/s/findings.md', '  \n'), null)
 })
 
+t('plan file dismissed in the Backlog stays closed when rewritten; itemKey is stable across rewrites', () => {
+  const a = L.planFileRecord('/x/osb/s/plan.md', '# First')!
+  const b = L.planFileRecord('/x/osb/s/plan.md', '# Second')!
+  const rs = [rec({ ...a }), rec({ kind: 'backlog_state', id: a.id, status: 'dismissed' }), rec({ ...b })]
+  assert.equal(L.fileableLoops(rs).length, 0)
+  assert.equal(L.itemKey({ kind: 'plan_file', id: a.id!, text: a.text! }), L.itemKey({ kind: 'plan_file', id: b.id!, text: b.text! }))
+})
+
 rmSync(root, { recursive: true, force: true })
 console.log(`\n${pass} passed`)

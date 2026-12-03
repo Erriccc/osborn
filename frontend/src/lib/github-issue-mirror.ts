@@ -21,6 +21,7 @@
 // closed opens a fresh issue, which is the intended "it's back" signal.)
 
 import { createHash } from 'crypto'
+import { redactSecrets } from './redactSecrets'
 
 export type MirrorReportType = 'bug' | 'feature'
 export type MirrorReportSeverity = 'low' | 'medium' | 'high' | 'critical'
@@ -261,6 +262,10 @@ export interface FollowUpItem {
   source: (typeof FOLLOW_UP_SOURCES)[number]
   origin: (typeof FOLLOW_UP_ORIGINS)[number]
   turn?: number
+  /** `tested_change` (#373): the issue's sections, scrubbed by `cleanItem`; `tests` are validated repo paths. */
+  detail?: { steps: string[]; doneWhen: string[]; tests: string[]; unfinished?: string; result?: 'PASS' | 'FAIL' }
+  /** `tangent` (#884): where the conversation stood when the thread was parked, scrubbed by `cleanItem`. */
+  snapshot?: { decisions: string[]; openQuestions: string[]; running: string[] }
 }
 
 export const FOLLOW_THROUGH_LABEL = 'follow-through'
@@ -311,10 +316,41 @@ const KIND_LABEL: Record<string, string> = {
   dispatch_started: 'Unfinished agent run', dispatch_severed: 'Unfinished agent run',
   question: 'Unanswered question', permission_pending: 'Approval never given', permission_settled: 'Approval never given',
   slot_refused: 'Refused background session', queued: 'Queued, not started',
-  budget_denied: 'Work cut off', steward_block: 'Blocked change', plan_file: 'Plan file', open_loop: 'Open item',
+  budget_denied: 'Work cut off', steward_block: 'Blocked change', plan_file: 'Plan file', tested_change: 'Tested change', open_loop: 'Open item',
 }
 
 // Pure: shape the inert follow-up issue.
+/** The user-facing issue for a change the tester tested (#373): what you'll experience, how to check it, done when, the tests. */
+function buildTestedChangeContent(repo: string, item: FollowUpItem): { title: string; body: string; labels: string[]; assignees: string[] } {
+  const d = item.detail!
+  const text = neutralizeMarkdown(neutralizeMentions(trim(item.text, 200))) || 'Tested change'
+  const list = (xs: string[], numbered: boolean) => xs.map((x, i) => `${numbered ? `${i + 1}.` : '- [ ]'} ${escapeHtml(neutralizeMarkdown(neutralizeMentions(x)))}`)
+  const lines: string[] = ['## What you\'ll experience', '', escapeHtml(text), '']
+  if (d.steps.length) lines.push('## How to reproduce / check it', '', ...list(d.steps, true), '')
+  if (d.doneWhen.length) lines.push('## Done when', '', ...list(d.doneWhen, false), '')
+  if (d.tests.length) lines.push('## Automated tests', '', ...d.tests.map((t) => `- [\`${t}\`](https://github.com/${repo}/blob/HEAD/${t.split('/').map(encodeURIComponent).join('/')})`), '')
+  if (d.unfinished) lines.push('## Not finished', '', escapeHtml(neutralizeMarkdown(neutralizeMentions(d.unfinished))), '', 'This issue stays open until that is done; any agent or person can pick it up.', '')
+  lines.push(`Tester result: ${d.result ?? 'not stated'}. Written by Osborn's tester from the change it tested.`)
+  lines.push('')
+  lines.push('<sub>Filed automatically by Osborn follow-through; reply or close to dismiss.</sub>')
+  lines.push(`<!-- ${fingerprintToken(item.key)} do-not-remove -->`)
+  return { title: `[tested] ${trim(text, 120)}`, body: lines.join('\n'), labels: [FOLLOW_THROUGH_LABEL, NOTED_LABEL], assignees: [] }
+}
+
+/** The issue for a parked tangent (#884): the thread, then what was decided, still open and running when it was set aside. */
+export function buildTangentContent(item: FollowUpItem): { title: string; body: string; labels: string[]; assignees: string[] } {
+  const s = item.snapshot!
+  const text = neutralizeMarkdown(neutralizeMentions(trim(item.text, 200))) || 'Parked thread'
+  const list = (xs: string[], box: boolean) => (xs.length ? xs : ['Nothing recorded.']).map((x) => `${box && xs.length ? '- [ ]' : '-'} ${escapeHtml(neutralizeMarkdown(neutralizeMentions(x)))}`)
+  const lines: string[] = ['The conversation moved on from this thread:', '', escapeHtml(text), '',
+    '## Decisions', '', ...list(s.decisions, false), '',
+    '## Open questions', '', ...list(s.openQuestions, true), '',
+    '## Running when parked', '', ...list(s.running, false), '',
+    '<sub>Recorded automatically by Osborn follow-through when the thread was parked; reply or close to dismiss.</sub>',
+    `<!-- ${fingerprintToken(item.key)} do-not-remove -->`]
+  return { title: `[parked] ${trim(text, 120)}`, body: lines.join('\n'), labels: [FOLLOW_THROUGH_LABEL, NOTED_LABEL], assignees: [] }
+}
+
 function buildFollowUpContent(item: FollowUpItem): { title: string; body: string; labels: string[]; assignees: string[] } {
   const explicit = isUserExplicit(item)
   const text = neutralizeMarkdown(neutralizeMentions(trim(item.text, 200))) || 'Open item'
@@ -410,7 +446,7 @@ async function fileFollowUpOnce(repo: string, item: FollowUpItem): Promise<Follo
   try {
     const dup = (await findFollowUpByLabel(tok, repo, tokenStr)) ?? (await findDuplicate(tok, repo, tokenStr, 'open-or-dismissed', FOLLOW_UP_FETCH_MS))
     if (dup) return { ok: true, action: 'skipped', url: dup.url }
-    const { title, body, labels } = buildFollowUpContent(item)
+    const { title, body, labels } = item.kind === 'tested_change' && item.detail ? buildTestedChangeContent(repo, item) : item.kind === 'tangent' && item.snapshot ? buildTangentContent(item) : buildFollowUpContent(item)
     for (const name of labels) await ensureLabel(tok, repo, { name, ...LABEL_SPECS[name] }, FOLLOW_UP_FETCH_MS)
     // No `assignees` field: a follow-up is never assigned to anyone.
     const res = await fetch(`${GITHUB_API}/repos/${repo}/issues`, {
@@ -424,5 +460,72 @@ async function fileFollowUpOnce(repo: string, item: FollowUpItem): Promise<Follo
     return { ok: true, action: 'created', url: created.html_url }
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : 'follow-up failed' }
+  }
+}
+
+// ── needs:founder queue (#885) ──────────────────────────────────────────────
+
+export const FOUNDER_LABEL = 'needs:founder'
+const FOUNDER_COMMENT_MAX = 600
+export const FOUNDER_ANSWER_MAX = 2000
+
+/** The wire shape of POST /api/follow-through/founder `list`; the agent reads it as `FounderItem` in founder-queue.ts. */
+export interface FounderItem {
+  number: number
+  kind: 'issue' | 'pr'
+  title: string
+  url: string
+  updatedAt: string
+  /** Comments posted after the caller's `since`, oldest first, at most 3 (quoted data on the agent side). */
+  comments: Array<{ author: string; at: string; text: string }>
+}
+
+/** Open issues and PRs labelled needs:founder, with their comments newer than `since`. Null on any failure. */
+export async function listFounderQueue(repo: string, since: string | null): Promise<FounderItem[] | null> {
+  const tok = token()
+  if (!tok) return null
+  try {
+    const res = await fetch(`${GITHUB_API}/repos/${repo}/issues?labels=${encodeURIComponent(FOUNDER_LABEL)}&state=open&sort=updated&direction=desc&per_page=20`, { headers: ghHeaders(tok), ...withTimeout(FOLLOW_UP_FETCH_MS) })
+    if (!res.ok) return null
+    const rows = (await res.json()) as IssueRow[]
+    if (!Array.isArray(rows)) return null
+    const sinceQ = since && !Number.isNaN(Date.parse(since)) ? `&since=${encodeURIComponent(new Date(since).toISOString())}` : ''
+    return await Promise.all(rows.filter((it) => typeof it.title === 'string').map(async (it): Promise<FounderItem> => {
+      let comments: FounderItem['comments'] = []
+      try {
+        const c = await fetch(`${GITHUB_API}/repos/${repo}/issues/${it.number}/comments?per_page=100${sinceQ}`, { headers: ghHeaders(tok), ...withTimeout(FOLLOW_UP_FETCH_MS) })
+        const list = c.ok ? ((await c.json()) as Array<{ user?: { login?: string }; created_at?: string; body?: string }>) : []
+        comments = (Array.isArray(list) ? list : [])
+          .filter((x) => typeof x.body === 'string' && typeof x.created_at === 'string' && (!since || Date.parse(x.created_at) > Date.parse(since)))
+          .slice(-3)
+          .map((x) => ({ author: String(x.user?.login ?? '').slice(0, 60), at: x.created_at!, text: redactSecrets(x.body!).replace(/\s+/g, ' ').trim().slice(0, FOUNDER_COMMENT_MAX) }))
+      } catch {}
+      return { number: it.number, kind: it.pull_request ? 'pr' : 'issue', title: it.title!.slice(0, 200), url: hitOf(repo, it).url, updatedAt: (it as any).updated_at ?? '', comments }
+    }))
+  } catch {
+    return null
+  }
+}
+
+export type FounderAnswerResult = { ok: true; url: string; labelRemoved: boolean } | { ok: false; error: string }
+
+/** Posts the owner's answer as a comment (which re-triggers the worker's issue_comment run), then removes needs:founder. */
+export async function postFounderAnswer(repo: string, number: number, text: string): Promise<FounderAnswerResult> {
+  const tok = token()
+  if (!tok) return { ok: false, error: 'not configured' }
+  try {
+    const res = await fetch(`${GITHUB_API}/repos/${repo}/issues/${number}/comments`, {
+      method: 'POST', headers: ghHeaders(tok), body: JSON.stringify({ body: `/agent ${text}` }), ...withTimeout(FOLLOW_UP_FETCH_MS),
+    })
+    if (!res.ok) return { ok: false, error: `github ${res.status}` }
+    const posted = (await res.json()) as { html_url?: string }
+    let labelRemoved = false
+    try {
+      const del = await fetch(`${GITHUB_API}/repos/${repo}/issues/${number}/labels/${encodeURIComponent(FOUNDER_LABEL)}`, { method: 'DELETE', headers: ghHeaders(tok), ...withTimeout(FOLLOW_UP_FETCH_MS) })
+      labelRemoved = del.ok
+    } catch {}
+    return { ok: true, url: posted.html_url || `https://github.com/${repo}/issues/${number}`, labelRemoved }
+  } catch {
+    return { ok: false, error: 'github unavailable' }
   }
 }
