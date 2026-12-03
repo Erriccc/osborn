@@ -1322,7 +1322,8 @@ function VoiceRoomInner({
             targetVol = 1
             // A duck nobody kept talking through was probably the agent's own echo: lift the
             // onset to just above what tripped it, so the same echo cannot flicker the duck.
-            if (voicedMs < SUSTAINED_MS) echoFloorRef.current = liftEchoFloor(echoFloorRef.current, duckVol)
+            // The agent still audible at the restore also means no real barge-in (a real one stops it).
+            if (voicedMs < SUSTAINED_MS || agentAudible) echoFloorRef.current = liftEchoFloor(echoFloorRef.current, duckVol)
             duckOnsetAt = 0; duckedAt = 0
             setBargeIn(false)
             console.log(`🦆 [duck] restore: quiet after ${Math.round(voicedMs)}ms of voice (mic=${vol.toFixed(3)} quiet ${Math.round(now - belowSince)}ms)`)

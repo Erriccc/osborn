@@ -3,8 +3,9 @@
  * newest user turn was committed and whether the user started talking again
  * after it (a mid-thought pause: the first chunk became a turn, the rest is
  * still coming). It only records; holding reply blocks and the prompt note act
- * on it only unless OSBORN_SPEECH_TIMELINE_HOLD is off (default on). Nothing here
- * waits, and no endpointing value changes.
+ * on it only unless OSBORN_SPEECH_TIMELINE_HOLD is off (default on). The timeline
+ * itself waits for nothing and no endpointing value changes; `interimRecent` is
+ * what makes queued speech wait USER_QUIET_MS after the user's last words (#720).
  */
 import { envFlagUnlessOff } from './env-keys.js'
 

@@ -210,5 +210,25 @@ assert.equal(steersTurn(getNoiseCancelNote(true)), false); assert.equal(steersTu
   assert.equal(truncatedInput('[time: 2026-11-28 10:00 local] ' + long), null, 'a typed turn is never flagged')
   assert.equal(truncatedInput('[SYSTEM] ' + long), null, 'an injected note is never flagged')
 }
+{
+  // #720: an interim stamps the quiet window unless it is empty or the agent's own echo; a final clears it
+  const st = new SpeechTimeline()
+  assert.equal(st.interimRecent(5000, true), false, 'no transcript yet')
+  st.onTranscript(3, 1000)
+  assert.equal(st.interimRecent(2199, true), true, 'inside the window')
+  assert.equal(st.interimRecent(2200, true), false, 'window over')
+  assert.equal(st.interimRecent(1500, false), false, 'kill switch off: never holds')
+  st.onTranscript(0, 3000)
+  st.onTranscript(2, 3000)
+  assert.equal(st.interimRecent(3100, true), false, 'empty and 1-2 word interims do not stamp')
+  st.onTranscript(3, 3000, false, true)
+  assert.equal(st.interimRecent(3100, true), false, 'while the agent speaks an interim is echo: no stamp')
+  st.onTranscript(3, 4000)
+  assert.equal(st.interimRecent(4100, true), true, 'three words stamp while the agent is quiet')
+  st.onTranscript(5, 4200, true)
+  assert.equal(st.interimRecent(4300, true), false, 'a final clears the stamp')
+  st.onTranscript(3, 5000); st.reset()
+  assert.equal(st.interimRecent(5100, true), false, 'reset clears the stamp')
+}
 console.log('speech-timeline: ok')
 process.exit(0)
