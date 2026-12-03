@@ -15,7 +15,7 @@
 // posted is started the same way (--coordinator), re-checked by the same rules.
 import { fileURLToPath } from 'node:url'
 import { REPO } from '../frontend/src/lib/github-issue-mirror.js'
-import { refs, sweep, isBot, findLedger, groupComments, linkedIssue, gh, readConfig, skipSet, APP_BOT } from './issue-sweep.js'
+import { refs, sweep, isBot, findLedger, groupComments, linkedIssue, gh, readConfig, skipSet, APP_BOT, liveAgentRuns } from './issue-sweep.js'
 
 const FANOUT_MARKER = '<!-- agent-fanout -->'
 const OWNER = (process.env.OWNER || 'Erriccc').trim()
@@ -161,9 +161,7 @@ function plan(asked: number[], open: any[], fanoutComments: string[], extra: (i:
   const skip = skipSet(readConfig())
   const skipped: { number: number; reason: string }[] = []
   const go: any[] = []
-  const runs = ['queued', 'in_progress', 'waiting', 'pending', 'requested'].flatMap((st) =>
-    gh(`repos/${REPO}/actions/workflows/issue-agent.yml/runs?status=${st}&per_page=100`).flatMap((p) => p.workflow_runs ?? []))
-  const live = liveIssues(runs, fanoutComments)
+  const live = liveIssues(liveAgentRuns(), fanoutComments)
   const running = new Map<string, number[]>()
   for (const n of asked) {
     // A named issue that is not in the open list may be closed or a PR: read it to say which.
