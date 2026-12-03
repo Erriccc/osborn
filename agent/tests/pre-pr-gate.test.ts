@@ -264,7 +264,7 @@ try {
   })
   t('steward and review rounds converge: SETTLED carried forward, no-progress stop, escalation ladder', () => {
     const read = (...p: string[]) => readFileSync(join(ROOT, ...p), 'utf8').replace(/\s+/g, ' ')
-    const steward = read('agent', 'src', 'prompts', 'steward.md')
+    const steward = read('agent', 'plugin', 'agents', 'steward.md')
     const reRaise = /re-raise one only if the code it concerns changed or with new evidence you cite/
     assert.match(steward, reRaise)
     assert.match(steward, /round 3 traces every caller.*round 4 uses git history/)

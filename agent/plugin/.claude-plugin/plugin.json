@@ -1,0 +1,6 @@
+{
+  "name": "osborn",
+  "description": "Osborn's core agents (researcher, reasoner, planner, writer, tester, steward, reviewer), one source for the voice runtime, the issue agent and Claude Code.",
+  "version": "0.11.0",
+  "author": { "name": "Osborn Ojure" }
+}

@@ -10,7 +10,7 @@ on:
     paths:
       - 'frontend/**'
       - 'tests/voice-e2e/**'
-      - 'agent/.claude/skills/**'
+      - 'agent/plugin/skills/**'
       - '.claude/skills/**'
       - 'agent/tests/skill-secrets.test.ts'
       - 'agent/src/content/secret-rules.ts'
@@ -20,7 +20,7 @@ on:
     paths:
       - 'frontend/**'
       - 'tests/voice-e2e/**'
-      - 'agent/.claude/skills/**'
+      - 'agent/plugin/skills/**'
       - '.claude/skills/**'
       - 'agent/tests/skill-secrets.test.ts'
       - 'agent/src/content/secret-rules.ts'
