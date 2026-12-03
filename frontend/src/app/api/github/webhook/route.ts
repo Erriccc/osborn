@@ -27,11 +27,12 @@ export async function POST(request: Request) {
   const decision = decideDispatch(event, payload, owners)
   if (!decision.run) return NextResponse.json({ ok: true, skipped: decision.reason })
   const delivery = request.headers.get('x-github-delivery')
-  if (delivery && seen.limited(delivery)) return NextResponse.json({ ok: true, skipped: 'duplicate delivery' })
+  if (delivery && seen.atLimit(delivery)) return NextResponse.json({ ok: true, skipped: 'duplicate delivery' })
   const appId = process.env.GITHUB_APP_ID
   const key = process.env.GITHUB_APP_PRIVATE_KEY?.replace(/\\n/g, '\n')
   if (!appId || !key) return NextResponse.json({ error: 'app not configured' }, { status: 503 })
   const r = await dispatchToCentral(decision, appId, key)
   if (!r.ok) console.warn(`[github-webhook] dispatch failed: HTTP ${r.status}`)
+  else if (delivery) seen.limited(delivery) // recorded only once sent, so a redelivery after a failure still runs
   return NextResponse.json({ ok: r.ok }, { status: r.ok ? 200 : 502 })
 }

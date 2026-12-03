@@ -86,6 +86,11 @@ jobs:
           fetch-depth: 0
           path: target
           persist-credentials: false
+      # persist-credentials is off, so give the target's origin the repo-scoped token for the agent's push.
+      - env:
+          TOKEN: ${{ steps.app-token.outputs.token }}
+          REPO: ${{ needs.guard.outputs.repo }}
+        run: git -C target remote set-url origin "https://x-access-token:${TOKEN}@github.com/${REPO}.git"
       - uses: anthropics/claude-code-action@v1
         env:
           GH_REPO: ${{ needs.guard.outputs.repo }}
