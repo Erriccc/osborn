@@ -4,6 +4,7 @@ import { cookies, headers } from 'next/headers'
 // Redirecting to the internal container URL would drop the user on a broken page.
 import { getPublicOrigin } from '@/lib/public-origin'
 import { sameSitePath } from '@/lib/signin-href'
+import { loginErrorPath } from '@/lib/github-signin'
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url)
@@ -38,6 +39,7 @@ export async function GET(request: Request) {
     }
   }
 
-  // Auth error — redirect to login with error
-  return NextResponse.redirect(`${origin}/?error=auth`)
+  // Auth error (GitHub denied, no email, expired code): back to /login with a message, keeping `next`.
+  const rawNext = searchParams.get('next')
+  return NextResponse.redirect(`${origin}${loginErrorPath(searchParams.get('error') ?? 'auth', searchParams.get('error_description'), rawNext && next !== '/' ? next : null)}`)
 }
