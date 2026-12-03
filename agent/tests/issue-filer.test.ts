@@ -144,4 +144,16 @@ await t('flush: with no cap the filer is off and the filer is never called', asy
   assert.equal(posted.length, 1)
 })
 
+await t('flush: an inferred item the filer skips is judged and never posted', async () => {
+  const s5 = 's-inferred'
+  L.appendLoopRecord(s5, cwd, { kind: 'ask', id: L.loopIds.ask('maybe later'), text: 'maybe later', source: 'inferred', origin: 'user_mic', fg: true })
+  posted = []
+  const r = await flushSession(s5, cwd, deps({ now: Date.UTC(2026, 5, 4), filer: decide([{ key: key('maybe later'), action: 'skip' }]) }))
+  assert.equal(r.status, 'done')
+  assert.equal(posted.length, 0)
+  const recs = L.readLoopRecords(s5, cwd)
+  assert.ok(recs.some((x) => x.kind === 'judged' && x.id === L.loopIds.ask('maybe later')))
+  assert.equal(L.fileableLoops(recs).length, 0, 'never asked again')
+})
+
 console.log(`${pass} passed`)
