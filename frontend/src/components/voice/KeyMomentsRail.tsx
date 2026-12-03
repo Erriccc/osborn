@@ -3,6 +3,7 @@
 import { useMemo, type RefObject } from 'react'
 import CopyButton from '@/components/CopyButton'
 import { clip } from '@/lib/outputs-model'
+import { clipUrl } from '@/lib/moment-clip'
 import type { ChatMessage } from './shared'
 import { checkpointAt, deriveMoments, momentLine, momentsMarkdown, momentsPost, postIntentUrl, stepMoment, thinForRail, type FileRestoreState, type KeyMoment, type MomentKind, type PromptCheckpoint } from '@/lib/key-moments'
 
@@ -40,6 +41,7 @@ export function KeyMomentsRail({ rows, scrollRef, replayAt, onReplay, promptChec
   const moments = useMemo(() => deriveMoments(rows), [rows])
   const markdown = useMemo(() => momentsMarkdown(moments), [moments])
   const post = useMemo(() => momentsPost(moments), [moments])
+  const link = useMemo(() => (typeof window === 'undefined' ? '' : clipUrl(window.location.origin, moments)), [moments])
   const restore = useMemo(() => (replayAt && onRestoreStep && promptCheckpoints?.length ? checkpointAt(rows, replayAt, promptCheckpoints) : null), [rows, replayAt, onRestoreStep, promptCheckpoints])
   if (!moments.length) return null
 
@@ -78,6 +80,8 @@ export function KeyMomentsRail({ rows, scrollRef, replayAt, onReplay, promptChec
     <div className="absolute right-1 top-44 bottom-4 w-5 z-10 hidden lg:flex flex-col items-center pointer-events-none" aria-label="Key moments">
       <CopyButton text={markdown} label="⧉" copiedLabel="✓" title="Copy key moments"
         className="pointer-events-auto mb-1 text-[10px] leading-none text-gray-400 hover:text-ink min-h-5 min-w-5" />
+      {link && <CopyButton text={link} label="▶" copiedLabel="✓" title="Copy a link to a short clip of these key moments (anyone with it can watch, no sign-in)"
+        className="pointer-events-auto mb-1 text-[10px] leading-none text-gray-400 hover:text-ink min-h-5 min-w-5" />}
       <button onClick={() => onReplay(replayAt ? null : rows[rows.length - 1]?.id ?? null)} aria-pressed={!!replayAt}
         title={replayAt ? 'Back to live' : 'Replay: click a mark to see the conversation up to it'} aria-label="Replay key moments"
         className={`pointer-events-auto mb-1 text-[10px] leading-none min-h-5 min-w-5 ${replayAt ? 'text-amber-400' : 'text-gray-400 hover:text-ink'}`}>⏮</button>
