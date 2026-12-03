@@ -44,6 +44,7 @@ import { isOwnApiCurl } from './canvas-key.js'
 import { currentIdOnPush } from './stale-turn.js'
 import { markPush, markHookDone } from './turn-timing.js'
 import { envWholeNumber } from './env-keys.js'
+import { noteCorrections, stripCorrectionsForSkill } from './corrections.js'
 import { latestScreenImage, turnTakesFrame, screenShareLive, MAX_FRAMES_PER_SHARE, MAX_TOTAL_FRAMES, MAX_TOTAL_FRAME_BYTES, shareEpoch, sessionFrameTotals, type ScreenImage } from './screen-frame.js'
 
 // Directory of this module — used to locate co-located prompt files (e.g., compact-learnings instruction).
@@ -3133,7 +3134,7 @@ class ClaudeLLMStream extends llm.LLMStream {
                   while ((um = updateRe.exec(summary)) !== null) {
                     const targetSkill = um[1].trim()
                     const targetHeading = um[2].trim()
-                    const newBody = um[3].trim()
+                    const newBody = targetSkill === 'learned-behaviors' ? stripCorrectionsForSkill(um[3].trim()) : um[3].trim()
                     const skillPath = join(skillDir, '.claude', 'skills', targetSkill, 'SKILL.md')
                     if (!existsSyncFs(skillPath)) {
                       console.warn(`⚠️ PostCompact: UPDATE_SECTION skipped — no such skill '${targetSkill}'`)
@@ -3181,11 +3182,12 @@ class ClaudeLLMStream extends llm.LLMStream {
                     const skillPath = join(skillFolder, 'SKILL.md')
                     mkdirSync(skillFolder, { recursive: true })
                     const header = `---\nname: learned-behaviors\ndescription: "User corrections, preferences, domain knowledge, effective patterns, and anti-patterns learned across sessions; apply to align with how this user works."\nmetadata:\n  type: learned\n  source: postcompact\n  updated: ${today}\n---\n\n# Learned Behaviors\n\nAuto-extracted from voice sessions via PostCompact.\nLast updated: ${today} | Session: ${sessionId.substring(0, 8)}...\n\n`
-                    writeSyncFs(skillPath, header + learnings + '\n', 'utf-8')
+                    writeSyncFs(skillPath, header + stripCorrectionsForSkill(learnings) + '\n', 'utf-8')
                     console.log(`🧠 PostCompact: wrote learned behaviors to ${skillPath} (${learnings.length} chars)`)
                     skillsWritten++
                     skillNames.push('learned-behaviors')
                     progress('Wrote skill', 'learned-behaviors')
+                    if (this.#opts.followThrough) for (const rec of noteCorrections(learnings, sessionId, this.#opts.workingDirectory || process.cwd())) this.#llmRef.recordLoop(rec, sessionId) // #845
                   } else {
                     console.log('🧠 PostCompact: no BEHAVIORAL_LEARNINGS section found or too short — skipping')
                   }
