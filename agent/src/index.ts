@@ -4383,13 +4383,13 @@ async function main() {
               fullChars: data.text.length,
               heard: spokenText.slice(0, 80) + (spokenText.length > 80 ? '...' : '')
             }))
-            if (unplayed) recordSpeech('cut', { messageId: data.messageId, unheard: data.text })
-            else recordSpeech('cut', { messageId: data.messageId, heard: spokenText, unheard: data.text.startsWith(spokenText) ? data.text.slice(spokenText.length) : data.text, estimate: !sdkTranscript })
-            if (unplayed && !sdkTranscript && lastInterruption && wasCut(lastInterruption) && Date.now() - lastInterruption.timestamp < 2000) {
+            if (unplayed && lastInterruption && wasCut(lastInterruption) && Date.now() - lastInterruption.timestamp < 2000) {
               // The chunk that was playing already stored the cut; this one was flushed behind it. Keep that boundary and add this text as unheard, never replayed.
               parkCutText(data)
               return
             }
+            if (unplayed) recordSpeech('cut', { messageId: data.messageId, unheard: data.text })
+            else recordSpeech('cut', { messageId: data.messageId, heard: spokenText, unheard: data.text.startsWith(spokenText) ? data.text.slice(spokenText.length) : data.text, estimate: !sdkTranscript })
             handleSpeechDone(sh, spokenText, data.text, data.messageId, !sdkTranscript && !unplayed)
           } else {
             bargeInPausedAt = null
