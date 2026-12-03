@@ -271,7 +271,8 @@ assert.equal(lo.leftovers[0].openPr, null, 'an open PR that only mentions the is
 assert.equal(ledger({ items: [issue(23, 'Has leftovers', 4)], openPrs: [pr(40, { head: { ref: 'auto/23-x', sha: 'q' } })], mergedPrs: [{ number: 30, body: 'Refs #23', merged_at: d(2) }], comments: { 23: [c('github-actions[bot]', 'Not done:\n- [ ] more', 1)] } }).leftovers[0].openPr, 40, "the PR's own issue does")
 // A draft (the issue agent opens every PR as one) is judged on CI and sign-off first; a cancelled run is not a failure.
 assert.equal(mergeOrder({ openPrs: [pr(8, { draft: true })], checks: { s8: [run('failure')] } })[0].mark, 'not ready: CI red (draft)')
-assert.equal(ciState([run('success'), run('cancelled')]), 'green')
+assert.equal(ciState([run('success'), { ...run('cancelled'), name: 'ledger' }]), 'green', 'a superseded ledger job is not a failure')
+assert.equal(ciState([run('success'), { ...run('cancelled'), name: 'agent-tests' }]), 'red', 'a check cancelled by hand is not green')
 assert.equal(mergeOrder({ openPrs: [pr(8, { labels: [{ name: 'needs:founder' }] })], checks: { s8: green } })[0].mark, 'waiting on you')
 assert.deepEqual(mergeOrder({ openPrs: [pr(8, { body: '## Steward\nCLEAN\nRefs #70' }), pr(9, { head: { ref: 'f', sha: 'x' }, body: '## Steward\nCLEAN\nFixes #71' })], checks: { s8: green, x: green } }).map((e) => [e.number, e.worksOn, e.closes]), [[8, [8], []], [9, [], [71]]], 'a Fixes counts as closing; the issue a PR is for counts as unblocked work')
 // The agent asks on the issue: a PR for an issue with an open question or needs:founder is waiting on you, however green it is.

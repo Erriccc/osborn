@@ -179,10 +179,12 @@ const closes = (body: string) => targets(body, 'fix(?:es|ed)?|close[sd]?|resolve
 const dependsOn = (body: string) => targets(body, 'depends on|blocked by|based on|stacked on|builds on')
 /** The steward's one-line verdict in the PR body's "## Steward" section. */
 export const signedOff = (body: string): boolean => /\b(CLEAN|REFACTORED|BLOCK-resolved)\b/.test(bodySection(body, 'Steward'))
-/** red | pending | green | none, from the head commit's check runs (a cancelled run, a superseded ledger job for one, is not a failure). */
+/** The backlog-ledger workflow's own jobs: a newer ledger run cancels an older one, so a cancelled one of these is not a failure. */
+const LEDGER_JOBS = ['proof', 'ledger', 'stale-act', 'live-check']
+/** red | pending | green | none, from the head commit's check runs (a cancelled check, other than a superseded ledger job, is red). */
 export const ciState = (runs: any[] = []): 'red' | 'pending' | 'green' | 'none' => {
   if (!runs.length) return 'none'
-  if (runs.some((r) => ['failure', 'timed_out', 'action_required'].includes(r.conclusion))) return 'red'
+  if (runs.some((r) => ['failure', 'timed_out', 'action_required'].includes(r.conclusion) || (r.conclusion === 'cancelled' && !LEDGER_JOBS.includes(r.name)))) return 'red'
   return runs.some((r) => r.status !== 'completed') ? 'pending' : 'green'
 }
 /** What the PR does, in one plain line: its "What changed" first line, else the title. */
@@ -290,7 +292,8 @@ export function ledger({ items, openPrs = [] as any[], mergedPrs = [] as any[], 
     const founder = labelNames(i).includes('needs:founder')
     if (!q && !founder) continue
     const line = q ? String(q.body).split('\n').find((l) => l.includes(QUESTION))!.replace(/^.*?Question for owner:/, '') : ''
-    waiting.push({ number: i.number, title: i.title, pr: !!i.pull_request, since: q?.created_at ?? i.created_at, question: line.trim() ? quote(line) : null, needsFounder: founder })
+    const openPr = i.pull_request ? openPrs.find((p) => p.number === i.number) : null
+    waiting.push({ number: i.number, title: openPr ? plainLine(openPr) : i.title, pr: !!i.pull_request, since: q?.created_at ?? i.created_at, question: line.trim() ? quote(line) : null, needsFounder: founder })
   }
   waiting.sort((a, b) => Date.parse(a.since) - Date.parse(b.since))
   const order = mergeOrder({ openPrs, items, comments, checks, owner })
