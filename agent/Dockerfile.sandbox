@@ -178,45 +178,9 @@ if [ -f "$HOME/.claude/.oauth-token" ]; then
   echo "[sandbox-d] restored CLAUDE_CODE_OAUTH_TOKEN from volume"
 fi
 
-# === Seed default skills with version-aware refresh (ported from chroot B6 fix) ===
-# Same invariants as chroot variant:
-#   (1) USER-ADDED skills preserved across image upgrades
-#   (2) IMAGE-DEFAULT skills refreshed when image version changes
-HOME_SKILLS_DIR="$HOME/.claude/skills"
-PKG_SKILLS_DIR="/usr/local/lib/node_modules/osborn/.claude/skills"
-SEED_VERSION_FILE="${HOME_SKILLS_DIR}/.seed-version"
-mkdir -p "$HOME_SKILLS_DIR"
-CURRENT_SEED_VERSION=$(cat "$SEED_VERSION_FILE" 2>/dev/null | tr -d '[:space:]' || echo "")
-# Seed version = the INSTALLED package's own version (reliable on every boot),
-# NOT the OSBORN_IMAGE_VERSION env — that env isn't threaded through
-# `fly machine update`, so it went stale and left the marker permanently pinned
-# at 0.9.48, meaning the refresh below never fired and new-version skills never
-# reached the load path. Reading package.json makes CURRENT != IMAGE trip on a
-# real version bump. Falls back to the env / "latest" if the package is unreadable.
+# Packaged skills load from the osborn plugin (agent/plugin/skills); nothing is seeded into $HOME/.claude/skills.
 IMAGE_SEED_VERSION=$(grep -m1 '"version"' /usr/local/lib/node_modules/osborn/package.json 2>/dev/null | sed 's/.*"version"[^"]*"\([^"]*\)".*/\1/')
 [ -z "$IMAGE_SEED_VERSION" ] && IMAGE_SEED_VERSION="${OSBORN_IMAGE_VERSION:-latest}"
-if [ -d "$PKG_SKILLS_DIR" ]; then
-  REFRESHED=0
-  SEEDED=0
-  for d in "$PKG_SKILLS_DIR"/*/; do
-    [ -d "$d" ] || continue
-    NAME=$(basename "$d")
-    if [ ! -d "$HOME_SKILLS_DIR/$NAME" ]; then
-      cp -r "$d" "$HOME_SKILLS_DIR/$NAME"
-      echo "[sandbox-d] seeded default skill: $NAME"
-      SEEDED=$((SEEDED+1))
-    elif [ "$CURRENT_SEED_VERSION" != "$IMAGE_SEED_VERSION" ]; then
-      rm -rf "$HOME_SKILLS_DIR/$NAME"
-      cp -r "$d" "$HOME_SKILLS_DIR/$NAME"
-      echo "[sandbox-d] refreshed default skill: $NAME (image $CURRENT_SEED_VERSION → $IMAGE_SEED_VERSION)"
-      REFRESHED=$((REFRESHED+1))
-    fi
-  done
-  if [ "$CURRENT_SEED_VERSION" != "$IMAGE_SEED_VERSION" ]; then
-    echo "$IMAGE_SEED_VERSION" > "$SEED_VERSION_FILE"
-    [ "$REFRESHED" -gt 0 ] && echo "[sandbox-d] skills marker: $CURRENT_SEED_VERSION → $IMAGE_SEED_VERSION (refreshed $REFRESHED, seeded $SEEDED)"
-  fi
-fi
 
 # Container-view session inventory (debugging)
 if [ -d "$HOME/.claude/projects" ]; then

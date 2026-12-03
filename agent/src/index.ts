@@ -37,6 +37,8 @@ import { getHeapStatistics } from 'node:v8'
 import { randomUUID, randomBytes, createHmac } from 'node:crypto'
 import { dispatchFieldsOk, resolveDispatchTarget, spokePhoneNotice } from './dispatch.js'
 import { dispatchServers } from './dispatch-tool.js'
+import { founderServers } from './founder-tool.js'
+import { FounderAnswers, frontendFounderClient, unreadItems, getFounderQueueNote, type FounderItem } from './founder-queue.js'
 import { newCanvasKey, secretMatches, withCanvasKey, canvasRouteAllowed, ttsLineSig } from './canvas-key.js'
 import httpProxy from 'http-proxy'
 import { createRequire } from 'node:module'
@@ -67,7 +69,7 @@ import { matchRepos, makeGh } from './repo-match.js'
 import { parseFeedRepos, parseSubscription, readFeed } from './feed-fetch.js'
 import { SOURCES, loadCatalog, findEntry, installSkill, agentDraft, recommend, skillProvenance, installedIds, findUpdates } from './store-catalog.js'
 import { readProjectBacklog, setBacklogState } from './project-backlog.js'
-import { parseUserAgents, mergeAgents, describeAgents, describeRoles, coreRole, AGENT_LIMITS, storeWriteRefusal, storeWriteOriginAllowed, coreSkillNames, installMissingCoreSkills, skillForkedFrom, forkSkill, removeUserSkill, addUserSkill, readUserSkill, parseFrontMatter, skillHeading, storeName, type AgentDef, type Role } from './agent-store.js'
+import { parseUserAgents, mergeAgents, describeAgents, describeRoles, coreRole, AGENT_LIMITS, storeWriteRefusal, storeWriteOriginAllowed, coreSkillNames, PLUGIN_DIR, OSBORN_PLUGINS, skillForkedFrom, forkSkill, removeUserSkill, addUserSkill, readUserSkill, parseFrontMatter, skillHeading, storeName, type AgentDef, type Role } from './agent-store.js'
 import { clearPipelineFastBrainSession, prewarmBM25Index, probeFastBrain, fastBrainModelStatus } from './pipeline-fastbrain.js'
 import type { FastBrainPanelResult } from './pipeline-direct-llm.js'
 import { ensureClaudeAuth, applyAuthFallback, replayInFlightAuth, startClaudeAuthOnDemand, isOnDemandAuthInFlight, probeActiveProviderKey, type ActiveProvider, type KeyHealthEntry } from './claude-auth.js'
@@ -85,7 +87,6 @@ import { hasContentModelKey } from './content/content-llm.js'
 import { resolveIngestConfig } from './content/lens-ingest.js'
 import { storeExists, openStore, recentRows, crossProjectRecallState, setCrossProjectRecall } from './session-store.js'
 import { readCompactionMarkers } from './compaction-log.js'
-import { writeOutcomes } from './outcomes.js'
 import { readStewardRecords, stewardPushRecords, stewardServedRecords } from './steward-verdict.js'
 import { createInterimRelay, wordCount } from './interim-relay.js'
 import { sessionListEntry, cleanHistoryRows, userEchoText, TypedEchoTracker, ClientNoteQueue, parseFavoriteChanged, parseLegacyFavoriteNotice } from './transcript-wiring.js'
@@ -190,20 +191,22 @@ const STORE_WRITE_PATHS = new Set(['/skills/fork', '/skills/remove', '/store/ins
 const STORE_PATHS = new Set([...STORE_WRITE_PATHS, '/packets', '/credits', '/maintainer-runs', '/skills', '/skills/content', '/store/catalog', '/store/entry', '/match/repos', '/feed', '/agents', '/view-token', '/project-filing', '/recall-scope', '/backlog', '/slides'])
 
 // Skills shipped with the package (core: maintained by Voice Native).
-const PKG_SKILLS_DIR = join(__dirname, '..', '.claude', 'skills')
+const PKG_SKILLS_DIR = join(PLUGIN_DIR, 'skills')
 const homeSkillsDir = () => join(homedir(), '.claude', 'skills')
 
 // Load skills list with name + description for frontend display
 type SkillListing = { name: string; description: string; folder: string; core: boolean; forkedFrom?: string; installedFrom?: { source: string; repo: string; sha: string } }
 function loadSkillsList(agentDir: string): SkillListing[] {
-  const skillsDir = join(agentDir, '.claude', 'skills')
-  if (!existsSync(skillsDir)) return []
+  const homeDir = join(agentDir, '.claude', 'skills')
   const core = coreSkillNames(PKG_SKILLS_DIR)
-  const skills: SkillListing[] = []
-  try {
-    for (const skillName of readdirSync(skillsDir)) {
-      const skillFile = join(skillsDir, skillName, 'SKILL.md')
-      if (existsSync(skillFile)) {
+  const byFolder = new Map<string, SkillListing>()
+  // Core skills load from the osborn plugin; a home skill of the same folder name wins.
+  for (const skillsDir of [PKG_SKILLS_DIR, homeDir]) {
+    if (!existsSync(skillsDir)) continue
+    try {
+      for (const skillName of readdirSync(skillsDir)) {
+        const skillFile = join(skillsDir, skillName, 'SKILL.md')
+        if (!existsSync(skillFile)) continue
         const { meta, body } = parseFrontMatter(readFileSync(skillFile, 'utf-8'))
         // Display name: the first # heading outside code (else the folder); description: front matter, else the paragraph after the heading
         const heading = skillHeading(body)
@@ -211,13 +214,13 @@ function loadSkillsList(agentDir: string): SkillListing[] {
         const description = typeof meta.description === 'string' && meta.description ? meta.description : heading.paragraph || ''
         const forkedFrom = skillForkedFrom(skillsDir, skillName)
         const installedFrom = skillProvenance(skillsDir, skillName)
-        skills.push({ name, description, folder: skillName, core: core.has(skillName), ...(forkedFrom ? { forkedFrom } : {}), ...(installedFrom ? { installedFrom } : {}) })
+        byFolder.set(skillName, { name, description, folder: skillName, core: core.has(skillName), ...(forkedFrom ? { forkedFrom } : {}), ...(installedFrom ? { installedFrom } : {}) })
       }
+    } catch (err) {
+      console.warn('⚠️ Failed to load skills list:', err)
     }
-  } catch (err) {
-    console.warn('⚠️ Failed to load skills list:', err)
   }
-  return skills
+  return Array.from(byFolder.values())
 }
 
 /** Adds, forks or removes a user skill (agent-store.ts rules). The one entry point for the
@@ -236,12 +239,6 @@ function changeSkill(op: 'add' | 'fork' | 'remove', name: unknown, arg?: unknown
 }
 
 // Generate a short, user-friendly room code
-/** Session ended: write its per-request outcome records (#843), local only, never throws. */
-function launchSessionEnd(sessionId: string | null | undefined, cwd: string | undefined, ...rest: [string, string[]?]): void {
-  launchLibraryOnSessionEnd(sessionId, cwd, ...rest)
-  if (sessionId && cwd) setImmediate(() => { try { writeOutcomes(sessionId, cwd) } catch (err) { console.warn('⚠️ outcomes: write failed:', err instanceof Error ? err.message : err) } })
-}
-
 function generateRoomCode(): string {
   const chars = 'abcdefghjkmnpqrstuvwxyz23456789'
   let code = ''
@@ -2460,8 +2457,6 @@ async function main() {
   // Load configuration
   console.log('📁 Loading configuration...')
   const config = loadConfig()
-  const addedSkills = installMissingCoreSkills(homeSkillsDir(), PKG_SKILLS_DIR)
-  if (addedSkills.length) console.log(`📚 installed packaged skills: ${addedSkills.join(', ')}`)
   const mcpServers = getMcpServers(config)
   const enabledMcpNames = getEnabledMcpServerNames(config)
 
@@ -3024,7 +3019,7 @@ async function main() {
       } catch (err) {
         console.error(`❌ killWarm(${reason}) abort failed:`, err instanceof Error ? err.message : err)
       } finally {
-        launchSessionEnd(warmSessionId, (warmLLM as any)?.workingDirectory || workingDir, `warm_${reason}`)
+        launchLibraryOnSessionEnd(warmSessionId, (warmLLM as any)?.workingDirectory || workingDir, `warm_${reason}`)
       }
     }
     if (warmLLM) console.log(`🧊 [KEEP-WARM] freed warm slot (${reason})`)
@@ -3224,7 +3219,7 @@ async function main() {
     } catch (err) {
       console.error(`❌ killCurrentLLM(${reason}) failed:`, err instanceof Error ? err.message : err)
     } finally {
-      launchSessionEnd(warmParkKey(currentLLM as any), (currentLLM as any)?.workingDirectory || workingDir, reason)
+      launchLibraryOnSessionEnd(warmParkKey(currentLLM as any), (currentLLM as any)?.workingDirectory || workingDir, reason)
     }
   }
 
@@ -3355,8 +3350,9 @@ async function main() {
       permissionMode: 'bypassPermissions' as const,
       enableFileCheckpointing: false,
       settingSources: ['project', 'user'] as any,
+      plugins: OSBORN_PLUGINS,
       settings: NO_CREDIT_SETTINGS,
-      env: { ...bgEnv, OSBORN_RECALL_SCOPE: slotWorkingDir },
+      env: { ...bgEnv, OSBORN_RECALL_SCOPE: slotWorkingDir, OSBORN_RUNTIME: '1' },
     }
 
     // P1: persist the cold-start emitter + sdkOptions on the slot so a later
@@ -3586,7 +3582,44 @@ async function main() {
     const sent = await dispatchToSlot(pick.sessionId, instruction.trim(), { cwd, report: { project: pick.project } })
     return sent.ok ? `Sent to ${pick.project}. Its result comes back as a notification.` : `Not sent: ${sent.error}`
   }
-  const hubTools = dispatchServers(dispatchByName)
+  // needs:founder queue (#885): read at a quiet pause, an answer posted only after a spoken yes (founder-queue.ts).
+  let founderItems: FounderItem[] = []
+  const founderTold = new Map<number, string>()  // issue/PR number -> ISO time it was last told
+  let founderRead: string | null = null  // when the queue was last read; comments after it count as new
+  let founderLastAt = 0
+  const FOUNDER_GAP_MS = 10 * 60_000
+  const founderClient = (): ReturnType<typeof frontendFounderClient> | null => {
+    const cwd = (currentLLM as any)?.workingDirectory as string | undefined
+    const repo = cwd ? filingRepo(cwd).repo : undefined
+    return repo ? frontendFounderClient(osbornFrontendUrl(), process.env.OSBORN_SYNC_TOKEN, repo, fetch, (d) => console.warn(`⚠️ [founder-queue] ${d}`)) : null
+  }
+  const founderAnswers = new FounderAnswers(
+    { list: async (s) => founderClient()?.list(s) ?? null, answer: async (n, t) => founderClient()?.answer(n, t) ?? null },
+    () => founderItems)
+  async function surfaceFounderQueue(): Promise<void> {
+    try {
+      const now = Date.now()
+      if (!hubIdle() || now - founderLastAt < FOUNDER_GAP_MS || inPhoneRoom()) return
+      if ((noticeTimes.length && now - noticeTimes[noticeTimes.length - 1] < NOTICE_GAP_MS) || now - lastUnheardAt < NOTICE_GAP_MS) return
+      if (process.env.OSBORN_FOUNDER_QUEUE === 'off') return
+      const client = founderClient()
+      if (!client) return
+      founderLastAt = now  // a failed read waits out the gap too
+      const items = await client.list(founderRead)
+      if (!items) return
+      founderRead = new Date(now).toISOString()
+      founderItems = items
+      const fresh = unreadItems(items, founderTold)
+      if (!fresh.length || !hubIdle()) return  // the user started talking during the read: next gap
+      for (const i of items) founderTold.set(i.number, founderRead)
+      noticeTimes.push(Date.now())
+      const ctx = new llm.ChatContext()
+      ctx.addMessage({ role: 'user', content: getFounderQueueNote(fresh) })
+      currentLLM.chat({ chatCtx: ctx })
+    } catch (err) { console.warn(`⚠️ Founder queue surfacing failed: ${(err as Error).message}`) }
+  }
+  setInterval(() => { void surfaceFounderQueue() }, 30_000).unref()
+  const hubTools = () => ({ ...dispatchServers(dispatchByName)(), ...founderServers(founderAnswers)() })
 
   // Backlog loop (#462), opt-in: OSBORN_BACKLOG_LOOP=on AND approval mode allow-all (the user already let tools run
   // without asking; a dispatch is an MCP call, so ask / auto-review never get here). Sends the next item this process
@@ -5119,7 +5152,7 @@ async function main() {
       }
 
       // 4. Close the old query (idle, or forced) and clear its resume state.
-      launchSessionEnd(warmParkKey(llmAny), llmAny.workingDirectory || workingDir, 'session_switch', [...liveSessionIds(), target])
+      launchLibraryOnSessionEnd(warmParkKey(llmAny), llmAny.workingDirectory || workingDir, 'session_switch', [...liveSessionIds(), target])
       cancelPushOf(currentLLM)
       currentLLM.resetForSessionSwitch()
 
@@ -8591,6 +8624,7 @@ async function main() {
 
   /** Spoken commands handled before the model turn: the phone actions, then "shh" (#587, any room; the gate's 'state' event tells the frontend). */
   function takeVoiceCommand(text: string): boolean {
+    founderAnswers.noteUserTurn(text)  // #885: the confirm tool posts only after a yes that is the very next turn
     if (takePhoneVoiceAction(text)) return true
     if (isFilingQuestion(text)) {
       void (currentSession as any)?.say?.(sayFiling(filingState(workingDir)))
