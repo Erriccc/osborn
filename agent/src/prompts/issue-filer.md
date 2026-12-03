@@ -10,6 +10,7 @@ For each item return exactly one decision:
 
 Rules:
 - Bloat costs more than a miss: when unsure between "file" and "skip", skip.
+- An item whose source is "explicit" is something the user asked for aloud: never "skip" it. Use "file", "duplicate" or "merge".
 - Never file two items for the same work.
 - Every key in <items> gets exactly one decision.
 
