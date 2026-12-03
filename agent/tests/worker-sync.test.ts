@@ -20,7 +20,7 @@ const put = (base: string, rel: string, body: string) => {
   mkdirSync(join(base, rel, '..'), { recursive: true })
   writeFileSync(join(base, rel), body)
 }
-put(src, '.claude/agents/pre-pr-reviewer.md', 'R')
+put(src, '.claude/agents/pre-pr-reviewer.md', 'Read `agent/plugin/agents/writer.md`')
 put(src, '.claude/skills/osborn-ops/SKILL.md', 'ops')
 put(src, '.claude/hooks/evil.sh', 'nope')
 put(src, 'agent/plugin/agents/writer.md', 'W')

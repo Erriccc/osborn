@@ -9,8 +9,9 @@
 // plugin is synced too and the worker passes `--plugin-dir agent/plugin`. Each synced folder
 // is replaced; a worker that tracks any of these paths, or reaches one through a symlink, is
 // refused, and the copies go to .git/info/exclude. Hooks are never copied. Nothing from an
-// issue or PR is read. The pin is the caller's choice (the worker workflow's OSBORN_PIN); a
-// branch or tag name is refused so a bump is always a deliberate commit change.
+// issue or PR is read. The pin is the caller's choice: the worker workflow resolves it (a repo
+// variable, else the newest agent-v* release tag that has this script) and passes a full sha;
+// a branch or tag name is refused here.
 import { spawnSync } from 'node:child_process'
 import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -18,21 +19,21 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const SOURCE_REPO = 'Erriccc/osborn'
-export const SYNC_PATHS = ['.claude/agents', 'agent/plugin/agents', 'agent/plugin/skills', 'agent/plugin/.claude-plugin']
+const SYNC_PATHS = ['.claude/agents', 'agent/plugin/agents', 'agent/plugin/skills', 'agent/plugin/.claude-plugin']
 export const isPin = (s) => /^[0-9a-f]{40}$/.test(s ?? '')
 
-/** Copy regular files from srcClaude/<dir> to destClaude/<dir>. Returns { copied, skipped }. */
-function copyTree(src, dest, keep = () => true) {
+/** Copy regular files from src to dest, recursively. Returns { copied, skipped }. */
+function copyTree(src, dest) {
   let copied = 0
   let skipped = 0
   for (const entry of readdirSync(src)) {
     const from = join(src, entry)
     const st = lstatSync(from)
     if (st.isDirectory()) {
-      const r = copyTree(from, join(dest, entry), keep)
+      const r = copyTree(from, join(dest, entry))
       copied += r.copied
       skipped += r.skipped
-    } else if (st.isFile() && keep(entry)) {
+    } else if (st.isFile()) {
       mkdirSync(dest, { recursive: true })
       cpSync(from, join(dest, entry))
       copied++
@@ -71,7 +72,7 @@ export function protectWorker(destRoot) {
     }
   }
   const gd = spawnSync('git', ['-C', destRoot, 'rev-parse', '--git-path', 'info/exclude'], { encoding: 'utf8' })
-  if (gd.status !== 0) return
+  if (gd.status !== 0) throw new Error('cannot find the worker git exclude file')
   const file = resolve(destRoot, gd.stdout.trim())
   mkdirSync(dirname(file), { recursive: true })
   const have = existsSync(file) ? readFileSync(file, 'utf8').split('\n') : []
