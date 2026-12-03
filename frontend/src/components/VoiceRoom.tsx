@@ -2121,10 +2121,10 @@ function VoiceRoomInner({
           console.warn('⚠️ assistant_response had empty or invalid text:', data)
         }
       } else if (data.type === 'system') {
-        // System messages from agent (task info, etc.)
+        // A line the user should read, for example why the voice provider stopped (#773).
         if (data.text && data.text.trim()) {
           console.log('⚙️ Adding system message:', data.text.substring(0, 50))
-          addMessageRef.current?.('system', data.text, undefined, 'log')
+          addMessageRef.current?.('system', data.text, undefined, 'chat')
         }
       } else if (data.type === 'research_task_started') {
         // Research started — show inline spinner in chat
