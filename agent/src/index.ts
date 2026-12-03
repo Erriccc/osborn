@@ -4906,6 +4906,7 @@ async function main() {
     // Replies go to the room, or through the caller's `reply` (a call's voice switch reads them back).
     const sendToFrontend = reply ?? publishToRoom
     if (!currentLLM) return
+    attentionTalk.clear() // #575: talk from the project we leave is not evidence for the next
     // Single-flight: only the teardown/arm/notify section holds the guard; the
     // spoken acknowledgment runs after it is released (a say() that never
     // resolves must not wedge every later switch).

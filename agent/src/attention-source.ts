@@ -2,10 +2,11 @@
 // what was said, live candidates read from GitHub (state read now, never cached), the maintainer opt-out
 // list, and the card text with its sponsored disclosure. Nothing here posts or speaks on its own: the
 // streamer asks (`attention_suggest`), the agent answers with `attention_cards`.
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { type AttentionCandidate, type AttentionResult, matchTranscript } from './attention-match.js'
 import { isRepoSlug } from './config.js'
+import { writeAtomic } from './content/content-manifest.js'
 import { osbornHomeDir } from './lib/safe-artifact-path.js'
 import { type GhGet, makeGh, matchRepos, RateLimited } from './repo-match.js'
 
@@ -23,6 +24,7 @@ export class TranscriptWindow {
     this.#lines.push({ at: now, text: t })
     if (this.#lines.length > WINDOW_MAX) this.#lines.splice(0, this.#lines.length - WINDOW_MAX)
   }
+  clear(): void { this.#lines = [] }
   text(now = Date.now()): string {
     return this.#lines.filter((l) => now - l.at <= WINDOW_MS).map((l) => l.text).join('\n')
   }
@@ -47,9 +49,7 @@ export function setOptOut(repo: string, out: boolean, file = optOutFile()): bool
   const next = readOptOut(file).filter((r) => r !== key)
   if (out) next.push(key)
   mkdirSync(dirname(file), { recursive: true })
-  const tmp = `${file}.${process.pid}.tmp`
-  writeFileSync(tmp, JSON.stringify(next.sort(), null, 2))
-  renameSync(tmp, file)
+  writeAtomic(file, JSON.stringify(next.sort(), null, 2))
   return true
 }
 
@@ -68,7 +68,7 @@ export function toCandidate(repo: string, topics: string[], it: any): AttentionC
     number: it.number,
     title: it.title,
     state: it.state === 'open' ? 'open' : 'closed',
-    claimed: (it.assignees?.length ?? 0) > 0 || !!it.assignee || labels.some((l) => /\b(claimed|in progress|wip)\b/i.test(l)),
+      claimed: (!isPr && ((it.assignees?.length ?? 0) > 0 || !!it.assignee)) || labels.some((l) => /\b(claimed|in progress|wip)\b/i.test(l)),
     needsReview: isPr,
     topics: [...topics, ...labels.filter((l) => !/help wanted|good first issue/i.test(l))],
   }

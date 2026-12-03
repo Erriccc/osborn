@@ -6,12 +6,14 @@
  * apart from those that need an author, because review labour is the scarce one.
  */
 
+import { STOPWORDS } from './stopwords.js'
+
 export interface AttentionCandidate {
   repo: string // owner/name
   number: number
   title: string
   state: 'open' | 'closed'
-  /** Someone is already working on it (assignee, linked PR, claim label). */
+  /** Someone is already working on it (assignee or claim label). */
   claimed: boolean
   /** A pull request waiting for review, as opposed to an issue waiting for an author. */
   needsReview: boolean
@@ -35,7 +37,7 @@ export interface AttentionMatch {
 
 export interface AttentionResult { review: AttentionMatch[]; author: AttentionMatch[] }
 
-const STOP = new Set(['the', 'a', 'an', 'and', 'or', 'of', 'to', 'in', 'on', 'for', 'with', 'is', 'it', 'this', 'that', 'fix', 'add', 'issue', 'bug', 'help', 'wanted', 'support', 'use', 'new', 'when', 'not', 'are', 'be', 'as', 'at', 'by', 'from', 'open', 'source'])
+const STOP = new Set([...STOPWORDS, 'fix', 'add', 'issue', 'bug', 'help', 'wanted', 'support', 'use', 'new', 'open', 'source'])
 
 const words = (s: string): string[] => s.toLowerCase().split(/[^a-z0-9+#.]+/).map((w) => w.replace(/^\.+|\.+$/g, '')).filter(Boolean)
 
