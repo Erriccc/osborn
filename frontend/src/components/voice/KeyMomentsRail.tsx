@@ -36,7 +36,7 @@ function RestorePanel({ checkpointId, prompt, state, onStep }: { checkpointId: s
 }
 
 /** `rows` are the rows the chat shows (memoised by the caller), in order. */
-export function KeyMomentsRail({ rows, scrollRef, replayAt, onReplay, promptCheckpoints, fileRestore, onRestoreStep }: { rows: ChatMessage[]; scrollRef: RefObject<HTMLElement>; replayAt: string | null; onReplay: (rowId: string | null) => void; promptCheckpoints?: PromptCheckpoint[]; fileRestore?: FileRestoreState | null; onRestoreStep?: RestoreStep }) {
+export function KeyMomentsRail({ rows, scrollRef, replayAt, onReplay, promptCheckpoints, fileRestore, onRestoreStep, canPostToX }: { canPostToX?: boolean; rows: ChatMessage[]; scrollRef: RefObject<HTMLElement>; replayAt: string | null; onReplay: (rowId: string | null) => void; promptCheckpoints?: PromptCheckpoint[]; fileRestore?: FileRestoreState | null; onRestoreStep?: RestoreStep }) {
   const moments = useMemo(() => deriveMoments(rows), [rows])
   const markdown = useMemo(() => momentsMarkdown(moments), [moments])
   const post = useMemo(() => momentsPost(moments), [moments])
@@ -76,7 +76,7 @@ export function KeyMomentsRail({ rows, scrollRef, replayAt, onReplay, promptChec
       <button onClick={() => onReplay(replayAt ? null : rows[rows.length - 1]?.id ?? null)} aria-pressed={!!replayAt}
         title={replayAt ? 'Back to live' : 'Replay: click a mark to see the conversation up to it'} aria-label="Replay key moments"
         className={`pointer-events-auto mb-1 text-[10px] leading-none min-h-5 min-w-5 ${replayAt ? 'text-amber-400' : 'text-gray-400 hover:text-ink'}`}>⏮</button>
-      {post && (
+      {post && canPostToX && (
         <a href={postIntentUrl(post)} target="_blank" rel="noopener noreferrer" title="Post key moments to X" aria-label="Post key moments to X"
           className="pointer-events-auto mb-1 text-[10px] font-semibold leading-none text-gray-400 hover:text-ink min-h-5 min-w-5 flex items-center justify-center">𝕏</a>
       )}

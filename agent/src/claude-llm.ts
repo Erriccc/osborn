@@ -14,7 +14,8 @@ import { saveSessionMetadata, getSessionWorkspace, previewUserText } from './con
 import { statusManager } from './status-manager.js'
 import { getResearchSystemPrompt, getDirectModeResearchPrompt, getTurnShapeReminder, SPEAK_CADENCE_N, getSpeakCadenceNudge, getStewardPrompt, getChainReminder, getGroundingBlock, getRecalledContextBlock, getFollowThroughRecap, getPointsChecklist, getLongLocalWriteNote, PHONE_TOOLS_DENIED, SCREEN_NO_FRAME_NOTE, getScreenFrameCapNote } from './prompts.js'
 import { dispatchCallRefusal, DISPATCH_TOOL } from './dispatch.js'
-import { steersTurn, cleanTurnText } from './content/transcript-sanitizer.js'
+import { steersTurn } from './content/transcript-sanitizer.js'
+import { userEchoText } from './transcript-wiring.js'
 import { phoneToolPolicy } from './data-sender-auth.js'
 import { openStore, recall, storeExists, updateSessionStore, getStorePath, type RecallHit } from './session-store.js'
 import { appendCompactionRecord, countTranscriptRows } from './compaction-log.js'
@@ -1238,7 +1239,7 @@ async function buildMachineNudge(): Promise<string> {
 
 /** The text of a real user prompt (not a tool result, not a sub-agent turn), else ''. */
 function realPromptText(message: any): string {
-  return message.parent_tool_use_id ? '' : (cleanTurnText(previewUserText(message.message?.content) ?? '', 'user') ?? '').replace(/\s+/g, ' ').trim()
+  return message.parent_tool_use_id ? '' : (userEchoText(previewUserText(message.message?.content) ?? '') ?? '').replace(/\s+/g, ' ').trim()
 }
 
 export class ClaudeLLM extends llm.LLM {
@@ -2025,6 +2026,21 @@ export class ClaudeLLM extends llm.LLM {
       return await q.rewindFiles(checkpointId, { dryRun: true })
     } catch (err: any) {
       return { canRewind: false, error: String(err?.message || err) }
+    }
+  }
+
+  /** Restore files to a recorded prompt checkpoint, on the persistent query the preview checked and no other (#779). */
+  async rewindToPrompt(checkpointId: string): Promise<boolean> {
+    const q: any = this.#persistentQuery
+    if (!this.#promptCheckpoints.includes(checkpointId) || !q || typeof q.rewindFiles !== 'function') return false
+    try {
+      const r: any = await q.rewindFiles(checkpointId)
+      if (r?.canRewind === false) throw new Error(r.error || 'cannot rewind')
+      console.log(`🔄 Files rewound to prompt checkpoint: ${checkpointId.substring(0, 8)}...`)
+      return true
+    } catch (err: any) {
+      console.error('⚠️ Rewind failed:', err?.message)
+      return false
     }
   }
 

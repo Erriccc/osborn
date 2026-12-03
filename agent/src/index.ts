@@ -66,6 +66,7 @@ import { outboundText } from './follow-through-client.js'
 import { loopIds, noticeThrottled, appendLoopRecord, appendQueuedLoop, markQueuedStarted, pendingDeliveries, staleWork, expiredWork, interruptedWork, readLoopRecords, workLedgerEnabled } from './loops-ledger.js'
 import { makeOfferer } from './loops-offer.js'
 import { decideNextSession, planSwitch, resolveSessionCwd, keepNonConversationItems, recoverySessionId as pickRecoverySessionId, warmParkKey, sessionMessagesDir, createSwitchGuard, scanSlugCwd, connectWorkingDir } from './session-switch.js'
+import { confirmGate, dryRunKey, type RewindPreviewed } from './rewind-confirm.js'
 import { createSmitheryProxy, destroySmitheryProxy, parseSmitheryUrl, isSmitheryUrl, SmitheryAuthorizationError } from './smithery-proxy.js'
 import { DIRECT_MODE_PROMPT, PHONE_PERMISSION_DENIED, getSpokeReport, getUndeliveredNote, getInterruptedWorkNote, getNoiseCancelNote, getDroppedUnspokenNote } from './prompts.js'
 import { MCP_CATALOG, readApprovalMode, isProjectMode, projectModeOf, writeApprovalMode, writeProjectMode, writeCrossProjectRecall, isRepoSlug } from './config.js'
@@ -2837,9 +2838,8 @@ async function main() {
   ] as const
 
   // The restore point a dry run last approved, for the confirm step (#779).
-  let rewindPreviewed: { id: string; at: number; files: string } | null = null
+  let rewindPreviewed: RewindPreviewed | null = null
   // A dry run's sorted file list; null when it cannot rewind, so a confirm never matches a refused re-check.
-  const dryRunKey = (p: { canRewind: boolean; filesChanged?: string[]; insertions?: number; deletions?: number }) => (p.canRewind ? JSON.stringify([[...(p.filesChanged || [])].sort(), p.insertions || 0, p.deletions || 0]) : null)
 
   // ── KEEP WORKING AFTER HANG-UP ──
   // When the user ends the call while the agent is mid-task and chooses "Keep
@@ -7568,20 +7568,24 @@ async function main() {
           const p = idle ? await llm.previewRewind(id) : { canRewind: false, error: 'The agent is working. Wait for it to finish, then preview.' }
           if (p.canRewind) rewindPreviewed = { id, at: Date.now(), files: dryRunKey(p) }
           await reply({ type: 'rewind_files_preview_result', ...p })
-        } else if (!rewindPreviewed || rewindPreviewed.id !== id || Date.now() - rewindPreviewed.at > 120_000) {
-          await reply({ type: 'rewind_files_result', ok: false, error: 'Preview the restore first; it expires after 2 minutes.' })
-        } else if (!(llm.busyState?.()?.idle ?? false)) {
-          await reply({ type: 'rewind_files_result', ok: false, error: 'The agent is working. Wait for it to finish, then preview again.' })
-        } else if (dryRunKey(await llm.previewRewind(id)) !== rewindPreviewed.files) {
-          rewindPreviewed = null
-          await reply({ type: 'rewind_files_result', ok: false, error: 'Files changed since the preview. Preview again.' })
-        } else if (!(llm.busyState?.()?.idle ?? false)) {
-          await reply({ type: 'rewind_files_result', ok: false, error: 'The agent is working. Wait for it to finish, then preview again.' })
         } else {
-          rewindPreviewed = null
-          const ok = await (llm.rewindAgent ? llm.rewindAgent(id) : llm.rewindToCheckpoint?.(id))
-          console.log(`🔄 [REWIND] files restored to ${id.substring(0, 8)}: ${ok}`)
-          await reply({ type: 'rewind_files_result', ok: !!ok, error: ok ? undefined : 'The restore failed.' })
+          const idle = () => llm.busyState?.()?.idle ?? false
+          const idleBefore = idle()
+          const fresh = rewindPreviewed && idleBefore ? await llm.previewRewind(id) : null
+          const step = confirmGate(rewindPreviewed, id, Date.now(), idleBefore, fresh, idle())
+          if (step === 'go') {
+            rewindPreviewed = null
+            const ok = await llm.rewindToPrompt?.(id)
+            console.log(`🔄 [REWIND] files restored to ${id.substring(0, 8)}: ${ok}`)
+            await reply({ type: 'rewind_files_result', ok: !!ok, error: ok ? undefined : 'The restore failed.' })
+          } else {
+            if (step === 'files_changed') rewindPreviewed = null
+            await reply({ type: 'rewind_files_result', ok: false, error: {
+              preview_first: 'Preview the restore first; it expires after 2 minutes.',
+              busy: 'The agent is working. Wait for it to finish, then preview again.',
+              files_changed: 'Files changed since the preview. Preview again.',
+            }[step] })
+          }
         }
       }
       else if (data.type === 'cancel_session_switch') {

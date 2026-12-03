@@ -4,7 +4,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { cleanTurnText } from '../src/content/transcript-sanitizer.js'
+import { userEchoText } from '../src/transcript-wiring.js'
+import { confirmGate, dryRunKey, REWIND_PREVIEW_TTL_MS } from '../src/rewind-confirm.js'
 import { CONTROL_MESSAGE_TYPES, READ_ONLY_MESSAGE_TYPES } from '../src/data-sender-auth.js'
 
 const src = (f: string) => readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'src', f), 'utf-8')
@@ -15,15 +16,29 @@ for (const type of ['rewind_files_preview', 'rewind_files_confirm']) {
   assert.ok(CONTROL_MESSAGE_TYPES.has(type) && !READ_ONLY_MESSAGE_TYPES.has(type), `${type} is gated`)
 }
 const handler = idx.slice(idx.indexOf("data.type === 'rewind_files_preview'"), idx.indexOf("data.type === 'cancel_session_switch'"))
-assert.match(handler, /rewindPreviewed\.id !== id/, 'confirm needs a preview of the same restore point')
-assert.match(handler, /120_000/, 'a preview expires')
-assert.match(handler, /busyState\?\.\(\)\?\.idle/, 'confirm needs an idle agent')
-assert.ok(handler.indexOf('rewindPreviewed = null') < handler.indexOf('rewindAgent'), 'a preview is spent by its confirm')
+assert.match(handler, /confirmGate\(/, 'the confirm goes through the pure gate')
+assert.match(handler, /rewindToPrompt/, 'confirm rewinds only the persistent query the preview checked')
+assert.ok(handler.indexOf('rewindPreviewed = null') < handler.indexOf('rewindToPrompt'), 'a preview is spent by its confirm')
+
+const dry = { canRewind: true, filesChanged: ['b.ts', 'a.ts'], insertions: 3, deletions: 1 }
+const prev = { id: 'c1', at: 1000, files: dryRunKey(dry) }
+const gate = (p: typeof prev | null, id: string, now: number, ib: boolean, fresh: any, ia: boolean) => confirmGate(p, id, now, ib, fresh, ia)
+assert.equal(gate(null, 'c1', 1100, true, dry, true), 'preview_first', 'no preview')
+assert.equal(gate(prev, 'c2', 1100, true, dry, true), 'preview_first', 'another restore point')
+assert.equal(gate(prev, 'c1', 1000 + REWIND_PREVIEW_TTL_MS + 1, true, dry, true), 'preview_first', 'expired')
+assert.equal(gate(prev, 'c1', 1100, false, dry, true), 'busy', 'busy before')
+assert.equal(gate(prev, 'c1', 1100, true, dry, false), 'busy', 'busy after the dry run')
+assert.equal(gate(prev, 'c1', 1100, true, null, true), 'files_changed', 'dry run unavailable')
+assert.equal(gate(prev, 'c1', 1100, true, { ...dry, canRewind: false }, true), 'files_changed', 'cannot rewind now')
+assert.equal(gate(prev, 'c1', 1100, true, { ...dry, filesChanged: ['a.ts'] }, true), 'files_changed', 'file list changed')
+assert.equal(gate(prev, 'c1', 1100, true, { ...dry, insertions: 9 }, true), 'files_changed', 'line counts changed')
+assert.equal(gate(prev, 'c1', 1100, true, { ...dry, filesChanged: ['a.ts', 'b.ts'] }, true), 'go', 'same files in another order')
+assert.match(llm, /async rewindToPrompt[\s\S]*?#persistentQuery[\s\S]*?#promptCheckpoints\.includes/, 'rewindToPrompt is persistent-only and prompt-only')
 assert.match(llm, /rewindFiles\(checkpointId, \{ dryRun: true \}\)/, 'preview is a dry run')
 assert.match(llm, /callbacks\.onCheckpoint\(msg\.uuid, realPromptText\(msg\)\)/, 'the persistent session (direct and pipeline) records prompt restore points')
 assert.match(llm, /unknown restore point/,'only a recorded prompt checkpoint can be previewed')
 assert.match(handler, /Files changed since the preview/, 'a confirm re-checks the file list')
-assert.match(llm, /cleanTurnText\(previewUserText/, 'restore point text is sanitized')
-assert.equal(cleanTurnText('[time: 2026-12-03 10:00 local] fix the bug', 'user'), 'fix the bug', 'typed turns match their chat row')
-assert.ok(!cleanTurnText('[NOTIFICATION] spoke report', 'user'), 'injected turns are not restore points')
+assert.match(llm, /userEchoText\(previewUserText/, 'restore point text matches the chat row echo')
+assert.equal(userEchoText('[time: 2026-12-03 10:00 local] fix the bug'), 'fix the bug', 'typed turns match their chat row')
+assert.ok(!userEchoText('[NOTIFICATION] spoke report'), 'injected turns are not restore points')
 console.log('rewind-files: ok')

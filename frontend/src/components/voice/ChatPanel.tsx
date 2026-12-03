@@ -31,6 +31,7 @@ export function ChatPanel({
   promptCheckpoints,
   fileRestore,
   onRestoreStep,
+  canPostToX,
   corner,
 }: {
   messages: ChatMessage[]
@@ -49,6 +50,8 @@ export function ChatPanel({
   reviewMode?: boolean
   promptCheckpoints?: PromptCheckpoint[]
   fileRestore?: FileRestoreState | null
+  /** Posting to X is offered only in a public project (#779). */
+  canPostToX?: boolean
   onRestoreStep?: (step: 'preview' | 'confirm' | 'close', checkpointId: string) => void
   // The call controls over the transcript: bottom-right below lg (the transcript
   // keeps bottom room for it), top-right on lg+ (the transcript keeps a right gutter).
@@ -163,7 +166,7 @@ export function ChatPanel({
           </svg>
         </button>
       )}
-      <KeyMomentsRail rows={allRows} scrollRef={scrollRef} replayAt={replayAt} onReplay={setReplayAt} promptCheckpoints={promptCheckpoints} fileRestore={fileRestore} onRestoreStep={onRestoreStep} />
+      <KeyMomentsRail rows={allRows} scrollRef={scrollRef} replayAt={replayAt} onReplay={setReplayAt} promptCheckpoints={promptCheckpoints} fileRestore={fileRestore} onRestoreStep={onRestoreStep} canPostToX={canPostToX} />
       {corner && <div className="absolute bottom-3 right-3 lg:bottom-auto lg:top-2 lg:right-2 z-20">{corner}</div>}
       <div
         ref={scrollRef}

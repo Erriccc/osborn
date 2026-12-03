@@ -4680,6 +4680,7 @@ function VoiceRoomInner({
           promptCheckpoints={promptCheckpoints}
           fileRestore={fileRestore}
           onRestoreStep={handleRestoreStep}
+          canPostToX={projectMode === 'public'}
           corner={<CallPill muted={shownMuted} onToggleMute={toggleMute} onEnd={onDisconnect ? handleEnd : undefined} sharing={screenSharing} onToggleShare={canShareScreen ? toggleScreenShare : undefined} shareUnsupported={canShareScreen === false} />}
         />
 
