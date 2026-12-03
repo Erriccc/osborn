@@ -43,3 +43,11 @@ export const afterAnalyserBuild = (st: AgentTrackState, track: unknown, ok: bool
   const logFailure = !ok && !!track && st.failedFor !== track
   return { next: { ...st, triedAt: now, analysed: ok ? track : null, failedFor: logFailure ? track : st.failedFor }, logFailure }
 }
+
+/** Browser duck restore rule (#720 item 4); must equal agent/src/duck.ts duckRestoreMs (agent/tests/duck.test.ts checks). Voice shorter than SUSTAINED_MS was a click or echo: restore at once; sustained speech holds, so a pause mid-sentence keeps the duck. */
+export const SUSTAINED_MS = 600
+export const QUIET_HOLD_MS = 1200
+export const FALSE_TRIGGER_HOLD_MS = 250
+export const duckRestoreHoldMs = (voicedMs: number) => (voicedMs >= SUSTAINED_MS ? QUIET_HOLD_MS : FALSE_TRIGGER_HOLD_MS)
+/** After a restore, lift the echo floor only for a short burst, or while the agent is still audible (a real barge-in stops it). */
+export const shouldLiftOnRestore = (voicedMs: number, agentAudible: boolean) => voicedMs < SUSTAINED_MS || agentAudible
