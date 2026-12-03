@@ -1235,6 +1235,7 @@ function VoiceRoomInner({
     let lastLevelPub = 0
 
     // Log a missing agent track / setVolume once per state change, not per frame.
+    // iOS/iPadOS: WebKit ignores el.volume, so the duck there is the agent's (agent/src/duck.ts); no Web Audio mix (#881 muted the agent on swipe-away).
     let lastMissing: string | null = null
     const applyVolume = (v: number, quiet = false) => {
       const t = agentAudioTrackRef.current as { setVolume?: (v: number) => void } | null
@@ -2943,7 +2944,7 @@ function VoiceRoomInner({
         // A named sub-agent finished (#212): persisted by the agent, rebuilt on reload by buildPriorItems.
         const at = typeof data.at === 'string' ? data.at : new Date().toISOString()
         setMessages(prev => [...prev, agentResultRow(`agent-result-${Date.now()}-${Math.random()}`, {
-          agent: String(data.agent), ...(data.role ? { role: String(data.role) } : {}), result: data.result, at,
+          agent: String(data.agent), ...(data.role ? { role: String(data.role) } : {}), result: data.result, at, ...(data.checkedBy ? { checkedBy: String(data.checkedBy) } : {}),
         })])
       } else if (data.type === 'steward_gate') {
         // The steward sign-off gate advised on or refused a commit / push / PR. Persisted by the agent (#254).
@@ -5033,15 +5034,6 @@ function VoiceRoomInner({
                 </div>
                 <AudioControls compact />
               </div>
-
-              {/* Sessions */}
-              <button onClick={() => { handleLoadSessions(); setShowMobileMenu(false) }}
-                className="w-full flex items-center gap-3 px-3 py-3 rounded-xl hover:bg-gray-800 transition-colors text-left">
-                <svg className="w-5 h-5 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-                </svg>
-                <span className="text-sm text-gray-200">Session History</span>
-              </button>
 
               {/* No Disconnect row (3-6-9, 2026-10-24): the red End pill is a
                   permanent primary control in the composer strip, so a tray

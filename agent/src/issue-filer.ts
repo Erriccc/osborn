@@ -16,7 +16,7 @@ import { envWholeNumber } from './env-keys.js'
 import { outboundText, type FollowThroughItem, type KnownIssue } from './follow-through-client.js'
 import { getIssueFilerPrompt } from './prompts.js'
 
-const MODEL = 'claude-haiku-5-5'
+export const MODEL = 'claude-haiku-5-5'
 const FILER_TIMEOUT_MS = 20_000
 const MAX_TOKENS = 1500
 

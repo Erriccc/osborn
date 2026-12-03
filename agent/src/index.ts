@@ -55,6 +55,7 @@ import { createGunzip } from 'node:zlib'
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = dirname(__filename)
 import { createPatch } from 'diff'
+import { writeSessionSlides } from './session-slides.js'
 import { loadConfig, getMcpServers, getEnabledMcpServerNames, getVoiceMode, getDirectConfig, listSessions, listAllClaudeSessions, extractCwd, slugToPath, getClaudeProjectsDir, getSessionDir, invalidateSessionListCache, getMostRecentSessionId, sessionExists, cleanupOrphanedMetadata, getSessionSummary, getConversationHistory, ensureSessionWorkspace, getSessionWorkspace, getMcpServerStatusList, buildMcpServersForKeys, listWorkspaceArtifacts, listLibraryFiles, type VoiceMode, type SessionInfo, type SessionSummary } from './config.js'
 import { isSafeArtifactPath } from './lib/safe-artifact-path.js'
 import { cleanupHousekeeping } from './housekeeping.js'
@@ -73,16 +74,17 @@ import { statusManager } from './status-manager.js'
 import { outboundText } from './follow-through-client.js'
 import { loopIds, noticeThrottled, pendingPoints, appendLoopRecord, appendQueuedLoop, markQueuedStarted, pendingDeliveries, staleWork, expiredWork, interruptedWork, readLoopRecords, workLedgerEnabled } from './loops-ledger.js'
 import { makeOfferer } from './loops-offer.js'
-import { canDemote, decideNextSession, planSwitch, resolveSessionCwd, keepNonConversationItems, recoverySessionId as pickRecoverySessionId, warmParkKey, sessionMessagesDir, createSwitchGuard, scanSlugCwd, connectWorkingDir } from './session-switch.js'
+import { decideNextSession, planSwitch, resolveSessionCwd, keepNonConversationItems, recoverySessionId as pickRecoverySessionId, warmParkKey, sessionMessagesDir, createSwitchGuard, scanSlugCwd, connectWorkingDir } from './session-switch.js'
 import { confirmGate, dryRunKey, REWIND_PREVIEW_TTL_MS, type RewindPreviewed } from './rewind-confirm.js'
 import { createSmitheryProxy, destroySmitheryProxy, parseSmitheryUrl, isSmitheryUrl, SmitheryAuthorizationError } from './smithery-proxy.js'
 import { DIRECT_MODE_PROMPT, PHONE_PERMISSION_DENIED, getSpokeReport, getUndeliveredNote, getInterruptedWorkNote, getNoiseCancelNote, getDroppedUnspokenNote, getUnheardGapNote, getOpenPointsNote } from './prompts.js'
-import { MCP_CATALOG, readApprovalMode, isProjectMode, projectModeOf, writeApprovalMode, writeProjectMode, writeCrossProjectRecall, isRepoSlug } from './config.js'
+import { MCP_CATALOG, readApprovalMode, isProjectMode, projectModeOf, readPublicSince, writeApprovalMode, writeProjectMode, writeCrossProjectRecall, isRepoSlug, type ProjectMode } from './config.js'
 import { launchLibraryOnSessionEnd, launchLibrarySweep, librarySweepHealth, setLibraryLiveSessions, isContentLensEnabled, launchLoopsFlush, flushLastSessionThenExit } from './content/lens-launch.js'
 import { hasContentModelKey } from './content/content-llm.js'
 import { resolveIngestConfig } from './content/lens-ingest.js'
 import { storeExists, openStore, recentRows, crossProjectRecallState, setCrossProjectRecall } from './session-store.js'
 import { readCompactionMarkers } from './compaction-log.js'
+import { writeOutcomes } from './outcomes.js'
 import { readStewardRecords, stewardPushRecords, stewardServedRecords } from './steward-verdict.js'
 import { createInterimRelay, wordCount } from './interim-relay.js'
 import { sessionListEntry, cleanHistoryRows, userEchoText, TypedEchoTracker, ClientNoteQueue, parseFavoriteChanged, parseLegacyFavoriteNotice } from './transcript-wiring.js'
@@ -97,18 +99,19 @@ import { installDuck, DUCK_LEVEL, duckRestoreMs } from './duck.js'
 import { meetingAddressing, isRoutableTarget } from './meeting-addressing.js'
 import { listSecretStatus, setSecrets, deleteSecret } from './secrets-store.js'
 import { AGENT_SELF_IDENTITY, CONNECT_ROOM_MAX_BODY, PHONE_ACTION_TYPES, PHONE_KEYPAD_APPROVALS_ENABLED, PHONE_TOOLS_ENABLED, checkControlSender, handlePhoneKeypad, isPhoneCallLive, isViewerIdentity, MEETING_CANVAS_IDENTITY, roomOccupants, VIEWER_IDENTITY_PREFIX, isPhoneRoomName, phoneAnswerAllowed, phoneRequestRoute, planConnectRoom, readBodyCapped, resolveJoin, userIdFromMetadata } from './data-sender-auth.js'
-import { SlotRegistry, buildSlotEnv, cleanUpSlotOnFailure, moveListeners, type SessionSlot as SlotRecord } from './slot-manager.js'
+import { SlotRegistry, buildSlotEnv, cleanUpSlotOnFailure, type SessionSlot as SlotRecord } from './slot-manager.js'
 import { PHONE_CODE_HANGUP_GRACE_MS, PHONE_CODE_TIMEOUT_MS, addCodeDigit, checkPhoneCode, heldCode, isPhoneLinePlayer as isLinePlayer, offerPhoneCode, phoneCallerAdmission, phoneCodeAction, removePhoneCaller } from './phone-code.js'
 import { alwaysScope, answerPending, answerPendingWithoutId, approvalModeAnnouncement, approvalModeLabel, autoApproval, describePermission, isAlwaysAllowed, isApprovalMode, newSessionAllows, phoneApprovalPrompt, speakablePermission, type ApprovalMode, type PermissionAnswer } from './approval-policy.js'
-import { filingRepo } from './loops-flush.js'
+import { filingRepo, sweepDue } from './loops-flush.js'
 import { filerApiKey, filerDailyCap } from './issue-filer.js'
+import { matchFilingCommand, planFiling, filingAnswer, sayFilingChanged, noRepoNotice, type FilingPending } from './filing-voice.js'
 import { isFilingQuestion, sayFiling, matchVoiceAction, phoneMayChangeMode, promptHeard, sayBlocked, sayModeChanged, sayOutputs, saySessions, sayStatus, saySwitchOutcome, type SessionChoice, type VoiceAction } from './phone-voice-actions.js'
 import { readVolumeSyncStatus } from './volume-sync-status.js'
 import { llm } from '@livekit/agents'
 import { z } from 'zod'
 import { closeSessionBounded } from './lib/settle-within.js'
 import { markTranscript, markReplay, markUserState, markSay, markAudio } from './turn-timing.js'
-import { speechTimeline, speechTimelineHold } from './speech-timeline.js'
+import { rambleDelayMs, speechTimeline, speechTimelineHold } from './speech-timeline.js'
 
 // ============================================================
 // PIPELINE MODE: STT (Deepgram) → Claude Agent SDK → TTS
@@ -183,7 +186,7 @@ const STORE_REPLY_TYPES: Record<string, string> = {
 // core prompts, the user's skills and the catalog. Neither answers every site's CORS. The
 // room view's token route (#383) is guarded the same way: its token hears every broadcast.
 const STORE_WRITE_PATHS = new Set(['/skills/fork', '/skills/remove', '/store/install'])
-const STORE_PATHS = new Set([...STORE_WRITE_PATHS, '/packets', '/credits', '/maintainer-runs', '/skills', '/skills/content', '/store/catalog', '/store/entry', '/match/repos', '/agents', '/view-token', '/project-filing', '/recall-scope', '/backlog'])
+const STORE_PATHS = new Set([...STORE_WRITE_PATHS, '/packets', '/credits', '/maintainer-runs', '/skills', '/skills/content', '/store/catalog', '/store/entry', '/match/repos', '/agents', '/view-token', '/project-filing', '/recall-scope', '/backlog', '/slides'])
 
 // Skills shipped with the package (core: maintained by Voice Native).
 const PKG_SKILLS_DIR = join(__dirname, '..', '.claude', 'skills')
@@ -232,6 +235,12 @@ function changeSkill(op: 'add' | 'fork' | 'remove', name: unknown, arg?: unknown
 }
 
 // Generate a short, user-friendly room code
+/** Session ended: write its per-request outcome records (#843), local only, never throws. */
+function launchSessionEnd(sessionId: string | null | undefined, cwd: string | undefined, ...rest: [string, string[]?]): void {
+  launchLibraryOnSessionEnd(sessionId, cwd, ...rest)
+  if (sessionId && cwd) setImmediate(() => { try { writeOutcomes(sessionId, cwd) } catch (err) { console.warn('⚠️ outcomes: write failed:', err instanceof Error ? err.message : err) } })
+}
+
 function generateRoomCode(): string {
   const chars = 'abcdefghjkmnpqrstuvwxyz23456789'
   let code = ''
@@ -389,6 +398,21 @@ let canvasKey: string | null = null
 let projectDirHook: (() => string) | null = null
 /** Whether the project files to GitHub and where: the follow-through route's own target (`filingRepo`). */
 const filingState = (cwd: string) => ({ on: projectModeOf(cwd) === 'public', ...filingRepo(cwd), ...(filerDailyCap() && !filerApiKey() ? { blocked: 'no-key' as const } : {}) })
+/**
+ * The one writer of a project's filing setting (Settings route, the Privacy picker, voice): a {repo} links and turns
+ * filing on, a {mode} sets it, and public with no repo to file to is refused.
+ */
+function applyProjectFiling(dir: string, c: { mode: ProjectMode } | { repo: string }): { ok: true } | { ok: false; status: 400 | 409 | 500; error: string } {
+  if ('repo' in c) {
+    if (!isRepoSlug(c.repo)) return { ok: false, status: 400, error: 'repo must look like owner/name' }
+    if (!writeProjectMode(dir, 'public', undefined, undefined, c.repo)) return { ok: false, status: 500, error: 'config.yaml could not be written' }
+  } else {
+    if (c.mode === 'public' && !filingState(dir).repo) return { ok: false, status: 409, error: 'no repo to file to: confirm one first' }
+    if (!writeProjectMode(dir, c.mode)) return { ok: false, status: 500, error: 'config.yaml could not be written' }
+  }
+  console.log(`🕶️ Project filing: ${JSON.stringify(filingState(dir))}`)
+  return { ok: true }
+}
 // Read-only room view (#383): what the live session is doing, and with
 // `withToken` a hidden, subscribe-only LiveKit token (`viewer-*`) to watch its
 // broadcast stream. Null when no room is live. Set from main().
@@ -893,14 +917,10 @@ function startApiServer(workingDir: string, port: number): void {
       if (storeRefused()) return
       let body: any
       try { body = JSON.parse((await readBodyCapped(req.iterator({ destroyOnReturn: false }), 4096)) ?? '') } catch { return reply(400, { error: 'bad request' }) }
-      if (body?.repo !== undefined) {
-        if (!isRepoSlug(body.repo)) return reply(400, { error: 'repo must look like owner/name' })
-        if (!writeProjectMode(dir, 'public', undefined, undefined, body.repo)) return reply(500, { error: 'config.yaml could not be written' })
-      } else if (isProjectMode(body?.mode)) {
-        if (body.mode === 'public' && !filingState(dir).repo) return reply(409, { error: 'no repo to file to: confirm one first' })
-        if (!writeProjectMode(dir, body.mode)) return reply(500, { error: 'config.yaml could not be written' })
-      } else return reply(400, { error: 'send {mode} or {repo}' })
-      console.log(`🕶️ Project filing: ${JSON.stringify(filingState(dir))}`)
+      const applied = body?.repo !== undefined ? applyProjectFiling(dir, { repo: body.repo })
+        : isProjectMode(body?.mode) ? applyProjectFiling(dir, { mode: body.mode }) : null
+      if (!applied) return reply(400, { error: 'send {mode} or {repo}' })
+      if (!applied.ok) return reply(applied.status, { error: applied.error })
       return reply(200, { ...filingState(dir), dir })
     }
 
@@ -919,6 +939,19 @@ function startApiServer(workingDir: string, port: number): void {
       if (typeof body?.key !== 'string' || (body?.state !== 'done' && body?.state !== 'dismissed')) return reply(400, { error: 'send {key, state: done|dismissed}' })
       if (!setBacklogState(dir, body.key, body.state, 'session')) return reply(409, { error: 'unknown item or no change' })
       return reply(200, { dir, items: readProjectBacklog(dir) })
+    }
+
+    if (url.pathname === '/slides') {
+      // "Make slides" (#835): POST {session} writes slides.html from that session's spec.md findings into its workspace (the Outputs drawer lists it).
+      if (unauthorized()) return
+      if (req.method !== 'POST') return reply(405, { error: 'method not allowed' })
+      if (storeRefused()) return
+      let body: any
+      try { body = JSON.parse((await readBodyCapped(req.iterator({ destroyOnReturn: false }), 1024)) ?? '') } catch { return reply(400, { error: 'bad request' }) }
+      if (typeof body?.session !== 'string' || !/^[a-zA-Z0-9._-]{1,100}$/.test(body.session)) return reply(400, { error: 'send {session}' })
+      const out = writeSessionSlides(projectDirHook?.() ?? workingDir, body.session)
+      if (out.ok === false) return reply(out.reason === 'write-failed' ? 500 : 409, { error: out.reason })
+      return reply(200, { path: out.path, slides: out.slides, ms: out.ms })
     }
 
     if (url.pathname === '/recall-scope') {
@@ -2714,12 +2747,6 @@ async function main() {
     hostActive = false
     hostSessionId = null
     hostWorkingDir = null
-    // A session a switch left running (#832) stops with the hang-up: say so on the phone, never silently.
-    const stopped = slots.values().filter((x: any) => x.demoted && !(x.llm?.busyState?.()?.idle ?? true)).map((x: any) => basename(x.workingDir))
-    if (stopped.length > 0) {
-      console.warn(`🛑 Hang-up stopped work a switch left running: ${stopped.join(', ')}`)
-      void notifyPhone(`Osborn stopped work left running in ${stopped.join(', ')} when the call ended. Reconnect and switch back to continue it.`)
-    }
     slots.releaseAll()
   }
 
@@ -2891,6 +2918,15 @@ async function main() {
       void launchLoopsFlush('drain', 'startup')
     } catch { /* fail-open */ }
   }, 120_000).unref()
+  // Periodic sweep (#452): ledgers the live flush missed. Ticks every 5 min; files every 25 min while a session is connected, else daily.
+  let lastLoopsSweep = Date.now()
+  setInterval(() => {
+    try {
+      if (!sweepDue(Date.now(), lastLoopsSweep, !!currentLLM)) return
+      lastLoopsSweep = Date.now()
+      void launchLoopsFlush({ sweep: liveSessionIds() }, 'sweep')
+    } catch { /* fail-open */ }
+  }, 5 * 60_000).unref()
 
   // The outbound events createDirectSession() OWNS the wiring for. Stripped on
   // every (re-)wire so a re-attached subprocess ends up with exactly one
@@ -2977,7 +3013,7 @@ async function main() {
       } catch (err) {
         console.error(`❌ killWarm(${reason}) abort failed:`, err instanceof Error ? err.message : err)
       } finally {
-        launchLibraryOnSessionEnd(warmSessionId, (warmLLM as any)?.workingDirectory || workingDir, `warm_${reason}`)
+        launchSessionEnd(warmSessionId, (warmLLM as any)?.workingDirectory || workingDir, `warm_${reason}`)
       }
     }
     if (warmLLM) console.log(`🧊 [KEEP-WARM] freed warm slot (${reason})`)
@@ -3177,7 +3213,7 @@ async function main() {
     } catch (err) {
       console.error(`❌ killCurrentLLM(${reason}) failed:`, err instanceof Error ? err.message : err)
     } finally {
-      launchLibraryOnSessionEnd(warmParkKey(currentLLM as any), (currentLLM as any)?.workingDirectory || workingDir, reason)
+      launchSessionEnd(warmParkKey(currentLLM as any), (currentLLM as any)?.workingDirectory || workingDir, reason)
     }
   }
 
@@ -3193,54 +3229,6 @@ async function main() {
     })
     // A named sub-agent's return (#212): the focused chat only; a background slot keeps it in its own sidecar.
     if (!slotId) events.on('agent_result', (r: any) => { sendToFrontend({ type: 'agent_result', ...r }).catch(() => {}) })
-  }
-
-  // A background slot's output → the frontend, tagged with its slot id; never TTS or voice. Used by a spawned
-  // slot (its own emitter) and a demoted foreground session (its ClaudeLLM's events, #832).
-  function wireSlotEvents(slotId: string, emitter: import('node:events').EventEmitter): void {
-    emitter.on('assistant_text', ({ text }: { text: string }) => {
-      sendToFrontend({ type: 'claude_output', slotId, text }).catch(() => {})
-    })
-    emitter.on('tool_use', ({ name, input, agentRole }: any) => {
-      sendToFrontend({ type: 'tool_use', slotId, name, input, agentRole }).catch(() => {})
-    })
-    emitter.on('tool_result', ({ name, response, agentRole }: any) => {
-      sendToFrontend({ type: 'tool_result', slotId, name, response, agentRole }).catch(() => {})
-    })
-    emitter.on('tool_blocked', ({ name, reason }: any) => {
-      sendToFrontend({ type: 'tool_blocked', slotId, name, reason }).catch(() => {})
-    })
-    emitter.on('session_id', ({ sessionId: sid }: { sessionId: string }) => {
-      sendToFrontend({ type: 'background_session_ready', slotId, sessionId: sid }).catch(() => {})
-    })
-    // P1: a real dispatch finished — notify the frontend. The [BACKGROUND_INIT]
-    // ack also fires assistant_result, so gate on dispatchInFlight to skip it.
-    emitter.on('assistant_result', ({ text }: { text: string }) => {
-      const slot = slots.get(slotId)
-      if (!slot) return
-      // The [BACKGROUND_INIT] kickoff also fires assistant_result and, on the cold-spawn
-      // dispatch path, can arrive AFTER dispatchInFlight was set. Consume that first result
-      // as the kickoff ack so it's never mis-reported as (and never clobbers) the dispatch's
-      // real answer.
-      if (!slot.kickoffDone) { slot.kickoffDone = true; return }
-      if (!slot.dispatchInFlight) return  // only notify for a real dispatched instruction
-      slot.dispatchInFlight = false
-      sendToFrontend({ type: 'background_update', sessionId: slotId, stage: 'done', summary: (text || '').trim().slice(0, 500) }).catch(() => {})
-    })
-  }
-
-  // A headless slot's cold-start options (see spawnBackgroundSession for why each is set).
-  function slotSdkOptions(sessionId: string, slotWorkingDir: string) {
-    const bgEnv = buildSlotEnv(process.env)
-    return {
-      cwd: slotWorkingDir,
-      resume: sessionId,
-      permissionMode: 'bypassPermissions' as const,
-      enableFileCheckpointing: false,
-      settingSources: ['project', 'user'] as any,
-      settings: NO_CREDIT_SETTINGS,
-      env: { ...bgEnv, OSBORN_RECALL_SCOPE: slotWorkingDir },
-    }
   }
 
   // ============================================================
@@ -3289,7 +3277,21 @@ async function main() {
     const { EventEmitter: SlotEventEmitter } = await import('node:events')
     const bgEmitter = new SlotEventEmitter()
 
-    wireSlotEvents(slotId, bgEmitter)
+    bgEmitter.on('assistant_text', ({ text }: { text: string }) => {
+      sendToFrontend({ type: 'claude_output', slotId, text }).catch(() => {})
+    })
+    bgEmitter.on('tool_use', ({ name, input, agentRole }: any) => {
+      sendToFrontend({ type: 'tool_use', slotId, name, input, agentRole }).catch(() => {})
+    })
+    bgEmitter.on('tool_result', ({ name, response, agentRole }: any) => {
+      sendToFrontend({ type: 'tool_result', slotId, name, response, agentRole }).catch(() => {})
+    })
+    bgEmitter.on('tool_blocked', ({ name, reason }: any) => {
+      sendToFrontend({ type: 'tool_blocked', slotId, name, reason }).catch(() => {})
+    })
+    bgEmitter.on('session_id', ({ sessionId: sid }: { sessionId: string }) => {
+      sendToFrontend({ type: 'background_session_ready', slotId, sessionId: sid }).catch(() => {})
+    })
     // A failed resume or a crash in the background consumer (claude-llm #startBackgroundConsumer
     // catch): abort the slot and drop it so it stops holding a cap seat, then tell the frontend so
     // its "Spawning…" clears instead of hanging forever.
@@ -3298,6 +3300,20 @@ async function main() {
       else console.error(`❌ Background slot ${slotId.substring(0, 8)}: consumer error — ${data?.message}`)
       sendToFrontend({ type: 'background_session_error', slotId, error }).catch(() => {})
       armAloneTimer()
+    })
+    // P1: a real dispatch finished — notify the frontend. The [BACKGROUND_INIT]
+    // ack also fires assistant_result, so gate on dispatchInFlight to skip it.
+    bgEmitter.on('assistant_result', ({ text }: { text: string }) => {
+      const slot = slots.get(slotId)
+      if (!slot) return
+      // The [BACKGROUND_INIT] kickoff also fires assistant_result and, on the cold-spawn
+      // dispatch path, can arrive AFTER dispatchInFlight was set. Consume that first result
+      // as the kickoff ack so it's never mis-reported as (and never clobbers) the dispatch's
+      // real answer.
+      if (!slot.kickoffDone) { slot.kickoffDone = true; return }
+      if (!slot.dispatchInFlight) return  // only notify for a real dispatched instruction
+      slot.dispatchInFlight = false
+      sendToFrontend({ type: 'background_update', sessionId: slotId, stage: 'done', summary: (text || '').trim().slice(0, 500) }).catch(() => {})
     })
     // Wire up the LLM's internal EventEmitter so hook-emitted events also flow.
     bgLLM.events.on('session_id', (data: any) => bgEmitter.emit('session_id', data))
@@ -3320,7 +3336,17 @@ async function main() {
     // and intentionally run on the machine's Claude subscription (Tier 1), same as the
     // foreground session — the "never use the subscription" rule is reserved for the
     // future autonomous cron/event background primitive, not these.
-    const bgSdkOptions = slotSdkOptions(sessionId, slotWorkingDir)
+    const bgEnv = buildSlotEnv(process.env)
+
+    const bgSdkOptions = {
+      cwd: slotWorkingDir,
+      resume: sessionId,
+      permissionMode: 'bypassPermissions' as const,
+      enableFileCheckpointing: false,
+      settingSources: ['project', 'user'] as any,
+      settings: NO_CREDIT_SETTINGS,
+      env: { ...bgEnv, OSBORN_RECALL_SCOPE: slotWorkingDir },
+    }
 
     // P1: persist the cold-start emitter + sdkOptions on the slot so a later
     // dispatch_background can reuse them. CRITICAL: pushMessage's fast path
@@ -3374,7 +3400,6 @@ async function main() {
       try { await spawnBackgroundSession(targetSessionId, opts.cwd) } catch (err) { return fail(err instanceof Error ? err.message : String(err)) }
     }
     const slot = slots.get(targetSessionId)
-    if (slot?.demoted) return fail('That session was left running by a switch: switch back to it to send it work')
     if (!slot || !slot.emitter || !slot.sdkOptions) return fail('Slot not ready')
     if (opts.report) {
       if (slot.reportPending) return fail('That project is already working on an earlier dispatch')
@@ -3409,12 +3434,9 @@ async function main() {
 
   // The slot's whole turn (writer chain included) is over when busyState().idle, as keepWorkingAfterLeave
   // reads it. The report is a hub turn when a person is in the room, else a phone notice.
-  // Written to the hub's own ledger, not currentLLM: a hang-up parks the brain and nulls it.
-  function hubLedgerWrite(hub: { sid: string; cwd: string } | undefined, rec: Parameters<typeof appendLoopRecord>[2]): void {
-    if (hub && workLedgerEnabled()) appendLoopRecord(hub.sid, hub.cwd, { ...rec, source: 'inferred', origin: 'tool', fg: true })
-  }
   function reportSlotWhenIdle(slot: SessionSlot, project: string, spawned: boolean, workId?: string, hub?: { sid: string; cwd: string }): void {
-    const hubWrite = (rec: Parameters<typeof appendLoopRecord>[2]) => hubLedgerWrite(hub, rec)
+    // Written to the hub's own ledger, not currentLLM: a hang-up parks the brain and nulls it.
+    const hubWrite = (rec: Parameters<typeof appendLoopRecord>[2]) => { if (hub && workLedgerEnabled()) appendLoopRecord(hub.sid, hub.cwd, { ...rec, source: 'inferred', origin: 'tool', fg: true }) }
     let last = ''
     slot.reportPending = true
     const onResult = ({ text }: { text: string }) => { if (text) last = text }
@@ -3427,12 +3449,6 @@ async function main() {
       clearInterval(poll)
       slot.emitter.off('assistant_result', onResult)
       slot.reportPending = false
-      // Switched back to (#832): the work now runs in the focused session, where the user sees it; nothing to report.
-      if (gone && slot.reattached) {
-        console.log(`📬 [DISPATCH] ${project} re-attached to the foreground; no report`)
-        if (workId) hubWrite({ kind: 'work_dropped', id: workId, reason: 'reattached' })
-        return
-      }
       // A hang-up or stop releases the slot on purpose; only a crash is a failure.
       const status = timedOut ? 'timed_out' : !gone ? 'done' : slot.released ? 'stopped' : 'failed'
       // This dispatch made the slot, so it frees the seat (a spoke stays open only when the panel opened it).
@@ -3541,7 +3557,7 @@ async function main() {
       currentLLM.chat({ chatCtx: ctx })
     } catch (err) { console.warn(`⚠️ Open-points surfacing failed: ${(err as Error).message}`) }
   }
-  setInterval(() => { surfaceUndelivered(); surfaceUnheard(); surfaceOpenPoints() }, 15_000).unref()
+  setInterval(() => { surfaceUndelivered(); surfaceUnheard(); surfaceOpenPoints(); tellNoRepoOnce() }, 15_000).unref()
 
   // The hub's `dispatch` tool (dispatch.ts, dispatch-tool.ts): an in-process MCP tool, so a call is structured
   // input that the permission dialog describes as it will run. Not in allowedTools, so canUseTool and the
@@ -3606,6 +3622,7 @@ async function main() {
   // to every permission request (browser and phone calls).
   let approvalMode: ApprovalMode = readApprovalMode()
   let userState = 'listening'  // Track user speech state for queue safety
+  let endpointBaseMs = 500  // the base end-of-turn gap (OSBORN_ENDPOINT_MIN_DELAY_MS), set where the session is built; a long ramble extends it (#581)
   let currentVoiceMode: VoiceMode = voiceMode  // Track active voice mode for data handlers
   // Authenticated Supabase userId from participant metadata. Used to scope
   // workspace artifact uploads to the owner's prefix in Supabase Storage.
@@ -4880,10 +4897,10 @@ async function main() {
   // SESSION SWITCH EXECUTOR (#74)
   // One path for every in-place switch (switch_session, and resume_session /
   // continue_session / session_selected while a query is live). Decision +
-  // plan are pure (session-switch.ts). A busy session is demoted to a background
-  // slot (#832, canDemote / handOverInner); without demote: FINISH-THEN-SWITCH,
-  // a busy session is never closed unless the user forces it ("Switch now"); the
-  // switch is deferred until it goes idle.
+  // plan are pure (session-switch.ts). Interim: FINISH-THEN-SWITCH — a busy
+  // session is never closed unless the user forces it ("Switch now"); the
+  // switch is deferred until it goes idle. demoteSupported:false until the
+  // background-on-leave (swap) work ships.
   // ============================================================
   let pendingSwitch: {
     target: string
@@ -4940,88 +4957,6 @@ async function main() {
     not_found: 'Session not found',
   }
 
-  // ── Demote on leave / re-attach (#832) ──
-  // The voice AgentSession keeps the PipelineDirectLLM wrapper for its whole life; only its inner ClaudeLLM (the
-  // live Claude subprocess) changes hands. The voice listeners createDirectSession wired move with the wrapper's
-  // inner; a session left busy gets the slot wiring and keeps running in a background seat.
-  const SLOT_WIRED_EVENTS: readonly string[] = [...DIRECT_SESSION_WIRED_EVENTS, 'consumer_error']
-
-  // A demoted session's approval: the saved mode may answer it (never on a call); else it waits until the user switches back.
-  function holdSlotPermission(slotId: string, inner: any, cwd: string, d: { toolName: string; input?: any; requestId: string }): void {
-    const auto = inPhoneRoom() ? null : autoApproval(approvalMode, d.toolName, d.input || {}, cwd)
-    if (auto?.approve) {
-      console.log(`⚡ Background ${slotId.slice(0, 8)} auto-approved (${approvalMode}, ${auto.tier}): ${d.toolName}`)
-      inner.respondToPermission(true, undefined, d.requestId)
-      return
-    }
-    console.log(`✋ Background ${slotId.slice(0, 8)} waits on an approval for ${d.toolName}`)
-    void sendToFrontend({ type: 'system', text: `A background session (${basename(cwd)}) is waiting on your approval for ${d.toolName}. Switch back to it to answer.` })
-  }
-
-  /**
-   * Step 4 of performSessionSwitch for a demote or a re-attach. The voice moves onto the target's demoted slot
-   * (re-attach: same live subprocess, no cold start) or onto a fresh inner that cold-starts the target. The
-   * session left goes to a background slot when busy (demote; its result is reported through reportSlotWhenIdle
-   * and tracked in the target's work ledger), else it is closed. False = nothing changed (caller closes as before).
-   */
-  function handOverInner(target: string, cwd: string, plan: { reason: string; reattach?: boolean }, reply: typeof sendToFrontend): boolean {
-    const wrapper = currentLLM as any
-    if (typeof wrapper?.swapInner !== 'function' || typeof wrapper?.newInner !== 'function') return false
-    const left = wrapper.inner
-    const leftId = warmParkKey(left)
-    const leftCwd: string = left.workingDirectory || workingDir
-    const demote = plan.reason === 'demote'
-    if (demote && !leftId) return false
-    // The seat the plan counted must still be there (a re-attach frees the target's).
-    if (demote && !slots.admit(leftId!, { leaving: true, freeing: plan.reattach ? findSlotKey(target) : null }).ok) return false
-    let next: any
-    if (plan.reattach) {
-      const key = findSlotKey(target)
-      const back = key ? slots.get(key) : undefined
-      if (!back?.demoted) return false
-      slots.detach(key!, back)
-      for (const ev of SLOT_WIRED_EVENTS) back.llm.events.removeAllListeners(ev)
-      next = back.llm
-      console.log(`🔁 Re-attaching demoted session ${key!.slice(0, 8)} to the voice (no cold start)`)
-    } else {
-      next = wrapper.newInner({ ...userAgentOptions(), mcpServers: left.getMcpServers?.(), resumeSessionId: target, workingDirectory: cwd })
-      next.setTurbo?.(turboMode)
-    }
-    next.setPhoneCall?.(inPhoneRoom())
-    moveListeners(left.events, next.events, DIRECT_SESSION_WIRED_EVENTS)
-    wrapper.swapInner(next)
-    // A request the re-attached session held while in the background: shown again through the voice wiring.
-    const held = plan.reattach ? next.getPendingPermission?.() : null
-    if (held) next.events.emit('permission_request', held)
-
-    if (!demote) {
-      launchLibraryOnSessionEnd(leftId, leftCwd, 'session_switch', [...liveSessionIds(), target])
-      cancelPushOf(left)
-      left.resetForSessionSwitch()
-      return true
-    }
-    const slot = slots.add({ id: leftId!, llm: left, isFocused: false, workingDir: leftCwd, emitter: left.events, kickoffDone: true, demoted: true })
-    wireSlotEvents(leftId!, left.events)
-    forwardStewardEvents(left.events, leftId!)
-    left.events.on('permission_request', (d: any) => holdSlotPermission(leftId!, left, leftCwd, d))
-    cleanUpSlotOnFailure(left.events, slots, slot, ({ error }) => {
-      console.error(`❌ Demoted session ${leftId!.slice(0, 8)}: ${error}`)
-      void sendToFrontend({ type: 'background_session_error', slotId: leftId, error })
-      armAloneTimer()
-    })
-    const pending = left.getPendingPermission?.()
-    if (pending) { cancelPushOf(left); holdSlotPermission(leftId!, left, leftCwd, pending) }
-    // Work ledger: the session switched to tracks the work left running until its result is told.
-    const project = basename(leftCwd)
-    const workId = loopIds.work(`demote:${project}:${Date.now().toString(36)}`)
-    const hub = { sid: target, cwd }
-    hubLedgerWrite(hub, { kind: 'work_opened', id: workId, owner: `local:${project}`, via: 'dispatch', text: outboundText(`Left running in ${project} (session ${leftId!.slice(0, 8)})`) })
-    reportSlotWhenIdle(slot, project, true, workId, hub)  // finished work frees its seat, as a spoke's does
-    void reply({ type: 'background_session_spawned', slotId: leftId, workingDir: leftCwd })
-    console.log(`🔲 Demoted session ${leftId!.slice(0, 8)} to a background slot (${slots.size}/${slots.max}); it keeps working`)
-    return true
-  }
-
   /**
    * Legacy entry points (resume_session / continue_session / session_selected)
    * only ARMED a resume id. With a live query that runs a different session,
@@ -5032,8 +4967,6 @@ async function main() {
    */
   function liveSwitchNeeded(target: string): boolean {
     if (!currentLLM || !target) return false
-    // A background slot runs the target: only the executor stops or re-attaches it (never a second process on its JSONL).
-    if (findSlotKey(target)) return true
     const llmAny = currentLLM as any
     if (!llmAny.hasSession?.()) return false
     const busy = llmAny.busyState?.() ?? { idle: true }
@@ -5070,21 +5003,12 @@ async function main() {
       hasLiveQuery: !!llmAny.hasSession?.(),
       turnInFlight: !busy.idle,
     })
-    // Demote on leave (#832): the busy session being left keeps working in a background seat. A seat is
-    // freed by a demoted target moving back (re-attach), so it counts as free for the left session.
-    const leftId = warmParkKey(llmAny)
-    const targetKey = findSlotKey(target)
-    const swappable = typeof llmAny.swapInner === 'function' && typeof llmAny.newInner === 'function'
-    const reattach = swappable && !!(targetKey && slots.get(targetKey)?.demoted)
-    const demote = canDemote({ swappable, leftSessionId: leftId })
-    const seat = demote ? slots.admit(leftId!, { leaving: true, freeing: reattach ? targetKey : null }) : null
     const plan = planSwitch(decision, {
       permissionPending: !!busy.permissionPending,
       meetingActive: !!activeMeetingBotId,
-      targetSlot: reattach ? 'demoted' : targetSlotState(target),
+      targetSlot: targetSlotState(target),
       force: !!opts.force,
-      demoteSupported: demote,
-      demoteSeat: seat,
+      demoteSupported: false,
     })
     console.log(`🔀 Switch request (${opts.origin}) → ${target.slice(0, 8)}: ${decision.action}/${decision.leave} → ${plan.kind} (${plan.reason}) busy=${JSON.stringify(busy)}`)
 
@@ -5139,7 +5063,7 @@ async function main() {
   async function performSessionSwitch(
     target: string,
     cwd: string,
-    plan: { reason: string; stopSlotFirst: boolean; reattach?: boolean },
+    plan: { reason: string; stopSlotFirst: boolean },
     origin: string,
     reply?: typeof sendToFrontend,
   ): Promise<void> {
@@ -5149,13 +5073,7 @@ async function main() {
     // Single-flight: only the teardown/arm/notify section holds the guard; the
     // spoken acknowledgment runs after it is released (a say() that never
     // resolves must not wedge every later switch).
-    let seatTaken = false
     const outcome = await switchGuard.run(async (): Promise<string | null> => {
-      // The seat the plan counted was taken meanwhile: nothing is torn down; the switch is planned again (and defers).
-      if (plan.reason === 'demote') {
-        const leftKey = warmParkKey(currentLLM as any)
-        if (!leftKey || !slots.admit(leftKey, { leaving: true, freeing: plan.reattach ? findSlotKey(target) : null }).ok) { seatTaken = true; return null }
-      }
       if (pendingSwitch) { clearInterval(pendingSwitch.timer); pendingSwitch = null }
       clientNotes.dropRestored()
       const llmAny = currentLLM as any
@@ -5184,25 +5102,15 @@ async function main() {
       }
       lastCompletedResearch = null
 
-      // 3. Sub-agent rows of the closed session can't finish any more (a demoted one's still can).
-      if (plan.reason !== 'demote') {
-        for (const d of statusManager.getActiveDispatches()) {
-          statusManager.upsertDispatch(d.id, { dispatchState: 'failed' })
-        }
+      // 3. Sub-agent rows of the closed session can't finish any more.
+      for (const d of statusManager.getActiveDispatches()) {
+        statusManager.upsertDispatch(d.id, { dispatchState: 'failed' })
       }
 
-      // 4. Demote / re-attach (#832): the voice moves to another inner brain; the one left keeps running in a
-      //    slot (busy) or is closed (idle). Otherwise close the old query (idle, or forced) and clear its resume state.
-      const handed = (plan.reason === 'demote' || !!plan.reattach) && handOverInner(target, cwd, plan, sendToFrontend)
-      if (!handed) {
-        if (plan.reason === 'demote' || plan.reattach) console.warn(`⚠️ Switch to ${target.slice(0, 8)}: hand-over not possible, closing the old session instead`)
-        // One process per JSONL: a target slot that could not move back is stopped before the target resumes.
-        const stale = plan.reattach ? findSlotKey(target) : undefined
-        if (stale) { slots.remove(stale); await sendToFrontend({ type: 'background_session_stopped', slotId: stale }) }
-        launchLibraryOnSessionEnd(warmParkKey(llmAny), llmAny.workingDirectory || workingDir, 'session_switch', [...liveSessionIds(), target])
-        cancelPushOf(currentLLM)
-        currentLLM.resetForSessionSwitch()
-      }
+      // 4. Close the old query (idle, or forced) and clear its resume state.
+      launchSessionEnd(warmParkKey(llmAny), llmAny.workingDirectory || workingDir, 'session_switch', [...liveSessionIds(), target])
+      cancelPushOf(currentLLM)
+      currentLLM.resetForSessionSwitch()
 
       // 5. Cross-project: the SDK cwd, fast brain and session tail move together.
       if (cwd !== workingDir) {
@@ -5260,9 +5168,9 @@ async function main() {
           artifacts: switchArtifacts.map(a => ({ filePath: a.filePath, fileName: a.fileName, type: a.type, updatedAt: a.updatedAt })),
         })
       }
-      if (plan.stopSlotFirst || handed) {
+      if (plan.stopSlotFirst) {
         const bg = slots.list()
-        await sendToFrontend({ type: 'slots_list', slots: [{ id: target, isFocused: true, workingDir: cwd, hasSession: !!plan.reattach && handed }, ...bg] })
+        await sendToFrontend({ type: 'slots_list', slots: [{ id: target, isFocused: true, workingDir: cwd, hasSession: false }, ...bg] })
       }
       injectSessionIndexIntoChatCtx(currentAgent, target, cwd)
 
@@ -5283,10 +5191,6 @@ async function main() {
         .catch((err) => console.log('⚠️ Switch acknowledgment failed:', err))
     })
 
-    if (seatTaken) {
-      await requestSessionSwitch(target, cwd, { origin, reply })
-      return
-    }
     if (!outcome.ran) {
       console.warn(`⚠️ Switch to ${target.slice(0, 8)} dropped — another switch is executing`)
       await sendToFrontend({
@@ -5973,6 +5877,7 @@ async function main() {
     }
     const aecWarmupOverrideMs = parseAecWarmupMs(process.env.OSBORN_AEC_WARMUP_MS)
     const endpointMinDelayMs = envWholeNumber(process.env.OSBORN_ENDPOINT_MIN_DELAY_MS)
+    endpointBaseMs = endpointMinDelayMs !== undefined && endpointMinDelayMs <= 2000 ? endpointMinDelayMs : 500
     const interruptionMode = parseInterruptionMode(process.env.OSBORN_INTERRUPTION_MODE)
     const session = new voice.AgentSession({
       turnDetection,
@@ -6006,7 +5911,7 @@ async function main() {
           mode: 'fixed' as any,
           // Wait after STT commits before generating a reply. This is the whole flat `finalToChat` wait (#674) and the
           // mid-thought guard: lowering it cuts people off sooner. OSBORN_ENDPOINT_MIN_DELAY_MS tunes it (0-2000).
-          minDelay: endpointMinDelayMs !== undefined && endpointMinDelayMs <= 2000 ? endpointMinDelayMs : 500,
+          minDelay: endpointBaseMs,
           maxDelay: 2000,   // Force end-of-turn after 2s to prevent hangs
         },
         // Tightened gates: only commit to the pause path when the STT layer is
@@ -6753,6 +6658,11 @@ async function main() {
         const prev = userState
         userState = ev.newState
         if (ev.newState !== 'away') markUserState(ev.newState === 'speaking') // away is the idle timeout, not a stop
+        if (ev.newState !== 'away' && speechTimelineHold()) {
+          // #581: a long ramble gets a longer end-of-turn gap; a short turn keeps the base (#579)
+          const minDelay = rambleDelayMs(endpointBaseMs, speechTimeline.onUserSpeech(ev.newState === 'speaking'))
+          try { sess.updateOptions({ turnHandling: { endpointing: { minDelay, maxDelay: Math.max(2000, minDelay + 500) } } }) } catch {}
+        }
         // On a user onset over the agent's speech, log how far into its speech that landed and whether the AEC warm-up still applied
         // (the VAD path never emits overlapping_speech, so this is the barge-in timing line on a default machine).
         const overAgent = ev.newState === 'speaking' && agentState === 'speaking' && speakingSince > 0
@@ -8617,6 +8527,57 @@ async function main() {
     return replies
   }
 
+  // "Link this project to owner/name", "turn filing on/off" (#909): read back, then a yes writes the same per-project
+  // setting as Settings. A change waits one turn for its yes/no, a minute at most.
+  let filingPending: { change: FilingPending; dir: string; expires: number } | null = null
+  function takeFilingCommand(text: string): boolean {
+    const pending = filingPending && Date.now() < filingPending.expires ? filingPending.change : null
+    const filingPendingDir = filingPending?.dir ?? workingDir
+    filingPending = null
+    const say = (line: string) => void (currentSession as any)?.say?.(line)
+    if (pending) {
+      const ans = filingAnswer(text)
+      if (ans === false) { say('Okay, nothing changed.'); return true }
+      if (ans === true) {
+        const dir = filingPendingDir
+        const res = applyProjectFiling(dir, pending.kind === 'link' ? { repo: pending.repo } : { mode: pending.mode })
+        sendToFrontend({ type: 'project_mode', mode: projectModeOf(dir), ...(res.ok ? {} : { error: res.error }) })
+        say(sayFilingChanged(pending, res.ok, filingState(dir).repo))
+        return true
+      }
+    }
+    const cmd = matchFilingCommand(text)
+    if (!cmd) return false
+    // A call is not a confirmed second factor: it may only switch filing off.
+    if (inPhoneRoom() && cmd.kind !== 'off') { say('I can change what gets filed to GitHub only in the app, not on a call. You can switch filing off here.'); return true }
+    // A waiting read-out permission request would take the caller's yes or no too.
+    if (pendingPermissionHolder()) { say('Answer the permission request first, then ask me again.'); return true }
+    const plan = planFiling(cmd, filingState(workingDir), workingDir)
+    if (plan.pending) filingPending = { change: plan.pending, dir: workingDir, expires: Date.now() + 60_000 }
+    say(plan.say)
+    return true
+  }
+
+  // Told once per process and project: items wait but no repo is linked, so the flush would stop at `no-repo` (#909).
+  const noRepoToldFor = new Set<string>()
+  function tellNoRepoOnce(): void {
+    try {
+      // Only into a quiet room, never on a call (the link command is refused there); the 15 s tick tries again.
+      if (!hubQuiet() || inPhoneRoom()) return
+      const dir = workingDir
+      if (noRepoToldFor.has(dir) || projectModeOf(dir) !== 'public') return
+      const st = filingState(dir)
+      if (st.repo) return
+      const since = readPublicSince(dir)
+      const n = readProjectBacklog(dir).filter((i) => i.state === 'open' && (!since || i.at >= since)).length
+      if (!n) return
+      noRepoToldFor.add(dir)
+      const line = noRepoNotice(n)
+      void sendToFrontend({ type: 'system', text: line })
+      void (currentSession as any)?.say?.(line)
+    } catch {}
+  }
+
   /** Spoken commands handled before the model turn: the phone actions, then "shh" (#587, any room; the gate's 'state' event tells the frontend). */
   function takeVoiceCommand(text: string): boolean {
     if (takePhoneVoiceAction(text)) return true
@@ -8624,6 +8585,7 @@ async function main() {
       void (currentSession as any)?.say?.(sayFiling(filingState(workingDir)))
       return true
     }
+    if (takeFilingCommand(text)) return true
     // On a call the caller gets no confirmation and has no voice way off: the classifier would drop directed speech.
     if (inPhoneRoom() || !isShhCue(text)) return false
     console.log('🤫 [shh] side-conversation filter on, no reply')

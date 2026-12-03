@@ -183,10 +183,10 @@ await t('S4 performSessionSwitch: resets in the scoped order (4.17)', () => {
   }
 })
 
-await t('S4 requestSessionSwitch uses the pure decider + plan; demote only through canDemote (#832)', () => {
+await t('S4 requestSessionSwitch uses the pure decider + plan with demoteSupported:false', () => {
   const b = body('async function requestSessionSwitch(')
   assert.ok(/decideNextSession\(/.test(b) && /planSwitch\(/.test(b))
-  assert.ok(/const demote = canDemote\(/.test(b) && /demoteSupported: demote,/.test(b))
+  assert.ok(/demoteSupported: false/.test(b))
   assert.ok(/meetingActive: !!activeMeetingBotId/.test(b))
   assert.ok(/session_switch_pending/.test(b))
 })
