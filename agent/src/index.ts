@@ -105,7 +105,7 @@ import { llm } from '@livekit/agents'
 import { z } from 'zod'
 import { closeSessionBounded } from './lib/settle-within.js'
 import { markTranscript, markReplay, markUserState, markSay, markAudio } from './turn-timing.js'
-import { speechTimeline } from './speech-timeline.js'
+import { speechTimeline, speechTimelineHold } from './speech-timeline.js'
 
 // ============================================================
 // PIPELINE MODE: STT (Deepgram) → Claude Agent SDK → TTS
@@ -3434,6 +3434,7 @@ async function main() {
   // agent is idle and listening and the user is quiet, as one bounded [NOTIFICATION]. Never interrupts, never
   // gates anything (busyState does not read the ledger), expired rows are dropped.
   const ledgerStartedAt = Date.now()  // a result from before this agent process started is never surfaced
+  const NOTICE_GAP_MS = 20_000  // between an unprompted notice and the next
   let lastUnheardAt = 0  // the unheard-text restatement holds work notices off too
   const noticeTimes: number[] = []  // notices sent by this process, across session switches
   // A person is in the room, the agent is listening, the user is quiet, nothing is queued to speak, no meeting.
@@ -3456,7 +3457,7 @@ async function main() {
       for (const id of expiredWork(records, now)) currentLLM.recordWork?.({ kind: 'work_dropped', id, reason: 'ttl' })
       const spoken = currentLLM.recentSpoken?.() ?? []
       for (const d of staleWork(records, now, { sinceMs: ledgerStartedAt, spoken })) currentLLM.recordWork?.({ kind: 'work_dropped', id: d.id, reason: d.reason })
-      if (noticeThrottled(records, now, noticeTimes) || now - lastUnheardAt < 20_000) return
+      if (noticeThrottled(records, now, noticeTimes) || now - lastUnheardAt < NOTICE_GAP_MS) return
       // Work an earlier process opened with no result died with the restart: closed as interrupted and told once (first).
       const cut = interruptedWork(records, now, ledgerStartedAt)
       const rows = cut.length ? [] : pendingDeliveries(records, now, { sinceMs: ledgerStartedAt, spoken })
@@ -3473,9 +3474,9 @@ async function main() {
   // Reply text that aged out unspoken (#612) is restated once in a quiet gap, never over the user, at most one per 2 minutes.
   function surfaceUnheard(): void {
     try {
-      if (!workLedgerEnabled() || !hubQuiet()) return
+      if (!speechTimelineHold() || !hubQuiet()) return
       if (!((currentLLM as any).busyState?.()?.idle ?? false)) return
-      if (noticeTimes.length && Date.now() - noticeTimes[noticeTimes.length - 1] < 20_000) return
+      if (noticeTimes.length && Date.now() - noticeTimes[noticeTimes.length - 1] < NOTICE_GAP_MS) return
       const text = unheardGap.take(Date.now())
       if (!text) return
       lastUnheardAt = Date.now()
