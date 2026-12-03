@@ -18,7 +18,7 @@ export function planVolumeGrow(sizeGb: number | null | undefined, pct: number | 
   if (!Number.isFinite(sizeGb) || !sizeGb || sizeGb <= 0) return { grow: false, reason: 'unknown_size' }
   if (!Number.isFinite(pct) || (pct as number) < GROW_AT_PCT) return { grow: false, reason: 'below_threshold' }
   if (sizeGb >= GROW_CEILING_GB) return { grow: false, reason: 'at_ceiling' }
-  // Relative margin (10% of the volume): Fly's size_gb and /health's totalGb may use different GB units.
-  if (!Number.isFinite(fsGb) || sizeGb - (fsGb as number) > sizeGb * 0.1) return { grow: false, reason: 'pending_resize' }
+  // Relative margin (20% of the volume, wider than the GB/GiB gap of about 7% plus filesystem overhead): Fly's size_gb and /health's totalGb may use different GB units.
+  if (!Number.isFinite(fsGb) || sizeGb - (fsGb as number) > sizeGb * 0.2) return { grow: false, reason: 'pending_resize' }
   return { grow: true, fromGb: sizeGb, toGb: Math.min(sizeGb + GROW_STEP_GB, GROW_CEILING_GB) }
 }

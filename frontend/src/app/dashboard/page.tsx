@@ -285,7 +285,7 @@ export default function Dashboard() {
   const [disk, setDisk] = useState<{ pct: number; freeGb: number; level: 'ok' | 'warn' | 'critical' } | null>(null)
   const diskGrowAsked = useRef(false)
   // Set when auto-grow extended the volume (#429): the banner then says so instead of warning.
-  const [diskGrown, setDiskGrown] = useState<{ toGb: number; needsRestart: boolean } | null>(null)
+  const [diskGrown, setDiskGrown] = useState<{ toGb: number; needsRestart: boolean; pending: boolean } | null>(null)
   const [installedVersion, setInstalledVersion] = useState<string | null>(null)
   const [latestVersion, setLatestVersion] = useState<string | null>(null)
   const [statusMessage, setStatusMessage] = useState<{ text: string; type: 'success' | 'error' | 'info' } | null>(null)
@@ -449,7 +449,7 @@ export default function Dashboard() {
             body: JSON.stringify({ action: 'grow_disk', sandboxId }),
           })
             .then((r) => (r.ok ? r.json() : null))
-            .then((g) => { if (g?.grew || g?.reason === 'pending_resize') setDiskGrown({ toGb: g.toGb, needsRestart: !!g.needsRestart }) })
+            .then((g) => { if (g?.grew || g?.reason === 'pending_resize') setDiskGrown({ toGb: g.toGb, needsRestart: !!g.needsRestart, pending: g.reason === 'pending_resize' }) })
             .catch(() => {})
         }
         if (d?.region) {
@@ -1504,7 +1504,7 @@ export default function Dashboard() {
           machineIssue && { text: machineIssue, red: true },
           disk && {
             text: diskGrown
-              ? `Your machine's disk was ${disk.pct}% full, so it was grown to ${diskGrown.toGb} GB.${diskGrown.needsRestart ? ' Restart the machine to use the new space.' : ''}`
+              ? `Your machine's disk was ${disk.pct}% full, so it was grown to ${diskGrown.toGb} GB.${diskGrown.pending ? ' The new space has not appeared yet; restarting the machine applies it.' : diskGrown.needsRestart ? ' Restart the machine to use the new space.' : ''}`
               : `Your machine's disk is ${disk.pct}% full (${disk.freeGb} GB free).${disk.level === 'critical' ? ' Updates can fail until space is freed.' : ''}`,
             red: !diskGrown && disk.level === 'critical',
           },

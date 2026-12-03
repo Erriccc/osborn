@@ -782,13 +782,15 @@ export async function growVolume(sandboxId: string): Promise<{ grew: boolean; fr
   if (!disk) return { grew: false, reason: 'no_disk_reading' }
   try {
     const vols = await api<{ id: string; size_gb: number; state?: string }[]>('GET', `/v1/apps/${appName}/volumes`)
-    // Skip a volume Fly is destroying; first live one otherwise.
-    const vol = vols?.find(v => !/destroy|deleted/i.test(v.state ?? ''))
+    // The volume mounted at /workspace, else the first one Fly is not destroying.
+    const mounted = ((await getFirstMachine(appName))?.config?.mounts as { volume?: string; path?: string }[] | undefined)?.find(x => x.path === '/workspace')?.volume
+    const live = (vols ?? []).filter(v => !/destroy|deleted/i.test(v.state ?? ''))
+    const vol = live.find(v => v.id === mounted) ?? live[0]
     if (!vol) return { grew: false, reason: 'no_volume' }
     const plan = planVolumeGrow(vol.size_gb, disk.pct, disk.totalGb)
     if (!plan.grow) {
-      // A grow that needed a restart: tell the dashboard again on later visits.
-      if (plan.reason === 'pending_resize') return { grew: false, reason: plan.reason, toGb: vol.size_gb, needsRestart: true }
+      // The last grow has not reached the filesystem: tell the dashboard again on later visits.
+      if (plan.reason === 'pending_resize') return { grew: false, reason: plan.reason, toGb: vol.size_gb }
       return { grew: false, reason: plan.reason }
     }
     const ext = await api<{ needs_restart?: boolean } | null>('PUT', `/v1/apps/${appName}/volumes/${vol.id}/extend`, { size_gb: plan.toGb })
