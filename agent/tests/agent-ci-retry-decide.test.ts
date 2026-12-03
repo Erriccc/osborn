@@ -100,11 +100,12 @@ assert.equal(wrap({ branch: 'feature/x' }), 'skip', 'not an agent PR')
 assert.equal(wrap({ branch: 'feature/x', issue: null, prComments: [gc('Erriccc', '/agent go', 300)] }), 'wrapup', 'an owner /agent PR')
 assert.equal(wrap({ branch: 'feature/x', issue: null, prComments: [gc('someone', '/agent go', 300)] }), 'skip', 'only the owner')
 
-// Every same-repo passing check is decided (owner-/agent PRs on any branch too); an agent-review run, pass or failure, is
+// A passing check is decided unless it ran on main (a merge has no PR to wrap up); agent-review on any branch, as its
+// dispatched runs report main's branch. An agent-review run, pass or failure, is
 // keyed by its title (its branch is main's), so different PRs never share a pending decision slot.
 const job = wf.jobs.decide
 assert.doesNotMatch(String(job.if), /startsWith\(github\.event\.workflow_run\.head_branch, 'auto\/'\)/)
-assert.match(String(job.if), /conclusion == 'success'/)
+assert.match(String(job.if), /conclusion == 'success' &&\s+\(github\.event\.workflow_run\.name == 'agent-review' \|\| github\.event\.workflow_run\.head_branch != 'main'\)/)
 assert.match(String(job.concurrency.group), /name == 'agent-review' && github\.event\.workflow_run\.display_title \|\| github\.event\.workflow_run\.head_branch \}\}$/)
 assert.match(String(job.concurrency.group), /conclusion == 'success' && 'wrapup-' \|\| ''/)
 // The progress rule's failed-check lookup names every retried check: the trigger list less the iOS builds (no retry) and

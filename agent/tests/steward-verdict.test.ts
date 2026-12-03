@@ -219,6 +219,9 @@ t('#212: a sub-agent result is recorded in the same sidecar, capped, and replaye
   assert.equal(long.agent, 'researcher')
   assert.equal(long.role, 'researcher')
   assert.ok(long.result.startsWith('Found it.') && long.result.length < 4100 && long.result.endsWith('[truncated]'))
+  assert.equal(long.checkedBy, undefined, 'no verifier, no mark')
+  const held = agentResultRecord('researcher', 'researcher', 'Findings.', '2026-11-13T00:00:03.000Z', 'reasoner')!
+  assert.ok(held.checkedBy === 'reasoner' && held.result === 'Findings.', '#837: a result a verifier still checks keeps its full text and is marked')
   const wd = mkdtempSync(join(tmpdir(), 'agent-result-'))
   const prev = process.env.CLAUDE_CONFIG_DIR
   process.env.CLAUDE_CONFIG_DIR = wd
