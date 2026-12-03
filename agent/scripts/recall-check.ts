@@ -1,4 +1,4 @@
-// Recall regression check (#681). Run: npx tsx scripts/recall-check.ts [--update-baseline]
+// Recall regression check (#681). Run: npx tsx scripts/recall-check.ts [--update-baseline] [--release-line]
 // Builds a store from the synthetic fixture in recall-golden/, asks the golden questions in keyword mode,
 // and in hybrid and vector mode when an embedder is available (an embedding key set, OSBORN_EMBED not 0),
 // prints hit@5 and latency, and exits 1 when hit@5 falls past the tolerance from recall-golden/baseline.json
@@ -97,6 +97,10 @@ for (const [mode, r] of Object.entries(results)) {
   for (const l of r.leaks) { console.log(`  LEAK: ${l}`); failed = true }
   if (b && r.hit5 < b.hit5 - TOLERANCE) { console.log(`  REGRESSION: hit@5 ${r.hit5.toFixed(2)} < baseline ${b.hit5.toFixed(2)} - ${TOLERANCE}`); failed = true }
   if (b && r.hit5Other < b.hit5Other - TOLERANCE) { console.log('  REGRESSION: cross-project hit@5 fell'); failed = true }
+}
+// One line for the release notes (#681): `--release-line` prints it, e.g. "Recall: keyword hit@5 1.00 (own), 1.00 (cross-project on), 0.6 ms avg".
+if (args.has('--release-line')) {
+  console.log('Recall: ' + Object.entries(results).map(([mode, r]) => `${mode} hit@5 ${r.hit5.toFixed(2)} (own), ${r.hit5Other.toFixed(2)} (cross-project on), ${r.ms.toFixed(1)} ms avg`).join('; '))
 }
 if (args.has('--update-baseline')) {
   const next = { ...baseline }
