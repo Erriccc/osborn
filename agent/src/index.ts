@@ -3408,12 +3408,15 @@ async function main() {
   // gates anything (busyState does not read the ledger), expired rows are dropped.
   const ledgerStartedAt = Date.now()  // a result from before this agent process started is never surfaced
   const noticeTimes: number[] = []  // notices sent by this process, across session switches
+  /** Idle agent, listening, user quiet, someone in the room, no meeting: the only moment an unprompted notice may go out. */
+  function quietForNotice(): boolean {
+    if (!workLedgerEnabled() || !currentLLM || !activeRoom || peopleIn(activeRoom) === 0 || activeMeetingBotId) return false
+    if (agentState !== 'listening' || userState === 'speaking' || haikuInFlight || isProcessingQueue || voiceQueue.length > 0) return false
+    return (currentLLM as any).busyState?.()?.idle ?? false
+  }
   function surfaceUndelivered(): void {
     try {
-      if (!workLedgerEnabled() || !currentLLM || !activeRoom || peopleIn(activeRoom) === 0) return
-      if (agentState !== 'listening' || userState === 'speaking' || haikuInFlight || isProcessingQueue || voiceQueue.length > 0) return
-      if (activeMeetingBotId) return
-      if (!((currentLLM as any).busyState?.()?.idle ?? false)) return
+      if (!quietForNotice()) return
       // An id handed over that was never followed by speech stays open (and may be surfaced again, twice at most);
       // aged out only here, once the agent is idle, so a long silent tool run does not lose it.
       for (const [id, at] of workSpoken) if (Date.now() - at > 90_000) workSpoken.delete(id)
@@ -3443,12 +3446,12 @@ async function main() {
   // Reply text that aged out unspoken (#612) is restated once in a quiet gap, never over the user, at most one per 2 minutes.
   function surfaceUnheard(): void {
     try {
-      if (!workLedgerEnabled() || !currentLLM || !activeRoom || peopleIn(activeRoom) === 0 || activeMeetingBotId) return
-      if (agentState !== 'listening' || userState === 'speaking' || haikuInFlight || isProcessingQueue || voiceQueue.length > 0) return
-      if (!((currentLLM as any).busyState?.()?.idle ?? false)) return
+      if (!quietForNotice()) return
       if (noticeTimes.length && Date.now() - noticeTimes[noticeTimes.length - 1] < 20_000) return
       const text = unheardGap.take(Date.now())
       if (!text) return
+      droppedUnspokenChars = 0  // told here; the next user turn must not restate it again
+      noticeTimes.push(Date.now())
       const ctx = new llm.ChatContext()
       ctx.addMessage({ role: 'user', content: getUnheardGapNote(text) })
       currentLLM.chat({ chatCtx: ctx })
@@ -4295,7 +4298,7 @@ async function main() {
   /** Buffered blocks past the max age will never be spoken: counted for the next turn's note and recorded as stale. */
   function dropExpired(blocks: SuppressedBlock[], now: number) {
     droppedUnspokenChars += expiredChars(blocks, now)
-    for (const b of blocks) if (isExpired(b.at, now)) { recordSpeech('stale', { messageId: b.turnId, unheard: b.text }); unheardGap.add(b.text, now) }
+    for (const b of blocks) if (isExpired(b.at, now)) { recordSpeech('stale', { messageId: b.turnId, unheard: b.text }); if (!(b.turnId && cutTurnIds.has(b.turnId)) && !isStaleBlock(staleTurnId, b.turnId, (id) => !!currentLLM?.isRetiredTurnId(id))) unheardGap.add(b.text, now) }
   }
   /** A late block from a turn the user already cut off (#456): dropped, never buffered, or the 1.2s replay could still speak it. */
   function staleSay(d: SayItem): boolean {
@@ -4530,7 +4533,7 @@ async function main() {
   function clearInterruption(why: string, reset = false) {
     if (reset) {
       for (const b of lastInterruption?.suppressedBlocks ?? []) recordSpeech('stale', { messageId: b.turnId, unheard: b.text })
-      droppedUnspokenChars = 0; bargeInPausedAt = null
+      droppedUnspokenChars = 0; bargeInPausedAt = null; unheardGap.clear()
     }
     else if (lastInterruption?.suppressedBlocks.length) dropExpired(lastInterruption.suppressedBlocks, Date.now())
     if (lastInterruption?.suppressedBlocks.length) console.warn(`🤐 [suppressed] DISCARDED ${totalChars(lastInterruption.suppressedBlocks)} chars unspoken (${why}, agent: ${agentState}, user: ${userState})`)

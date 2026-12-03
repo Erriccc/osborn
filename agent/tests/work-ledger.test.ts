@@ -335,6 +335,12 @@ console.log(`\n${pass} passed`)
   t('a delivered row is not parked', () => {
     assert.deepEqual(L.parkableThreads([withThread, rec(5, { kind: 'work_delivered', id: tid, by: 'spoken' })], 'can you open the pull request for the login ticket'), [])
   })
+  t('a parked row is open and fileable only while its work is in flight', () => {
+    const th = 'diagnose the disk full problem on the server'
+    const parked = rec(3, { kind: 'open_loop', id: L.loopIds.parked(th), text: `Parked thread, work still in flight: ${th}`, fg: true, source: 'inferred', origin: 'system' })
+    assert.equal(L.openLoops([withThread, parked]).some((i) => i.id === L.loopIds.parked(th)), true)
+    assert.equal(L.openLoops([withThread, parked, rec(5, { kind: 'work_delivered', id: tid, by: 'spoken' })]).some((i) => i.id === L.loopIds.parked(th)), false)
+  })
   t('the late-result notice names the thread', () => {
     const row = { ...L.foldLoops([withThread, rec(9, { kind: 'work_result', id: tid, result: 'logs filled /var' })]).get(tid)! }
     const note = getUndeliveredNote([row])

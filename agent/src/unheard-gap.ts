@@ -3,7 +3,7 @@
  * for its whole life, so it never played) is kept here for a while; when the agent is idle and the user quiet,
  * `take` hands it back once so the agent can restate it. Pure: the caller owns the clock and the idle checks.
  */
-const MAX_ITEMS = 3
+const MAX_ITEMS = 1
 const MAX_ITEM_CHARS = 300
 const MAX_AGE_MS = 10 * 60_000
 const MIN_GAP_MS = 2 * 60_000

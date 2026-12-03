@@ -282,7 +282,10 @@ export function foldLoops(records: LoopRecord[]): Map<string, LoopItem> {
 
 /** Items still open and not yet filed. */
 export function openLoops(records: LoopRecord[]): LoopItem[] {
-  return [...foldLoops(records).values()].filter((i) => i.open && !i.filedUrl && !i.judged && !!i.text)
+  const items = [...foldLoops(records).values()]
+  // A parked tangent (#612) stays only while delegated work for its thread is in flight; once that work is told or dropped it is moot.
+  const live = new Set(items.filter((i) => i.open && isWorkKind(i.kind) && i.thread).map((i) => loopIds.parked(i.thread!)))
+  return items.filter((i) => i.open && !i.filedUrl && !i.judged && !!i.text && (!i.id.startsWith('parked:') || live.has(i.id)))
 }
 
 /** Open items this machine may file: written by the foreground voice session only. */
@@ -321,6 +324,8 @@ export const loopIds = {
   permission: (requestId: string) => `perm:${requestId}`,
   slot: (text: string) => `slot:${loopKey('slot', text)}`,
   budget: (turn: number, at: string) => `budget:${turn}:${at}`,
+  /** A parked tangent (#612): open only while a work row with this thread is in flight. */
+  parked: (thread: string) => `parked:${loopKey('parked', thread)}`,
   openLoop: (text: string) => `open_loop:${loopKey('open_loop', text)}`,
   queued: (project: string, instruction: string) => `queued:${loopKey('queued', `${project} ${instruction}`)}`,
   steward: () => 'steward',
