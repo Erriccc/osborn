@@ -78,11 +78,13 @@ export function thinForRail(moments: KeyMoment[]): KeyMoment[] {
   return out
 }
 
+/** A moment's clock time, empty when it has none. */
+export const momentTime = (at: number) => (at > 0 ? new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '')
+
 /** The highlights as markdown, for a post or a note. Empty when there is nothing to share. */
 export function momentsMarkdown(moments: KeyMoment[]): string {
   if (!moments.length) return ''
-  const t = (at: number) => (at > 0 ? new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '')
-  return ['# Key moments', '', ...moments.map(m => `- ${t(m.at) ? `${t(m.at)} ` : ''}**${KIND_TITLE[m.kind]}** ${m.label}`)].join('\n')
+  return ['# Key moments', '', ...moments.map(m => `- ${momentTime(m.at) ? `${momentTime(m.at)} ` : ''}**${KIND_TITLE[m.kind]}** ${m.label}`)].join('\n')
 }
 
 const POST_MAX = 280

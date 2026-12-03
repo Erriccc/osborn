@@ -39,7 +39,7 @@ export function KeyMomentsRail({ rows, scrollRef, replayAt, onReplay, promptChec
   const moments = useMemo(() => deriveMoments(rows), [rows])
   const markdown = useMemo(() => momentsMarkdown(moments), [moments])
   const post = useMemo(() => momentsPost(moments), [moments])
-  const link = useMemo(() => (typeof window === 'undefined' || !canPostToX ? '' : clipUrl(/^(localhost|127\.|\[::1\])/.test(window.location.hostname) ? SITE_URL : window.location.origin, moments)), [moments, canPostToX])
+  const link = useMemo(() => (typeof window === 'undefined' || !canPostToX ? '' : clipUrl(/^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|\[::1\])/.test(window.location.hostname) ? SITE_URL : window.location.origin, moments)), [moments, canPostToX])
   const restore = useMemo(() => (replayAt && onRestoreStep && promptCheckpoints?.length ? checkpointAt(rows, replayAt, promptCheckpoints) : null), [rows, replayAt, onRestoreStep, promptCheckpoints])
   if (!moments.length) return null
 
