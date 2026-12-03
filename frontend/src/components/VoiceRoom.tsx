@@ -60,6 +60,7 @@ import { RightPanel, PanelToggleButton, PANEL_ANCHOR_ATTR } from './panel/RightP
 import { usePaneSize } from '@/lib/use-pane-size'
 import { PanelDataProvider, usePanelState, type PanelData } from './panel/PanelDataContext'
 import { resolveTabId } from './panel/registry'
+import type { GithubConnectState } from './voice/GithubConnectCard'
 import { isOAuthInProgress, shouldAutoOpenAuthModal } from '@/lib/connect-gate'
 import { AUTO_OPEN_OUTPUTS_ON_WRITE, CONTENT_REPLY_TIMEOUT_MS, LOAD_ERROR_NO_REPLY, LEGACY_FAVORITES_KEY, contentRequestFor, favoriteRepairAction, favoritesStorageKey, isSensitivePath, favoriteSaveOutcome, regeneratePrompt, fileFromToolEvent, fileIdentity, isImageName, markUnread, replaceArtifacts, timeUnderDay, toMs, upsertAgentFile } from '@/lib/outputs-model'
 import { FLOOR_MAX, afterAnalyserBuild, bargeInTiming, duckOnset, planAgentTrack, type AgentTrackState, learnEchoFloor, liftEchoFloor } from '@/lib/echo-floor'
@@ -310,6 +311,7 @@ function VoiceRoomInner({
   // Captured once: the project the page was launched into (mount hydration).
   const [launchCwd] = useState(urlCwd)
   const [pendingPermission, setPendingPermission] = useState<PermissionRequest | null>(null)
+  const [githubConnect, setGithubConnect] = useState<GithubConnectState | null>(null)
   // iOS recovery surfaces (2026-10-24 mobile branch, P1.6/P1.7). audioBlocked →
   // "tap to enable sound" bar when the room's AudioContext started suspended
   // (connect flow begins without a user gesture; the first TTS would play into
@@ -2349,6 +2351,10 @@ function VoiceRoomInner({
         console.log(`🔍 [perm] received permission_request: diff=${data.diff ? `✅ ${data.diff.length} chars` : '❌ NONE'} toolName=${data.toolName}`)
       } else if (data.type === 'permission_response') {
         setPendingPermission(null)
+      } else if (data.type === 'github_connect') {
+        // The user's own GitHub login (#463): the agent drives the card; 'cancelled' removes it, 'connected' stays as a status line.
+        if (data.state === 'cancelled') setGithubConnect(null)
+        else if (data.state === 'connected' || data.state === 'code' || typeof data.message === 'string') setGithubConnect(data as GithubConnectState)
       } else if (data.type === 'status_update') {
         // Status updates from background tasks
         if (data.summary && data.summary.trim()) {
@@ -4689,6 +4695,9 @@ function VoiceRoomInner({
           likedIds={likedMessageIds}
           pendingPermission={pendingPermission}
           onPermissionRespond={handlePermissionResponse}
+          githubConnect={githubConnect}
+          onGithubCancel={() => { setGithubConnect(null); sendJson({ type: 'github_connect_cancel' }) }}
+          onGithubRetry={() => sendJson({ type: 'github_connect_start' })}
           reviewMode={approvalMode === 'auto-review'}
           promptCheckpoints={promptCheckpoints}
           fileRestore={fileRestore}
