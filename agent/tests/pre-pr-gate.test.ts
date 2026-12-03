@@ -145,6 +145,19 @@ try {
     const retry = readFileSync(join(ROOT, '.github', 'workflows', 'agent-ci-retry.yml'), 'utf8')
     assert.deepEqual([...(retry.match(/r\["user"\] in \(([^)]*)\)/)?.[1] ?? '').matchAll(/"([^"]+)"/g)].map((m) => m[1]).sort(), [...BOTS].sort())
   })
+  t('steward and review rounds converge: SETTLED carried forward, no-progress stop, escalation ladder', () => {
+    const read = (...p: string[]) => readFileSync(join(ROOT, ...p), 'utf8').replace(/\s+/g, ' ')
+    const steward = read('agent', 'src', 'prompts', 'steward.md')
+    const reRaise = /re-raise one only if the code it concerns changed or with new evidence you cite/
+    assert.match(steward, reRaise)
+    assert.match(steward, /round 3 traces every caller.*round 4 uses git history/)
+    assert.match(read('.claude', 'agents', 'pre-pr-reviewer.md'), /\*\*SETTLED:\*\*/)
+    assert.match(read('.claude', 'agents', 'pre-pr-reviewer.md'), reRaise)
+    assert.match(read('.claude', 'agents', 'steward.md'), /"Bounded rounds" applies except its delta review/)
+    const claude = read('CLAUDE.md')
+    for (const rule of [/SETTLED lines and the round number into each re-run/, /Do not re-run on a tree identical to the last signed one/, /accept the sign-off when a pass finds nothing new/, /two passes in a row raise the same findings, stop re-running/]) assert.match(claude, rule)
+    assert.match(read('.github', 'issue-agent-prompt.md'), /Converge, don't loop, as CLAUDE.md's pre-PR section says; a disputed point goes on a "Question for owner:" line/)
+  })
   t('App tokens are minted only for GitHub writes, with a GITHUB_TOKEN fallback, and never reach other steps', () => {
     for (const f of ['issue-agent.yml', 'agent-ci-retry.yml']) {
       const wf = parseYaml(readFileSync(join(ROOT, '.github', 'workflows', f), 'utf8'))

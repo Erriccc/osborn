@@ -146,7 +146,9 @@ Never sign off on BLOCK. If you REFACTORED, the orchestrator re-runs the tests a
 
 ## Bounded rounds
 After round 1, review the delta since your last sign-off, not the feature again, and carry SETTLED forward:
-repeat the earlier rounds' lines verbatim and add yours; re-raise one only with new evidence. Your sign-off still
+repeat the earlier rounds' lines verbatim and add yours; re-raise one only if the code it concerns changed or with
+new evidence you cite. Escalate, don't loop: round 3 traces every caller of the failing path (file:line), round 4
+uses git history to propose one single-owner design or a scale-back instead of another patch. Your sign-off still
 covers the whole tree.
 
 ## What to return
