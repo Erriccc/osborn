@@ -2,12 +2,14 @@
 // Async throughout: git status on a large checkout and a recursive delete take seconds, and a blocked
 // event loop drops the live voice session's audio.
 import { execFile } from 'node:child_process'
-import { existsSync, readdirSync, readlinkSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, readlinkSync, statSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
-import { join } from 'node:path'
+import { homedir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { envFlagOn } from './env-keys.js'
 import { DAY_MS } from './housekeeping.js'
+import { projectPathToSlug } from './session-access.js'
 
 const CHECKOUT_IDLE_MS = 14 * DAY_MS
 const CHECKOUT_ROOTS = ['/workspace/wt', '/workspace/lanes']
@@ -19,6 +21,7 @@ const execFileP = promisify(execFile)
 // GIT_OPTIONAL_LOCKS=0: our own status check must not rewrite .git/index, which would read as "used recently".
 const realGit: Git = async (cwd, args) => (await execFileP('git', args, { cwd, encoding: 'utf8', timeout: 20_000, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } })).stdout
 
+const defaultClaudeDir = () => process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')
 const mtime = (p: string) => { try { return statSync(p).mtimeMs } catch { return 0 } }
 
 /** Working folders of running processes (Linux /proc): a live session or dev server inside a checkout keeps it. */
@@ -30,24 +33,36 @@ function processCwds(): string[] {
   return cwds
 }
 
-/** Newest sign of use: the folder, its .git state files, or any top-level entry. */
-function lastTouched(dir: string): number {
+/** Newest sign of use: the folder, its .git state files, any top-level entry, or a saved session run in it. */
+function lastTouched(dir: string, claudeDir: string): number {
   let newest = mtime(dir)
   for (const base of [dir, join(dir, '.git')]) {
     try { for (const e of readdirSync(base)) newest = Math.max(newest, mtime(join(base, e))) } catch {}
   }
+  // A session resumed later needs the folder: its history counts as use.
+  const sessions = join(claudeDir, 'projects', projectPathToSlug(dir))
+  try { for (const e of readdirSync(sessions)) if (e.endsWith('.jsonl')) newest = Math.max(newest, mtime(join(sessions, e))) } catch {}
   return newest
 }
 
+/** A linked worktree has a .git file naming <main>/.git/worktrees/<name>; returns the main checkout. */
+function linkedMain(dir: string): string | null {
+  try {
+    const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(join(dir, '.git'), 'utf8'))
+    return m ? dirname(dirname(dirname(m[1].trim()))) : null
+  } catch { return null }
+}
+
 /** Why a checkout must be kept, or null when nothing in it is lost by deleting it. */
-export async function keepReason(dir: string, now: number, git: Git = realGit): Promise<string | null> {
+export async function keepReason(dir: string, now: number, git: Git = realGit, claudeDir = defaultClaudeDir()): Promise<string | null> {
   if (!existsSync(join(dir, '.git'))) return 'not a git checkout'
-  if (now - lastTouched(dir) < CHECKOUT_IDLE_MS) return 'used recently'
+  if (now - lastTouched(dir, claudeDir) < CHECKOUT_IDLE_MS) return 'used recently'
   if (existsSync(join(dir, '.gitmodules'))) return 'has submodules'
   try {
     if ((await git(dir, ['status', '--porcelain', '--untracked-files=normal'])).trim()) return 'uncommitted or untracked files'
     if ((await git(dir, ['stash', 'list'])).trim()) return 'has a stash'
-    if ((await git(dir, ['worktree', 'list', '--porcelain'])).split('\n').filter((l) => l.startsWith('worktree ')).length > 1) return 'has linked worktrees'
+    // A linked worktree itself lists its siblings; only a main checkout with linked ones is kept.
+    if (!linkedMain(dir) && (await git(dir, ['worktree', 'list', '--porcelain'])).split('\n').filter((l) => l.startsWith('worktree ')).length > 1) return 'has linked worktrees'
     // HEAD too: commits on a detached HEAD are on no branch.
     if ((await git(dir, ['log', '--branches', 'HEAD', '--not', '--remotes', '--oneline', '-1'])).trim()) return 'unpushed commits'
     // --untracked-files here too: with status.showUntrackedFiles=no git lists no ignored files either.
@@ -65,20 +80,25 @@ export async function keepReason(dir: string, now: number, git: Git = realGit): 
 
 export interface CleanupReport { deleted: string[]; wouldDelete: string[]; kept: { path: string; reason: string }[] }
 
-export async function runDiskCleanup(opts: { apply: boolean; now?: number; git?: Git; checkoutRoots?: string[]; busyDirs?: string[] }): Promise<CleanupReport> {
+export async function runDiskCleanup(opts: { apply: boolean; now?: number; git?: Git; checkoutRoots?: string[]; busyDirs?: string[]; claudeDir?: string }): Promise<CleanupReport> {
   const now = opts.now ?? Date.now()
   const report: CleanupReport = { deleted: [], wouldDelete: [], kept: [] }
   const busy = opts.busyDirs ?? processCwds()
   const remove = async (p: string) => {
     if (!opts.apply) { report.wouldDelete.push(p); return }
-    try { await rm(p, { recursive: true, force: true }); report.deleted.push(p) } catch (e: any) { report.kept.push({ path: p, reason: `delete failed: ${e?.code || 'error'}` }) }
+    try {
+      // A linked worktree is unregistered from its main checkout first, so that checkout keeps no dangling entry.
+      const main = linkedMain(p)
+      if (main) { try { await (opts.git ?? realGit)(main, ['worktree', 'remove', '--force', p]) } catch {} }
+      await rm(p, { recursive: true, force: true }); report.deleted.push(p)
+    } catch (e: any) { report.kept.push({ path: p, reason: `delete failed: ${e?.code || 'error'}` }) }
   }
   for (const root of opts.checkoutRoots ?? CHECKOUT_ROOTS) {
     let names: string[] = []
     try { names = readdirSync(root) } catch { continue }
     for (const name of names) {
       const dir = join(root, name)
-      const why = busy.some((c) => c === dir || c.startsWith(`${dir}/`)) ? 'in use by a running process' : await keepReason(dir, now, opts.git)
+      const why = busy.some((c) => c === dir || c.startsWith(`${dir}/`)) ? 'in use by a running process' : await keepReason(dir, now, opts.git, opts.claudeDir)
       if (why) report.kept.push({ path: dir, reason: why }); else await remove(dir)
     }
   }

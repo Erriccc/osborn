@@ -4,6 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, utimesSync, existsSync, rmSync }
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runDiskCleanup, keepReason } from '../src/disk-cleanup.js'
+import { projectPathToSlug } from '../src/session-access.js'
 
 const DAY = 86_400_000
 const root = mkdtempSync(join(tmpdir(), 'dc-'))
@@ -34,6 +35,22 @@ writeFileSync(join(idle, '.gitmodules'), ''); old(join(idle, '.gitmodules'), 20)
 assert.equal(await keepReason(idle, Date.now(), git as any), 'has submodules')
 rmSync(join(idle, '.gitmodules')); old(idle, 20)
 
+// A recent saved session in the folder counts as use, even when every file in it is old.
+const claude = join(root, 'claude'); const sess = join(claude, 'projects', projectPathToSlug(idle)); mkdirSync(sess, { recursive: true })
+writeFileSync(join(sess, 'a.jsonl'), '{}')
+assert.equal(await keepReason(idle, Date.now(), git as any, claude), 'used recently')
+old(join(sess, 'a.jsonl'), 20)
+assert.equal(await keepReason(idle, Date.now(), git as any, claude), null)
+// A linked worktree lists its siblings; that alone must not keep it, and it is unregistered from its main checkout.
+const linked = checkout('linked', 20); rmSync(join(linked, '.git'), { recursive: true })
+writeFileSync(join(linked, '.git'), `gitdir: ${join(root, 'main', '.git', 'worktrees', 'linked')}\n`); old(join(linked, '.git'), 20); old(linked, 20)
+const sib = (c: string, a: string[]) => a[0] === 'worktree' && a[1] === 'list' ? 'worktree /a\n\nworktree /b\n' : clean(c, a)
+assert.equal(await keepReason(linked, Date.now(), sib as any, claude), null)
+assert.equal(await keepReason(idle, Date.now(), sib as any, claude), 'has linked worktrees')
+const calls: string[] = []
+const rec = (c: string, a: string[]) => { if (a[0] === 'worktree' && a[1] === 'remove') calls.push(`${c} ${a.join(' ')}`); return sib(c, a) }
+const lr = await runDiskCleanup({ apply: true, git: rec as any, checkoutRoots: [wt], busyDirs: [], claudeDir: claude })
+assert.ok(lr.deleted.includes(linked)); assert.deepEqual(calls, [`${join(root, 'main')} worktree remove --force ${linked}`])
 const inUse = await runDiskCleanup({ apply: true, git: git as any, checkoutRoots: [wt], busyDirs: [join(idle, 'src')] })
 assert.deepEqual(inUse.deleted, []); assert.ok(inUse.kept.some((k) => k.path === idle && k.reason === 'in use by a running process'))
 const dry = await runDiskCleanup({ apply: false, git: git as any, checkoutRoots: [wt] })
