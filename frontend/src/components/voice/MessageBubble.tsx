@@ -7,7 +7,7 @@ import { IMAGE_EXTS, VIDEO_EXTS } from '@/lib/attachments'
 import { userBubbleText, MARKDOWN_CHAR_RE } from '@/lib/chat-echo'
 import { splitWords, revealedWordCount } from '@/lib/live-words'
 import { useTick } from '@/lib/use-tick'
-import { attentionHandlers, reportAttention } from '@/lib/attention'
+import { attentionHandlers } from '@/lib/attention'
 import { stripProvenance, type ChatMessage, type CompactionMarker, type MessagePart, type SpeakingChunk, type StewardVerdict, type AgentResultRecord } from './shared'
 
 // Phase 1 of "compaction integrity / visible memory": a persistent, expandable
@@ -362,7 +362,6 @@ function MessageContent({ content }: { content: string }) {
           return (
             <div key={i} className="rounded-lg overflow-hidden">
               <video src={p.url} controls preload="metadata" playsInline {...attentionHandlers('video', p.name)}
-                ref={(el) => { if (!el) reportAttention({ kind: 'video', state: 'closed' }) }}
                 className="max-w-full max-h-64 sm:max-h-80 rounded-lg bg-black" />
               {p.name && <p className="text-[10px] text-gray-500 mt-1 truncate">{p.name}</p>}
             </div>

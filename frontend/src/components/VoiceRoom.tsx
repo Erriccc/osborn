@@ -60,6 +60,7 @@ import { RightPanel, PanelToggleButton, PANEL_ANCHOR_ATTR } from './panel/RightP
 import { usePaneSize } from '@/lib/use-pane-size'
 import { PanelDataProvider, usePanelState, type PanelData } from './panel/PanelDataContext'
 import { resolveTabId } from './panel/registry'
+import { ATTENTION_EVENT, ATTENTION_HEARTBEAT_MS, type AttentionDetail } from '@/lib/attention'
 import { isOAuthInProgress, shouldAutoOpenAuthModal } from '@/lib/connect-gate'
 import { AUTO_OPEN_OUTPUTS_ON_WRITE, CONTENT_REPLY_TIMEOUT_MS, LOAD_ERROR_NO_REPLY, LEGACY_FAVORITES_KEY, contentRequestFor, favoriteRepairAction, favoritesStorageKey, isSensitivePath, favoriteSaveOutcome, regeneratePrompt, fileFromToolEvent, fileIdentity, isImageName, markUnread, replaceArtifacts, timeUnderDay, toMs, upsertAgentFile } from '@/lib/outputs-model'
 import { FLOOR_MAX, afterAnalyserBuild, bargeInTiming, duckOnset, planAgentTrack, type AgentTrackState, learnEchoFloor, liftEchoFloor, duckRestoreHoldMs, shouldLiftOnRestore } from '@/lib/echo-floor'
@@ -1688,6 +1689,24 @@ function VoiceRoomInner({
   const sendJson = useCallback((m: Record<string, unknown>) =>
     sendToAgent(new TextEncoder().encode(JSON.stringify(m)), { reliable: true }),
   [sendToAgent])
+  // What the user is watching (#836): forward viewer reports to the agent, repeating while it plays.
+  useEffect(() => {
+    let last: AttentionDetail | null = null
+    let beat: ReturnType<typeof setInterval> | null = null
+    const push = () => { if (last) sendJson({ type: 'user_attention', ...last }) }
+    const onReport = (e: Event) => {
+      last = (e as CustomEvent<AttentionDetail>).detail
+      push()
+      if (beat) { clearInterval(beat); beat = null }
+      if (last.state === 'playing') beat = setInterval(push, ATTENTION_HEARTBEAT_MS)
+    }
+    window.addEventListener(ATTENTION_EVENT, onReport)
+    return () => {
+      window.removeEventListener(ATTENTION_EVENT, onReport)
+      if (beat) clearInterval(beat)
+      if (last?.state === 'playing') sendJson({ type: 'user_attention', kind: last.kind, state: 'closed' })
+    }
+  }, [sendJson])
   // Request/reply over the data channel: resolves with the next message of replyType
   // (handleDataMessage hands it over), or an error after timeoutMs (e.g. an older machine).
   const replyWaiters = useRef(new Map<string, ((d: any) => void)[]>())
