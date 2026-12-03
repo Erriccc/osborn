@@ -118,14 +118,14 @@ assert.deepEqual(continueDecision(base), { action: 'dispatch', attempt: 1 }, 'co
 assert.deepEqual(continueDecision({ ...base, trigger: 'continue', continueRuns: [at(2.5)] }), { action: 'dispatch', attempt: 2 }, 'a continuation continues and counts itself')
 assert.equal(continueDecision({ ...base, comments: [...base.comments, cc(BOTL, 'Issue agent result (run x):\nNot done:\n- [ ] other\nLeft off at: y', 0.5)] }).action, 'dispatch', 'the result comment is not the hand-off')
 // Stop on an owner question (bot question with no later owner comment, or needs:founder).
-assert.equal(continueDecision({ ...base, comments: [...base.comments.slice(0, 2), curHand('Question for owner: which plan?\nNot done:\n- [ ] tests\nLeft off at: x')] }).action, 'skip')
+assert.equal(continueDecision({ ...base, comments: [...base.comments.slice(0, 2), curHand('Question for owner: which plan?\nNot done:\n- [ ] tests\nLeft off at: x')] }).action, 'stop', 'an open question stops with a posted reason')
 assert.equal(continueDecision({ ...base, comments: [...base.comments, cc(BOTL, 'Question for owner: automatic continuing stopped (no progress: Not done is unchanged).\n<!-- agent-continue:stop -->', 0.5)] }).reason, 'a question for the owner is open', 'the stop comment is a question, never a hand-off')
 assert.equal(continueDecision({ ...base, comments: [...base.comments, cc('Erriccc', '/agent also do X', 2)] }).reason, 'a newer owner /agent started its own run')
-assert.equal(continueDecision({ ...base, runStartedAt: undefined as any }).action, 'skip', 'no run start never dispatches')
-assert.equal(continueDecision({ ...base, comments: [...base.comments, cc(BOTL, 'Question for owner: CI is still red after 2 automatic tries.', 0.5)] }).action, 'skip', "agent-ci-retry's stop counts as a question")
+assert.equal(continueDecision({ ...base, runStartedAt: undefined as any }).action, 'stop', 'no run start never dispatches')
+assert.equal(continueDecision({ ...base, comments: [...base.comments, cc(BOTL, 'Question for owner: CI is still red after 2 automatic tries.', 0.5)] }).action, 'stop', "agent-ci-retry's stop counts as a question")
 assert.equal(continueDecision({ ...base, comments: [cc(BOTL, 'Question for owner: old?', 7), ...base.comments] }).action, 'dispatch', 'a question the owner answered with /agent does not stop it')
 const APP = 'osborn-voice-native[bot]'
-assert.equal(continueDecision({ ...base, comments: [...base.comments, cc(APP, 'Question for owner: which?', 0.5)] }).action, 'skip', "the loop App's question counts as the agent's")
+assert.equal(continueDecision({ ...base, comments: [...base.comments, cc(APP, 'Question for owner: which?', 0.5)] }).action, 'stop', "the loop App's question counts as the agent's")
 assert.equal(continueDecision({ ...base, comments: [...base.comments, cc('stranger[bot]', 'Question for owner: which?', 0.5)] }).action, 'dispatch', "another bot's question does not")
 // Stop on no progress: head did not move and the same Not done set (either alone is progress).
 assert.deepEqual(continueDecision({ ...base, moved: false, comments: [base.comments[0], prevHand, curHand('Not done:\n- [ ] tests\n- [ ] wire the API\nLeft off at: API')] }).action, 'stop')
@@ -134,7 +134,13 @@ assert.equal(continueDecision({ ...base, comments: [base.comments[0], prevHand, 
 // Nothing to continue.
 assert.equal(continueDecision({ ...base, comments: [base.comments[0], prevHand] }).reason, 'this run left no hand-off', 'a run killed before its hand-off does not continue')
 assert.equal(continueDecision({ ...base, comments: [base.comments[0], curHand('Not done: nothing\nLeft off at: x')] }).reason, 'Not done is empty')
-assert.equal(continueDecision({ ...base, comments: [base.comments[0], curHand('Not done:\n- [ ] tests')] }).reason, 'no "Left off at:" line')
+assert.equal(continueDecision({ ...base, comments: [base.comments[0], prevHand] }).action, 'stop', 'a missing hand-off is a posted stop, never silent')
+assert.equal(continueDecision({ ...base, comments: [base.comments[0], curHand('Not done: nothing\nLeft off at: x')] }).action, 'skip', 'a finished run ends without a note')
+// No "Left off at:" line (run 47029510931): Not done items alone continue, resuming from the first item.
+assert.deepEqual(continueDecision({ ...base, comments: [base.comments[0], prevHand, curHand('Not done:\n- [ ] tests')] }), { action: 'dispatch', attempt: 1 }, 'Not done without Left off at continues')
+assert.equal(continueDecision({ ...base, moved: false, comments: [base.comments[0], prevHand, curHand('Not done:\n- [ ] tests\n- [ ] wire the API')] }).action, 'stop', 'no-progress still stops without Left off at')
+assert.equal(continueDecision({ ...base, comments: [base.comments[0], prevHand, curHand('Question for owner: which?\nNot done:\n- [ ] tests')] }).action, 'stop', 'an open question still stops without Left off at')
+assert.equal(continueDecision({ ...base, trigger: 'continue', continueRuns: [5.5, 5, 4.5, 4, 3.5].map(at), comments: [base.comments[0], prevHand, curHand('Not done:\n- [ ] tests')] }).action, 'stop', 'the backstop still holds without Left off at')
 // Backstop: MAX_CONTINUES per owner /agent; a new /agent resets it; older runs do not count.
 const five = [5.5, 5, 4.5, 4, 3.5].map(at)
 assert.equal(MAX_CONTINUES, 5)
@@ -147,4 +153,29 @@ assert.equal(continueDecision({ ...base, comments: [...base.comments, cc('strang
 // Never after a CI fix run, nor for an unknown trigger.
 assert.equal(continueDecision({ ...base, trigger: 'ci-retry' }).action, 'skip')
 assert.equal(continueDecision({ ...base, trigger: '' }).action, 'skip')
+// The workflow's continue step: every non-dispatch, non-skip outcome writes the stop note; skip writes nothing.
+{
+  const { readFileSync, mkdtempSync, existsSync } = await import('node:fs')
+  const { execFileSync } = await import('node:child_process')
+  const { tmpdir } = await import('node:os')
+  const yml = readFileSync(new URL('../../.github/workflows/issue-agent.yml', import.meta.url), 'utf8')
+  const run = /\n {6}- id: decide\n[\s\S]*?\n {8}run: \|\n([\s\S]*?)\n {6}#/.exec(yml)![1].replace(/^ {10}/gm, '')
+  const decide = (line: string | null) => {
+    const dir = mkdtempSync(`${tmpdir()}/continue-`)
+    const stub = line === null ? 'exit 1' : `printf '%b\\n' ${JSON.stringify(line)}`
+    const script = run.replace(/npx --yes tsx@[\d.]+ scripts\/issue-sweep\.ts --continue[^)]*/, `{ ${stub}; }`)
+    assert.notEqual(script, run, 'the stub replaced the decision command')
+    execFileSync('bash', ['-e', '-c', script], { env: { ...process.env, RUNNER_TEMP: dir, GITHUB_OUTPUT: `${dir}/out` }, encoding: 'utf8' })
+    const out = existsSync(`${dir}/out`) ? readFileSync(`${dir}/out`, 'utf8') : ''
+    return { out, note: existsSync(`${dir}/continue-stop.md`) ? readFileSync(`${dir}/continue-stop.md`, 'utf8') : null }
+  }
+  assert.deepEqual(decide('npm noise\ndispatch 2'), { out: 'attempt=2\n', note: null })
+  assert.deepEqual(decide('skip Not done is empty'), { out: '', note: null }, 'a finished run posts nothing')
+  const s1 = decide('stop a question for the owner is open')
+  assert.equal(s1.out, 'stop=true\n')
+  assert.match(s1.note!, /^Question for owner: automatic continuing stopped \(a question for the owner is open\)\./)
+  assert.match(decide('stop this run left no hand-off').note!, /\(this run left no hand-off\)/)
+  assert.match(decide('').note!, /unexpected decision output/, 'empty output still posts a reason')
+  assert.match(decide(null).note!, /\(the continue decision failed\)/, 'a crashed decision still posts a reason')
+}
 console.log('issue-sweep ok')
