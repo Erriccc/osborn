@@ -3295,7 +3295,7 @@ class ClaudeLLMStream extends llm.LLMStream {
                 // prefix, but ordering volatile content last keeps any future
                 // cache_control breakpoint inside this block useful too.
                 const longWork = fromSubagent || !steersTurn(String(input?.prompt || '')) ? null : getLongLocalWriteNote(this.#llmRef.getRunningTasks().filter((t) => roleOf(t.subagentType, this.#opts.agentRoles, NAMED_AGENTS) === 'writer'), Date.now(), longWriteNoted)
-                const additionalContext = [reminder, recalled, prepassBlock, loopRecap, machineNudge, longWork].filter(Boolean).join('\n\n')
+                const additionalContext = [reminder, recalled, loopRecap, machineNudge, longWork, prepassBlock].filter(Boolean).join('\n\n')
                 if (!fromSubagent && this.#opts.turnTiming) {
                   const hookMs = Date.now() - hookT0
                   markHookDone(hookMs, { recallMs, nudgeMs, recallTimedOut })
