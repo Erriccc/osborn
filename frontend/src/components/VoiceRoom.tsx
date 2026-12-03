@@ -2964,11 +2964,11 @@ function VoiceRoomInner({
           })
         }
       } else if (data.type === 'checkpoint_captured' && typeof data.checkpointId === 'string' && typeof data.text === 'string') {
-        setPromptCheckpoints(prev => [...prev.filter(c => c.id !== data.checkpointId && c.id !== data.evicted), { id: data.checkpointId, text: String(data.text || '') }])
+        setPromptCheckpoints(prev => [...prev.filter(c => c.id !== data.checkpointId && c.id !== data.evicted), { id: data.checkpointId, text: data.text, clipped: data.clipped === true }])
       } else if (data.type === 'rewind_files_preview_result') {
         setFileRestore(prev => (prev && prev.checkpointId === data.checkpointId ? { ...prev, phase: data.canRewind ? 'confirm' : 'error', files: data.filesChanged || [], insertions: data.insertions, deletions: data.deletions, error: data.canRewind ? undefined : (data.error || 'Nothing can be restored to this moment.') } : prev))
       } else if (data.type === 'rewind_files_result') {
-        setFileRestore(prev => (prev && prev.checkpointId === data.checkpointId ? { ...prev, phase: data.ok ? 'done' : 'error', error: data.ok ? undefined : (data.error || 'The restore failed.') } : prev))
+        setFileRestore(prev => (prev && prev.checkpointId === data.checkpointId ? { ...prev, phase: data.ok ? 'done' : 'error', error: data.ok ? undefined : data.error } : prev))
       } else if (data.type === 'checkpoint_captured' || data.type === 'tts_chunks') {
         // Informational only — no UI action needed
       } else {

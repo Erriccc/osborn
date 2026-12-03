@@ -56,4 +56,7 @@ assert.equal(checkpointAt(rs, 'a2', [{ id: 'x', text: 'unrelated' }]), null)
 assert.equal(checkpointAt([ur('y1', 'yes')], 'y1', [{ id: 'p', text: 'yes' }, { id: 'q', text: 'yes' }]), null)
 const dup = [ur('d1', 'run the tests'), { id: 'da', role: 'assistant', content: 'ok' }, ur('d2', 'fix it'), ur('d3', 'run the tests')]
 assert.equal(checkpointAt(dup, 'da', [{ id: 'cp3', text: 'run the tests' }]), null)
+const long = 'a'.repeat(299) + ' tail of a long prompt'
+assert.deepEqual(checkpointAt([ur('l1', long)], 'l1', [{ id: 'cl', text: long.slice(0, 300), clipped: true }]), { rowId: 'l1', checkpointId: 'cl' })
+assert.equal(checkpointAt([ur('l2', 'fix the bug please')], 'l2', [{ id: 'cs', text: 'fix the bug' }]), null)
 console.log('key-moments replay: ok')

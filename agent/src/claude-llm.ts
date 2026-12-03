@@ -1238,7 +1238,7 @@ async function buildMachineNudge(): Promise<string> {
 
 /** The text of a real user prompt (not a tool result, not a sub-agent turn), else ''. */
 function realPromptText(message: any): string {
-  return message.parent_tool_use_id ? '' : (previewUserText(message.message?.content) ?? '').replace(/\s+/g, ' ').trim().slice(0, 300)
+  return message.parent_tool_use_id ? '' : (previewUserText(message.message?.content) ?? '').replace(/\s+/g, ' ').trim()
 }
 
 export class ClaudeLLM extends llm.LLM {
@@ -1251,7 +1251,7 @@ export class ClaudeLLM extends llm.LLM {
 
   // File checkpointing - stores checkpoint UUIDs for rewinding file changes
   #checkpoints: string[] = []
-  #promptCheckpoints: { id: string; text: string }[] = []
+  #promptCheckpoints: string[] = []
   #latestCheckpoint: string | null = null
 
   // Pending permission request (for voice approval flow)
@@ -1853,8 +1853,8 @@ export class ClaudeLLM extends llm.LLM {
    */
   captureCheckpoint(checkpointId: string, promptText?: string): void {
     // Only a real prompt is a restore point the chat can show (#779).
-    if (promptText) this.#promptCheckpoints.push({ id: checkpointId, text: promptText })
-    const evicted = promptText && this.#promptCheckpoints.length > 200 ? this.#promptCheckpoints.shift()?.id : undefined
+    if (promptText) this.#promptCheckpoints.push(checkpointId)
+    const evicted = promptText && this.#promptCheckpoints.length > 200 ? this.#promptCheckpoints.shift() : undefined
     this.#checkpoints.push(checkpointId)
     this.#latestCheckpoint = checkpointId
     // Bounded-leak fix (0.9.264): a checkpoint lands on EVERY user-type SDK
@@ -1866,7 +1866,8 @@ export class ClaudeLLM extends llm.LLM {
       this.#checkpoints.splice(1, this.#checkpoints.length - 501)
     }
     console.log(`📍 Checkpoint captured: ${checkpointId.substring(0, 8)}...`)
-    this.#eventEmitter.emit('checkpoint_captured', { checkpointId, text: promptText || undefined, evicted })
+    // The chat gets the first 300 characters; `clipped` tells it to match the prompt by that prefix.
+    this.#eventEmitter.emit('checkpoint_captured', { checkpointId, text: promptText ? promptText.slice(0, 300) : undefined, clipped: (promptText?.length ?? 0) > 300 || undefined, evicted })
   }
 
   /**
@@ -2017,7 +2018,7 @@ export class ClaudeLLM extends llm.LLM {
 
   /** What a rewind to this prompt would change, without changing anything (#779). */
   async previewRewind(checkpointId: string): Promise<{ canRewind: boolean; error?: string; filesChanged?: string[]; insertions?: number; deletions?: number }> {
-    if (!this.#promptCheckpoints.some(c => c.id === checkpointId)) return { canRewind: false, error: 'unknown restore point' }
+    if (!this.#promptCheckpoints.includes(checkpointId)) return { canRewind: false, error: 'unknown restore point' }
     const q: any = this.#persistentQuery
     if (!q || typeof q.rewindFiles !== 'function') return { canRewind: false, error: 'no live session to rewind' }
     try {

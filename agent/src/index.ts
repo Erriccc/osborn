@@ -5592,12 +5592,13 @@ async function main() {
 
     // Wire up file checkpoint capture - track restore points for file rewind
     // `text` marks a real user prompt: the chat pairs it with that prompt's row by text (#779).
-    directLLM.events.on('checkpoint_captured', (data: { checkpointId: string; text?: string; evicted?: string }) => {
+    directLLM.events.on('checkpoint_captured', (data: { checkpointId: string; text?: string; clipped?: boolean; evicted?: string }) => {
       console.log(`📍 Checkpoint: ${data.checkpointId.substring(0, 8)}...`)
       sendToFrontend({
         type: 'checkpoint_captured',
         checkpointId: data.checkpointId,
         text: data.text,
+        clipped: data.clipped,
         evicted: data.evicted,
       })
     })
