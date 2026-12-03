@@ -95,7 +95,9 @@ export function render(r) {
 // ---- Backlog ledger (#710 digest + leftovers): derived each run, never stored. ----
 export const LEDGER_TITLE = 'Backlog ledger'
 export const LEDGER_MARKER = '<!-- backlog-ledger -->'
-export const BOT = 'github-actions[bot]'
+/** Who the automation posts as: the repo's own token, or the loop's GitHub App (issue-agent.yml). */
+export const BOTS = ['github-actions[bot]', 'osborn-voice-native[bot]']
+export const isBot = (login: unknown) => BOTS.includes(String(login))
 const OWNER = (process.env.OWNER || 'Erriccc').trim()
 const QUESTION = 'Question for owner:'
 
@@ -129,7 +131,7 @@ export const notDone = (body: string): string[] => {
 export const openQuestion = (comments: any[], owner = OWNER) => {
   const cs = [...comments].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
   // Only the agent's own questions: anyone can comment on a public repo.
-  const qi = cs.map((c) => c.user?.login === BOT && String(c.body ?? '').includes(QUESTION)).lastIndexOf(true)
+  const qi = cs.map((c) => isBot(c.user?.login) && String(c.body ?? '').includes(QUESTION)).lastIndexOf(true)
   if (qi < 0) return null
   // The agent edits its progress comment to add the question, so time it from the edit.
   const asked = Date.parse(cs[qi].updated_at ?? cs[qi].created_at)
@@ -161,7 +163,7 @@ export function ledger({ items, openPrs = [] as any[], mergedPrs = [] as any[], 
     for (const n of new Set(refsOnly(p.body))) if (openIssues.has(n)) byIssue.set(n, [...(byIssue.get(n) ?? []), p.number])
   const leftovers = []
   for (const [n, prNums] of byIssue) {
-    const c = [...(comments[n] ?? [])].filter((x) => x.user?.login === BOT && String(x.body ?? '').includes('Not done'))
+    const c = [...(comments[n] ?? [])].filter((x) => isBot(x.user?.login) && String(x.body ?? '').includes('Not done'))
       .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at)).pop()
     const lines = c ? notDone(c.body).map((t) => quote(t, 500)) : []
     if (lines.length) leftovers.push({ number: n, title: openIssues.get(n).title, prs: prNums, items: lines })
@@ -190,7 +192,7 @@ export function renderLedger(l, duplicates: number[][], url = `https://github.co
 
 /** The one ledger issue: the bot's or owner's, by exact title or marker; lowest number wins. */
 export const findLedger = (issues: any[], owner = OWNER) =>
-  issues.filter((i) => [BOT, owner].includes(i.user?.login) && (i.title === LEDGER_TITLE || String(i.body ?? '').includes(LEDGER_MARKER)))
+  issues.filter((i) => (isBot(i.user?.login) || i.user?.login === owner) && (i.title === LEDGER_TITLE || String(i.body ?? '').includes(LEDGER_MARKER)))
     .sort((a, b) => a.number - b.number)[0]
 
 /** Edits the found ledger, else creates it: never a second one. */
@@ -204,7 +206,7 @@ export function writeLedger(self: { number: number } | undefined, body: string, 
 export const MAX_CONTINUES = 5
 const isHandoff = (c) => {
   const b = String(c.body ?? '')
-  return c.user?.login === BOT && b.includes('Not done') && !b.startsWith('Issue agent result') && !/<!-- agent-(ci-retry|continue)/.test(b)
+  return isBot(c.user?.login) && b.includes('Not done') && !b.startsWith('Issue agent result') && !/<!-- agent-(ci-retry|continue)/.test(b)
 }
 const sameSet = (a: string[], b: string[]) => {
   const x = new Set(a.map((s) => s.trim())), y = new Set(b.map((s) => s.trim()))
