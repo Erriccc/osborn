@@ -116,6 +116,9 @@ assert.equal(continueDecision({ ...base, comments: [...base.comments, editedQ, c
 assert.equal(openQuestion([editedQ, cc('Erriccc', 'use v2', 2)]), null, 'owner comment after the edit answers it')
 assert.deepEqual(continueDecision(base), { action: 'dispatch', attempt: 1 }, 'continue: hand-off with Not done and Left off at, progress, no question')
 assert.deepEqual(continueDecision({ ...base, trigger: 'continue', continueRuns: [at(2.5)] }), { action: 'dispatch', attempt: 2 }, 'a continuation continues and counts itself')
+assert.deepEqual(continueDecision({ ...base, trigger: 'rework' }), { action: 'dispatch', attempt: 1 }, "the sweep's rework continues on its new PR")
+assert.equal(continueDecision({ ...base, trigger: 'rework', comments: [base.comments[0], prevHand] }).action, 'stop', 'a rework with no hand-off is a posted stop')
+assert.equal(continueDecision({ ...base, trigger: 'ci-retry' }).action, 'skip', 'a CI fix run never continues')
 assert.equal(continueDecision({ ...base, comments: [...base.comments, cc(BOTL, 'Issue agent result (run x):\nNot done:\n- [ ] other\nLeft off at: y', 0.5)] }).action, 'dispatch', 'the result comment is not the hand-off')
 // Stop on an owner question (bot question with no later owner comment, or needs:founder).
 assert.equal(continueDecision({ ...base, comments: [...base.comments.slice(0, 2), curHand('Question for owner: which plan?\nNot done:\n- [ ] tests\nLeft off at: x')] }).action, 'stop', 'an open question stops with a posted reason')
