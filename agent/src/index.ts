@@ -60,6 +60,7 @@ import { createSTT, createTTS } from './voice-io.js'
 import { listPackets } from './task-packet.js'
 import { foldCredits, readCredits } from './credit-ledger.js'
 import { createClaudeLLM, NAMED_AGENTS, applyTurbo, requestAuthRestart, NO_CREDIT_SETTINGS } from './claude-llm.js'
+import { matchRepos } from './repo-match.js'
 import { SOURCES, loadCatalog, findEntry, installSkill, agentDraft, recommend, skillProvenance, installedIds, findUpdates } from './store-catalog.js'
 import { BACKLOG_HANDLERS, BACKLOG_STATES, readProjectBacklog, setBacklogState } from './project-backlog.js'
 import { parseUserAgents, mergeAgents, describeAgents, describeRoles, coreRole, AGENT_LIMITS, storeWriteRefusal, storeWriteOriginAllowed, coreSkillNames, installMissingCoreSkills, skillForkedFrom, forkSkill, removeUserSkill, addUserSkill, readUserSkill, parseFrontMatter, skillHeading, storeName, type AgentDef, type Role } from './agent-store.js'
@@ -178,7 +179,7 @@ const STORE_REPLY_TYPES: Record<string, string> = {
 // core prompts, the user's skills and the catalog. Neither answers every site's CORS. The
 // room view's token route (#383) is guarded the same way: its token hears every broadcast.
 const STORE_WRITE_PATHS = new Set(['/skills/fork', '/skills/remove', '/store/install'])
-const STORE_PATHS = new Set([...STORE_WRITE_PATHS, '/packets', '/credits', '/skills', '/skills/content', '/store/catalog', '/store/entry', '/agents', '/view-token', '/project-filing', '/recall-scope', '/backlog'])
+const STORE_PATHS = new Set([...STORE_WRITE_PATHS, '/packets', '/credits', '/skills', '/skills/content', '/store/catalog', '/store/entry', '/match/repos', '/agents', '/view-token', '/project-filing', '/recall-scope', '/backlog'])
 
 // Skills shipped with the package (core: maintained by Voice Native).
 const PKG_SKILLS_DIR = join(__dirname, '..', '.claude', 'skills')
@@ -961,6 +962,14 @@ function startApiServer(workingDir: string, port: number): void {
       if (storeRefused()) return
       const out = changeSkill(url.pathname === '/skills/fork' ? 'fork' : 'remove', name, url.searchParams.get('to'))
       return reply('ok' in out ? 200 : 400, { ...out, skills: loadSkillsList(homedir()) })
+    }
+
+    if (req.method === 'GET' && url.pathname === '/match/repos') {
+      // Maintained open-source repos for a topic (#564): public GitHub reads, scored with evidence. Same gate as /store/catalog.
+      if (unauthorized() || storeRefused(true)) return
+      const topic = (url.searchParams.get('topic') || '').slice(0, 200)
+      if (!topic.trim()) return reply(400, { error: 'topic is required' })
+      try { return reply(200, await matchRepos(topic, { stack: (url.searchParams.get('stack') || '').slice(0, 200) })) } catch (e) { return reply(502, { error: e instanceof Error ? e.message : String(e) }) }
     }
 
     if (url.pathname.startsWith('/store/')) {

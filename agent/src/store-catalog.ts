@@ -461,7 +461,7 @@ interface Recommendation { id: string; score: number; reason: string }
 // fillers the content lens adds (work, time, look, good, thing…) stay searchable here: in a
 // skill or agent description they name what it does ("time tracking", "look up").
 const STOP = new Set([...STOPWORDS, 'use', 'agent', 'skill', 'skills', 'agents', 'using', 'used', 'user', 'users', 'help', 'let', 'please', 'new'])
-const processTerm = (t: string) => { const w = t.toLowerCase(); return w.length < 3 || STOP.has(w) || /^\d+$/.test(w) ? null : w }
+export const processTerm = (t: string) => { const w = t.toLowerCase(); return w.length < 3 || STOP.has(w) || /^\d+$/.test(w) ? null : w }
 
 /** Ranks entries against what the user does (installed skills, agents, recent session titles); installed ids are left out. */
 export function recommend(entries: CatalogEntry[], signals: Signal[], installed: Set<string>, limit = 8): Recommendation[] {

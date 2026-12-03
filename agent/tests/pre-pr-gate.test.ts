@@ -152,7 +152,7 @@ try {
     assert.doesNotMatch(wf, /record-review\.sh (steward-reviewed|pre-pr-reviewed|pre-pr-findings-open)/)
     for (const tool of ['gh pr ready:*', 'gh pr checks:*']) assert.ok(wf.includes(`"Bash(${tool})"`), tool)
     const review = parseYaml(readFileSync(join(ROOT, '.github', 'workflows', 'agent-review.yml'), 'utf8'))
-    assert.deepEqual(Object.keys(review.on).sort(), ['pull_request_target', 'workflow_dispatch'])
+    assert.deepEqual(Object.keys(review.on).sort(), ['pull_request', 'workflow_dispatch'], 'pull_request_target is blocked on public repos by default')
     assert.deepEqual(review.permissions, {})
     const job = review.jobs.review
     assert.deepEqual(job.permissions, { contents: 'read', 'pull-requests': 'read' })
