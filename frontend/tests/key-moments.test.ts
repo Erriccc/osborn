@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { deriveMoments, momentsMarkdown, thinForRail } from '../src/lib/key-moments'
+import { deriveMoments, momentsMarkdown, momentsPost, postIntentUrl, thinForRail } from '../src/lib/key-moments'
 import type { ChatMessage } from '../src/components/voice/shared'
 
 const row = (id: string, extra: Partial<ChatMessage>, t = 0): ChatMessage =>
@@ -29,4 +29,10 @@ const crowd = deriveMoments([row('x', { fileRef: { filePath: '/a', fileName: 'a'
 assert.equal(crowd.length, 2)
 assert.deepEqual(thinForRail(crowd).map(x => [x.rowId, x.kind]), [['y', 'blocked']])
 assert.equal(m[2].label, 'no')
+const post = momentsPost(m)
+assert.ok(post.length > 0 && post.length <= 280 && post.includes('Verdict: CLEAN'))
+assert.equal(momentsPost([]), '')
+const many = deriveMoments(Array.from({ length: 30 }, (_, i) => row('v' + i, { steward: { verdict: 'CLEAN', summary: 'x'.repeat(80) + i } as any }, i)))
+assert.ok(momentsPost(many).length <= 280 && momentsPost(many).length > 0)
+assert.ok(postIntentUrl('a b\nc').startsWith('https://x.com/intent/post?text=a%20b%0Ac'))
 console.log('key-moments: ok')

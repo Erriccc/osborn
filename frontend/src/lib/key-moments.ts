@@ -74,3 +74,22 @@ export function momentsMarkdown(moments: KeyMoment[]): string {
   const t = (at: number) => (at > 0 ? new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '')
   return ['# Key moments', '', ...moments.map(m => `- ${t(m.at) ? `${t(m.at)} ` : ''}**${KIND_TITLE[m.kind]}** ${m.label}`)].join('\n')
 }
+
+const POST_MAX = 280
+
+/** A post for X: the moments that matter most (verdicts and blocks first), kept in conversation order, within the post limit. Empty when there is nothing to share. */
+export function momentsPost(moments: KeyMoment[]): string {
+  const rank = (k: MomentKind) => (k === 'verdict' || k === 'blocked' ? 0 : k === 'decision' ? 1 : 2)
+  const line = (m: KeyMoment) => `${KIND_TITLE[m.kind]}: ${m.label}`
+  const chosen = new Set<KeyMoment>()
+  let used = 0
+  for (const m of [...moments].sort((a, b) => rank(a.kind) - rank(b.kind) || a.pos - b.pos)) {
+    const cost = line(m).length + 1
+    if (used + cost > POST_MAX) continue
+    chosen.add(m)
+    used += cost
+  }
+  return moments.filter(m => chosen.has(m)).map(line).join('\n')
+}
+
+export const postIntentUrl = (text: string) => `https://x.com/intent/post?text=${encodeURIComponent(text)}`
