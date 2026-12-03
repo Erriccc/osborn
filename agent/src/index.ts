@@ -100,7 +100,7 @@ import { AGENT_SELF_IDENTITY, CONNECT_ROOM_MAX_BODY, PHONE_ACTION_TYPES, PHONE_K
 import { SlotRegistry, buildSlotEnv, cleanUpSlotOnFailure, type SessionSlot as SlotRecord } from './slot-manager.js'
 import { PHONE_CODE_HANGUP_GRACE_MS, PHONE_CODE_TIMEOUT_MS, addCodeDigit, checkPhoneCode, heldCode, isPhoneLinePlayer as isLinePlayer, offerPhoneCode, phoneCallerAdmission, phoneCodeAction, removePhoneCaller } from './phone-code.js'
 import { alwaysScope, answerPending, answerPendingWithoutId, approvalModeAnnouncement, approvalModeLabel, autoApproval, describePermission, isAlwaysAllowed, isApprovalMode, newSessionAllows, phoneApprovalPrompt, speakablePermission, type ApprovalMode, type PermissionAnswer } from './approval-policy.js'
-import { filingRepo } from './loops-flush.js'
+import { filingRepo, filingOffer } from './loops-flush.js'
 import { filerApiKey, filerDailyCap } from './issue-filer.js'
 import { isFilingQuestion, sayFiling, matchVoiceAction, phoneMayChangeMode, promptHeard, sayBlocked, sayModeChanged, sayOutputs, saySessions, sayStatus, saySwitchOutcome, type SessionChoice, type VoiceAction } from './phone-voice-actions.js'
 import { readVolumeSyncStatus } from './volume-sync-status.js'
@@ -388,7 +388,7 @@ let canvasKey: string | null = null
 // The live project folder (set in main), for routes that act on the focused project (#685).
 let projectDirHook: (() => string) | null = null
 /** Whether the project files to GitHub and where: the follow-through route's own target (`filingRepo`). */
-const filingState = (cwd: string) => ({ on: projectModeOf(cwd) === 'public', ...filingRepo(cwd), ...(filerDailyCap() && !filerApiKey() ? { blocked: 'no-key' as const } : {}) })
+const filingState = (cwd: string) => ({ on: projectModeOf(cwd) === 'public', ...filingRepo(cwd), ...(filingOffer(cwd) ? { offer: filingOffer(cwd) } : {}), ...(filerDailyCap() && !filerApiKey() ? { blocked: 'no-key' as const } : {}) })
 // Read-only room view (#383): what the live session is doing, and with
 // `withToken` a hidden, subscribe-only LiveKit token (`viewer-*`) to watch its
 // broadcast stream. Null when no room is live. Set from main().
@@ -5116,7 +5116,7 @@ async function main() {
         || await sendToFrontend(switched)
       if (!told) console.warn(`⚠️ Switch to ${target.slice(0, 8)}: the UI was not told (no room or publish failed)`)
       // The privacy chip shows the mode of the project the chat is now in.
-      await sendToFrontend({ type: 'project_mode', mode: projectModeOf(cwd) })
+      await sendToFrontend({ type: 'project_mode', mode: projectModeOf(cwd), filingOffer: filingOffer(cwd) })
       const switchArtifacts = listWorkspaceArtifacts(cwd, target)
       if (switchArtifacts.length > 0) {
         await sendToFrontend({
@@ -7101,6 +7101,7 @@ async function main() {
           keepWorking: true,
           approvalMode,
           projectMode: projectModeOf(workingDir),
+          filingOffer: filingOffer(workingDir),
         })
       }
       const readyInterval = setInterval(sendReady, 2000)

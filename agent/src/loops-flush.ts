@@ -65,6 +65,16 @@ export function filingRepo(cwd: string, deps: FlushDeps = {}): { repo?: string; 
   return fallback ? { repo: fallback, via: 'default' } : {}
 }
 
+/**
+ * The one-time "file this project's items to <repo>?" offer (#841): the cwd's github.com origin when the project has
+ * no stored link. A yes goes through `POST /project-filing {repo}`; nothing files before it, and a linked project is
+ * never offered another repo.
+ */
+export function filingOffer(cwd: string, deps: FlushDeps = {}): string | undefined {
+  if ((deps.linkedRepo ?? readProjectLink)(cwd)) return undefined
+  return (deps.repoFor ?? repoFromCwd)(cwd)
+}
+
 export async function flushSession(sessionId: string, cwd: string, deps: FlushDeps = {}): Promise<{ status: FlushStatus; filed: number; repo?: string; via?: 'origin' | 'link' | 'default'; detail?: string }> {
   // Incognito (the default) files nothing; a public project files only what was recorded after the switch.
   const since = (deps.publicSince ?? readPublicSince)(cwd)
