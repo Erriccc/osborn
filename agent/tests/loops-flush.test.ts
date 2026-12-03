@@ -279,7 +279,7 @@ await t('plan_file: two sessions writing the same file name send distinct keys; 
   for (const sid of ['s-plan-a', 's-plan-b']) L.appendLoopRecord(sid, cwd, { ...rec, fg: true })
   const keysFor = async (sid: string) => {
     sent = []
-    await flushSession(sid, cwd, deps({ repoFor: () => `o/${sid}` }))
+    await flushSession(sid, cwd, deps({ repoFor: () => `o/${sid}`, fetchFn: routeStub('fail') })) // a failed post keeps the item open, so the retry sends it again
     return sent[0].items.map((i: any) => i.key)
   }
   const a = await keysFor('s-plan-a')
