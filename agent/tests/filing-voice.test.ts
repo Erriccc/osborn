@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { matchFilingCommand, planFiling, filingAnswer, spokenRepo, sayFilingChanged, noRepoNotice } from '../src/filing-voice.js'
+import { matchFilingCommand, planFiling, filingAnswer, spokenRepo, sayFilingChanged, noRepoNotice, PUBLIC_MODE_NOTE } from '../src/filing-voice.js'
 
 assert.equal(spokenRepo('erriccc slash osborn'), 'erriccc/osborn')
 assert.equal(spokenRepo('acme/my-repo.js'), 'acme/my-repo.js')
@@ -10,7 +10,8 @@ assert.deepEqual(matchFilingCommand('Link this project to Erriccc/osborn.'), { k
 assert.deepEqual(matchFilingCommand('hey osborn, link this project to erriccc slash osborn please'), { kind: 'link', repo: 'erriccc/osborn' })
 assert.deepEqual(matchFilingCommand('turn filing on'), { kind: 'on' })
 assert.deepEqual(matchFilingCommand('Turn filing off.'), { kind: 'off' })
-assert.deepEqual(matchFilingCommand('keep this project private'), { kind: 'off' })
+assert.equal(matchFilingCommand('keep this project private'), null)
+assert.equal(matchFilingCommand('make this project public'), null)
 assert.equal(matchFilingCommand('link this project to the billing team'), null)
 assert.equal(matchFilingCommand('is filing on for this project'), null)
 assert.equal(matchFilingCommand('turn filing on and then refactor the whole auth module and run every test'), null)
@@ -19,6 +20,12 @@ assert.equal(matchFilingCommand('turn filing on and then refactor the whole auth
 const link = planFiling({ kind: 'link', repo: 'a/b' }, { on: false }, '/workspace/proj')
 assert.ok(link.say.includes('proj') && link.say.includes('a/b'))
 assert.deepEqual(link.pending, { kind: 'link', repo: 'a/b' })
+
+assert.ok(link.say.includes(PUBLIC_MODE_NOTE))
+// A folder with its own origin files there, so a link is refused.
+const orig = planFiling({ kind: 'link', repo: 'a/b' }, { on: true, repo: 'x/y', via: 'origin' }, '/w/p')
+assert.equal(orig.pending, undefined)
+assert.match(orig.say, /x\/y/)
 
 // On with no repo asks for one and changes nothing.
 const on = planFiling({ kind: 'on' }, { on: false }, '/w/p')

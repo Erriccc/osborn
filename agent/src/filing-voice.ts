@@ -3,9 +3,10 @@
  *
  * Pure: matching, the read-back and the confirmation step. index.ts applies a confirmed change with the same
  * `writeProjectMode` that Settings' "Confirm a repo" and the Privacy chip use, so there is one stored setting.
- * Only whole, short commands match; a change is never made before a spoken yes.
+ * Only whole, short commands match; a change is never made before a spoken yes. It sits beside `sayFiling` (#685,
+ * phone-voice-actions.ts), which answers the read-only question; this module owns the commands that change it.
  */
-import { normalizeUtterance } from './phone-voice-actions.js'
+import { normalizeUtterance, CONFIRM_YES, CONFIRM_NO } from './phone-voice-actions.js'
 import { isRepoSlug } from './config.js'
 
 export type FilingCommand =
@@ -24,8 +25,8 @@ export function spokenRepo(raw: string): string | null {
 }
 
 const LINK = /^(?:link|connect|attach|point) (?:this|the|my) (?:project|folder|repo|repository|workspace) (?:to|with|at) (?:the )?(?:github )?(?:repo |repository )?(.+)$/
-const ON = /^(?:turn|switch) (?:issue |github )?filing on(?: for (?:this|the) project)?$|^(?:turn on|enable|start) (?:issue |github )?filing(?: for (?:this|the) project)?$|^make (?:this|the) project public$/
-const OFF = /^(?:turn|switch) (?:issue |github )?filing off(?: for (?:this|the) project)?$|^(?:turn off|disable|stop) (?:issue |github )?filing(?: for (?:this|the) project)?$|^keep (?:this|the) project (?:private|incognito)$|^make (?:this|the) project (?:private|incognito)$/
+const ON = /^(?:turn|switch) (?:issue |github )?filing on(?: for (?:this|the) project)?$|^(?:turn on|enable|start) (?:issue |github )?filing(?: for (?:this|the) project)?$/
+const OFF = /^(?:turn|switch) (?:issue |github )?filing off(?: for (?:this|the) project)?$|^(?:turn off|disable|stop) (?:issue |github )?filing(?: for (?:this|the) project)?$/
 
 /** The command in an utterance, or null (an ordinary turn). */
 export function matchFilingCommand(text: string): FilingCommand | null {
@@ -43,16 +44,16 @@ export function matchFilingCommand(text: string): FilingCommand | null {
   return null
 }
 
-export const FILING_YES = /^(?:yes|yeah|yep|yup|yes please|correct|that is right|thats right|confirm|do it)$/
-export const FILING_NO = /^(?:no|nope|cancel|dont|do not|never mind|nevermind|stop)$/
-
 /** Whether an utterance answers a pending change: true = yes, false = no, null = something else. */
 export function filingAnswer(text: string): boolean | null {
   const s = normalizeUtterance(text)
-  if (FILING_YES.test(s)) return true
-  if (FILING_NO.test(s)) return false
+  if (CONFIRM_YES.test(s)) return true
+  if (CONFIRM_NO.test(s)) return false
   return null
 }
+
+/** What "on" lets through beyond issues (#689, #651): the same fact as the Privacy picker's hint (PrivacyPicker.tsx). */
+export const PUBLIC_MODE_NOTE = `Public mode also lets my own pushes, pull requests and issues go through your approval mode.`
 
 const projectName = (dir: string) => dir.split('/').filter(Boolean).pop() || dir
 
@@ -60,15 +61,17 @@ const projectName = (dir: string) => dir.split('/').filter(Boolean).pop() || dir
  * What to say for a command: the read-back (with the change to apply on a yes), or a plain answer when nothing can
  * or needs to change. Turning filing on with no linked repo asks for one instead of failing.
  */
-export function planFiling(cmd: FilingCommand, state: { on: boolean; repo?: string }, dir: string): { say: string; pending?: FilingPending } {
+export function planFiling(cmd: FilingCommand, state: { on: boolean; repo?: string; via?: 'origin' | 'link' | 'default' }, dir: string): { say: string; pending?: FilingPending } {
   const name = projectName(dir)
   if (cmd.kind === 'link') {
-    return { say: `Link the ${name} project to ${cmd.repo} and turn filing on? Follow-through items will be filed there as GitHub issues. Say yes to confirm.`, pending: { kind: 'link', repo: cmd.repo } }
+    // A folder with its own github.com origin files to the origin, so a link would never be used (filingRepo).
+    if (state.via === 'origin' && state.repo) return { say: `The ${name} project's own GitHub origin, ${state.repo}, always wins, so a link would not be used. Nothing changed.` }
+    return { say: `Link the ${name} project to ${cmd.repo} and turn filing on? Follow-through items will be filed there as GitHub issues. ${PUBLIC_MODE_NOTE} Say yes to confirm.`, pending: { kind: 'link', repo: cmd.repo } }
   }
   if (cmd.kind === 'on') {
     if (state.on) return { say: `Filing is already on for the ${name} project${state.repo ? `, filing to ${state.repo}` : ', but it has no repo linked yet. Say "link this project to" and the owner, slash, name'}.` }
     if (!state.repo) return { say: `Which repo should the ${name} project file to? Say "link this project to" and then the owner, slash, name.` }
-    return { say: `Turn filing on for the ${name} project, filing to ${state.repo}? Say yes to confirm.`, pending: { kind: 'mode', mode: 'public' } }
+    return { say: `Turn filing on for the ${name} project, filing to ${state.repo}? ${PUBLIC_MODE_NOTE} Say yes to confirm.`, pending: { kind: 'mode', mode: 'public' } }
   }
   if (!state.on) return { say: `Filing is already off for the ${name} project. Nothing is filed on GitHub.` }
   return { say: `Switch the ${name} project to private, so nothing is filed on GitHub? Say yes to confirm.`, pending: { kind: 'mode', mode: 'incognito' } }

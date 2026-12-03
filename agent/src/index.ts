@@ -78,7 +78,7 @@ import { decideNextSession, planSwitch, resolveSessionCwd, keepNonConversationIt
 import { confirmGate, dryRunKey, REWIND_PREVIEW_TTL_MS, type RewindPreviewed } from './rewind-confirm.js'
 import { createSmitheryProxy, destroySmitheryProxy, parseSmitheryUrl, isSmitheryUrl, SmitheryAuthorizationError } from './smithery-proxy.js'
 import { DIRECT_MODE_PROMPT, PHONE_PERMISSION_DENIED, getSpokeReport, getUndeliveredNote, getInterruptedWorkNote, getNoiseCancelNote, getDroppedUnspokenNote, getUnheardGapNote, getOpenPointsNote } from './prompts.js'
-import { MCP_CATALOG, readApprovalMode, isProjectMode, projectModeOf, readPublicSince, writeApprovalMode, writeProjectMode, writeCrossProjectRecall, isRepoSlug } from './config.js'
+import { MCP_CATALOG, readApprovalMode, isProjectMode, projectModeOf, readPublicSince, writeApprovalMode, writeProjectMode, writeCrossProjectRecall, isRepoSlug, type ProjectMode } from './config.js'
 import { launchLibraryOnSessionEnd, launchLibrarySweep, librarySweepHealth, setLibraryLiveSessions, isContentLensEnabled, launchLoopsFlush, flushLastSessionThenExit } from './content/lens-launch.js'
 import { hasContentModelKey } from './content/content-llm.js'
 import { resolveIngestConfig } from './content/lens-ingest.js'
@@ -105,7 +105,6 @@ import { alwaysScope, answerPending, answerPendingWithoutId, approvalModeAnnounc
 import { filingRepo, sweepDue } from './loops-flush.js'
 import { filerApiKey, filerDailyCap } from './issue-filer.js'
 import { matchFilingCommand, planFiling, filingAnswer, sayFilingChanged, noRepoNotice, type FilingPending } from './filing-voice.js'
-import { listLedgers, fileableLoops, readLoopRecordsAt } from './loops-ledger.js'
 import { isFilingQuestion, sayFiling, matchVoiceAction, phoneMayChangeMode, promptHeard, sayBlocked, sayModeChanged, sayOutputs, saySessions, sayStatus, saySwitchOutcome, type SessionChoice, type VoiceAction } from './phone-voice-actions.js'
 import { readVolumeSyncStatus } from './volume-sync-status.js'
 import { llm } from '@livekit/agents'
@@ -399,6 +398,21 @@ let canvasKey: string | null = null
 let projectDirHook: (() => string) | null = null
 /** Whether the project files to GitHub and where: the follow-through route's own target (`filingRepo`). */
 const filingState = (cwd: string) => ({ on: projectModeOf(cwd) === 'public', ...filingRepo(cwd), ...(filerDailyCap() && !filerApiKey() ? { blocked: 'no-key' as const } : {}) })
+/**
+ * The one writer of a project's filing setting (Settings route, the Privacy picker, voice): a {repo} links and turns
+ * filing on, a {mode} sets it, and public with no repo to file to is refused.
+ */
+function applyProjectFiling(dir: string, c: { mode: ProjectMode } | { repo: string }): { ok: true } | { ok: false; status: 400 | 409 | 500; error: string } {
+  if ('repo' in c) {
+    if (!isRepoSlug(c.repo)) return { ok: false, status: 400, error: 'repo must look like owner/name' }
+    if (!writeProjectMode(dir, 'public', undefined, undefined, c.repo)) return { ok: false, status: 500, error: 'config.yaml could not be written' }
+  } else {
+    if (c.mode === 'public' && !filingState(dir).repo) return { ok: false, status: 409, error: 'no repo to file to: confirm one first' }
+    if (!writeProjectMode(dir, c.mode)) return { ok: false, status: 500, error: 'config.yaml could not be written' }
+  }
+  console.log(`🕶️ Project filing: ${JSON.stringify(filingState(dir))}`)
+  return { ok: true }
+}
 // Read-only room view (#383): what the live session is doing, and with
 // `withToken` a hidden, subscribe-only LiveKit token (`viewer-*`) to watch its
 // broadcast stream. Null when no room is live. Set from main().
@@ -903,14 +917,10 @@ function startApiServer(workingDir: string, port: number): void {
       if (storeRefused()) return
       let body: any
       try { body = JSON.parse((await readBodyCapped(req.iterator({ destroyOnReturn: false }), 4096)) ?? '') } catch { return reply(400, { error: 'bad request' }) }
-      if (body?.repo !== undefined) {
-        if (!isRepoSlug(body.repo)) return reply(400, { error: 'repo must look like owner/name' })
-        if (!writeProjectMode(dir, 'public', undefined, undefined, body.repo)) return reply(500, { error: 'config.yaml could not be written' })
-      } else if (isProjectMode(body?.mode)) {
-        if (body.mode === 'public' && !filingState(dir).repo) return reply(409, { error: 'no repo to file to: confirm one first' })
-        if (!writeProjectMode(dir, body.mode)) return reply(500, { error: 'config.yaml could not be written' })
-      } else return reply(400, { error: 'send {mode} or {repo}' })
-      console.log(`🕶️ Project filing: ${JSON.stringify(filingState(dir))}`)
+      const applied = body?.repo !== undefined ? applyProjectFiling(dir, { repo: body.repo })
+        : isProjectMode(body?.mode) ? applyProjectFiling(dir, { mode: body.mode }) : null
+      if (!applied) return reply(400, { error: 'send {mode} or {repo}' })
+      if (!applied.ok) return reply(applied.status, { error: applied.error })
       return reply(200, { ...filingState(dir), dir })
     }
 
@@ -3547,7 +3557,7 @@ async function main() {
       currentLLM.chat({ chatCtx: ctx })
     } catch (err) { console.warn(`⚠️ Open-points surfacing failed: ${(err as Error).message}`) }
   }
-  setInterval(() => { surfaceUndelivered(); surfaceUnheard(); surfaceOpenPoints() }, 15_000).unref()
+  setInterval(() => { surfaceUndelivered(); surfaceUnheard(); surfaceOpenPoints(); tellNoRepoOnce() }, 15_000).unref()
 
   // The hub's `dispatch` tool (dispatch.ts, dispatch-tool.ts): an in-process MCP tool, so a call is structured
   // input that the permission dialog describes as it will run. Not in allowedTools, so canUseTool and the
@@ -7179,9 +7189,6 @@ async function main() {
         clearInterval(readyInterval)
       })
 
-      // Items wait with no repo linked (#909): say so once, after the greeting.
-      setTimeout(tellNoRepoOnce, 12_000)
-
       // Greet user via TTS (delayed if resume prompt will be shown)
       // For realtime mode: use generateReply() since there's no standalone TTS
       // For direct mode: use say() which goes through the configured TTS
@@ -8522,19 +8529,20 @@ async function main() {
 
   // "Link this project to owner/name", "turn filing on/off" (#909): read back, then a yes writes the same per-project
   // setting as Settings. A change waits one turn for its yes/no, a minute at most.
-  let filingPending: { change: FilingPending; expires: number } | null = null
+  let filingPending: { change: FilingPending; dir: string; expires: number } | null = null
   function takeFilingCommand(text: string): boolean {
     const pending = filingPending && Date.now() < filingPending.expires ? filingPending.change : null
+    const filingPendingDir = filingPending?.dir ?? workingDir
     filingPending = null
     const say = (line: string) => void (currentSession as any)?.say?.(line)
     if (pending) {
       const ans = filingAnswer(text)
       if (ans === false) { say('Okay, nothing changed.'); return true }
       if (ans === true) {
-        const saved = pending.kind === 'link' ? writeProjectMode(workingDir, 'public', undefined, undefined, pending.repo) : writeProjectMode(workingDir, pending.mode)
-        console.log(`🕶️ Project filing by voice: ${JSON.stringify(pending)}${saved ? '' : ' (not saved)'}`)
-        sendToFrontend({ type: 'project_mode', mode: projectModeOf(workingDir), ...(saved ? {} : { error: 'config.yaml could not be written' }) })
-        say(sayFilingChanged(pending, saved, filingState(workingDir).repo))
+        const dir = filingPendingDir
+        const res = applyProjectFiling(dir, pending.kind === 'link' ? { repo: pending.repo } : { mode: pending.mode })
+        sendToFrontend({ type: 'project_mode', mode: projectModeOf(dir), ...(res.ok ? {} : { error: res.error }) })
+        say(sayFilingChanged(pending, res.ok, filingState(dir).repo))
         return true
       }
     }
@@ -8542,8 +8550,10 @@ async function main() {
     if (!cmd) return false
     // A call is not a confirmed second factor: it may only switch filing off.
     if (inPhoneRoom() && cmd.kind !== 'off') { say('I can change what gets filed to GitHub only in the app, not on a call. You can switch filing off here.'); return true }
+    // A waiting read-out permission request would take the caller's yes or no too.
+    if (pendingPermissionHolder()) { say('Answer the permission request first, then ask me again.'); return true }
     const plan = planFiling(cmd, filingState(workingDir), workingDir)
-    if (plan.pending) filingPending = { change: plan.pending, expires: Date.now() + 60_000 }
+    if (plan.pending) filingPending = { change: plan.pending, dir: workingDir, expires: Date.now() + 60_000 }
     say(plan.say)
     return true
   }
@@ -8552,13 +8562,14 @@ async function main() {
   const noRepoToldFor = new Set<string>()
   function tellNoRepoOnce(): void {
     try {
+      // Only into a quiet room, never on a call (the link command is refused there); the 15 s tick tries again.
+      if (!hubQuiet() || inPhoneRoom()) return
       const dir = workingDir
       if (noRepoToldFor.has(dir) || projectModeOf(dir) !== 'public') return
       const st = filingState(dir)
       if (st.repo) return
       const since = readPublicSince(dir)
-      let n = 0
-      for (const l of listLedgers()) if (l.cwd === dir) n += fileableLoops(readLoopRecordsAt(l.path)).filter((i) => !since || i.at >= since).length
+      const n = readProjectBacklog(dir).filter((i) => i.state === 'open' && (!since || i.at >= since)).length
       if (!n) return
       noRepoToldFor.add(dir)
       const line = noRepoNotice(n)
