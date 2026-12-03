@@ -1,0 +1,86 @@
+name: apply-workflows
+
+# The owner's "/apply-workflows" on a same-repo PR moves the issue agent's proposed workflow files
+# (.github/workflow-proposals/<file>) into .github/workflows/ on that PR's branch and pushes. The agent's
+# own token has no workflows permission (a pushed workflow runs with the repo's secrets), so only this job's
+# token asks for it, and no code from the branch runs here: it only moves files with git. The pushed
+# commit goes through the PR's checks and agent-review like any other.
+on:
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+jobs:
+  apply:
+    if: >-
+      github.event.sender.login == 'Erriccc' && github.event.issue.pull_request &&
+      startsWith(github.event.comment.body, '/apply-workflows')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - id: pr
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.issue.number }}
+          BODY: ${{ github.event.comment.body }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          AT: ${{ github.event.comment.created_at }}
+        run: |
+          [[ "$BODY" =~ ^/apply-workflows[[:space:]]*$ ]] || { echo "Not exactly /apply-workflows."; exit 0; }
+          IFS=$'\t' read -r state cross branch <<< "$(gh pr view "$PR" --json state,isCrossRepository,headRefName \
+            --jq '[.state, .isCrossRepository, .headRefName] | @tsv')"
+          if [ "$state" != OPEN ] || [ "$cross" != false ] || [ "$branch" = "$DEFAULT_BRANCH" ]; then
+            gh pr comment "$PR" --body "/apply-workflows runs only on an open same-repo PR branch, so nothing was applied."
+            exit 0
+          fi
+          # The head the owner saw: the branch's last push at or before the comment (the repo activity log, not
+          # the head now, so a push racing the comment is never applied).
+          sha=$(gh api "repos/$GH_REPO/activity?ref=refs/heads/$branch&direction=desc&per_page=100" \
+            | jq -r --arg at "$AT" 'first(.[] | select(.timestamp <= $at) | .after) // empty')
+          if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || [ "$sha" = 0000000000000000000000000000000000000000 ]; then
+            gh pr comment "$PR" --body "/apply-workflows could not find the branch head at your comment's time, so nothing was applied."
+            exit 0
+          fi
+          printf 'branch=%s\nsha=%s\n' "$branch" "$sha" >> "$GITHUB_OUTPUT"
+      - id: app-token
+        if: steps.pr.outputs.branch != '' && vars.LOOP_APP_CLIENT_ID != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.LOOP_APP_CLIENT_ID }}
+          private-key: ${{ secrets.LOOP_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-workflows: write
+      - if: steps.app-token.outputs.token != ''
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.pr.outputs.sha }}
+          token: ${{ steps.app-token.outputs.token }}
+      # The head the comment saw is checked out by sha; a branch that moved since then makes the push fail
+      # (never forced), so the owner re-checks and comments again.
+      - if: steps.app-token.outputs.token != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.issue.number }}
+          BRANCH: ${{ steps.pr.outputs.branch }}
+        run: |
+          shopt -s nullglob
+          files=(.github/workflow-proposals/*.yml .github/workflow-proposals/*.yaml)
+          if [ ${#files[@]} -eq 0 ]; then
+            gh pr comment "$PR" --body "/apply-workflows: no files under .github/workflow-proposals/, so nothing was applied."
+            exit 0
+          fi
+          for f in "${files[@]}"; do git mv -f "$f" ".github/workflows/${f##*/}"; done
+          git -c user.name='Osborn Ojure' -c user.email='97201349+Erriccc@users.noreply.github.com' -c commit.gpgsign=false \
+            commit -qm "Apply workflow proposals: ${files[*]##*/}"
+          if git push origin "HEAD:refs/heads/$BRANCH"; then
+            gh pr comment "$PR" --body "/apply-workflows moved ${#files[@]} proposal(s) into .github/workflows/ and pushed $(git rev-parse --short HEAD)."
+          else
+            gh pr comment "$PR" --body "/apply-workflows could not push: the branch moved after your comment. Check the new head and comment again."
+            exit 1
+          fi
