@@ -3946,7 +3946,7 @@ async function main() {
     } catch (e) {
       console.warn('🧹 housekeeping failed:', e)
     }
-    void runDiskCleanupLogged() // idle checkouts; its own switch is OSBORN_DISK_CLEANUP=on, not the dry-run flag above
+    void runDiskCleanupLogged({ sessionActive: !!(currentLLM?.sessionId ?? currentResumeSessionId) }) // idle checkouts; its own switch is OSBORN_DISK_CLEANUP=on, not the dry-run flag above
   }
   // PERF (sub-second-connect initiative): the BOOT run is always forced dry-run
   // (no active session yet) — it scans thousands of artifacts purely to LOG them,

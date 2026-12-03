@@ -40,8 +40,14 @@ function lastTouched(dir: string, claudeDir: string): number {
   }
   // A session resumed later needs the folder: its history counts as use.
   // Claude Code's folder name turns every non-alphanumeric into '-'; projectPathToSlug handles '/' only, so check both.
-  for (const slug of new Set([projectPathToSlug(dir), dir.replace(/[^a-zA-Z0-9]/g, '-')])) {
-    const sessions = join(claudeDir, 'projects', slug)
+  // A session started in a subfolder (<dir>/agent) has the longer slug; matching the prefix over-keeps, never under-keeps.
+  const slugs = new Set([projectPathToSlug(dir), dir.replace(/[^a-zA-Z0-9]/g, '-')])
+  const projects = join(claudeDir, 'projects')
+  let names: string[] = []
+  try { names = readdirSync(projects) } catch {}
+  for (const name of names) {
+    if (![...slugs].some((s) => name === s || name.startsWith(`${s}-`))) continue
+    const sessions = join(projects, name)
     try { for (const e of readdirSync(sessions)) if (e.endsWith('.jsonl')) newest = Math.max(newest, mtime(join(sessions, e))) } catch {}
   }
   return newest
@@ -110,10 +116,11 @@ export async function runDiskCleanup(opts: { apply: boolean; now?: number; git?:
 }
 
 /** Called from the housekeeping timer in index.ts: Fly only; logs what it did or would do. */
-export async function runDiskCleanupLogged(): Promise<void> {
+export async function runDiskCleanupLogged(opts: { sessionActive: boolean }): Promise<void> {
   if (!process.env.FLY_APP_NAME) return
   try {
-    const apply = envFlagOn(process.env.OSBORN_DISK_CLEANUP)
+    // Like housekeeping's boot run: with no live session the running-process check has nothing to see, so only log.
+    const apply = envFlagOn(process.env.OSBORN_DISK_CLEANUP) && opts.sessionActive
     const r = await runDiskCleanup({ apply })
     if (r.deleted.length || r.wouldDelete.length) {
       console.log(`[disk-cleanup] ${apply ? 'deleted' : 'would delete (OSBORN_DISK_CLEANUP unset)'}: ${[...r.deleted, ...r.wouldDelete].join(', ')}`)
