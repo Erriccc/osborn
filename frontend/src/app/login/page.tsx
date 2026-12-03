@@ -9,7 +9,7 @@ import type { User } from '@supabase/supabase-js'
 import SessionBrowser from '@/components/SessionBrowser'
 import SetupWizard from '@/components/SetupWizard'
 import EmailOtpLogin from '@/components/EmailOtpLogin'
-import GitHubSignInButton from '@/components/GitHubSignInButton'
+import OAuthSignInButton from '@/components/OAuthSignInButton'
 import { clearSignOutLocalState } from '@/lib/transcript-cache'
 import { nextAfterSignIn } from '@/lib/signin-href'
 import { signInReturnError } from '@/lib/otp-resend'
@@ -296,7 +296,12 @@ export default function Home() {
                 ) : (
                   <>
                     <EmailOtpLogin supabase={supabase} />
-                    <GitHubSignInButton supabase={supabase} onStart={() => setConnectError(null)} />
+                    <div className="flex items-center gap-3" aria-hidden="true">
+                      <span className="h-px flex-1 bg-[var(--border)]" />
+                      <span className="text-[var(--text-muted)] text-[11px] uppercase tracking-wider">or</span>
+                      <span className="h-px flex-1 bg-[var(--border)]" />
+                    </div>
+                    <OAuthSignInButton supabase={supabase} provider="github" onStart={() => setConnectError(null)} />
 
                     {connectError && (
                       <p role="alert" className="text-red-400 text-xs text-center">{connectError}</p>

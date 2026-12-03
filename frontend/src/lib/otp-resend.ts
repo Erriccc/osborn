@@ -1,4 +1,4 @@
-// Pure rules for sign-in errors (EmailOtpLogin, GitHubSignInButton). EMAIL_RE is also used by session sharing.
+// Pure rules for sign-in errors (EmailOtpLogin, OAuthSignInButton). EMAIL_RE is also used by session sharing.
 // Supabase allows one OTP email per address every 60 seconds by default.
 const RESEND_COOLDOWN_MS = 60_000
 
@@ -6,7 +6,7 @@ export const OTP_NEWEST_NOTE = 'Only the newest code works.'
 export const INVALID_EMAIL_MESSAGE = 'Enter a valid email'
 const CODE_REJECTED_MESSAGE = 'That code did not work. Codes expire, and a new request replaces the old one.'
 const VERIFY_FAILED_MESSAGE = 'Could not check the code. Try again.'
-const CODE_LIMIT_MESSAGE = 'Email codes are used up for now. Continue with Google instead, or try again later.'
+const CODE_LIMIT_MESSAGE = 'Email codes are used up for now. Continue with Google or GitHub instead, or try again later.'
 const NETWORK_MESSAGE = 'Could not reach the server. Check your connection and try again.'
 const OAUTH_FAILED_MESSAGE = 'Sign-in did not finish. Try again, or use an email code.'
 const OAUTH_DENIED_MESSAGE = 'Sign-in was cancelled. Try again, or use an email code.'
@@ -86,6 +86,6 @@ export function oauthStartError(err: AuthErr): string {
 export function signInReturnError(error: string | null | undefined, description?: string | null): string | null {
   if (!error) return null
   if (error === 'access_denied') return OAUTH_DENIED_MESSAGE
-  if (/email/i.test(description ?? '')) return OAUTH_NO_EMAIL_MESSAGE
+  if (/user email from external provider/i.test(description ?? '')) return OAUTH_NO_EMAIL_MESSAGE
   return OAUTH_FAILED_MESSAGE
 }
