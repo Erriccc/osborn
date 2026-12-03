@@ -9,10 +9,7 @@ import { sameBytes } from './standard-webhook'
  * the flip is keyed by user_id from a row backup, re-applies the right name to
  * a row that was already cleared, and re-checks until the rows stay put. It
  * refuses to run without a backup that covers every row it would touch, and
- * without proof the new deploy is live. The flip covers instances and
- * machine_pool, as .claude/skills/org-migration/scripts/migrate.py (the
- * reference tool) does; resolveDstApp and rowDefaults below copy its resolve() and
- * PATCH defaults (and MigrateOrg.tsx parseNamemap its nm_load), so change them together. The backup hash is an HMAC under a server secret.
+ * without proof the new deploy is live. The flip covers instances and machine_pool; resolveDstApp, rowDefaults and MigrateOrg.tsx parseNamemap mirror resolve(), the PATCH defaults and nm_load() in .claude/skills/org-migration/scripts/migrate.py. The backup hash is an HMAC under a server secret.
  */
 
 export type InstanceRow = {

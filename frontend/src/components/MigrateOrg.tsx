@@ -30,8 +30,8 @@ const KEEP = 'osborn-migrate-org'
 function parseNamemap(raw: string): NameMap {
   const map: NameMap = {}
   for (const line of raw.trim().split('\n')) {
-    const [src, dst] = line.trim().split(/\s+/)
-    if (src && dst) map[src] = dst
+    const t = line.trim().split(/\s+/)
+    if (t.length === 2) map[t[0]] = t[1]
   }
   return map
 }
@@ -57,9 +57,8 @@ export default function MigrateOrg() {
   useEffect(() => {
     try {
       const kept = JSON.parse(localStorage.getItem(KEEP) || 'null')
-      // A finished migration's backup must not seed the next one: drop it once the delete gate has opened (7 days after cutover) or a never-committed backup is that old.
-      const since = kept?.cutoverAt ?? kept?.backup?.takenAt
-      if (since && deleteOldGate(since).open) {
+      // A finished migration's backup must not seed the next one: drop it once the delete gate has opened (7 days after cutover). A backup with no cutover may be the only rollback after a failed commit, so it stays.
+      if (kept?.cutoverAt && deleteOldGate(kept.cutoverAt).open) {
         localStorage.removeItem(KEEP)
         return
       }
@@ -97,6 +96,8 @@ export default function MigrateOrg() {
           setBackup(kept)
         }
         const plan = await post('/api/admin/migrate/cutover', { action: 'plan', backup: kept, namemap })
+        // A kept backup the server no longer validates (rotated key) can never be used; drop it so the step is not stuck.
+        if (!plan.ok && plan.status === 409 && plan.data?.code === 'no-backup') dropBackup()
         if (!plan.ok) throw new Error(plan.data?.error || `Plan failed (HTTP ${plan.status})`)
         const n = plan.data.items?.length ?? 0
         const pools = plan.data.pool?.length ?? 0
@@ -112,7 +113,7 @@ export default function MigrateOrg() {
           // A fresh backup refused before any write is spent. A kept one may be the only rollback after a partial flip, so it stays; a stale one is cleared by Restore backup.
           const code = c.status === 409 ? c.data?.code : null
           if (fresh && (code === 'backup-mismatch' || code === 'no-backup' || code === 'not-live')) dropBackup()
-          else if (code === 'backup-mismatch') throw new Error(`${c.data?.error}. Use Restore backup to roll back, then run this step again.`)
+          else if (code === 'backup-mismatch') throw new Error(`${c.data?.error}. If any rows were flipped, use Restore backup to roll back; then run this step again.`)
           throw new Error(c.data?.error || `Cutover failed (HTTP ${c.status})`)
         }
         setCutoverAt((prev) => prev ?? c.data.cutoverAt)
@@ -149,6 +150,7 @@ export default function MigrateOrg() {
   async function restore() {
     if (!backup || !window.confirm('Put the backed-up rows back? Do this only if the cutover went wrong.')) return
     const r = await post('/api/admin/migrate/cutover', { action: 'restore', backup })
+    if (!r.ok && r.status === 409 && r.data?.code === 'no-backup') dropBackup()
     if (r.ok) {
       // A rolled-back cutover must not open the delete gate or keep a spent backup.
       dropBackup()
