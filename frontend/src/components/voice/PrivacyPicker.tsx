@@ -7,8 +7,8 @@ export type ProjectMode = 'incognito' | 'public'
 // The project's privacy mode (#663, #688), saved on the agent per project folder. Incognito (the
 // default) files nothing on GitHub; public lets follow-through file items recorded from now on.
 const MODES: { value: ProjectMode; label: string; hint: string }[] = [
-  { value: 'incognito', label: 'Incognito', hint: 'Nothing from this project is filed on GitHub (default)' },
-  { value: 'public', label: 'Public', hint: 'Osborn may file issues on GitHub for this project (its repo, or the configured default repo), including ones the agent opens itself; items recorded from now on' },
+  { value: 'incognito', label: 'Incognito', hint: 'Default. Follow-through files nothing on GitHub, and the agent\'s own pushes, pull requests and issues are refused' },
+  { value: 'public', label: 'Public', hint: 'Follow-through may file items recorded from now on to this project\'s repo (or its linked or default repo). The agent\'s own pushes and pull requests then go through your approval mode' },
 ]
 
 export function PrivacyPicker({ mode, onChange }: { mode: ProjectMode; onChange: (m: ProjectMode) => void }) {
