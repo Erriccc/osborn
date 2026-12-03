@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { terms } from '../agent/src/stopwords.js'
-import { parseClaim } from '../agent/src/claim.js'
+import { CLAIMED_LABEL, latestClaim } from '../agent/src/claim.js'
 import { FOLLOW_THROUGH_LABEL, REPO } from '../frontend/src/lib/github-issue-mirror.js'
 
 export const DAY = 864e5
@@ -15,7 +15,6 @@ export const skipSet = (config: { parked?: number[]; founderDecision?: number[] 
 /** Issue numbers a text refers to: `#N` only, not hex colours (`#1e293b`) or other-repo refs (`owner/repo#10`). */
 export const refs = (text: string): number[] => [...text.matchAll(/(?<![\w/])#(\d+)\b/g)].map((m) => +m[1])
 
-export { parseClaim }
 
 export const shared = (a: Set<string>, b: Set<string>): number => {
   let n = 0
@@ -27,7 +26,7 @@ const jaccard = (a, b) => {
   return a.size + b.size - n ? n / (a.size + b.size - n) : 0
 }
 const labelNames = (i) => (i.labels ?? []).map((l) => (typeof l === 'string' ? l : l.name))
-const claimed = (i) => labelNames(i).includes('q:claimed')
+const claimed = (i) => labelNames(i).includes(CLAIMED_LABEL)
 
 /** issues: open issues (no PRs); prs: merged PRs {number,title,body}; comments: {[issue#]: [{body,created_at}]}; branches: branch names */
 export function sweep({ issues, prs, openPrs = [] as any[], branches = [] as string[], comments = {}, config = {} as { parked?: number[]; founderDecision?: number[] }, now = Date.now(), dupThreshold = 0.5 }) {
@@ -51,7 +50,7 @@ export function sweep({ issues, prs, openPrs = [] as any[], branches = [] as str
   for (const b of branches) { const n = linkedIssue({ head: { ref: b } }); if (n) inFlight.add(n) }
   const expiredClaims = []
   for (const i of open.filter(claimed)) {
-    const last = [...(comments[i.number] ?? [])].reverse().map((c) => parseClaim(c.body)).find(Boolean)
+    const last = latestClaim((comments[i.number] ?? []).map((c) => c.body))
     if (!last) { if (!inFlight.has(i.number)) expiredClaims.push({ number: i.number, reason: 'no claim comment' }) }
     else if (Number.isNaN(last.ms)) expiredClaims.push({ number: i.number, agent: last.agent, reason: 'bad expiry' })
     else if (last.ms < now && !inFlight.has(i.number)) expiredClaims.push({ number: i.number, agent: last.agent, expiry: last.expiry })

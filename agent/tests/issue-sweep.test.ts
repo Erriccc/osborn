@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { sweep, render, refs, parseClaim, ledger, renderLedger, refsOnly, notDone, findLedger, writeLedger, quote, groupComments, openQuestion, continueDecision, LEDGER_MARKER, LEDGER_TITLE } from '../../scripts/issue-sweep.js'
+import { parseClaim } from '../src/claim.js'
+import { sweep, render, refs, ledger, renderLedger, refsOnly, notDone, findLedger, writeLedger, quote, groupComments, openQuestion, continueDecision, LEDGER_MARKER, LEDGER_TITLE } from '../../scripts/issue-sweep.js'
 
 const now = Date.parse('2026-11-24T00:00:00Z')
 const d = (n: number) => new Date(now - n * 864e5).toISOString()

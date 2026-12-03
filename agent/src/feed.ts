@@ -3,9 +3,9 @@
  * items just read from GitHub (`checkedAt`) and this folds them against subscriptions. An item that is not open, or whose
  * state was read more than `FEED_MAX_AGE_MS` ago, is dropped; a merge leaves the feed once the caller re-reads GitHub.
  * Claims come from `claim:` comment lines and the `q:claimed` label. Not wired yet: the GitHub reader and the route that
- * serves it are the next part of #568 (needs #563 for streamer and #564 for topics).
+ * serves it are the next part of #568 (topics and streamer come from #563 and the #564 ranking).
  */
-import { parseClaim as parseClaimLine } from './claim.js'
+import { CLAIMED_LABEL, latestClaim } from './claim.js'
 
 export const FEED_MAX_AGE_MS = 60_000
 
@@ -27,6 +27,8 @@ export interface FeedItem {
   /** Comment bodies, oldest first; the newest `claim:` line counts. */
   comments?: string[]
   labels?: string[]
+  /** An `auto/<n>-*` branch or open PR names the item. */
+  inFlight?: boolean
 }
 
 export interface Subscription {
@@ -41,13 +43,12 @@ export interface Claim { agent: string; session: string; expires: string }
 
 const norm = (s: string) => s.trim().toLowerCase()
 
-/** The newest `claim:` line (docs/issue-flow.md); a malformed or expired one is no claim. */
-export function parseClaim(comments: string[] | undefined, now: number): Claim | null {
-  for (let i = (comments?.length ?? 0) - 1; i >= 0; i--) {
-    const c = parseClaimLine(String(comments![i]))
-    if (c) return c.ms > now ? { agent: c.agent, session: c.session, expires: c.expiry } : null
-  }
-  return null
+/** The sweep's rule (scripts/issue-sweep.ts): a live newest claim line, else `q:claimed` with a branch or PR in flight. */
+function claimOf(item: FeedItem, now: number): Claim | null {
+  const c = latestClaim(item.comments ?? [])
+  if (c && c.ms >= now) return { agent: c.agent, session: c.session, expires: c.expiry }
+  if (c && Number.isNaN(c.ms)) return null
+  return item.inFlight && item.labels?.includes(CLAIMED_LABEL) ? { agent: 'autopilot', session: '', expires: '' } : null
 }
 
 function matches(item: FeedItem, sub: Subscription): string[] {
@@ -73,7 +74,7 @@ export function buildFeed(items: FeedItem[], subs: Subscription[], now: number, 
     const key = `${item.kind}:${norm(item.repo)}#${item.number}`
     const prev = seen.get(key)
     if (prev) { prev.matched = [...new Set([...prev.matched, ...matched])]; continue }
-    seen.set(key, { ...item, claim: parseClaim(item.comments, now) ?? (item.labels?.includes('q:claimed') ? { agent: 'autopilot', session: '', expires: '' } : null), matched })
+    seen.set(key, { ...item, claim: claimOf(item, now), matched })
   }
   const time = (e: FeedEntry) => Date.parse(e.createdAt) || 0
   return [...seen.values()].sort((a, b) =>

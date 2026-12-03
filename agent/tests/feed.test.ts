@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { buildFeed, parseClaim, FEED_MAX_AGE_MS, type FeedItem } from '../src/feed.js'
+import { buildFeed, FEED_MAX_AGE_MS, type FeedItem } from '../src/feed.js'
 
 const now = Date.parse('2026-12-03T12:00:00Z')
 const it = (n: number, o: Partial<FeedItem> = {}): FeedItem => ({
@@ -31,13 +31,14 @@ f = buildFeed([it(1, { fundedCents: 500 }), it(2), it(3, { fundedCents: 900 }), 
 assert.deepEqual(f.map((e) => e.number), [3, 4, 1, 2])
 
 // claims: newest valid line shows claimer and expiry; expired or malformed is none
-assert.deepEqual(parseClaim(['hi', 'claim: bot s1 2026-12-03T18:00:00Z'], now), { agent: 'bot', session: 's1', expires: '2026-12-03T18:00:00Z' })
-assert.equal(parseClaim(['claim: bot s1 2026-12-03T18:00:00Z', 'claim: bot s1 2026-12-03T06:00:00Z'], now), null)
-assert.equal(parseClaim(['claim: bot s1 2026-12-03T18:00:00'], now), null)
-assert.equal(parseClaim(['claim: bot s1'], now), null)
-assert.equal(parseClaim(undefined, now), null)
-assert.equal(parseClaim(['claim: bot s1 2026-12-03T18:00:00Z.'], now)?.expires, '2026-12-03T18:00:00Z')
-assert.equal(buildFeed([it(1, { labels: ['q:claimed'] })], [{ repos: ['a/b'] }], now)[0].claim?.agent, 'autopilot')
+const one = (extra: Partial<FeedItem>) => buildFeed([it(1, extra)], [{ repos: ['a/b'] }], now)[0].claim
+assert.deepEqual(one({ comments: ['hi', 'claim: bot s1 2026-12-03T18:00:00Z.'] }), { agent: 'bot', session: 's1', expires: '2026-12-03T18:00:00Z' })
+assert.equal(one({ comments: ['claim: bot s1 2026-12-03T06:00:00Z'] }), null) // expired
+assert.equal(one({ comments: ['claim: bot s1 2026-12-03T18:00:00'] }), null) // no offset
+assert.equal(one({ comments: ['claim: bot s1'] }), null)
+assert.equal(one({ labels: ['q:claimed'], inFlight: true })?.agent, 'autopilot')
+assert.equal(one({ labels: ['q:claimed'] }), null)
+assert.equal(one({ labels: ['q:claimed'], inFlight: true, comments: ['claim: bot s1 2026-12-03T06:00:00Z'] })?.agent, 'autopilot') // branch in flight keeps an expired claim live, as in the sweep
 assert.equal(buildFeed([it(1, { comments: ['claim: bot s1 2026-12-04T00:00:00Z'] })], [{ repos: ['a/b'] }], now)[0].claim?.agent, 'bot')
 
 console.log('feed tests passed')
