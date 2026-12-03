@@ -19,13 +19,12 @@ import {
   readOsbornHealth,
   checkSessionLayerConsistency,
   getLastUpdateResult,
-  getCloudProvider,
+  growVolume,
 } from '@/lib/cloud'
 import { checkSandboxClaim, claimSandboxForUser, knownSandboxClaim } from '@/lib/sandbox-claims'
 import { connectUserAgent, lookupSandbox } from '@/lib/connect-agent'
 import { touchLastSeen } from '@/lib/last-seen'
 import { volumeSyncProblem } from '@/lib/volume-sync'
-import { growVolume } from '@/lib/machines'
 
 // lookupSandbox's undefined is "unknown": answered with lookupFailed(), never
 // "no sandbox" (which clears the record or provisions another).
@@ -417,9 +416,6 @@ export async function POST(request: Request) {
       // Fly volumes only (#429). The machine's own /health decides; the caller sends no size.
       if (!sandboxId) {
         return NextResponse.json({ error: 'sandboxId required' }, { status: 400 })
-      }
-      if (getCloudProvider() !== 'machines') {
-        return NextResponse.json({ grew: false, reason: 'unsupported_provider' })
       }
       const growDenied = await rejectIfNotOwned(sandboxId)
       if (growDenied) return growDenied

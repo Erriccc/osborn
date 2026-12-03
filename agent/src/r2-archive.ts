@@ -1,13 +1,14 @@
 // Archive of a cold file to an object store, with a hash check (#429, phase 2).
 // Built against `ArchiveStore`; `memoryStore` is the mock. No R2 client is wired yet: it needs a bucket, account id and keys
 // (owner to supply), and must be run against that bucket once before anything is deleted on its word.
+// Scaffolding: nothing calls it yet. Upload streams from a path; the restore side still holds the object in memory.
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { mkdir, rename, rm, stat, writeFile, readFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
 export interface ArchiveStore {
-  put(key: string, body: Buffer, meta: { sha256: string }): Promise<void>
+  put(key: string, path: string, meta: { sha256: string }): Promise<void>
   get(key: string): Promise<{ body: Buffer; meta: { sha256: string } } | null>
   delete(key: string): Promise<void>
 }
@@ -21,7 +22,7 @@ export function memoryStore(): ArchiveStore & { objects: Map<string, { body: Buf
   const objects = new Map<string, { body: Buffer; meta: { sha256: string } }>()
   return {
     objects,
-    async put(key, body, meta) { objects.set(key, { body: Buffer.from(body), meta }) },
+    async put(key, path, meta) { objects.set(key, { body: await readFile(path), meta }) },
     async get(key) { const o = objects.get(key); return o ? { body: Buffer.from(o.body), meta: o.meta } : null },
     async delete(key) { objects.delete(key) },
   }
@@ -36,15 +37,15 @@ export async function hashFile(path: string): Promise<string> {
 
 /** Upload `path` as `key`, then read it back and compare hashes. Throws, leaving the local file alone, on any mismatch. */
 export async function archiveFile(store: ArchiveStore, key: string, path: string): Promise<ArchiveResult> {
-  const body = await readFile(path)
-  const digest = sha256(body)
-  await store.put(key, body, { sha256: digest })
+  const digest = await hashFile(path)
+  const { size } = await stat(path)
+  await store.put(key, path, { sha256: digest }) // a real store streams from the path
   const back = await store.get(key)
   if (!back || back.meta.sha256 !== digest || sha256(back.body) !== digest) {
     await store.delete(key).catch(() => {})
     throw new Error(`archive of ${key} failed verification`)
   }
-  return { key, sha256: digest, bytes: body.length }
+  return { key, sha256: digest, bytes: size }
 }
 
 /** Download `key` to `dest` only if its bytes hash to `expected`; written beside the target and renamed, so a bad copy never replaces a file. */

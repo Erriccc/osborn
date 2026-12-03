@@ -90,3 +90,9 @@ export async function readOsbornHealth(sandboxId: string): Promise<Awaited<Retur
   if (getCloudProvider() === 'machines') return machines.readOsbornHealth(sandboxId)
   return { version: await sprites.readInstalledOsbornVersion(sandboxId), volumeSync: null, disk: null }
 }
+
+/** Volume auto-grow (#429): Fly machines only; Sprites has no volume to extend. */
+export async function growVolume(sandboxId: string): ReturnType<typeof machines.growVolume> {
+  if (getCloudProvider() === 'machines') return machines.growVolume(sandboxId)
+  return { grew: false, reason: 'unsupported_provider' }
+}

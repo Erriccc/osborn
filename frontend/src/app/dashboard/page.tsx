@@ -282,8 +282,10 @@ export default function Dashboard() {
     try { return typeof window !== 'undefined' ? localStorage.getItem('osborn-machine-region') : null } catch { return null }
   })
   // Volume fullness from agent /health `disk` (#429): shown as a banner at 80% and 90%.
-  const diskGrowAsked = useRef(false)
   const [disk, setDisk] = useState<{ pct: number; freeGb: number; level: 'ok' | 'warn' | 'critical' } | null>(null)
+  const diskGrowAsked = useRef(false)
+  // Set when auto-grow extended the volume (#429): the banner then says so instead of warning.
+  const [diskGrown, setDiskGrown] = useState<{ toGb: number; needsRestart: boolean } | null>(null)
   const [installedVersion, setInstalledVersion] = useState<string | null>(null)
   const [latestVersion, setLatestVersion] = useState<string | null>(null)
   const [statusMessage, setStatusMessage] = useState<{ text: string; type: 'success' | 'error' | 'info' } | null>(null)
@@ -445,7 +447,10 @@ export default function Dashboard() {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ action: 'grow_disk', sandboxId }),
-          }).catch(() => {})
+          })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((g) => { if (g?.grew) setDiskGrown({ toGb: g.toGb, needsRestart: !!g.needsRestart }) })
+            .catch(() => {})
         }
         if (d?.region) {
           const city = FLY_REGION_CITIES[d.region] || String(d.region).toUpperCase()
@@ -1498,8 +1503,10 @@ export default function Dashboard() {
         {[
           machineIssue && { text: machineIssue, red: true },
           disk && {
-            text: `Your machine's disk is ${disk.pct}% full (${disk.freeGb} GB free).${disk.level === 'critical' ? ' Updates can fail until space is freed.' : ''}`,
-            red: disk.level === 'critical',
+            text: diskGrown
+              ? `Your machine's disk was ${disk.pct}% full, so it was grown to ${diskGrown.toGb} GB.${diskGrown.needsRestart ? ' Restart the machine to use the new space.' : ''}`
+              : `Your machine's disk is ${disk.pct}% full (${disk.freeGb} GB free).${disk.level === 'critical' ? ' Updates can fail until space is freed.' : ''}`,
+            red: !diskGrown && disk.level === 'critical',
           },
         ].map((b) => b && (
           <div key={b.text} role="alert" className="mx-auto mt-3 w-full max-w-3xl px-4">

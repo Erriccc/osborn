@@ -764,9 +764,11 @@ export async function stopMachineCold(sandboxId: string): Promise<boolean> {
 
 /**
  * Auto-grow (#429): when the machine's own /health says its volume is 85%+ full, extend it by 10 GB
- * up to 100 GB. The fullness is read here from the machine, never taken from the caller.
+ * up to 100 GB. The fullness is read here from the machine's /health, not from the caller; the machine
+ * runs the user's code, so the 100 GB ceiling and the pending-resize check are the real bounds.
+ * Triggered by a dashboard visit (the only sender of `grow_disk`).
  */
-export async function growVolume(sandboxId: string): Promise<{ grew: boolean; fromGb?: number; toGb?: number; reason?: string }> {
+export async function growVolume(sandboxId: string): Promise<{ grew: boolean; fromGb?: number; toGb?: number; needsRestart?: boolean; reason?: string }> {
   const appName = sandboxId
   const { disk } = await readOsbornHealth(sandboxId)
   if (!disk) return { grew: false, reason: 'no_disk_reading' }
@@ -776,10 +778,11 @@ export async function growVolume(sandboxId: string): Promise<{ grew: boolean; fr
     if (!vol) return { grew: false, reason: 'no_volume' }
     const plan = planVolumeGrow(vol.size_gb, disk.pct, disk.totalGb)
     if (!plan.grow) return { grew: false, reason: plan.reason }
-    await api('PUT', `/v1/apps/${appName}/volumes/${vol.id}/extend`, { size_gb: plan.toGb })
+    const ext = await api<{ needs_restart?: boolean } | null>('PUT', `/v1/apps/${appName}/volumes/${vol.id}/extend`, { size_gb: plan.toGb })
+    const needsRestart = ext?.needs_restart === true
     // Cost event: one line per extension so the owner can see every grow.
-    console.warn(`[machines] volume grown ${plan.fromGb} -> ${plan.toGb} GB on ${appName} (${disk.pct}% full)`)
-    return { grew: true, fromGb: plan.fromGb, toGb: plan.toGb }
+    console.warn(`[machines] volume grown ${plan.fromGb} -> ${plan.toGb} GB on ${appName} (${disk.pct}% full${needsRestart ? ', restart needed' : ''})`)
+    return { grew: true, fromGb: plan.fromGb, toGb: plan.toGb, needsRestart }
   } catch (err) {
     console.warn(`[machines] growVolume failed on ${appName}: ${(err as Error).message}`)
     return { grew: false, reason: 'fly_error' }
