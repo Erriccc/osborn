@@ -2,6 +2,7 @@
 // Spec (#653): securityHeld(items) fails closed. A wide keyword screen holds at once; every other item
 // goes to a model classifier and ONLY an exact SAFE for that item releases it. No provider, error, timeout,
 // malformed or any other answer holds it.
+export {}
 const results: [string, boolean, string?][] = []
 async function t(name: string, fn: () => any) {
   try { await fn(); results.push([name, true]) } catch (e: any) { results.push([name, false, String(e?.message ?? e).slice(0, 400)]) }
