@@ -1,12 +1,14 @@
 #!/usr/bin/env node
-// Loads Osborn's roles, skills and workflows into a worker repo's .claude/ at a
+// Loads Osborn's roles, skills and the prompts the roles read into a worker repo at a
 // pinned commit of Erriccc/osborn, before Claude Code starts (#883).
 //
 //   node worker-sync.mjs <40-hex-sha> [destRepoDir]
 //
-// Files only: regular files under .claude/{agents,skills,workflows}; symlinks and
-// anything else are skipped and counted. Nothing from an issue or PR is read.
-// The pin is the caller's choice (the worker workflow's WORKER_PIN); a branch or
+// Files only: regular files under .claude/{agents,skills} and agent/src/prompts/*.md
+// (the roles say to read those); symlinks and anything else are skipped and counted.
+// Each synced folder is replaced, so the worker repo's own .claude/agents and
+// .claude/skills are removed on purpose; hooks are never copied. Nothing from an issue or PR is read.
+// The pin is the caller's choice (the worker workflow's OSBORN_PIN); a branch or
 // tag name is refused so a bump is always a deliberate commit change.
 import { spawnSync } from 'node:child_process'
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
@@ -14,12 +16,12 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-export const SOURCE_REPO = 'Erriccc/osborn'
-export const SYNC_DIRS = ['agents', 'skills', 'workflows']
+const SOURCE_REPO = 'Erriccc/osborn'
+export const SYNC_DIRS = ['agents', 'skills']
 export const isPin = (s) => /^[0-9a-f]{40}$/.test(s ?? '')
 
 /** Copy regular files from srcClaude/<dir> to destClaude/<dir>. Returns { copied, skipped }. */
-export function copyTree(src, dest) {
+function copyTree(src, dest) {
   let copied = 0
   let skipped = 0
   for (const entry of readdirSync(src)) {
@@ -56,6 +58,25 @@ export function syncClaude(srcClaude, destClaude) {
   return { ...total, agents }
 }
 
+/** Replace destRoot/agent/src/prompts with the source's *.md files. */
+export function syncPrompts(srcRoot, destRoot) {
+  const from = join(srcRoot, 'agent', 'src', 'prompts')
+  if (!existsSync(from) || !lstatSync(from).isDirectory()) return { copied: 0, skipped: 0 }
+  const to = join(destRoot, 'agent', 'src', 'prompts')
+  rmSync(to, { recursive: true, force: true })
+  let copied = 0
+  let skipped = 0
+  for (const f of readdirSync(from)) {
+    const st = lstatSync(join(from, f))
+    if (st.isFile() && f.endsWith('.md')) {
+      mkdirSync(to, { recursive: true })
+      cpSync(join(from, f), join(to, f))
+      copied++
+    } else skipped++
+  }
+  return { copied, skipped }
+}
+
 function main() {
   const [pin, destArg] = process.argv.slice(2)
   if (!isPin(pin)) {
@@ -73,6 +94,9 @@ function main() {
     const ex = spawnSync('tar', ['-xzf', tgz, '-C', out, '--strip-components=1', '--no-same-owner', '--no-same-permissions'], { stdio: 'inherit' })
     if (ex.status !== 0) throw new Error('extract failed')
     const r = syncClaude(join(out, '.claude'), join(dest, '.claude'))
+    const p = syncPrompts(out, dest)
+    r.copied += p.copied
+    r.skipped += p.skipped
     console.log(`worker-sync: pin ${pin}`)
     console.log(`worker-sync: ${r.copied} files copied, ${r.skipped} non-regular entries skipped`)
     console.log(`worker-sync: roles loaded: ${r.agents.join(', ')}`)

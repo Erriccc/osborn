@@ -1,4 +1,4 @@
-# Template for a WORKER repo (not this one): runs Claude Code on an issue with Osborn's
+# Template for a WORKER repo (not this one; it lives in docs/ so /apply-workflows never installs it here): runs Claude Code on an issue with Osborn's
 # roles, skills and workflows loaded from this repo at a pinned commit (#883).
 # Copy to <worker repo>/.github/workflows/osborn-worker.yml. The trigger itself is #625.
 name: osborn-worker
@@ -19,14 +19,12 @@ env:
 
 jobs:
   worker:
-    if: startsWith(github.event.label.name, 'agent:') && github.event.sender.login == github.repository_owner
+    # Replace OWNER_LOGIN with the owner's own login (an org-owned repo has no owner login to compare).
+    if: startsWith(github.event.label.name, 'agent:') && github.event.sender.login == 'OWNER_LOGIN'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
       # Files only, from the pinned commit; nothing from the issue text reaches this step.
       - name: Load Osborn roles at the pin
         run: |
@@ -35,5 +33,7 @@ jobs:
       - uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # Explicit prompt and trigger: only the issue number is passed, never its text.
+          prompt: "Work on issue #${{ github.event.issue.number }} of this repo. Read it with gh, follow the roles in .claude/agents, and open a draft PR."
         # The worker's whole secret list: this token and the job's own GITHUB_TOKEN.
         # Never the main Railway/Fly/Supabase tokens, LiveKit keys or OSBORN_ENGINE_TOKEN.

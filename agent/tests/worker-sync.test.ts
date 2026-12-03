@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkS
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 // @ts-ignore plain .mjs script
-import { isPin, syncClaude } from '../../scripts/worker-sync.mjs'
+import { isPin, syncClaude, syncPrompts } from '../../scripts/worker-sync.mjs'
 
 assert.equal(isPin('a'.repeat(40)), true)
 assert.equal(isPin('main'), false)
@@ -38,5 +38,16 @@ assert.equal(existsSync(join(dest, 'agents', 'stale.md')), false)
 assert.equal(existsSync(join(dest, 'agents', 'link.md')), false)
 assert.equal(existsSync(join(dest, 'hooks')), false, 'only agents, skills and workflows are synced')
 assert.deepEqual(readdirSync(join(dest, 'agents')).sort(), ['steward.md', 'writer.md'])
+
+// The roles read agent/src/prompts/<name>.md: those are synced too (md files only).
+const psrc = join(root, 'psrc')
+const pdest = join(root, 'pdest')
+mkdirSync(join(psrc, 'agent', 'src', 'prompts'), { recursive: true })
+writeFileSync(join(psrc, 'agent', 'src', 'prompts', 'steward.md'), 'P')
+writeFileSync(join(psrc, 'agent', 'src', 'prompts', 'x.ts'), 'no')
+const pr = syncPrompts(psrc, pdest)
+assert.equal(pr.copied, 1)
+assert.equal(pr.skipped, 1)
+assert.deepEqual(readdirSync(join(pdest, 'agent', 'src', 'prompts')), ['steward.md'])
 
 console.log('worker-sync.test: ok')
