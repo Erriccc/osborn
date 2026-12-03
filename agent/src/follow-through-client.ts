@@ -44,6 +44,10 @@ const postToFrontend = (fetchFn: typeof fetch, url: string, syncToken: string, b
   signal: AbortSignal.timeout(timeoutMs),
 })
 
+/** A refused reply as a log detail: the HTTP status and the route's own reason ("not allowed", "repo not allowed", ...). */
+const refusalDetail = (status: number, body: any): string =>
+  `http ${status}${typeof body?.error === 'string' ? `: ${body.error.slice(0, 80)}` : ''}`
+
 /** The frontend's answer to POST /api/follow-through, read strictly: anything unexpected is an error. */
 export function readFollowThroughReply(status: number, body: unknown): FollowThroughResult[] | 'error' {
   if (status !== 200) return 'error'
@@ -75,11 +79,8 @@ export async function postFollowThrough(
     const r = await postToFrontend(fetchFn, `${frontendUrl}/api/follow-through`, syncToken, { repo, items: sent }, timeoutMs)
     const body = await r.json().catch(() => null)
     const reply = readFollowThroughReply(r.status, body)
-    if (reply === 'error') {
-      // The route's own reason ("not allowed" = not an admin account, "repo not allowed" = bad name or no push access, ...).
-      const why = (body as any)?.error
-      onFailure?.(`http ${r.status}${typeof why === 'string' ? `: ${why.slice(0, 80)}` : ''}`)
-    }
+    // "not allowed" = not an admin account, "repo not allowed" = bad name or no push access.
+    if (reply === 'error') onFailure?.(refusalDetail(r.status, body))
     return reply
   } catch (err) {
     onFailure?.(`request failed: ${err instanceof Error ? err.message.slice(0, 80) : 'unknown'}`)
@@ -102,11 +103,7 @@ export async function fetchKnownIssues(
   try {
     const r = await postToFrontend(fetchFn, `${frontendUrl}/api/follow-through/known`, syncToken, { repo }, timeoutMs)
     const body: any = await r.json().catch(() => null)
-    if (r.status !== 200 || !Array.isArray(body?.issues)) {
-      const why = (body as any)?.error
-      onFailure?.(`http ${r.status}${typeof why === 'string' ? `: ${why.slice(0, 80)}` : ''}`)
-      return null
-    }
+    if (r.status !== 200 || !Array.isArray(body?.issues)) { onFailure?.(refusalDetail(r.status, body)); return null }
     const out: KnownIssue[] = []
     for (const i of body.issues) {
       if (!Number.isInteger(i?.number) || typeof i?.title !== 'string' || (i.state !== 'open' && i.state !== 'closed') || typeof i?.url !== 'string' || !GITHUB_URL_RE.test(i.url)) return null

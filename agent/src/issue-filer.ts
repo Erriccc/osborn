@@ -19,7 +19,7 @@ const MODEL = 'claude-haiku-5-5'
 const FILER_TIMEOUT_MS = 20_000
 const MAX_TOKENS = 1500
 
-/** Issues the filer may create per machine per UTC day (owner's choice on #457). */
+/** Issues the filer may create per machine per UTC day: the route's per-account DAILY_ITEM_CAP (owner's choice on #457; issue-filer.test.ts keeps them equal). */
 const DEFAULT_FILER_DAILY_CAP = 30
 
 /** The daily cap on issues the filer may create: unset = 30, a whole number of 1 or more, `0`/`off`/any other value = the filer is off. */

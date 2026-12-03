@@ -1,7 +1,7 @@
 // Issue filer (#457): strict reply parsing, the daily cap, and the flush path through a stand-in model and route.
 // Run: npx tsx agent/tests/issue-filer.test.ts
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 
@@ -35,6 +35,11 @@ await t('cap: unset = 30 (with or without a key: no fallback to unfiltered filin
   assert.equal(F.filerDailyCap({ OSBORN_ISSUE_FILER_DAILY_CAP: 'off' }), null)
   assert.equal(F.filerDailyCap({ OSBORN_ISSUE_FILER_DAILY_CAP: '2.5' }), null)
   assert.equal(F.filerDailyCap({ OSBORN_ISSUE_FILER_DAILY_CAP: '5' }), 5)
+})
+
+await t('cap: the default is the follow-through route\'s own daily cap (owner\'s choice on #457)', () => {
+  const src = readFileSync(new URL('../../frontend/src/lib/follow-through.ts', import.meta.url), 'utf8')
+  assert.equal(F.filerDailyCap({}), Number(/export const DAILY_ITEM_CAP = (\d+)/.exec(src)?.[1]))
 })
 
 await t('filer: no key, or a gateway base URL, calls nothing and answers null (items stay open)', async () => {
