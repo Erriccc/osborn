@@ -13,7 +13,7 @@ export const CONTINUATION_WINDOW_MS = 6_000
 /** The user's quiet window (#720), longer than a pause inside a sentence: the replay's delay, how long queued speech waits after an interim, and how long the agent's duck holds after VAD quiet (a new onset cancels it). */
 export const USER_QUIET_MS = 1200
 /** A transcript counts as the user's speech only with 3+ words (echo and noise show up as 1-2 word fragments, index.ts user_input_transcribed) and not while the agent speaks (its own echo). */
-const countsAsSpeech =(words: number, agentSpeaking: boolean): boolean => words >= 3 && !agentSpeaking
+const countsAsSpeech = (words: number, agentSpeaking: boolean): boolean => words >= 3 && !agentSpeaking
 
 /** On unless OSBORN_SPEECH_TIMELINE_HOLD=off|0|false|no (kill switch): hold reply blocks while the user continues, and note it in the next turn. */
 export const speechTimelineHold = (env: NodeJS.ProcessEnv = process.env): boolean => envFlagUnlessOff(env.OSBORN_SPEECH_TIMELINE_HOLD)
@@ -39,8 +39,8 @@ export class SpeechTimeline {
    */
   onTranscript(words: number, now = Date.now(), isFinal = false, agentSpeaking = this.#agentSpeaking): void {
     if (isFinal) this.#lastInterimAt = 0
-    else if (countsAsSpeech(words, agentSpeaking)) this.#lastInterimAt = now
-    if (!countsAsSpeech(words, agentSpeaking) || this.#answered || this.#lastTurnCommitAt === null) return
+    else if (countsAsSpeech(words, agentSpeaking)) this.#lastInterimAt = now  // agentSpeaking (queued or playing speech) gates only the interim stamp
+    if (!countsAsSpeech(words, this.#agentSpeaking) || this.#answered || this.#lastTurnCommitAt === null) return
     const since = now - this.#lastTurnCommitAt
     if (since > 0 && since < CONTINUATION_WINDOW_MS) this.#spokeAfterAt = now
   }

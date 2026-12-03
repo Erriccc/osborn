@@ -56,6 +56,10 @@ for (const v of ['on', '1', 'TRUE', 'yes', '']) assert.equal(speechTimelineHold(
   assert.equal(tl.onTurnCommit(2000), null)
   tl.onTranscript(6, 2500)
   assert.equal(tl.awaitingContinuation(2600), true, 'a new commit opens a new window')
+  // #720: speech queued but not yet playing gates only the interim stamp, never the continuation (#581)
+  const q = new SpeechTimeline()
+  q.onTurnCommit(0); q.onTranscript(5, 500, false, true)
+  assert.equal(q.awaitingContinuation(600), true, 'queued speech is not the agent speaking')
 }
 // a normal follow-up turn is not a continuation: after the window, or after the agent replied
 {
