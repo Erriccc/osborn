@@ -4,10 +4,9 @@
 //   --live <sha>   after a website deploy of <sha>: run each merged PR's `Live check:` lines on the
 //                  hosted browser engine and post the evidence on the PR and its issue. When every line
 //                  passed, it closes each open issue the PR names as `Closes on proof: #N` (proof, not a model).
-import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { REPO } from '../frontend/src/lib/github-issue-mirror.js'
-import { isBot, gh, ghSend, quote } from './issue-sweep.js'
+import { isBot, gh, ghOne, ghSend, quote, linkedIssue } from './issue-sweep.js'
 
 export const SITE = 'https://www.voice-native.com'
 export const ENGINE = (process.env.OSBORN_ENGINE_URL || 'https://osborn-voice-e2e-k.fly.dev/control').replace(/\/+$/, '')
@@ -49,14 +48,6 @@ export const proofIssues = (body: string) => [...new Set([...noComments(body).ma
 const hasMarker = (n: number, marker: string) =>
   gh(`repos/${REPO}/issues/${n}/comments?per_page=100`).some((c) => isBot(c.user?.login) && String(c.body ?? '').includes(marker))
 
-/** The issue a PR works on: its auto/<n>-* branch, else the first Fixes|Closes|Resolves|Refs|Closes on proof: #n (as issue-agent.yml's target job). */
-export function linkedIssue(pr: { head?: { ref?: string }; body?: string }): number | null {
-  const b = /^auto\/(\d+)-/.exec(pr.head?.ref ?? '')
-  if (b) return +b[1]
-  const m = /\b(?:Fixes|Closes(?: on proof)?|Resolves|Refs):?\s+#(\d+)\b/i.exec(pr.body ?? '')
-  return m ? +m[1] : null
-}
-
 /** What the PR says it did: the bullets (else the lines) of its "## What changed" section. */
 export function claimedItems(body: string): string[] {
   const s = noComments(body)
@@ -85,7 +76,6 @@ export function proofComment(pr: { number: number; head?: { ref?: string }; body
   ].join('\n')
 }
 
-const ghOne = (path: string) => JSON.parse(execFileSync('gh', ['api', path], { encoding: 'utf8', maxBuffer: 1 << 26 }))
 const comment = (n: number, body: string) => ghSend('POST', `repos/${REPO}/issues/${n}/comments`, { body })
 
 function proof(n: number) {
