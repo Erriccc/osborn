@@ -1013,7 +1013,9 @@ function startApiServer(workingDir: string, port: number): void {
       const projectRepo = filingRepo(projectDirHook?.() ?? workingDir).repo
       const repos = parseFeedRepos([projectRepo ?? '', ...url.searchParams.getAll('repo')])
       if (!repos.length) return reply(200, { entries: [], repos, errors: ['this project has no GitHub repo (no origin, none linked)'] })
-      try { return reply(200, await readFeed(makeGh(process.env.GITHUB_TOKEN, fetch), repos, [parseSubscription(url.searchParams)], { order: url.searchParams.get('order') === 'funded' ? 'funded' : 'newest' })) } catch (e) { return reply(502, { error: e instanceof Error ? e.message : String(e) }) }
+      const sub = parseSubscription(url.searchParams)
+      if (!sub.topics.length && !sub.repos.length && !sub.languages.length && !sub.streamers.length) return reply(200, { entries: [], repos, errors: [] }) // an empty subscription matches nothing: spare the GitHub calls
+      try { return reply(200, await readFeed(makeGh(process.env.GITHUB_TOKEN, fetch), repos, [sub], { order: url.searchParams.get('order') === 'funded' ? 'funded' : 'newest' })) } catch (e) { return reply(502, { error: e instanceof Error ? e.message : String(e) }) }
     }
 
     if (url.pathname.startsWith('/store/')) {

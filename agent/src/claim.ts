@@ -39,10 +39,14 @@ export const branchIssue = (name: string): number | null => { const m = /^auto\/
 /** Label names of a GitHub issue or PR (the API gives objects, fixtures strings). */
 export const labelNames = (i: { labels?: any[] }): string[] => (i.labels ?? []).map((l) => (typeof l === 'string' ? l : l?.name)).filter(Boolean)
 
-/** Issues the open PRs name in their title or body (the PR's own number excluded). */
-export function openPrRefs(openPrs: { number?: number; title?: string; body?: string | null }[]): Set<number> {
+/** Issues the open PRs name in their title or body, or by an `auto/<n>-*` head branch (the PR's own number excluded). */
+export function openPrRefs(openPrs: { number?: number; title?: string; body?: string | null; head?: { ref?: string } }[]): Set<number> {
   const out = new Set<number>()
-  for (const p of openPrs) for (const n of refs(`${p.title ?? ''} ${p.body ?? ''}`)) if (n !== p.number) out.add(n)
+  for (const p of openPrs) {
+    for (const n of refs(`${p.title ?? ''} ${p.body ?? ''}`)) if (n !== p.number) out.add(n)
+    const b = branchIssue(p.head?.ref ?? '')
+    if (b && b !== p.number) out.add(b)
+  }
   return out
 }
 
