@@ -45,7 +45,7 @@ import { InstancesPanel } from './voice/InstancesPanel'
 import { AudioControls } from './voice/AudioControls'
 import { RoomsSidebar, RoomsBar, type Room } from './voice/RoomsRail'
 import { getToolRiskLevel, type PermissionRequest, type ApprovalMode } from './voice/PermissionModal'
-import { TextInput, attachmentKind, type AttachedFile } from './voice/TextInput'
+import { TextInput, attachmentKind, isVideoFile, type AttachedFile } from './voice/TextInput'
 import { AgentsPopover } from './voice/AgentsPopover'
 import { SkillViewer, rolesData, type NamedAgent, type RolesData } from './AgentStore'
 import { useSkillStore, type SkillTransport } from '../lib/skill-store'
@@ -3203,7 +3203,7 @@ function VoiceRoomInner({
     if (files && files.length > 0) {
       for (const af of files) {
         const isText = af.type === 'file'
-        if (af.type === 'video' && !af.uploadedUrl) {
+        if (isVideoFile(af.file) && !af.uploadedUrl) {
           addMessageRef.current?.('system', `${af.file.name} was not sent: the video did not upload${af.uploadError ? ` (${af.uploadError})` : ''}.`)
           continue
         }

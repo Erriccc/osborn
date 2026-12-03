@@ -22,10 +22,12 @@ const ACCEPT = 'image/*,video/*,.mp4,.mov,.webm,.pdf,.txt,.md,.json,.ts,.tsx,.js
 const accepts = (f: File) => ACCEPT.split(',').some((a) =>
   a.endsWith('/*') ? f.type.startsWith(a.slice(0, -1)) : f.name.toLowerCase().endsWith(a))
 
-// Only what the chat can play counts as video (a .ts file is typed video/mp2t by browsers, and
-// mkv/avi/3gp do not play inline); anything else is a file card.
+// Browsers type a .ts file as video (video/mp2t, video/vnd.dlna.mpeg-tts); here it is TypeScript.
+export const isVideoFile = (f: File) => f.type.startsWith('video/') && !/\.tsx?$/i.test(f.name)
+
+// Only what the chat can play counts as video (mkv/avi/3gp do not play inline); anything else is a file card.
 export const attachmentKind = (f: File): AttachedFile['type'] =>
-  f.type.startsWith('image/') ? 'image' : f.type.startsWith('video/') && VIDEO_EXTS.test(f.name) ? 'video' : 'file'
+  f.type.startsWith('image/') ? 'image' : isVideoFile(f) && VIDEO_EXTS.test(f.name) ? 'video' : 'file'
 
 export function TextInput({
   draft,
