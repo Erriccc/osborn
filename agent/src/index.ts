@@ -362,6 +362,7 @@ let intentionalLeave = false
 // Native barge-in duck on the live session's audio output (see duck.ts)
 let currentDuck: ReturnType<typeof installDuck> | null = null
 let duckRestoreTimer: ReturnType<typeof setTimeout> | null = null
+let duckBurstStart = 0 // when the user's current VAD speech began (0 = not speaking)
 // phoneRoom: join this caller's room (a phone call) instead of a fresh one.
 let connectRoomHook: ((phoneRoom?: string) => Promise<string>) | null = null
 // Failed fast-brain lookups are kept out of the chat; the count is on /health, shown in Settings on a cloud machine.
@@ -6452,13 +6453,17 @@ async function main() {
         // restore USER_QUIET_MS after they go quiet (cancelled if they speak again).
         if (ev.newState === 'speaking') {
           if (duckRestoreTimer) { clearTimeout(duckRestoreTimer); duckRestoreTimer = null }
+          duckBurstStart = Date.now()
           if (agentState === 'speaking') currentDuck?.setDuck(DUCK_LEVEL, 'user speaking')
         } else {
+          // A burst under 600 ms (cough, click, echo) restores at once; only sustained speech holds the duck (same split as the browser's VoiceRoom).
+          const holdMs = duckBurstStart > 0 && Date.now() - duckBurstStart < 600 ? 250 : USER_QUIET_MS
+          duckBurstStart = 0
           if (duckRestoreTimer) clearTimeout(duckRestoreTimer)
           duckRestoreTimer = setTimeout(() => {
             duckRestoreTimer = null
             currentDuck?.setDuck(1, 'user quiet')
-          }, USER_QUIET_MS)
+          }, holdMs)
         }
 
         if (ev.newState === 'speaking' && agentState === 'speaking') {
