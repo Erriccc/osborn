@@ -8,7 +8,8 @@
  * (rebuilt whole each time, since it is derived and the JSONL is the source).
  *
  * A request is a user entry carrying text that no tool result, meta line, sidechain
- * or `[NOTIFICATION` / `[SYSTEM` (incl. `[SYSTEM note —`) / `[MEETING` turn made. The flags describe what
+ * or injected turn (`cleanTurnText`'s rules: `[NOTIFICATION]`, `[MEETING —`, `[SYSTEM —` / `[SYSTEM note`) made;
+ * a typed `[SYSTEM design]` counts. An image-only turn is a request. The flags describe what
  * happened to that request, read from what the user said next:
  *  - interruptions: `[Request interrupted by user…]` entries inside it, plus a next
  *    request that opens with `[INTERRUPTED]` (the voice path's marker) when the
@@ -17,10 +18,10 @@
  *  - rephrase: the next request repeats most of this one's words, or opens "I said"/"again".
  *  - rework: the next request asks to redo or undo it.
  */
-import { mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync, unlinkSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { writeAtomic } from './content/content-manifest.js'
-import { cleanTurnText, isAmbientTurn, stripLeadTags } from './content/transcript-sanitizer.js'
+import { cleanTurnText, stripLeadTags } from './content/transcript-sanitizer.js'
 import { readRefusal } from './jsonl-sidecar.js'
 import { getSessionPaths, readRawJsonl } from './session-access.js'
 import { getSidecarPath } from './session-store.js'
@@ -90,7 +91,8 @@ export function deriveOutcomes(entries: any[], sessionId: string | null = null):
         continue
       }
       // cleanTurnText is the shared rule for what counts as the person's words (null: injected or system turn).
-      const body = raw !== null && !isAmbientTurn(head) ? cleanTurnText(raw, 'user') : null
+      // An image-only turn cleans to null (the marker is a trailing attachment) but is still a request.
+      const body = raw === null ? null : cleanTurnText(raw, 'user') ?? (/^\[(?:Image|File)/.test(head) ? '' : null)
       if (body !== null) {
         const prev = recs[recs.length - 1]
         if (prev) {
@@ -130,10 +132,11 @@ export function deriveOutcomes(entries: any[], sessionId: string | null = null):
 export function writeOutcomes(sessionId: string, projectDir: string): string | null {
   const paths = getSessionPaths(sessionId, projectDir)
   if (!paths.exists) return null
-  if (readRefusal(paths.conversation, MAX_JSONL_BYTES)) return null
+  const out = getSidecarPath(sessionId, projectDir, 'outcomes.jsonl')
+  // A sidecar from an earlier build would go stale if the file is now too big to read.
+  if (readRefusal(paths.conversation, MAX_JSONL_BYTES)) { if (existsSync(out)) unlinkSync(out); return null }
   const recs = deriveOutcomes(readRawJsonl(paths.conversation), sessionId)
   if (!recs.length) return null
-  const out = getSidecarPath(sessionId, projectDir, 'outcomes.jsonl')
   mkdirSync(dirname(out), { recursive: true })
   writeAtomic(out, recs.map(r => JSON.stringify(r)).join('\n') + '\n')
   return out

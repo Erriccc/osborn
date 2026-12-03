@@ -82,6 +82,16 @@ assert.equal(r4[0].interruptions, 1)
 assert.equal(r4[0].correction, true, 'the correction inside an [INTERRUPTED] template is found')
 console.log('ok    real turn shapes')
 
+// An image-only turn is a request, so the next turn's correction lands on it.
+const r5 = deriveOutcomes([
+  user('2026-01-01T15:00:00Z', '\n\n[Image: shot.png](https://example.com/shot.png)'),
+  asst('2026-01-01T15:00:02Z', [say('ok')]),
+  user('2026-01-01T15:00:09Z', 'no, I meant the other screenshot'),
+])
+assert.equal(r5.length, 2, 'image-only turn is a request')
+assert.equal(r5[0].correction, true)
+console.log('ok    image-only turn')
+
 // Sidechain entries are ignored.
 assert.equal(deriveOutcomes([user('2026-01-01T13:00:00Z', 'hi there friend', { isSidechain: true })]).length, 0)
 console.log('ok    sidechain ignored')

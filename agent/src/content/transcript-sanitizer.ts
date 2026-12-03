@@ -234,12 +234,8 @@ export function sanitizeRecord(raw: RawRecord): SanitizeOutcome {
   // [time: …] prefix, in either order (the frontend tags typed text before the
   // agent prepends the tail, but older rows can carry the tag first). Repeat
   // until stable.
-  for (let prev = ''; prev !== text; ) {
-    prev = text
-    text = text.replace(SESSION_TAIL_RE, '').replace(TIME_PREFIX_RE, '')
-  }
-
-  const lead = text.trimStart()
+  const lead = stripLeadTags(text)
+  text = lead
 
   // C. Drop markers.
   for (const re of DROP_PREFIXES) {
