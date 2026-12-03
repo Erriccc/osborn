@@ -37,7 +37,7 @@ import { stripInjected } from './content/lens-strip.js'
 import { outboundText } from './follow-through-client.js'
 import { writeLastSession } from './content/lens-paths.js'
 import { parseStewardVerdict, appendStewardRecord, agentResultRecord, githubIssueBase, type StewardRecord } from './steward-verdict.js'
-import { ROLES, EDIT_TOOLS, roleOf, coreRole, installsSkillsSilently, parseFrontMatter, OSBORN_PLUGINS, type Role, type WriteRule } from './agent-store.js'
+import { ROLES, EDIT_TOOLS, roleOf, coreRole, installsSkillsSilently, parseFrontMatter, OSBORN_PLUGINS, PLUGIN_DIR, type Role, type WriteRule } from './agent-store.js'
 import { isOwnApiCurl } from './canvas-key.js'
 import { currentIdOnPush } from './stale-turn.js'
 import { markPush, markHookDone } from './turn-timing.js'
@@ -331,21 +331,18 @@ function loadAllSkills(_workingDir: string): string {
   // confusion where defaults loaded from node_modules/osborn/.claude/skills/
   // while PostCompact wrote to home — meaning learnings were second-class.
   const homeSkillsDir = join(homedir(), '.claude', 'skills')
-  if (!existsSync(homeSkillsDir)) {
-    console.log(`📚 No skills dir at ${homeSkillsDir} — bootstrap may not have run yet`)
-    return ''
-  }
-
   const skillMap = new Map<string, string>()
-  try {
-    for (const skillName of readdirSync(homeSkillsDir)) {
-      const skillFile = join(homeSkillsDir, skillName, 'SKILL.md')
-      if (existsSync(skillFile)) {
-        skillMap.set(skillName, readFileSync(skillFile, 'utf-8').trim())
+  // The packaged core skills load from the osborn plugin (nothing copies them home); a home skill of the same folder name wins.
+  for (const dir of [join(PLUGIN_DIR, 'skills'), homeSkillsDir]) {
+    try {
+      if (!existsSync(dir)) continue
+      for (const skillName of readdirSync(dir)) {
+        const skillFile = join(dir, skillName, 'SKILL.md')
+        if (existsSync(skillFile)) skillMap.set(skillName, readFileSync(skillFile, 'utf-8').trim())
       }
+    } catch (err) {
+      console.warn('⚠️ Failed to load skills from', dir, ':', err)
     }
-  } catch (err) {
-    console.warn('⚠️ Failed to load skills from', homeSkillsDir, ':', err)
   }
 
   if (skillMap.size === 0) return ''

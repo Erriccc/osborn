@@ -192,14 +192,16 @@ const homeSkillsDir = () => join(homedir(), '.claude', 'skills')
 // Load skills list with name + description for frontend display
 type SkillListing = { name: string; description: string; folder: string; core: boolean; forkedFrom?: string; installedFrom?: { source: string; repo: string; sha: string } }
 function loadSkillsList(agentDir: string): SkillListing[] {
-  const skillsDir = join(agentDir, '.claude', 'skills')
-  if (!existsSync(skillsDir)) return []
+  const homeDir = join(agentDir, '.claude', 'skills')
   const core = coreSkillNames(PKG_SKILLS_DIR)
-  const skills: SkillListing[] = []
-  try {
-    for (const skillName of readdirSync(skillsDir)) {
-      const skillFile = join(skillsDir, skillName, 'SKILL.md')
-      if (existsSync(skillFile)) {
+  const byFolder = new Map<string, SkillListing>()
+  // Core skills load from the osborn plugin; a home skill of the same folder name wins.
+  for (const skillsDir of [PKG_SKILLS_DIR, homeDir]) {
+    if (!existsSync(skillsDir)) continue
+    try {
+      for (const skillName of readdirSync(skillsDir)) {
+        const skillFile = join(skillsDir, skillName, 'SKILL.md')
+        if (!existsSync(skillFile)) continue
         const { meta, body } = parseFrontMatter(readFileSync(skillFile, 'utf-8'))
         // Display name: the first # heading outside code (else the folder); description: front matter, else the paragraph after the heading
         const heading = skillHeading(body)
@@ -207,13 +209,13 @@ function loadSkillsList(agentDir: string): SkillListing[] {
         const description = typeof meta.description === 'string' && meta.description ? meta.description : heading.paragraph || ''
         const forkedFrom = skillForkedFrom(skillsDir, skillName)
         const installedFrom = skillProvenance(skillsDir, skillName)
-        skills.push({ name, description, folder: skillName, core: core.has(skillName), ...(forkedFrom ? { forkedFrom } : {}), ...(installedFrom ? { installedFrom } : {}) })
+        byFolder.set(skillName, { name, description, folder: skillName, core: core.has(skillName), ...(forkedFrom ? { forkedFrom } : {}), ...(installedFrom ? { installedFrom } : {}) })
       }
+    } catch (err) {
+      console.warn('⚠️ Failed to load skills list:', err)
     }
-  } catch (err) {
-    console.warn('⚠️ Failed to load skills list:', err)
   }
-  return skills
+  return Array.from(byFolder.values())
 }
 
 /** Adds, forks or removes a user skill (agent-store.ts rules). The one entry point for the
