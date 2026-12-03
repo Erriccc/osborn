@@ -74,6 +74,7 @@ const r4 = deriveOutcomes([
   user('2026-01-01T14:00:09Z', note('no, I meant the signup redirect')),
   user('2026-01-01T14:00:10Z', '<task-notification>done</task-notification>'),
   user('2026-01-01T14:00:11Z', '[EMERGENCY STOP] restart'),
+  user('2026-01-01T14:00:11Z', '[SYSTEM note — noise cancellation is now on]'),
   user('2026-01-01T14:00:12Z', '[time: 2026-01-01 14:00] [SYSTEM design] fix login'),
 ])
 assert.equal(r4.length, 3, 'injected turns are not requests; a typed [SYSTEM design] is')

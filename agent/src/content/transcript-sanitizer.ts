@@ -130,9 +130,9 @@ const DROP_PREFIXES: RegExp[] = [
   /^\[welcome-back\]/,
   // Voice-queue injections (index.ts filters these from the echo too).
   /^\[(?:SCRIPT|PROACTIVE|NOTIFICATION)\]/,
-  // [SYSTEM], [SYSTEM — SILENT CONTROL MESSAGE …], [SYSTEM: …], [SYSTEM - …];
+  // [SYSTEM], [SYSTEM — SILENT CONTROL MESSAGE …], [SYSTEM: …], [SYSTEM - …], [SYSTEM note — …];
   // NOT a real message that merely starts with "[SYSTEM design] …".
-  /^\[SYSTEM(?:\]|\s*[—:-])/,
+  /^\[SYSTEM(?:\]|\s*[—:-]|\s+note\b)/,
   /^\[MEETING —/,
   /^This session is being continued/,
   /^<system-reminder>/,
@@ -157,6 +157,13 @@ const TIME_PREFIX_RE = /^\[time:[^\]]*\]\s*/
  * itself be an [INTERRUPTED]/[CONTEXT] template or a plain utterance).
  */
 const SESSION_TAIL_RE = /^<session_tail>[\s\S]*?<\/session_tail>\s*/
+
+/** Strips leading [time: …] tags and <session_tail> blocks, in any order. */
+export function stripLeadTags(text: string): string {
+  let t = text.trimStart(), prev: string
+  do { prev = t; t = t.replace(SESSION_TAIL_RE, '').replace(TIME_PREFIX_RE, '').trimStart() } while (t !== prev)
+  return t
+}
 
 /** Rule 2 — unwrap [INTERRUPTED]: keep only the quoted `User's message: "…"`. */
 function unwrapInterrupted(text: string): string | null {

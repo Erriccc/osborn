@@ -8,7 +8,7 @@
  * (rebuilt whole each time, since it is derived and the JSONL is the source).
  *
  * A request is a user entry carrying text that no tool result, meta line, sidechain
- * or `[NOTIFICATION` / `[SYSTEM` / `[MEETING` turn made. The flags describe what
+ * or `[NOTIFICATION` / `[SYSTEM` (incl. `[SYSTEM note —`) / `[MEETING` turn made. The flags describe what
  * happened to that request, read from what the user said next:
  *  - interruptions: `[Request interrupted by user…]` entries inside it, plus a next
  *    request that opens with `[INTERRUPTED]` (the voice path's marker) when the
@@ -20,13 +20,13 @@
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { writeAtomic } from './content/content-manifest.js'
-import { cleanTurnText, isAmbientTurn } from './content/transcript-sanitizer.js'
+import { cleanTurnText, isAmbientTurn, stripLeadTags } from './content/transcript-sanitizer.js'
 import { readRefusal } from './jsonl-sidecar.js'
 import { getSessionPaths, readRawJsonl } from './session-access.js'
 import { getSidecarPath } from './session-store.js'
 
-/** Sessions of hundreds of MB exist; reading one whole on the main thread would stall voice. */
-const MAX_JSONL_BYTES = 64 * 1024 * 1024
+/** Sessions of hundreds of MB exist; larger files are skipped. The read is still synchronous, so the cap is kept small. */
+const MAX_JSONL_BYTES = 16 * 1024 * 1024
 
 export interface OutcomeRecord {
   v: 1
@@ -45,8 +45,6 @@ export interface OutcomeRecord {
   model: string | null
 }
 
-// Leading [time: …] tags and <session_tail> blocks sit before a turn's own marker.
-const lead = (t: string): string => t.replace(/^\s*(?:\[time:[^\]]*\]\s*|<session_tail>[\s\S]*?<\/session_tail>\s*)*/, '')
 const INTERRUPT_MARK = /^\[Request interrupted by user/
 const VOICE_INTERRUPT = /^\[INTERRUPTED\]/
 const CORRECTION = /^\s*(no[\s,.!]|no$|nope|wrong|that'?s (not|wrong|incorrect)|not what i|i meant|i didn'?t (ask|say|mean|want)|actually[\s,])/i
@@ -85,7 +83,7 @@ export function deriveOutcomes(entries: any[], sessionId: string | null = null):
     const at = stamp(e)
     if (e.type === 'user' && !e.isMeta) {
       const raw = textOf(e)
-      const head = raw === null ? '' : lead(raw)
+      const head = raw === null ? '' : stripLeadTags(raw)
       if (raw !== null && INTERRUPT_MARK.test(head)) {
         const cur = recs[recs.length - 1]
         if (cur) { cur.interruptions++; cur.doneAt = at ?? cur.doneAt }
