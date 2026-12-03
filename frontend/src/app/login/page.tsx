@@ -11,7 +11,7 @@ import SetupWizard from '@/components/SetupWizard'
 import EmailOtpLogin from '@/components/EmailOtpLogin'
 import GitHubSignInButton from '@/components/GitHubSignInButton'
 import { clearSignOutLocalState } from '@/lib/transcript-cache'
-import { sameSitePath } from '@/lib/signin-href'
+import { nextAfterSignIn } from '@/lib/signin-href'
 
 type Provider = 'gemini' | 'openai'
 type VoiceArch = 'realtime' | 'pipelined' | 'direct' | 'pipeline'
@@ -50,13 +50,9 @@ export default function Home() {
     return () => subscription.unsubscribe()
   }, [])
 
-  // Back to where sign-in was asked for (?next=/browser), else the dashboard.
-  // Same-site paths only, so the link can't send anyone elsewhere.
-  const nextPath = () => sameSitePath(new URLSearchParams(window.location.search).get('next'), window.location.origin)
-
   useEffect(() => {
     if (user && !authLoading) {
-      window.location.href = nextPath()
+      window.location.href = nextAfterSignIn()
     }
   }, [user, authLoading])
 

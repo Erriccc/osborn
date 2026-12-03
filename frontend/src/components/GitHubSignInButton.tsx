@@ -2,11 +2,11 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { useEffect, useState } from 'react'
-import { sameSitePath } from '@/lib/signin-href'
+import { nextAfterSignIn } from '@/lib/signin-href'
 import { githubRedirectTo, githubStartError, signInReturnError } from '@/lib/github-signin'
 
-/** "Continue with GitHub": Supabase OAuth, no scopes (the provider is a GitHub App). Modelled on the
- *  secondary buttons of EmailOtpLogin's card: same height, border and tokens. */
+/** "Continue with GitHub": Supabase OAuth, no scopes (the provider is a GitHub App). Modelled on
+ *  EmailOtpLogin's email field: same height, border and tokens. */
 export default function GitHubSignInButton({ supabase }: { supabase: SupabaseClient }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -23,7 +23,7 @@ export default function GitHubSignInButton({ supabase }: { supabase: SupabaseCli
     try {
       const { error } = await supabase.auth.signInWithOAuth({
         provider: 'github',
-        options: { redirectTo: githubRedirectTo(window.location.origin, sameSitePath(new URLSearchParams(window.location.search).get('next'), window.location.origin)) },
+        options: { redirectTo: githubRedirectTo(window.location.origin, nextAfterSignIn()) },
       })
       if (error) { setError(githubStartError(error)); setBusy(false) }
       // success: the browser is leaving for github.com
