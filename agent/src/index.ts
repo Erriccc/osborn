@@ -6691,8 +6691,8 @@ async function main() {
         }
         // TTS abort from user interruption is normal — not an error
         if (msg.includes('Request was aborted') || msg.includes('APIUserAbortError') || msg.includes('aborted')) {
-          console.log('⚠️ LLM request aborted (user interrupted)')
-          return
+          console.log(`⚠️ ${errType} aborted: ${msg.slice(0, 160)}`)
+          if (recoverable !== false) return  // an unrecoverable one counts toward closing the session: show it in full below
         }
         console.error('❌ Session error:', ev.error)
       })
