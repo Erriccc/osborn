@@ -1483,27 +1483,19 @@ export default function Dashboard() {
           </div>
         </header>
 
-        {machineIssue && (
-          <div role="alert" className="mx-auto mt-3 w-full max-w-3xl px-4">
-            <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-300">
-              {machineIssue}
+        {[
+          machineIssue && { text: machineIssue, red: true },
+          disk && {
+            text: `Your machine's disk is ${disk.pct}% full (${disk.freeGb} GB free).${disk.level === 'critical' ? ' Updates and new sessions can fail until space is freed.' : ''}`,
+            red: disk.level === 'critical',
+          },
+        ].map((b) => b && (
+          <div key={b.text} role="alert" className="mx-auto mt-3 w-full max-w-3xl px-4">
+            <div className={`rounded-lg border px-4 py-3 text-sm ${b.red ? 'border-red-500/40 bg-red-500/10 text-red-300' : 'border-amber-500/40 bg-amber-500/10 text-amber-300'}`}>
+              {b.text}
             </div>
           </div>
-        )}
-
-        {disk && (
-          <div role="alert" className="mx-auto mt-3 w-full max-w-3xl px-4">
-            <div className={`rounded-lg border px-4 py-3 text-sm ${
-              disk.level === 'critical'
-                ? 'border-red-500/40 bg-red-500/10 text-red-300'
-                : 'border-amber-500/40 bg-amber-500/10 text-amber-300'
-            }`}>
-              {disk.level === 'critical'
-                ? `Your machine's disk is ${disk.pct}% full (${disk.freeGb} GB free). Updates and new sessions can fail until space is freed.`
-                : `Your machine's disk is ${disk.pct}% full (${disk.freeGb} GB free).`}
-            </div>
-          </div>
-        )}
+        ))}
 
         {/* ── Content ──────────────────────────────────
             Desktop (lg+): a two-region workspace — a sticky LEFT SIDEBAR nav

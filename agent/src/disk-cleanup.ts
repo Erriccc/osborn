@@ -1,18 +1,24 @@
 // Daily cleanup of idle checkouts and caches on a cloud volume (#429). Dry run unless OSBORN_DISK_CLEANUP=on.
-import { execFileSync } from 'node:child_process'
-import { existsSync, readdirSync, rmSync, statSync } from 'node:fs'
+// Async throughout: git status on a large checkout and a recursive delete take seconds, and a blocked
+// event loop drops the live voice session's audio.
+import { execFile } from 'node:child_process'
+import { existsSync, readdirSync, statSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
+import { promisify } from 'node:util'
 
 const DAY = 86_400_000
-export const CHECKOUT_IDLE_MS = 14 * DAY
-export const CACHE_IDLE_MS = 30 * DAY
+const CHECKOUT_IDLE_MS = 14 * DAY
+const CACHE_IDLE_MS = 30 * DAY
 const CHECKOUT_ROOTS = ['/workspace/wt', '/workspace/lanes']
 const CACHE_ROOT = '/workspace/.cache'
 // Ignored paths that a build recreates; anything else ignored (.env, local data) may be the only copy.
 const REGENERABLE = new Set(['node_modules', '.next', 'dist', 'build', '.turbo', 'target', '.cache', '__pycache__'])
 
-type Git = (cwd: string, args: string[]) => string
-const realGit: Git = (cwd, args) => execFileSync('git', args, { cwd, encoding: 'utf8', timeout: 20_000, stdio: ['ignore', 'pipe', 'ignore'] })
+type Git = (cwd: string, args: string[]) => string | Promise<string>
+const execFileP = promisify(execFile)
+// GIT_OPTIONAL_LOCKS=0: our own status check must not rewrite .git/index, which would read as "used recently".
+const realGit: Git = async (cwd, args) => (await execFileP('git', args, { cwd, encoding: 'utf8', timeout: 20_000, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } })).stdout
 
 const mtime = (p: string) => { try { return statSync(p).mtimeMs } catch { return 0 } }
 
@@ -26,19 +32,21 @@ function lastTouched(dir: string): number {
 }
 
 /** Why a checkout must be kept, or null when nothing in it is lost by deleting it. */
-export function keepReason(dir: string, now: number, git: Git = realGit): string | null {
+export async function keepReason(dir: string, now: number, git: Git = realGit): Promise<string | null> {
   if (!existsSync(join(dir, '.git'))) return 'not a git checkout'
   if (now - lastTouched(dir) < CHECKOUT_IDLE_MS) return 'used recently'
   if (existsSync(join(dir, '.gitmodules'))) return 'has submodules'
   try {
-    if (git(dir, ['status', '--porcelain']).trim()) return 'uncommitted or untracked files'
-    if (git(dir, ['stash', 'list']).trim()) return 'has a stash'
-    if (git(dir, ['worktree', 'list', '--porcelain']).split('\n').filter((l) => l.startsWith('worktree ')).length > 1) return 'has linked worktrees'
-    if (git(dir, ['log', '--branches', '--not', '--remotes', '--oneline', '-1']).trim()) return 'unpushed commits'
-    for (const line of git(dir, ['status', '--porcelain', '--ignored']).split('\n')) {
+    if ((await git(dir, ['status', '--porcelain'])).trim()) return 'uncommitted or untracked files'
+    if ((await git(dir, ['stash', 'list'])).trim()) return 'has a stash'
+    if ((await git(dir, ['worktree', 'list', '--porcelain'])).split('\n').filter((l) => l.startsWith('worktree ')).length > 1) return 'has linked worktrees'
+    // HEAD too: commits on a detached HEAD are on no branch.
+    if ((await git(dir, ['log', '--branches', 'HEAD', '--not', '--remotes', '--oneline', '-1'])).trim()) return 'unpushed commits'
+    for (const line of (await git(dir, ['status', '--porcelain', '--ignored'])).split('\n')) {
       if (!line.startsWith('!! ')) continue
-      const top = line.slice(3).replace(/\/$/, '').split('/')[0]
-      if (!REGENERABLE.has(top)) return `ignored file ${top}`
+      const path = line.slice(3).replace(/\/$/, '')
+      // Any build-output folder on the path (agent/node_modules in a monorepo), not only at the top.
+      if (!path.split('/').some((seg) => REGENERABLE.has(seg))) return `ignored file ${path}`
     }
   } catch {
     return 'git could not be read'
@@ -48,42 +56,43 @@ export function keepReason(dir: string, now: number, git: Git = realGit): string
 
 export interface CleanupReport { deleted: string[]; wouldDelete: string[]; kept: { path: string; reason: string }[] }
 
-export function runDiskCleanup(opts: { apply: boolean; now?: number; git?: Git; checkoutRoots?: string[]; cacheRoot?: string }): CleanupReport {
+export async function runDiskCleanup(opts: { apply: boolean; now?: number; git?: Git; checkoutRoots?: string[]; cacheRoot?: string }): Promise<CleanupReport> {
   const now = opts.now ?? Date.now()
   const report: CleanupReport = { deleted: [], wouldDelete: [], kept: [] }
-  const remove = (p: string) => {
+  const remove = async (p: string) => {
     if (!opts.apply) { report.wouldDelete.push(p); return }
-    try { rmSync(p, { recursive: true, force: true }); report.deleted.push(p) } catch (e: any) { report.kept.push({ path: p, reason: `delete failed: ${e?.code || 'error'}` }) }
+    try { await rm(p, { recursive: true, force: true }); report.deleted.push(p) } catch (e: any) { report.kept.push({ path: p, reason: `delete failed: ${e?.code || 'error'}` }) }
   }
   for (const root of opts.checkoutRoots ?? CHECKOUT_ROOTS) {
     let names: string[] = []
     try { names = readdirSync(root) } catch { continue }
     for (const name of names) {
       const dir = join(root, name)
-      const why = keepReason(dir, now, opts.git)
-      if (why) report.kept.push({ path: dir, reason: why }); else remove(dir)
+      const why = await keepReason(dir, now, opts.git)
+      if (why) report.kept.push({ path: dir, reason: why }); else await remove(dir)
     }
   }
   const cacheRoot = opts.cacheRoot ?? CACHE_ROOT
-  try {
-    for (const name of readdirSync(cacheRoot)) {
-      const p = join(cacheRoot, name)
-      if (now - mtime(p) >= CACHE_IDLE_MS) remove(p)
-    }
-  } catch {}
+  let cached: string[] = []
+  try { cached = readdirSync(cacheRoot) } catch {}
+  for (const name of cached) {
+    const p = join(cacheRoot, name)
+    if (now - mtime(p) >= CACHE_IDLE_MS) await remove(p)
+  }
   return report
 }
 
 /** Entry point for index.ts: Fly only; logs what it did or would do. */
 export function scheduleDiskCleanup(): void {
   if (!process.env.FLY_APP_NAME) return
-  const run = () => {
+  const run = async () => {
     const apply = /^(on|1|true)$/i.test(process.env.OSBORN_DISK_CLEANUP || '')
-    const r = runDiskCleanup({ apply })
+    const r = await runDiskCleanup({ apply })
     if (r.deleted.length || r.wouldDelete.length) {
       console.log(`[disk-cleanup] ${apply ? 'deleted' : 'would delete (OSBORN_DISK_CLEANUP unset)'}: ${[...r.deleted, ...r.wouldDelete].join(', ')}`)
     }
   }
-  setTimeout(run, 5 * 60_000).unref()
-  setInterval(run, DAY).unref()
+  const safeRun = () => { run().catch((e) => console.warn('[disk-cleanup] failed:', e?.message || e)) }
+  setTimeout(safeRun, 5 * 60_000).unref()
+  setInterval(safeRun, DAY).unref()
 }
