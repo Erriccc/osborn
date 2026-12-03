@@ -1,4 +1,4 @@
-// /login's email form is the code sign-in only (the GitHub button is its own component); the sync skill (v5) has the email-code option.
+// /login offers the email-code sign-in (Google only after the code limit, inside EmailOtpLogin: otp-resend.test.ts) and GitHub (its own component); the sync skill (v5) has the email-code option.
 // npx tsx frontend/tests/login-and-sync-skill.test.ts
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'

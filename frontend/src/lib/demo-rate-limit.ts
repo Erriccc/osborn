@@ -1,6 +1,6 @@
 /**
- * Sliding-window per-key limiter for follow-through. Bounded: past maxKeys the least recently
- * used keys go first, so rotating keys cannot
+ * Sliding-window per-key limiter: follow-through, and (limit 1) the WhatsApp webhook's seen message ids.
+ * Bounded: past maxKeys the least recently used keys go first, so rotating keys cannot
  * grow the map without limit.
  */
 export function createRateLimiter({ limit, windowMs, maxKeys }: { limit: number; windowMs: number; maxKeys: number }) {

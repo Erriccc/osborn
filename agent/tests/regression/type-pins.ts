@@ -62,7 +62,7 @@ type _pushUserText = Expect<Eq<Parameters<ClaudeLLM['pushMessage']>[0], string>>
 type _pushSdkOptions = Expect<Eq<Parameters<ClaudeLLM['pushMessage']>[1], Options>>
 type _pushCallbacks = Expect<Eq<Parameters<ClaudeLLM['pushMessage']>[2], {
   onSessionId: (id: string) => void
-  onCheckpoint: (checkpointId: string) => void
+  onCheckpoint: (checkpointId: string, promptText?: string) => void
   eventEmitter: EventEmitter
 }>>
 type _pushOpts = Expect<Eq<Parameters<ClaudeLLM['pushMessage']>[3],

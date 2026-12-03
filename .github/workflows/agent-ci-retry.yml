@@ -9,11 +9,12 @@ name: agent-ci-retry
 # as the same bot and could edit a marker); one retry per head commit. After
 # 2 tries it asks the owner and stops. No labels.
 # It watches typecheck, agent-tests and frontend-lint, a subset of what
-# ci-dispatch in issue-agent.yml starts; the iOS builds (ios-build,
-# rn-ios-build) are left out because runner flakiness would burn both tries.
+# ci-dispatch in issue-agent.yml starts, and agent-review (its findings); the
+# iOS builds (ios-build, rn-ios-build) are left out because runner flakiness
+# would burn both tries.
 on:
   workflow_run:
-    workflows: [agent-tests, frontend-lint, typecheck]
+    workflows: [agent-tests, frontend-lint, typecheck, agent-review]
     types: [completed]
 
 permissions: {}
@@ -38,17 +39,38 @@ jobs:
     outputs:
       pr: ${{ steps.decide.outputs.pr }}
       attempt: ${{ steps.decide.outputs.attempt }}
+      sha: ${{ steps.decide.outputs.sha }}
     steps:
+      # Comments as the loop App (osborn-voice-native) when set up, else the
+      # repo's own token; scoped to this job's permissions. See issue-agent.yml.
+      - id: app-token
+        if: vars.LOOP_APP_CLIENT_ID != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.LOOP_APP_CLIENT_ID }}
+          private-key: ${{ secrets.LOOP_APP_PRIVATE_KEY }}
+          permission-pull-requests: write
+          permission-issues: read
+          permission-actions: read
       - id: decide
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           BRANCH: ${{ github.event.workflow_run.head_branch }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           WORKFLOW: ${{ github.event.workflow_run.name }}
           RUN_URL: ${{ github.event.workflow_run.html_url }}
+          TITLE: ${{ github.event.workflow_run.display_title }}
           OWNER: Erriccc
         run: |
+          # agent-review names the PR and the reviewed head in its title, "agent-review pr-<n> <sha>"
+          # (a workflow_dispatch run's branch and sha are main's).
+          if [ "$WORKFLOW" = agent-review ]; then
+            [[ "$TITLE" =~ ^agent-review\ pr-([0-9]+)\ ([0-9a-f]{40})$ ]] || { echo "Unreadable agent-review title."; exit 0; }
+            HEAD_SHA=${BASH_REMATCH[2]}
+            BRANCH=$(gh pr view "${BASH_REMATCH[1]}" --json headRefName --jq .headRefName)
+          fi
+          echo "sha=$HEAD_SHA" >> "$GITHUB_OUTPUT"
           # The open same-repo PR whose head is the failed commit; none means
           # closed, a fork, or a commit that is no longer the head.
           pr=$(gh pr list --state open --head "$BRANCH" --limit 20 --json number,headRefOid,isCrossRepository \
@@ -80,7 +102,7 @@ jobs:
           last_agent = max((i for i, r in enumerate(rows) if is_agent(r)), default=-1)
           marks = []
           for i, r in enumerate(rows):
-              m = marker.search(r["body"] or "") if r["user"] == "github-actions[bot]" and r["on"] == "pr" else None
+              m = marker.search(r["body"] or "") if r["user"] in ("github-actions[bot]", "osborn-voice-native[bot]") and r["on"] == "pr" else None
               if m:
                   marks.append((i, m.group(1), m.group(2)))
           recent = [k for i, k, _ in marks if i > last_agent]
@@ -130,12 +152,19 @@ jobs:
     permissions:
       actions: write
     steps:
+      - id: app-token
+        if: vars.LOOP_APP_CLIENT_ID != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.LOOP_APP_CLIENT_ID }}
+          private-key: ${{ secrets.LOOP_APP_PRIVATE_KEY }}
+          permission-actions: write
       - env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           PR: ${{ needs.decide.outputs.pr }}
           ATTEMPT: ${{ needs.decide.outputs.attempt }}
-          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          HEAD_SHA: ${{ needs.decide.outputs.sha }}
           RUN_ID: ${{ github.event.workflow_run.id }}
           WORKFLOW: ${{ github.event.workflow_run.name }}
           RUN_URL: ${{ github.event.workflow_run.html_url }}

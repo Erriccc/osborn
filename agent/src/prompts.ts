@@ -4,9 +4,11 @@ import { readFileSync } from 'fs'
 import { fileURLToPath } from 'url'
 import { getSessionWorkspace } from './config.js'
 import { SIGNOFF_COMMAND } from './steward-gate.js'
-import { CONTROL_OR_BIDI, DISPATCH_TOOL } from './dispatch.js'
+import { DISPATCH_TOOL } from './dispatch.js'
 import { redactSecrets } from './content/secret-rules.js'
 import type { RecapItem } from './loops-ledger.js'
+import { HIDDEN_CHARS } from './lib/validate.js'
+import { parseFrontMatter } from './agent-store.js'
 
 // Directory of this module — used to locate co-located prompt markdown files.
 // Prompts that we iterate frequently (currently just direct-mode-research) live as
@@ -514,6 +516,22 @@ Approvals are not yours to answer. The user answers them directly: the card in t
  *  Claude Code agent (.claude/agents/steward.md), so the two can never drift apart. */
 export function getStewardPrompt(): string {
   return readFileSync(join(PROMPTS_FILE_DIR, 'steward.md'), 'utf-8').replaceAll('${SIGNOFF_COMMAND}', SIGNOFF_COMMAND)
+}
+
+/** A built-in sub-agent from prompts/<name>.md: front matter (description, model, comma-separated tools,
+ *  optional grounded and critical_system_reminder) then the prompt. .claude/agents/<name>.md points at
+ *  the same file, so the product and the repo's Claude Code runs use one definition. */
+export function loadAgentDef(name: string): { description: string; tools: string[]; model: string; prompt: string; grounded?: true; criticalSystemReminder_EXPERIMENTAL?: string } {
+  const { meta, body } = parseFrontMatter(readFileSync(join(PROMPTS_FILE_DIR, `${name}.md`), 'utf-8'))
+  if (!meta.description || !meta.tools || !meta.model) throw new Error(`agent prompt ${name}.md has no description, tools or model`)
+  return {
+    description: String(meta.description),
+    tools: String(meta.tools).split(',').map((t) => t.trim()),
+    ...((meta.grounded === true || meta.grounded === 'true') ? { grounded: true as const } : {}),
+    ...(meta.critical_system_reminder ? { criticalSystemReminder_EXPERIMENTAL: String(meta.critical_system_reminder) } : {}),
+    model: String(meta.model),
+    prompt: body.trimEnd(),
+  }
 }
 
 /** Pushed to the orchestrator when an agent with a verifier chain finishes
@@ -1802,6 +1820,11 @@ export function getScreenFrameCapNote(cap: 'share' | 'session'): string {
   return `<system-reminder>\nThe user's screen share is live but the limit of screen frames is reached, so no frame is attached to this turn. Tell the user once, in one short sentence, that you cannot see the screen any more and that ${fresh}. Do not describe the screen from an earlier frame.\n</system-reminder>`
 }
 
+/** A client-notice line: the user restored project files to an earlier prompt (#779). `names`: the files, already made safe. */
+export function getFilesRestoredNote(names: string): string {
+  return `[files-restored] The user restored project files to an earlier prompt, so edits made after it are gone${names ? ` (files changed back: ${names})` : ''}. Re-read a file before relying on what you wrote earlier.`
+}
+
 /** The next turn after buffered unspoken reply text expired: the user never heard it. */
 export function getDroppedUnspokenNote(chars: number): string {
   return `<system-reminder>
@@ -1923,7 +1946,6 @@ export function getInterruptedWorkNote(rows: Array<{ text: string; owner?: strin
 
 const workTask = (r: { text: string; owner?: string }): string => `${recapText(r.text, 120)}${r.owner ? ` (${recapText(r.owner, 40)})` : ''}`
 
-const HIDDEN_CHARS = new RegExp(`(?:${CONTROL_OR_BIDI.source})|[\\u00ad\\u061c\\u180e\\u200b-\\u200d\\u2060\\ufe00-\\ufe0f\\ufeff\\ufff9-\\ufffb\\u{E0000}-\\u{E007F}\\u{E0100}-\\u{E01EF}]`, 'gu')
 /** Ledger text is agent-writable: no control, bidi, zero-width or tag characters, one line, secrets redacted, short, quoted. */
 const recapText = (t: unknown, max = 120): string =>
   JSON.stringify(redactSecrets(String(t || '').replace(HIDDEN_CHARS, '').replace(/\s+/g, ' ').trim()).slice(0, max))

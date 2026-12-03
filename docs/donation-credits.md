@@ -1,0 +1,19 @@
+# Donation credits (#570, #565, #576)
+
+**Shape (owner decision, #562):** a donor pays money; it becomes credits on a project; credits pay for agent runs on that project. We never hold anyone's API key, and no subscription is pooled or routed (the Anthropic terms in #570 forbid that).
+
+## Ledger (built)
+`agent/src/credit-ledger.ts`: a log at `$OSBORN_HOME/credits/<project hash>.jsonl` (outside the project tree, so a cloned repo or a commit cannot ship or leak it; the agent's pre-approved Bash can still write it, and append-only is not enforced on the file yet, so a payment webhook must be its only writer before any balance is trusted), entries `donate | spend | refund | expire`, whole US cents. The balance is the fold of the log. A spend draws from the oldest donation first and records which, so every donation shows where it went (run, issue). Rules, all in `foldCredits` and tested: a spend never exceeds the balance; an optional per-issue cap; a payment `ref` credits once (a replayed webhook is refused); only unspent credit is refunded; an invalid line is reported and skipped. `GET /credits` returns the fold. Nothing writes the log yet.
+
+## Payment provider (decision, not yet verified against live terms)
+Choice: **a merchant-of-record checkout (Polar first; Stripe Checkout as the fallback)**, one-time payments, no stored balance on our side.
+- Merchant of record means the partner owns tax, receipts and KYC; we do not hold donor funds (the Bountysource loss in #576).
+- Polar targets open-source funding and offers one-time products with webhooks; Stripe is the safe default if Polar's terms or fees do not fit.
+- Webhook (`order.paid` or the provider's equivalent) → verify signature → append `donate` with the provider's order id as `ref`.
+- Refund: the provider refund and a `refund` entry for the unspent part only; spent credit is never refunded (#565 first version).
+- Not verified: the provider's current fees, payout terms and whether credit that pays an upstream model provider counts as a resale. Check before the webhook is built; the ledger names no provider, so the choice stays open until then.
+
+## Next
+1. Webhook route that appends `donate` (needs the provider account and signing secret: owner action).
+2. A run (task packet, #571) folds the log with its spend appended to check it before it starts (a refused spend shows in `errors`), and appends `spend` when done.
+3. Frontend ledger view for donors and the project.

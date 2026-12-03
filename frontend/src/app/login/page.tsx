@@ -64,7 +64,7 @@ export default function Home() {
 
   useEffect(() => {
     if (user && !authLoading) {
-      window.location.href = nextAfterSignIn()
+      window.location.href = nextAfterSignIn() // back to where sign-in was asked for, same-site only
     }
   }, [user, authLoading])
 

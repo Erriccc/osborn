@@ -280,6 +280,8 @@ export default function Dashboard() {
   const [machineRegion, setMachineRegion] = useState<string | null>(() => {
     try { return typeof window !== 'undefined' ? localStorage.getItem('osborn-machine-region') : null } catch { return null }
   })
+  // Volume fullness from agent /health `disk` (#429): shown as a banner at 80% and 90%.
+  const [disk, setDisk] = useState<{ pct: number; freeGb: number; level: 'ok' | 'warn' | 'critical' } | null>(null)
   const [installedVersion, setInstalledVersion] = useState<string | null>(null)
   const [latestVersion, setLatestVersion] = useState<string | null>(null)
   const [statusMessage, setStatusMessage] = useState<{ text: string; type: 'success' | 'error' | 'info' } | null>(null)
@@ -427,11 +429,13 @@ export default function Dashboard() {
     // Only clear the region in genuine LOCAL mode. During cloud resolution the
     // agentUrl is transiently 'localhost' before the sandbox URL lands — don't
     // wipe the last-known city then (that flashed "Cloud" on mobile).
-    if (connectionMode === 'local') { setMachineRegion(null); return }
+    if (connectionMode === 'local') { setMachineRegion(null); setDisk(null); return }
+    if (cloudAsleep) setDisk(null)
     if (isLocalAgentUrl(agentUrl) || cloudAsleep) return
     fetch(`${agentUrl.replace(/\/$/, '')}/health`, { signal: AbortSignal.timeout(8000) })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
+        setDisk(d?.disk && d.disk.level !== 'ok' ? d.disk : null)
         if (d?.region) {
           const city = FLY_REGION_CITIES[d.region] || String(d.region).toUpperCase()
           setMachineRegion(city)
@@ -1480,13 +1484,19 @@ export default function Dashboard() {
           </div>
         </header>
 
-        {machineIssue && (
-          <div role="alert" className="mx-auto mt-3 w-full max-w-3xl px-4">
-            <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-300">
-              {machineIssue}
+        {[
+          machineIssue && { text: machineIssue, red: true },
+          disk && {
+            text: `Your machine's disk is ${disk.pct}% full (${disk.freeGb} GB free).${disk.level === 'critical' ? ' Updates can fail until space is freed.' : ''}`,
+            red: disk.level === 'critical',
+          },
+        ].map((b) => b && (
+          <div key={b.text} role="alert" className="mx-auto mt-3 w-full max-w-3xl px-4">
+            <div className={`rounded-lg border px-4 py-3 text-sm ${b.red ? 'border-red-500/40 bg-red-500/10 text-red-300' : 'border-amber-500/40 bg-amber-500/10 text-amber-300'}`}>
+              {b.text}
             </div>
           </div>
-        )}
+        ))}
 
         {/* ── Content ──────────────────────────────────
             Desktop (lg+): a two-region workspace — a sticky LEFT SIDEBAR nav

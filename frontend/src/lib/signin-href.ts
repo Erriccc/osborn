@@ -9,7 +9,7 @@ export function sameSitePath(next: string | null | undefined, origin: string, fa
   } catch { return fallback }
 }
 
-/** Where /login sends a signed-in user (email code or GitHub): this page's same-site ?next, else the dashboard. Client-only. */
+/** Where /login sends a signed-in user (email code, GitHub or Google): this page's same-site ?next, else the dashboard. Client-only. */
 export function nextAfterSignIn(): string {
   return sameSitePath(new URLSearchParams(window.location.search).get('next'), window.location.origin)
 }

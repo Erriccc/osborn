@@ -3,13 +3,13 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { useEffect, useRef, useState } from 'react'
 import { SIGN_IN_BUTTON_STYLE } from '@/components/SignInCard'
-import { EMAIL_RE, INVALID_EMAIL_MESSAGE, OTP_NEWEST_NOTE, cooldownSecondsLeft, otpSendError, otpVerifyError, resendLabel, sentAtForWait } from '@/lib/otp-resend'
+import { nextAfterSignIn, oauthRedirectTo } from '@/lib/signin-href'
+import { EMAIL_RE, INVALID_EMAIL_MESSAGE, OTP_NEWEST_NOTE, cooldownSecondsLeft, isCodeLimitError, otpSendError, otpVerifyError, resendLabel, sentAtForWait } from '@/lib/otp-resend'
 
 /**
- * Email OTP (6-digit code) login — app-wide auth that needs no OAuth provider,
- * no redirect, and no third-party OAuth app. Same flow the native app uses, so
- * web + mobile share one auth path. On success, the parent's
- * onAuthStateChange redirects to /dashboard.
+ * Email OTP (6-digit code) login. Google OAuth is offered only after the
+ * email-code limit is hit (#519). On success, the parent's onAuthStateChange
+ * sends the user to ?next, else /dashboard.
  *
  * Requires the Supabase "Magic Link" email template to include {{ .Token }}.
  */
@@ -23,6 +23,7 @@ export default function EmailOtpLogin({ supabase }: { supabase: SupabaseClient }
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [sentAt, setSentAt] = useState<number | null>(null)
+  const [codesUsedUp, setCodesUsedUp] = useState(false) // Google shows only after the email-code limit is hit
   const [now, setNow] = useState(() => Date.now())
   const secondsLeft = cooldownSecondsLeft(sentAt, now)
 
@@ -42,7 +43,7 @@ export default function EmailOtpLogin({ supabase }: { supabase: SupabaseClient }
     setBusy('send'); setError(null)
     const { error } = await requestCode()
     setBusy(null)
-    if (error) setError(otpSendError(error, 'first').message)
+    if (error) { setError(otpSendError(error, 'first').message); if (isCodeLimitError(error)) setCodesUsedUp(true) }
     else { setSentAt(Date.now()); setNow(Date.now()); setNotice(null); setStep('code') }
   }
 
@@ -56,12 +57,25 @@ export default function EmailOtpLogin({ supabase }: { supabase: SupabaseClient }
     if (error) {
       const { message, waitSeconds } = otpSendError(error, 'resend')
       setError(message)
+      if (isCodeLimitError(error)) setCodesUsedUp(true)
       if (waitSeconds != null) setSentAt(sentAtForWait(waitSeconds, t))
       return
     }
     setSentAt(t); setCode(''); setNotice(`Sent a new code to ${email.trim()}.`)
     codeRef.current?.focus()
   }
+
+  async function googleSignIn() {
+    setError(null)
+    const { error } = await supabase.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: oauthRedirectTo(window.location.origin, nextAfterSignIn()) } })
+    if (error) setError('Could not start Google sign-in. Try again.')
+  }
+
+  const googleButton = codesUsedUp && (
+    <button type="button" onClick={googleSignIn} className="w-full h-11 rounded-lg font-semibold text-[15px] border border-[var(--border)] text-[var(--text-primary)] transition-all active:scale-[0.98]">
+      Continue with Google
+    </button>
+  )
 
   async function verify(value: string) {
     if (value.length < 6 || verifying) return
@@ -96,6 +110,7 @@ export default function EmailOtpLogin({ supabase }: { supabase: SupabaseClient }
           {busy === 'send' ? 'Sending…' : 'Email me a code'}
         </button>
         <p id="email-error" role="alert" className="text-red-400 text-[13px] text-center empty:sr-only">{error}</p>
+        {googleButton}
       </form>
     )
   }
@@ -138,6 +153,7 @@ export default function EmailOtpLogin({ supabase }: { supabase: SupabaseClient }
       </button>
       <p role="status" className="text-[var(--text-muted)] text-[13px] text-center empty:sr-only">{notice}</p>
       <p role="alert" className="text-red-400 text-[13px] text-center empty:sr-only">{error}</p>
+      {googleButton}
     </form>
   )
 }

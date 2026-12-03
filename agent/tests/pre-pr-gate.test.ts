@@ -7,6 +7,8 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync,
 import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
+import { parse as parseYaml } from 'yaml'
+import { BOTS } from '../../scripts/issue-sweep.js'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const HOOK = join(ROOT, '.claude', 'hooks', 'pre-pr-gate.py')
@@ -23,7 +25,7 @@ git('commit', '-qm', 'init')
 /** 'template' when the template check denies, 'pass' when it passes (the run then stops at the steward sign-off). */
 function check(body: string): 'template' | 'pass' {
   const r = spawnSync('python3', [HOOK], {
-    cwd: repo, env: { ...process.env, CLAUDE_PROJECT_DIR: repo },
+    cwd: repo, env: { ...process.env, GITHUB_ACTIONS: '', CLAUDE_PROJECT_DIR: repo },
     input: JSON.stringify({ tool_name: 'mcp__github__create_pull_request', tool_input: { head: 'HEAD', body } }),
   })
   const reason = String(JSON.parse(String(r.stdout)).hookSpecificOutput.permissionDecisionReason)
@@ -31,11 +33,11 @@ function check(body: string): 'template' | 'pass' {
   assert.match(reason, /Steward sign-off required/)
   return 'pass'
 }
-/** The deny reason for a Bash command, or '' when the hook allows it. */
-function bash(command: string): string {
+/** The deny reason for a Bash command, or '' when the hook allows it. Local unless `env` says otherwise. */
+function bash(command: string, env: Record<string, string> = {}, tool = 'Bash', input: object = { command }): string {
   const r = spawnSync('python3', [HOOK], {
-    cwd: repo, env: { ...process.env, CLAUDE_PROJECT_DIR: repo },
-    input: JSON.stringify({ tool_name: 'Bash', tool_input: { command } }),
+    cwd: repo, env: { ...process.env, GITHUB_ACTIONS: '', CLAUDE_PROJECT_DIR: repo, ...env },
+    input: JSON.stringify({ tool_name: tool, tool_input: input }),
   })
   const out = String(r.stdout).trim()
   return out ? String(JSON.parse(out).hookSpecificOutput.permissionDecisionReason) : ''
@@ -105,6 +107,96 @@ try {
     assert.equal(bash('gh pr ready --undo=false 12'), '', 'a clean review may mark it ready in any form')
     for (const m of ['steward-reviewed', 'pre-pr-findings-open', 'pre-pr-reviewed']) unlinkSync(join(gd, m))
   })
+  t('GitHub Actions on an auto/* branch: push without markers, draft PRs only, ready only on a green agent-review', () => {
+    const head = String(execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo })).trim()
+    // A fake gh: the PR's head, and the agent-review state the test sets.
+    const bin = mkdtempSync(join(tmpdir(), 'fake-gh-'))
+    writeFileSync(join(bin, 'gh'), `#!/bin/sh\ncase "$1" in pr) echo ${head} ;; api) echo "$FAKE_STATE" ;; esac\n`, { mode: 0o755 })
+    const ci = (state = '') => ({ GITHUB_ACTIONS: 'true', GITHUB_REPOSITORY: 'o/r', FAKE_STATE: state, PATH: `${bin}:${process.env.PATH}` })
+    const draft = 'gh pr create --draft --title "Fix it" --body-file scratch/pr.md'
+    // Not an auto/* branch: CI changes nothing.
+    assert.match(bash('git push origin HEAD', ci()), /Steward sign-off required/)
+    // The PR branch an owner /agent started the run on (issue-agent.yml's OSBORN_AGENT_BRANCH) counts as the agent's own.
+    const here = String(execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: repo })).trim()
+    assert.equal(bash('git push origin HEAD', { ...ci(), OSBORN_AGENT_BRANCH: here }), '')
+    assert.match(bash('git push origin HEAD', { ...ci(), OSBORN_AGENT_BRANCH: 'other' }), /Steward sign-off required/)
+    assert.match(bash('git push origin HEAD', { OSBORN_AGENT_BRANCH: here }), /Steward sign-off required/, 'local: the variable does nothing')
+    for (const bad of ['OSBORN_AGENT_BRANCH=main git push origin HEAD:main', 'env OSBORN_AGENT_BRANCH=x git push'])
+      for (const env of [{}, ci()]) assert.match(bash(bad, env), /OSBORN_AGENT_BRANCH is set only by issue-agent\.yml/, bad)
+    git('checkout', '-qb', 'auto/1-x')
+    try {
+      assert.match(bash('git push origin HEAD'), /Steward sign-off required/, 'local: markers still required on auto/*')
+      assert.match(bash(draft), /Steward sign-off required/, 'local: unchanged')
+      assert.equal(bash('git push -u origin auto/1-x', ci()), '')
+      assert.equal(bash(draft, ci()), '')
+      assert.equal(bash(draft + ' --base main', ci()), '')
+      for (const bad of ['gh pr create --title x --body-file scratch/pr.md', draft + ' --draft=false', 'gh pr create --draft --title "$(id)" --body-file scratch/pr.md'])
+        assert.match(bash(bad, ci()), /Open the PR as a draft/, bad)
+      assert.equal(bash('', ci(), 'mcp__github__create_pull_request', { head: 'auto/1-x', draft: true, body: '' }), '')
+      assert.match(bash('', ci(), 'mcp__github__create_pull_request', { head: 'auto/1-x', body: '' }), /Open the PR as a draft/)
+      assert.equal(bash('gh pr ready 12', ci('success steward and pre-PR review passed')), '')
+      assert.match(bash('gh pr ready 12', ci('success 3 minor finding(s)')), /only MINOR agent-review findings open/)
+      for (const st of ['pending', 'failure', 'error', ''])
+        assert.match(bash('gh pr ready 12', ci(st)), /agent-review check is not green/, st)
+      for (const bad of ['gh pr ready', 'gh pr ready 12 --undo=false', 'gh pr ready 12; true'])
+        assert.match(bash(bad, ci('success')), /only as `gh pr ready <number>`/, bad)
+      assert.equal(bash('gh pr ready --undo 12', ci()), '')
+      assert.match(bash('gh api --method PATCH repos/o/r/issues/comments/1 -F body=@scratch/c.md', ci()), /no comment id recorded/, 'comment edits keep their rule')
+    } finally {
+      git('checkout', '-q', '-')
+      git('branch', '-qD', 'auto/1-x')
+      rmSync(bin, { recursive: true, force: true })
+    }
+  })
+  t('the agent records no review in CI and may watch checks and mark ready', () => {
+    const wf = readFileSync(join(ROOT, '.github', 'workflows', 'issue-agent.yml'), 'utf8')
+    assert.doesNotMatch(wf, /record-review\.sh (steward-reviewed|pre-pr-reviewed|pre-pr-findings-open)/)
+    for (const tool of ['gh pr ready:*', 'gh pr checks:*']) assert.ok(wf.includes(`"Bash(${tool})"`), tool)
+    const review = parseYaml(readFileSync(join(ROOT, '.github', 'workflows', 'agent-review.yml'), 'utf8'))
+    assert.deepEqual(Object.keys(review.on).sort(), ['pull_request', 'workflow_dispatch'], 'pull_request_target is blocked on public repos by default')
+    assert.deepEqual(review.permissions, {})
+    const job = review.jobs.review
+    assert.deepEqual(job.permissions, { contents: 'read', 'pull-requests': 'read' })
+    assert.equal(job.steps[0].with.ref, '${{ github.event.repository.default_branch }}', 'agents and prompt come from main')
+    const args = job.steps.find((s: any) => s.id === 'claude').with.claude_args
+    assert.match(args, /--disallowedTools "Write" "Edit"/)
+    const allowed = args.split('--allowedTools')[1].split('--disallowedTools')[0]
+    for (const t of allowed.match(/"[^"]+"/g)) assert.match(t, /^"(Read|Grep|Glob|Task|Bash\((git (diff|log|show|blame):\*|printenv GITHUB_\w+)\))"$/, t)
+    const ids = job.steps.map((s: any) => String(s.uses || '').includes('create-github-app-token') ? 'app' : s.id)
+    assert.ok(ids.indexOf('app') > ids.indexOf('claude'), 'the advisory App token is minted only after the model ran')
+    for (const [name, j] of Object.entries<any>(review.jobs))
+      if (name !== 'review') assert.ok(!JSON.stringify(j).includes('create-github-app-token'), `${name}: no App token`)
+    // Job outputs and step env are printed in the public run log: finding text never travels through them.
+    assert.deepEqual(Object.keys(job.outputs), ['filed'])
+  })
+  t('agent-review fails only on BLOCKER, MAJOR or untagged findings; MINOR-only passes with no retry', () => {
+    const review = parseYaml(readFileSync(join(ROOT, '.github', 'workflows', 'agent-review.yml'), 'utf8'))
+    assert.match(review.jobs.review.steps.find((s: any) => s.id === 'claude').with.prompt, /starts with its tag.*\[BLOCKER\], \[MAJOR\] or \[MINOR\]/)
+    const run = String(review.jobs.post.steps.find((s: any) => String(s.run ?? '').includes("<<'PY'")).run)
+    const py = run.split("<<'PY'\n")[1].split('\nPY\n')[0]
+    const status = (findings: string[]) => {
+      const tmp = mkdtempSync(join(tmpdir(), 'agent-review-post-'))
+      try {
+        mkdirSync(join(tmp, 'verdict'))
+        writeFileSync(join(tmp, 'verdict', 'verdict.json'), JSON.stringify({ verdict: 'fail', findings, security: false }))
+        const r = spawnSync('python3', ['-I', '-'], { input: py, env: { ...process.env, RUNNER_TEMP: tmp, SHA: 'a'.repeat(40), RUN_URL: 'u', FILED: '' } })
+        assert.equal(r.status, 0, String(r.stderr))
+        const [state, desc, retry] = readFileSync(join(tmp, 'status'), 'utf8').split('\n')
+        assert.match(readFileSync(join(tmp, 'comment.md'), 'utf8'), /^<!-- agent-review -->\n/)
+        return { state, desc, retry }
+      } finally { rmSync(tmp, { recursive: true, force: true }) }
+    }
+    assert.deepEqual(status(['[MINOR] a.ts:1 x', ' [minor] b.ts:2 y', '[MINOR] c.ts:3 z']), { state: 'success', desc: '3 minor finding(s)', retry: 'false' })
+    // Only a leading bracketed tag counts: a bare word or a tag later in the text is untagged, so MAJOR.
+    for (const f of ['Minor regression in a.ts:1', 'a.ts:1 breaks auth [MINOR]', '[MAJOR] a.ts:1 not [MINOR]', '[MINORITY] a.ts:1'])
+      assert.equal(status(['[MINOR] b.ts:2 y', f]).state, 'failure', f)
+    assert.deepEqual(status(['[MINOR] a.ts:1 x', '[MAJOR] b.ts:2 y']), { state: 'failure', desc: '2 finding(s)', retry: 'true' })
+    assert.deepEqual(status(['[MINOR] a.ts:1 x', 'b.ts:2 untagged']), { state: 'failure', desc: '2 finding(s)', retry: 'true' })
+  })
+  t('locally, a command may not set GITHUB_ACTIONS (pre-push trusts it for auto/* pushes)', () => {
+    for (const c of ['GITHUB_ACTIONS=true git push origin auto/1-x', 'env GITHUB_ACTIONS=true git push', 'export GITHUB_ACTIONS=true; git push'])
+      assert.match(bash(c), /GITHUB_ACTIONS is set only by GitHub Actions/, c)
+  })
   t('a comment is edited only by the id this run recorded, in the exact allowlisted shape', () => {
     const gd = String(execFileSync('git', ['rev-parse', '--absolute-git-dir'], { cwd: repo })).trim()
     const rec = (...a: string[]) => spawnSync(join(ROOT, '.claude', 'hooks', 'record-review.sh'), a, { cwd: repo })
@@ -127,7 +219,62 @@ try {
   t('the workflow allowlists the comment-id recorder and the exact comment edit', () => {
     const wf = readFileSync(join(ROOT, '.github', 'workflows', 'issue-agent.yml'), 'utf8')
     assert.match(wf, /"Bash\(\.claude\/hooks\/record-review\.sh comment-id:\*\)"/)
-    assert.match(wf, /"Bash\(gh api --method PATCH repos\/\$\{\{ github\.repository \}\}\/issues\/comments\/\* -F body=@scratch\/\*\)"/)
+    // The only gh api allowlisted: the exact comment edit (never a wildcard gh api).
+    assert.deepEqual(wf.match(/"Bash\(gh api[^"]*\)"/g), ['"Bash(gh api --method PATCH repos/${{ github.repository }}/issues/comments/* -F body=@scratch/*)"'])
+  })
+  t('the claude step lets only the loop App dispatches through', () => {
+    const wf = parseYaml(readFileSync(join(ROOT, '.github', 'workflows', 'issue-agent.yml'), 'utf8'))
+    const step = Object.values<any>(wf.jobs).flatMap((j) => j.steps ?? []).find((s: any) => s.id === 'claude')
+    // Only the loop App (one of BOTS, scripts/issue-sweep.ts) dispatches: a branch workflow's GITHUB_TOKEN can dispatch
+    // as github-actions[bot], so that bot is not let through.
+    const app = BOTS.filter((b) => b !== 'github-actions[bot]')
+    assert.deepEqual(step.with.allowed_bots.split(',').map((b: string) => `${b}[bot]`).sort(), app)
+    // With allowed_bots the action keeps its earlier permission defaults unless auto is set (#784, run 47027091825).
+    assert.match(step.with.claude_args, /(^|\s)--permission-mode auto(\s|$)/)
+    const gate = String(wf.jobs.target.if)
+    assert.deepEqual([...gate.matchAll(/sender\.login == '([^']+\[bot\])'/g)].map((m) => m[1]).sort(), app)
+    // Wildcards on the sender only: the user-report label guard (#683) uses contains() on labels.
+    assert.doesNotMatch(gate, /(contains|startsWith|endsWith)\((?:[^()]|\([^()]*\))*sender\.login|sender\.login\s*==\s*'[^']*\*/, 'no wildcard bot match')
+    const retry = readFileSync(join(ROOT, '.github', 'workflows', 'agent-ci-retry.yml'), 'utf8')
+    assert.deepEqual([...(retry.match(/r\["user"\] in \(([^)]*)\)/)?.[1] ?? '').matchAll(/"([^"]+)"/g)].map((m) => m[1]).sort(), [...BOTS].sort())
+  })
+  t('steward and review rounds converge: SETTLED carried forward, no-progress stop, escalation ladder', () => {
+    const read = (...p: string[]) => readFileSync(join(ROOT, ...p), 'utf8').replace(/\s+/g, ' ')
+    const steward = read('agent', 'src', 'prompts', 'steward.md')
+    const reRaise = /re-raise one only if the code it concerns changed or with new evidence you cite/
+    assert.match(steward, reRaise)
+    assert.match(steward, /round 3 traces every caller.*round 4 uses git history/)
+    assert.match(read('.claude', 'agents', 'pre-pr-reviewer.md'), /\*\*SETTLED:\*\*/)
+    assert.match(read('.claude', 'agents', 'pre-pr-reviewer.md'), reRaise)
+    assert.match(read('.claude', 'agents', 'steward.md'), /"Bounded rounds" applies except its delta review/)
+    const claude = read('CLAUDE.md')
+    for (const rule of [/SETTLED lines and the round number into each re-run/, /Do not re-run on a tree identical to the last signed one/, /accept the sign-off when a pass finds nothing new/, /two passes in a row raise the same findings, stop re-running/]) assert.match(claude, rule)
+    assert.match(read('.github', 'issue-agent-prompt.md'), /Converge, don't loop, as CLAUDE.md's pre-PR section says; a disputed point goes on a "Question for owner:" line/)
+  })
+  t('App tokens are minted only for GitHub writes, with a GITHUB_TOKEN fallback, and never reach other steps', () => {
+    for (const f of ['issue-agent.yml', 'agent-ci-retry.yml']) {
+      const wf = parseYaml(readFileSync(join(ROOT, '.github', 'workflows', f), 'utf8'))
+      for (const [name, job] of Object.entries<any>(wf.jobs)) {
+        const steps: any[] = job.steps ?? []
+        for (const s of steps) {
+          const text = JSON.stringify(s)
+          if (String(s.uses ?? '').startsWith('actions/create-github-app-token@')) {
+            assert.match(s.uses, /@[0-9a-f]{40}$/, `${f} ${name}: pinned by sha`)
+            assert.match(String(s.if), /vars\.LOOP_APP_CLIENT_ID != ''/, `${f} ${name}: skipped until the variable is set`)
+            assert.equal(s.with['client-id'], '${{ vars.LOOP_APP_CLIENT_ID }}')
+            assert.equal(s.with['private-key'], '${{ secrets.LOOP_APP_PRIVATE_KEY }}')
+            assert.ok(Object.keys(s.with).some((k) => k.startsWith('permission-')), `${f} ${name}: scoped down`)
+            assert.ok(!('permission-workflows' in s.with) && !('permission-administration' in s.with), `${f} ${name}: no workflows/admin`)
+            continue
+          }
+          assert.doesNotMatch(text, /LOOP_APP_PRIVATE_KEY/, `${f} ${name}: private key only in the mint step`)
+          for (const m of text.matchAll(/steps\.([\w-]+)\.outputs\.token/g)) {
+            assert.match(text, new RegExp(`steps\\.${m[1]}\\.outputs\\.token \\|\\| secrets\\.GITHUB_TOKEN`), `${f} ${name}: falls back to GITHUB_TOKEN`)
+            assert.ok(!/npx|npm /.test(String(s.run ?? '')), `${f} ${name}: no npm code holds the App token`)
+          }
+        }
+      }
+    }
   })
 } finally { rmSync(repo, { recursive: true, force: true }) }
 
