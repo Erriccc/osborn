@@ -156,9 +156,16 @@ export const openQuestion = (comments: any[], owner = OWNER) => {
   return cs.slice(qi + 1).some((c) => c.user?.login === owner && Date.parse(c.created_at) >= asked) ? null : cs[qi]
 }
 
-/** An agent PR: its head is an `auto/<n>-*` branch of this repo (a fork's branch names are not this repo's). */
+/** The PR's head is in this repo (a fork's branch names, its `main` too, are not this repo's; a deleted head repo is not same). */
+export const sameRepo = (p: { head?: { repo?: any }; base?: { repo?: any } }) => p.head?.repo?.full_name === p.base?.repo?.full_name
+/** An agent PR: its head is an `auto/<n>-*` branch of this repo. */
 export const isAgentPr = (p: { head?: { ref?: string; repo?: any }; base?: { repo?: any } }) =>
-  p.head?.repo?.full_name === p.base?.repo?.full_name && /^auto\/\d+-/.test(p.head?.ref ?? '')
+  sameRepo(p) && /^auto\/\d+-/.test(p.head?.ref ?? '')
+
+/** The newest bot comment with a Not done list, the merge-order note and agent-review's comment aside (both can say "Not done" themselves). */
+export const newestNotDone = (cs: any[] = []) => [...cs]
+  .filter((c) => isBot(c.user?.login) && String(c.body ?? '').includes('Not done') && !String(c.body).includes(MERGE_MARKER) && !String(c.body).includes('<!-- agent-review -->'))
+  .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at)).pop()
 
 // ---- Merge order (#783): derived each run from PR links, CI and sign-off, never stored. ----
 export const MERGE_MARKER = '<!-- merge-order -->'
@@ -204,8 +211,7 @@ const plainLine = (p: { title: string; body?: string }, max = 140) => {
 export function mergeOrder({ openPrs, items = [] as any[], comments = {} as Record<number, any[]>, checks = {} as Record<string, Record<string, string> | null>, closing = new Map<number, number[]>(), owner = OWNER }: { openPrs: any[]; items?: any[]; comments?: Record<number, any[]>; checks?: Record<string, Record<string, string> | null>; closing?: Map<number, number[]>; owner?: string }) {
   const open = new Set(openPrs.map((p) => p.number))
   // A fork's branch names (its `main` too) are not this repo's: only a same-repo head can be stacked on or get a note.
-  const same = (p) => p.head?.repo?.full_name === p.base?.repo?.full_name
-  const headOf = new Map<string, number>(openPrs.filter((p) => p.head?.ref && same(p)).map((p) => [p.head.ref, p.number]))
+  const headOf = new Map<string, number>(openPrs.filter((p) => p.head?.ref && sameRepo(p)).map((p) => [p.head.ref, p.number]))
   const entries = openPrs.map((p) => {
     const deps = new Set(dependsOn(p.body))
     const stacked = headOf.get(p.base?.ref)
@@ -215,16 +221,15 @@ export function mergeOrder({ openPrs, items = [] as any[], comments = {} as Reco
     // No checks at all on a non-agent PR means no CI workflow covers its paths; on an agent PR the head was just pushed and CI has not started.
     const ci = ((s) => s === 'none' && agent ? 'pending' : s)(ciState(checks[p.head?.sha]))
     // A fork's own description is not a sign-off: it always needs the owner's review.
-    const signed = same(p) && signedOff(p.body, checks[p.head?.sha], agent)
+    const signed = sameRepo(p) && signedOff(p.body, checks[p.head?.sha], agent)
     // The agent keeps its Not done list in its progress comment (the newest workflow bot comment that has one), the PR body copy may lag.
-    const progress = [...(comments[p.number] ?? [])].filter((c) => isBot(c.user?.login) && String(c.body ?? '').includes('Not done') && !String(c.body).includes('<!-- agent-review -->'))
-      .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at)).pop()
+    const progress = newestNotDone(comments[p.number])
     const findings = notDone(p.body).length || (progress ? notDone(progress.body).length : 0)
     const issue = linkedIssue(p)
     // The agent asks on the issue (comment and needs:founder label), not on its PR.
     const asked = [p.number, issue].some((n) => n && (openQuestion(comments[n] ?? [], owner) || [...items, ...openPrs].some((i) => i.number === n && labelNames(i).includes('needs:founder'))))
     // CI and sign-off are judged first: the issue agent opens every PR as a draft, and a draft with green CI is one click from ready.
-    const why = ci === 'red' ? 'CI red' : ci === 'pending' ? 'CI running' : !same(p) ? 'fork, needs your review' : !signed ? 'no steward sign-off' : findings ? 'open findings in Not done' : ''
+    const why = ci === 'red' ? 'CI red' : ci === 'pending' ? 'CI running' : !sameRepo(p) ? 'fork, needs your review' : !signed ? 'no steward sign-off' : findings ? 'open findings in Not done' : ''
     const mark = blockedBy.length ? `blocked by ${blockedBy.map((n) => `#${n}`).join(', ')}`
       : asked ? 'waiting on you'
       : why ? `not ready: ${why}${p.draft ? ' (draft)' : ''}`
@@ -314,8 +319,7 @@ export function ledger({ items, openPrs = [] as any[], mergedPrs = [] as any[], 
     for (const n of new Set(refsOnly(p.body))) if (openIssues.has(n)) byIssue.set(n, [...(byIssue.get(n) ?? []), p.number])
   const leftovers = []
   for (const [n, prNums] of byIssue) {
-    const c = [...(comments[n] ?? [])].filter((x) => isBot(x.user?.login) && String(x.body ?? '').includes('Not done'))
-      .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at)).pop()
+    const c = newestNotDone(comments[n])
     const lines = c ? notDone(c.body).map((t) => quote(t, 500)) : []
     if (lines.length) leftovers.push({ number: n, title: openIssues.get(n).title, prs: prNums, items: lines, openPr: inPr.get(n) ?? null })
   }

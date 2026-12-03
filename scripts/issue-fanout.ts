@@ -15,7 +15,7 @@
 // posted is started the same way (--coordinator), re-checked by the same rules.
 import { fileURLToPath } from 'node:url'
 import { REPO } from '../frontend/src/lib/github-issue-mirror.js'
-import { refs, sweep, isBot, findLedger, groupComments, linkedIssue, gh, readConfig, skipSet, APP_BOT, liveAgentRuns } from './issue-sweep.js'
+import { refs, sweep, isBot, findLedger, groupComments, linkedIssue, gh, readConfig, skipSet, APP_BOT, liveAgentRuns, sameRepo } from './issue-sweep.js'
 
 const FANOUT_MARKER = '<!-- agent-fanout -->'
 const OWNER = (process.env.OWNER || 'Erriccc').trim()
@@ -53,7 +53,7 @@ export function ineligible(i: any, skip: Set<number>, owner = OWNER): string | n
 }
 
 /** Issues each open same-repo PR works on: its linkedIssue and every `#N` its body names. */
-export const prGroups = (prs: any[]) => prs.filter((p) => !p.head?.repo || p.head.repo.full_name === p.base?.repo?.full_name)
+export const prGroups = (prs: any[]) => prs.filter(sameRepo)
   .map((p) => [...new Set([linkedIssue(p), ...refs(p.body ?? '')].filter((n): n is number => !!n && n !== p.number))])
 
 /** Groups of related issues, each sorted, oldest group first. Edges, strongest first: `dupPairs` (duplicates, PR groups),
