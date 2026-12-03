@@ -145,6 +145,11 @@ export interface LoopItem {
 
 // ── Pure helpers ────────────────────────────────────────────────────────────
 
+/** The key of a ledger item across sessions: a plan file by its id (its text changes on every rewrite), else by kind and text. */
+export function itemKey(item: { kind: string; id: string; text: string }): string {
+  return item.kind === 'plan_file' ? loopKey('plan_file', item.id) : loopKey(item.kind, item.text)
+}
+
 /** 12 hex of sha256 over kind + normalized text: stable under case and punctuation. */
 export function loopKey(kind: string, text: string): string {
   const norm = `${kind}:${(text || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()}`
@@ -289,7 +294,8 @@ export function foldLoops(records: LoopRecord[]): Map<string, LoopItem> {
       item.fg = r.fg === true
       if (typeof r.turn === 'number') item.turn = r.turn
     }
-    item.open = opens(r)
+    // A plan file the user closed (Backlog) or that was filed stays closed when it is rewritten.
+    item.open = r.kind === 'plan_file' && prev ? prev.open : opens(r)
     if (isWorkKind(r.kind)) applyWork(item, r)
     items.set(r.id, item)
   }
