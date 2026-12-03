@@ -2963,7 +2963,7 @@ function VoiceRoomInner({
             return reconcileReplay(priorItems, sameSession ? prev : prev.filter(m => !m.fromCache))
           })
         }
-      } else if (data.type === 'prompt_checkpoint' && typeof data.checkpointId === 'string') {
+      } else if (data.type === 'checkpoint_captured' && typeof data.checkpointId === 'string' && typeof data.text === 'string') {
         setPromptCheckpoints(prev => [...prev.filter(c => c.id !== data.checkpointId && c.id !== data.evicted), { id: data.checkpointId, text: String(data.text || '') }])
       } else if (data.type === 'rewind_files_preview_result') {
         setFileRestore(prev => (prev && prev.checkpointId === data.checkpointId ? { ...prev, phase: data.canRewind ? 'confirm' : 'error', files: data.filesChanged || [], insertions: data.insertions, deletions: data.deletions, error: data.canRewind ? undefined : (data.error || 'Nothing can be restored to this moment.') } : prev))

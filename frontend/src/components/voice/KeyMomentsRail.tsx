@@ -2,6 +2,7 @@
 
 import { useMemo, type RefObject } from 'react'
 import CopyButton from '@/components/CopyButton'
+import { clip } from '@/lib/outputs-model'
 import type { ChatMessage } from './shared'
 import { checkpointAt, deriveMoments, momentLine, momentsMarkdown, momentsPost, postIntentUrl, stepMoment, thinForRail, type FileRestoreState, type KeyMoment, type MomentKind, type PromptCheckpoint } from '@/lib/key-moments'
 
@@ -13,7 +14,7 @@ const DOT: Record<MomentKind, string> = {
 type RestoreStep = (step: 'preview' | 'confirm' | 'close', checkpointId: string) => void
 
 /** The file-restore step in a replay: say what would change, and restore only on a click on the confirm button. */
-function RestorePanel({ checkpointId, state, onStep }: { checkpointId: string; state: FileRestoreState | null | undefined; onStep: RestoreStep }) {
+function RestorePanel({ checkpointId, prompt, state, onStep }: { checkpointId: string; prompt: string; state: FileRestoreState | null | undefined; onStep: RestoreStep }) {
   const mine = state?.checkpointId === checkpointId ? state : null
   const btn = 'px-2 py-0.5 rounded-full border border-amber-400/60 text-amber-400 hover:bg-amber-400/10 disabled:opacity-40'
   return (
@@ -21,7 +22,7 @@ function RestorePanel({ checkpointId, state, onStep }: { checkpointId: string; s
       {mine?.phase === 'previewing' && <span>Checking what would change…</span>}
       {mine?.phase === 'restoring' && <span>Restoring files…</span>}
       {mine?.phase === 'confirm' && (<div>
-        <div className="mb-1">{mine.files?.length ? <>Restoring changes {mine.files.length} file{mine.files.length === 1 ? '' : 's'} (+{mine.insertions ?? 0} −{mine.deletions ?? 0}). It cannot be undone.</> : 'No files differ from that moment. Nothing to restore.'}</div>
+        <div className="mb-1">{mine.files?.length ? <>Restoring to before “{prompt}” changes {mine.files.length} file{mine.files.length === 1 ? '' : 's'} (+{mine.insertions ?? 0} −{mine.deletions ?? 0}). It cannot be undone.</> : `No files changed since “${prompt}”. Nothing to restore.`}</div>
         {!!mine.files?.length && <ul className="mb-1 max-h-24 overflow-y-auto font-mono text-[11px] text-gray-400">{mine.files.map(f => <li key={f} className="truncate">{f}</li>)}</ul>}
         <div className="flex gap-2">
           {!!mine.files?.length && <button onClick={() => onStep('confirm', checkpointId)} className="px-2 py-0.5 rounded-full bg-red-500/80 text-white font-semibold hover:bg-red-500">Restore these files</button>}
@@ -53,6 +54,7 @@ export function KeyMomentsRail({ rows, scrollRef, replayAt, onReplay, promptChec
   const prev = replayAt ? stepMoment(moments, rows, replayAt, -1) : null
   const next = replayAt ? stepMoment(moments, rows, replayAt, 1) : null
   const restore = replayAt && onRestoreStep && promptCheckpoints?.length ? checkpointAt(rows, replayAt, promptCheckpoints) : null
+  const restorePrompt = restore ? clip(promptCheckpoints?.find(c => c.id === restore.checkpointId)?.text ?? '', 60) : ''
   const leave = () => { if (restore) onRestoreStep?.('close', restore.checkpointId); onReplay(null) }
 
   return (<>
@@ -62,10 +64,10 @@ export function KeyMomentsRail({ rows, scrollRef, replayAt, onReplay, promptChec
         <span>Replaying: {rows.findIndex(r => r.id === replayAt) + 1} of {rows.length} rows</span>
         <button disabled={!prev} onClick={() => prev && onReplay(prev.rowId)} aria-label="Previous moment" className="px-1 disabled:opacity-30">‹</button>
         <button disabled={!next} onClick={() => next && onReplay(next.rowId)} aria-label="Next moment" className="px-1 disabled:opacity-30">›</button>
-        {restore && fileRestore?.checkpointId !== restore.checkpointId && <button onClick={() => onRestoreStep?.('preview', restore.checkpointId)} className="px-1 text-gray-300 hover:text-ink" title="Put the project files back to this moment">Restore files…</button>}
+        {restore && fileRestore?.checkpointId !== restore.checkpointId && <button onClick={() => onRestoreStep?.('preview', restore.checkpointId)} className="px-1 text-gray-300 hover:text-ink" title={`Put the project files back to how they were before “${restorePrompt}”`}>Restore files…</button>}
         <button onClick={leave} className="font-semibold text-amber-400">Back to live</button>
       </div>
-      {restore && fileRestore?.checkpointId === restore.checkpointId && onRestoreStep && <RestorePanel checkpointId={restore.checkpointId} state={fileRestore} onStep={onRestoreStep} />}
+      {restore && fileRestore?.checkpointId === restore.checkpointId && onRestoreStep && <RestorePanel checkpointId={restore.checkpointId} prompt={restorePrompt} state={fileRestore} onStep={onRestoreStep} />}
       </div>
     )}
     <div className="absolute right-1 top-44 bottom-4 w-5 z-10 hidden lg:flex flex-col items-center pointer-events-none" aria-label="Key moments">

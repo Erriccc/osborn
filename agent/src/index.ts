@@ -2832,7 +2832,7 @@ async function main() {
   const DIRECT_SESSION_WIRED_EVENTS = [
     'session_id', 'mcp_servers_changed', 'tool_use', 'tool_result',
     'assistant_text', 'assistant_result', 'tts_chunks', 'permission_request',
-    'tts_say', 'session_resume_failed', 'checkpoint_captured', 'prompt_checkpoint',
+    'tts_say', 'session_resume_failed', 'checkpoint_captured',
     'dispatch_rejected', 'task_completed', 'agent_started', 'steward_verdict', 'steward_gate', 'agent_result', 'tool_blocked',
   ] as const
 
@@ -5591,17 +5591,15 @@ async function main() {
     })
 
     // Wire up file checkpoint capture - track restore points for file rewind
-    directLLM.events.on('checkpoint_captured', (data) => {
+    // `text` marks a real user prompt: the chat pairs it with that prompt's row by text (#779).
+    directLLM.events.on('checkpoint_captured', (data: { checkpointId: string; text?: string; evicted?: string }) => {
       console.log(`📍 Checkpoint: ${data.checkpointId.substring(0, 8)}...`)
       sendToFrontend({
         type: 'checkpoint_captured',
         checkpointId: data.checkpointId,
+        text: data.text,
+        evicted: data.evicted,
       })
-    })
-
-    // A restore point for a real user prompt: the chat pairs it with that prompt's row by text (#779).
-    directLLM.events.on('prompt_checkpoint', (data: { checkpointId: string; text: string; evicted?: string }) => {
-      sendToFrontend({ type: 'prompt_checkpoint', checkpointId: data.checkpointId, text: data.text, evicted: data.evicted })
     })
 
     // Dispatcher v1 — writer reviewer rejected verdict → frontend

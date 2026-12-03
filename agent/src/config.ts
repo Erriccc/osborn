@@ -754,7 +754,7 @@ const PREVIEW_TITLE_CHARS = 120
 const PREVIEW_WIDEN = 4 * 1024 * 1024
 
 /** User-entry text: string content, or the text parts of an array that is not a tool_result. */
-function previewUserText(content: unknown): string | null {
+export function previewUserText(content: unknown): string | null {
   if (typeof content === 'string') return content
   if (!Array.isArray(content)) return null
   if (content[0]?.type === 'tool_result') return null

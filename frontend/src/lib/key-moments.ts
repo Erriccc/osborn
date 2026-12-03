@@ -5,6 +5,7 @@ import type { ChatMessage } from '@/components/voice/shared'
 import { clip as clipTo } from './outputs-model'
 import { userBubbleText } from './chat-echo'
 import { redactSecrets } from './redactSecrets'
+import { norm } from './claude-output'
 
 export type MomentKind = 'verdict' | 'blocked' | 'result' | 'file' | 'decision' | 'compaction'
 
@@ -29,7 +30,6 @@ const MIN_GAP = 0.03
 const MAX_DECISION_WORDS = 40
 const MAX_LABEL = 90
 
-const norm = (s: string) => s.replace(/\s+/g, ' ').trim()
 const oneLine = (s: string) => norm(redactSecrets(s))
 // Verdicts and blocks matter most: they win a crowded rail slot and go first into a post.
 const isTop = (k: MomentKind) => k === 'verdict' || k === 'blocked'

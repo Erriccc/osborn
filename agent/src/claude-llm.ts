@@ -10,7 +10,7 @@
 import { llm, shortuuid, DEFAULT_API_CONNECT_OPTIONS, type APIConnectOptions, type ToolContextLike } from '@livekit/agents'
 import { query, type Options, type McpServerConfig, type SDKMessage, type SDKUserMessage, type Query as SDKQuery } from '@anthropic-ai/claude-agent-sdk'
 import { EventEmitter } from 'events'
-import { saveSessionMetadata, getSessionWorkspace } from './config.js'
+import { saveSessionMetadata, getSessionWorkspace, previewUserText } from './config.js'
 import { statusManager } from './status-manager.js'
 import { getResearchSystemPrompt, getDirectModeResearchPrompt, getTurnShapeReminder, SPEAK_CADENCE_N, getSpeakCadenceNudge, getStewardPrompt, getChainReminder, getGroundingBlock, getRecalledContextBlock, getFollowThroughRecap, getPointsChecklist, getLongLocalWriteNote, PHONE_TOOLS_DENIED, SCREEN_NO_FRAME_NOTE, getScreenFrameCapNote } from './prompts.js'
 import { dispatchCallRefusal, DISPATCH_TOOL } from './dispatch.js'
@@ -1238,11 +1238,7 @@ async function buildMachineNudge(): Promise<string> {
 
 /** The text of a real user prompt (not a tool result, not a sub-agent turn), else ''. */
 function realPromptText(message: any): string {
-  if (message.parent_tool_use_id) return ''
-  const c = message.message?.content
-  if (typeof c === 'string') return c.slice(0, 300)
-  if (!Array.isArray(c) || c.some((b: any) => b?.type === 'tool_result')) return ''
-  return c.filter((b: any) => b?.type === 'text').map((b: any) => b.text).join(' ').slice(0, 300)
+  return message.parent_tool_use_id ? '' : (previewUserText(message.message?.content) ?? '').slice(0, 300)
 }
 
 export class ClaudeLLM extends llm.LLM {
@@ -1856,12 +1852,9 @@ export class ClaudeLLM extends llm.LLM {
    * Called internally when receiving user message UUIDs from the SDK
    */
   captureCheckpoint(checkpointId: string, promptText?: string): void {
-    if (promptText) {
-      // Only a real prompt is a restore point the chat can show (#779).
-      this.#promptCheckpoints.push({ id: checkpointId, text: promptText })
-      const evicted = this.#promptCheckpoints.length > 200 ? this.#promptCheckpoints.shift()?.id : undefined
-      this.#eventEmitter.emit('prompt_checkpoint', { checkpointId, text: promptText, evicted })
-    }
+    // Only a real prompt is a restore point the chat can show (#779).
+    if (promptText) this.#promptCheckpoints.push({ id: checkpointId, text: promptText })
+    const evicted = promptText && this.#promptCheckpoints.length > 200 ? this.#promptCheckpoints.shift()?.id : undefined
     this.#checkpoints.push(checkpointId)
     this.#latestCheckpoint = checkpointId
     // Bounded-leak fix (0.9.264): a checkpoint lands on EVERY user-type SDK
@@ -1873,7 +1866,7 @@ export class ClaudeLLM extends llm.LLM {
       this.#checkpoints.splice(1, this.#checkpoints.length - 501)
     }
     console.log(`📍 Checkpoint captured: ${checkpointId.substring(0, 8)}...`)
-    this.#eventEmitter.emit('checkpoint_captured', { checkpointId })
+    this.#eventEmitter.emit('checkpoint_captured', { checkpointId, text: promptText || undefined, evicted })
   }
 
   /**
@@ -2045,23 +2038,13 @@ export class ClaudeLLM extends llm.LLM {
       console.log('⚠️ No checkpoint available for rewind')
       return false
     }
-    // Prefer persistent query (has the full session context)
-    if (this.#persistentQuery && typeof this.#persistentQuery.rewindFiles === 'function') {
+    // Prefer persistent query (has the full session context), then the latest
+    // query (#activeQueries holds the persistent one too, so it is tried once).
+    for (const q of new Set([this.#persistentQuery, [...this.#activeQueries].pop()])) {
+      if (!q || typeof q.rewindFiles !== 'function') continue
       try {
-        const r: any = await this.#persistentQuery.rewindFiles(id)
+        const r: any = await q.rewindFiles(id)
         if (r?.canRewind === false) throw new Error(r.error || 'cannot rewind')
-        console.log(`🔄 Files rewound to checkpoint: ${id.substring(0, 8)}...`)
-        return true
-      } catch (err: any) {
-        console.error('⚠️ Rewind failed:', err?.message)
-      }
-    }
-    // Fallback: try latest one-shot query
-    const queries = [...this.#activeQueries]
-    const latest = queries[queries.length - 1]
-    if (latest && typeof latest.rewindFiles === 'function') {
-      try {
-        await latest.rewindFiles(id)
         console.log(`🔄 Files rewound to checkpoint: ${id.substring(0, 8)}...`)
         return true
       } catch (err: any) {
