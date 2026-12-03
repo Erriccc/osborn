@@ -21,6 +21,7 @@ const CONTROL = [
   '[SYSTEM — SILENT CONTROL MESSAGE] The user switched sessions. Do not reply.',
   '[SYSTEM — SILENT CONTROL MESSAGE — do not respond] context follows',
   '[SYSTEM] You are now in a meeting.',
+  '[SYSTEM note — noise cancellation is now on]',
   '[Request interrupted by user]',
   '[Request interrupted by user for tool use]',
   '[favorited] The user favorited the file plan.md.',

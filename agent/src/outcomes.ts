@@ -8,7 +8,8 @@
  * (rebuilt whole each time, since it is derived and the JSONL is the source).
  *
  * A request is a user entry carrying text that no tool result, meta line, sidechain
- * or `[NOTIFICATION` / `[SYSTEM` / `[MEETING` turn made. The flags describe what
+ * or injected turn (`cleanTurnText`'s rules: `[NOTIFICATION]`, `[MEETING —`, `[SYSTEM —` / `[SYSTEM note`) made;
+ * a typed `[SYSTEM design]` counts. An image-only turn is a request. The flags describe what
  * happened to that request, read from what the user said next:
  *  - interruptions: `[Request interrupted by user…]` entries inside it, plus a next
  *    request that opens with `[INTERRUPTED]` (the voice path's marker) when the
@@ -17,11 +18,16 @@
  *  - rephrase: the next request repeats most of this one's words, or opens "I said"/"again".
  *  - rework: the next request asks to redo or undo it.
  */
-import { mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync, unlinkSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { writeAtomic } from './content/content-manifest.js'
+import { cleanTurnText, stripLeadTags } from './content/transcript-sanitizer.js'
+import { readRefusal } from './jsonl-sidecar.js'
 import { getSessionPaths, readRawJsonl } from './session-access.js'
 import { getSidecarPath } from './session-store.js'
+
+/** Sessions of hundreds of MB exist; larger files are skipped. The read is still synchronous, so the cap is kept small. */
+const MAX_JSONL_BYTES = 16 * 1024 * 1024
 
 export interface OutcomeRecord {
   v: 1
@@ -40,9 +46,8 @@ export interface OutcomeRecord {
   model: string | null
 }
 
-const NOT_A_REQUEST = /^\s*\[(NOTIFICATION|SYSTEM|MEETING)/
-const INTERRUPT_MARK = /^\s*\[Request interrupted by user/
-const VOICE_INTERRUPT = /^\s*\[INTERRUPTED\]/
+const INTERRUPT_MARK = /^\[Request interrupted by user/
+const VOICE_INTERRUPT = /^\[INTERRUPTED\]/
 const CORRECTION = /^\s*(no[\s,.!]|no$|nope|wrong|that'?s (not|wrong|incorrect)|not what i|i meant|i didn'?t (ask|say|mean|want)|actually[\s,])/i
 const REWORK = /\b(redo|re-do|try again|do it again|start over|undo|revert|roll ?back|rework)\b/i
 const ASK_AGAIN = /^\s*(i said|again[\s,.!]|as i said|like i said)/i
@@ -78,24 +83,27 @@ export function deriveOutcomes(entries: any[], sessionId: string | null = null):
     if (!e || e.isSidechain) continue
     const at = stamp(e)
     if (e.type === 'user' && !e.isMeta) {
-      const text = textOf(e)
-      if (text !== null && INTERRUPT_MARK.test(text)) {
+      const raw = textOf(e)
+      const head = raw === null ? '' : stripLeadTags(raw)
+      if (raw !== null && INTERRUPT_MARK.test(head)) {
         const cur = recs[recs.length - 1]
         if (cur) { cur.interruptions++; cur.doneAt = at ?? cur.doneAt }
         continue
       }
-      if (text !== null && text.trim() && !NOT_A_REQUEST.test(text)) {
+      // cleanTurnText is the shared rule for what counts as the person's words (null: injected or system turn).
+      // An image-only turn cleans to null (the marker is a trailing attachment) but is still a request.
+      const body = raw === null ? null : cleanTurnText(raw, 'user') ?? (/^\[(?:Image|File)/.test(head) ? '' : null)
+      if (body !== null) {
         const prev = recs[recs.length - 1]
         if (prev) {
           const p = texts[texts.length - 1]
-          const body = text.replace(VOICE_INTERRUPT, '').trim()
-          if (VOICE_INTERRUPT.test(text) && prev.interruptions === 0) prev.interruptions = 1
+          if (VOICE_INTERRUPT.test(head) && prev.interruptions === 0) prev.interruptions = 1
           if (CORRECTION.test(body)) prev.correction = true
           if (REWORK.test(body)) prev.rework = true
           if (ASK_AGAIN.test(body) || similar(p, body)) prev.rephrase = true
         }
         recs.push({ v: 1, sessionId, requestAt: at, doneAt: null, interruptions: 0, correction: false, rephrase: false, rework: false, subAgents: [], model: null })
-        texts.push(text.replace(VOICE_INTERRUPT, '').trim())
+        texts.push(body)
         continue
       }
     }
@@ -124,9 +132,11 @@ export function deriveOutcomes(entries: any[], sessionId: string | null = null):
 export function writeOutcomes(sessionId: string, projectDir: string): string | null {
   const paths = getSessionPaths(sessionId, projectDir)
   if (!paths.exists) return null
+  const out = getSidecarPath(sessionId, projectDir, 'outcomes.jsonl')
+  // A sidecar from an earlier build would go stale if the file is now too big to read.
+  if (readRefusal(paths.conversation, MAX_JSONL_BYTES)) { if (existsSync(out)) unlinkSync(out); return null }
   const recs = deriveOutcomes(readRawJsonl(paths.conversation), sessionId)
   if (!recs.length) return null
-  const out = getSidecarPath(sessionId, projectDir, 'outcomes.jsonl')
   mkdirSync(dirname(out), { recursive: true })
   writeAtomic(out, recs.map(r => JSON.stringify(r)).join('\n') + '\n')
   return out
