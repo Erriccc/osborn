@@ -118,9 +118,10 @@ export async function commitCutover(o: CommitOptions): Promise<CommitResult> {
   if (!backupIsValid(o.backup)) throw new CutoverRefusal('no-backup', 'Cutover needs a row backup taken first')
   const live = await o.store.listInstances()
   const liveIds = new Set(live.map((r) => r.user_id))
-  const { items, skipped } = planCutover(o.backup, o.namemap)
+  const backup = o.backup
+  const { items, skipped } = planCutover(backup, o.namemap)
   // The backup must cover what is in the table now: a row it lacks cannot be repaired if a 404 clears it.
-  const uncovered = [...liveIds].filter((id) => live.find((r) => r.user_id === id)?.sandbox_id && !o.backup.rows.some((b) => b.user_id === id))
+  const uncovered = [...liveIds].filter((id) => live.find((r) => r.user_id === id)?.sandbox_id && !backup.rows.some((b) => b.user_id === id))
   if (uncovered.length) throw new CutoverRefusal('backup-mismatch', `Backup is missing ${uncovered.length} row(s); take a new one`)
   if (!(await o.deployLive())) throw new CutoverRefusal('not-live', 'The new deploy is not serving yet; flipping rows now would wipe them')
 
