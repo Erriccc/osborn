@@ -41,17 +41,17 @@ const isTop = (k: MomentKind) => k === 'verdict' || k === 'blocked'
 /** One moment as a line: the rail's tooltip and a line of the post. */
 export const momentLine = (m: KeyMoment) => `${KIND_TITLE[m.kind]}: ${m.label}`
 /** A label: redacted, one line, at most MAX_LABEL characters. */
-export const clip = (s: string) => clipTo(oneLine(s), MAX_LABEL)
+export const momentLabel = (s: string) => clipTo(oneLine(s), MAX_LABEL)
 
 function classify(m: ChatMessage): { kind: MomentKind; label: string } | null {
-  if (m.steward) return { kind: m.steward.verdict === 'BLOCK' ? 'blocked' : 'verdict', label: `${m.steward.verdict}: ${clip(m.steward.summary || '')}`.replace(/: $/, '') }
-  if (m.stewardGate) return m.stewardGate.gate === 'deny' ? { kind: 'blocked', label: clip(m.stewardGate.message ?? '') } : null
-  if (m.agentResult) return { kind: 'result', label: clip(m.content) }
-  if (m.fileRef) return { kind: 'file', label: clip(m.fileRef.fileName) }
+  if (m.steward) return { kind: m.steward.verdict === 'BLOCK' ? 'blocked' : 'verdict', label: `${m.steward.verdict}: ${momentLabel(m.steward.summary || '')}`.replace(/: $/, '') }
+  if (m.stewardGate) return m.stewardGate.gate === 'deny' ? { kind: 'blocked', label: momentLabel(m.stewardGate.message ?? '') } : null
+  if (m.agentResult) return { kind: 'result', label: momentLabel(m.content) }
+  if (m.fileRef) return { kind: 'file', label: momentLabel(m.fileRef.fileName) }
   if (m.compaction) return { kind: 'compaction', label: 'Conversation compacted' }
   if (m.role === 'user') {
     const text = oneLine(userBubbleText(m.content) ?? '')
-    if (text && text.split(' ').length <= MAX_DECISION_WORDS && DECISION.test(text) && !text.endsWith('?') && !NEGATED.test(text.slice(0, text.search(DECISION)))) return { kind: 'decision', label: clip(text) }
+    if (text && text.split(' ').length <= MAX_DECISION_WORDS && DECISION.test(text) && !text.endsWith('?') && !NEGATED.test(text.slice(0, text.search(DECISION)))) return { kind: 'decision', label: momentLabel(text) }
   }
   return null
 }
