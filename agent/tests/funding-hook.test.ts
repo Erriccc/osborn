@@ -22,7 +22,7 @@ assert.throws(() => recordAnswer('__proto__', 'no'))
 assert.equal(shouldOffer('constructor'), true)
 
 // Same text across methods: the skill carries the exact prompt, the npm package carries the same link.
-const skill = readFileSync(join(root, '.claude/skills/bug-reporter/SKILL.md'), 'utf8')
+const skill = readFileSync(join(root, 'plugin/skills/bug-reporter/SKILL.md'), 'utf8')
 assert.ok(skill.includes(fundingPrompt(osborn)), 'skill text matches fundingPrompt')
 const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
 assert.equal(pkg.funding.url, osborn.url)
