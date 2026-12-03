@@ -257,9 +257,23 @@ export function continueDecision({ comments, trigger, moved, runStartedAt, conti
   // No "Left off at:" line is fine: the next run resumes from the Not done list (issue-agent-prompt.md).
   if (openQuestion(cs, owner)) return { action: 'stop', reason: 'a question for the owner is open' }
   const prev = hand.at(-2)
-  if (!moved && prev && sameSet(notDone(prev.body), left)) return { action: 'stop', reason: 'no progress: the branch did not move and Not done is unchanged' }
+  // An owner comment posted mid-run is new work for the next run, so the same Not done set is not "no progress".
+  const midRun = ownerCommentsToHandle(cs, owner, runStartedAt).length > 0
+  if (!moved && !midRun && prev && sameSet(notDone(prev.body), left)) return { action: 'stop', reason: 'no progress: the branch did not move and Not done is unchanged' }
   // No cap (owner decision): the no-progress stop above ends a chain. The count only numbers the continuation.
   return { action: 'dispatch', attempt: continueRuns.filter((t) => !since || Date.parse(t) > Date.parse(since)).length + 1 }
+}
+
+/**
+ * Owner comments a run must treat as instructions: every owner comment after the last completed run's result comment
+ * (a "Issue agent result" bot comment), not just the one that triggered the run, so a replaced pending run loses
+ * nothing. With `since` (the run's start), only the ones posted after it: what a mid-run re-check finds.
+ */
+export function ownerCommentsToHandle(comments: any[], owner = OWNER, since?: string): any[] {
+  const cs = [...comments].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
+  const lastResult = cs.filter((c) => isBot(c.user?.login) && String(c.body ?? '').startsWith('Issue agent result')).at(-1)?.created_at
+  const from = Date.parse(since ?? lastResult ?? '') || 0
+  return cs.filter((c) => c.user?.login === owner && Date.parse(c.created_at) > from)
 }
 
 /** `--continue --pr P [--issue N] --moved true|false --run-id ID --trigger T`: prints "dispatch <k>", "stop <reason>" or "skip <reason>". */
