@@ -1760,3 +1760,65 @@ export async function checkSessionLayerConsistency(
     projects: [],
   }
 }
+
+/**
+ * Merge env vars into a machine's Fly config — the admin-only layer.
+ *
+ * THIS IS THE ADMIN TRUST BOUNDARY. The agent's /secrets endpoint authenticates
+ * with the machine's own sync token, which the machine's USER holds, so anything
+ * writable there is writable by that user. Platform routing (which provider and
+ * model the agent runs on) is billed to keys shared across the fleet, so it must
+ * not sit behind a per-user credential. Writing the Fly machine config requires
+ * FLY_API_TOKEN, which an end user never has.
+ *
+ * Only a fully STOPPED machine is written. A config POST is an in-place Fly
+ * replacement: patched while stopped it settles stopped, but replacing a running
+ * machine kills a live voice session, replacing a suspended one discards its
+ * suspend snapshot, and one mid-transition ('stopping', 'replacing') races that
+ * transition. Routing is read at boot, so there is nothing to gain by racing any
+ * of them — they are reported back and pick the change up when next written.
+ *
+ * That a config POST on a stopped machine settles back to "stopped" is the
+ * behaviour repointAndStartSandbox already relies on and documents above — it
+ * stops cold precisely so the patch lands that way. The difference here is that
+ * this one does not start the machine afterwards, which is the point: routing is
+ * read at boot, so the next ordinary start picks it up.
+ *
+ * The settle is verified rather than assumed: an unverified POST leaves the
+ * machine in `replacing`, where a user waking it hits the 412 "machine getting
+ * replaced, refusing to start" documented in updateOsbornImpl. A machine that
+ * does not settle is reported `unsettled`, never `applied`. An empty-string
+ * value deletes the key.
+ */
+export async function setMachineEnv(
+  appName: string,
+  patch: Record<string, string>,
+): Promise<{ status: 'applied' | 'skipped-running' | 'no-machine' | 'unsettled' | 'failed'; reason?: string }> {
+  try {
+    const machine = await getFirstMachine(appName)
+    if (!machine) return { status: 'no-machine' }
+    // Allowlist, not a denylist: an unfamiliar future state must not be written.
+    if (machine.state !== 'stopped') return { status: 'skipped-running', reason: `machine is ${machine.state}` }
+
+    const existingConfig = (machine.config ?? {}) as Record<string, unknown>
+    const env = { ...((existingConfig.env as Record<string, string>) ?? {}) }
+    for (const [k, v] of Object.entries(patch)) {
+      if (v === '') delete env[k]
+      else env[k] = v
+    }
+    // Never let a host-only secret that older provisioning baked in survive a rewrite.
+    stripDeniedMachineEnv(env)
+    await api('POST', `/v1/apps/${appName}/machines/${machine.id}`, {
+      config: { ...existingConfig, env },
+    })
+    // Same settle gate the image-roll path uses; without it a wedged machine
+    // would still be reported as applied.
+    // 300s, matching the image-roll path: its comment records a production wedge
+    // where a shorter wait left a machine stuck in `replacing` and offline.
+    const settled = await waitForReplacementComplete(appName, machine.id, 300)
+    if (!settled) return { status: 'unsettled', reason: 'config replacement did not settle in 300s' }
+    return { status: 'applied' }
+  } catch (err) {
+    return { status: 'failed', reason: (err as Error).message }
+  }
+}

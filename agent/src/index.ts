@@ -71,7 +71,7 @@ import { readProjectBacklog, setBacklogState } from './project-backlog.js'
 import { parseUserAgents, mergeAgents, describeAgents, describeRoles, coreRole, AGENT_LIMITS, storeWriteRefusal, storeWriteOriginAllowed, coreSkillNames, PLUGIN_DIR, OSBORN_PLUGINS, skillForkedFrom, forkSkill, removeUserSkill, addUserSkill, readUserSkill, parseFrontMatter, skillHeading, storeName, type AgentDef, type Role } from './agent-store.js'
 import { clearPipelineFastBrainSession, prewarmBM25Index, probeFastBrain, fastBrainModelStatus } from './pipeline-fastbrain.js'
 import type { FastBrainPanelResult } from './pipeline-direct-llm.js'
-import { ensureClaudeAuth, applyAuthFallback, replayInFlightAuth, startClaudeAuthOnDemand, isOnDemandAuthInFlight, probeActiveProviderKey, type ActiveProvider, type KeyHealthEntry } from './claude-auth.js'
+import { ensureClaudeAuth, applyAuthFallback, replayInFlightAuth, startClaudeAuthOnDemand, isOnDemandAuthInFlight, probeActiveProviderKey, reresolveAuthBackend, captureAuthBackend, FALLBACK_MODEL_KEY_VARS, type ActiveProvider, type AuthBackendSnapshot, type KeyHealthEntry } from './claude-auth.js'
 import { statusManager } from './status-manager.js'
 import { outboundText } from './follow-through-client.js'
 import { loopIds, noticeThrottled, pendingPoints, appendLoopRecord, appendQueuedLoop, markQueuedStarted, pendingDeliveries, staleWork, expiredWork, interruptedWork, readLoopRecords, workLedgerEnabled } from './loops-ledger.js'
@@ -98,7 +98,7 @@ import { startWatchGateway } from './watch-gateway.js'
 import { noiseGate, isShhCue } from './noise-gate.js'
 import { installDuck, DUCK_LEVEL, duckRestoreMs } from './duck.js'
 import { meetingAddressing, isRoutableTarget } from './meeting-addressing.js'
-import { listSecretStatus, setSecrets, deleteSecret } from './secrets-store.js'
+import { listSecretStatus, setSecrets, deleteSecret, hydrateSecretsIntoEnv } from './secrets-store.js'
 import { AGENT_SELF_IDENTITY, CONNECT_ROOM_MAX_BODY, PHONE_ACTION_TYPES, PHONE_KEYPAD_APPROVALS_ENABLED, PHONE_TOOLS_ENABLED, checkControlSender, handlePhoneKeypad, isPhoneCallLive, isViewerIdentity, MEETING_CANVAS_IDENTITY, roomOccupants, VIEWER_IDENTITY_PREFIX, isPhoneRoomName, phoneAnswerAllowed, phoneRequestRoute, planConnectRoom, readBodyCapped, resolveJoin, userIdFromMetadata } from './data-sender-auth.js'
 import { SlotRegistry, buildSlotEnv, cleanUpSlotOnFailure, type SessionSlot as SlotRecord } from './slot-manager.js'
 import { PHONE_CODE_HANGUP_GRACE_MS, PHONE_CODE_TIMEOUT_MS, addCodeDigit, checkPhoneCode, heldCode, isPhoneLinePlayer as isLinePlayer, offerPhoneCode, phoneCallerAdmission, phoneCodeAction, removePhoneCaller } from './phone-code.js'
@@ -456,6 +456,51 @@ function startKeyHealthProbe(): void {
       console.log(`${entry.status === 'ok' ? '✅' : '⚠️'} [key-health] ${entry.provider} self-test: ${entry.status}`)
     })
     .catch(() => { /* probe is best-effort — never breaks the session */ })
+}
+
+/**
+ * Re-resolve the model backend after a live /secrets write, and make the change
+ * actually reach running sessions.
+ *
+ * Three things have to happen together, which is why they live in one helper:
+ *   1. re-run the tier ladder, because setSecrets() only touched process.env and
+ *      the base URL / model slots were resolved once at bootstrap;
+ *   2. bump the auth generation, because a live SDK subprocess inherited the old
+ *      env at spawn and would keep talking to the previous provider until it is
+ *      cold-started (requestAuthRestart defers that to the next idle turn, so a
+ *      turn that is mid-stream is never cut off);
+ *   3. refresh the /health badge and re-run the key self-test, so the UI names
+ *      the provider that is now answering rather than the one we left.
+ *
+ * `touched` is the set of keys the write actually changed; a write that touches
+ * no routing key (e.g. RECALL_REGION alone) does nothing here.
+ */
+function applyRoutingChange(touched: string[], before: AuthBackendSnapshot): { provider: ActiveProvider | null; restartScheduled: boolean } {
+  // FALLBACK_MODEL_KEY_VARS is the existing registry of keys that decide which
+  // backend answers; a write to any of them needs a re-resolve. (Only the
+  // /secrets-writable subset can ever appear in `touched`.)
+  if (!touched.some((k) => (FALLBACK_MODEL_KEY_VARS as readonly string[]).includes(k))) {
+    return { provider: agentActiveProvider, restartScheduled: false }
+  }
+  // Re-read the keys from the volume store FIRST. A redirect tier forces
+  // ANTHROPIC_API_KEY='' into process.env (a set key bypasses ANTHROPIC_AUTH_TOKEN),
+  // so without this, un-pinning a provider re-runs the ladder against that '' and
+  // strands the user's own Anthropic key until the next reboot. The store is the
+  // authoritative copy and setSecrets has already written any new value into it,
+  // so this restores the real key without clobbering a freshly written one.
+  hydrateSecretsIntoEnv()
+  const { after, changed } = reresolveAuthBackend(before)
+  // 'none' is an internal "no backend resolved" value, not a provider name — the
+  // bootstrap normalises it to null for exactly this reason, and /health +
+  // agent_ready would otherwise render a literal "none" pill.
+  agentActiveProvider = after === 'none' ? null : after
+  if (changed) {
+    requestAuthRestart()
+    startKeyHealthProbe()
+  }
+  // The normalised value, so this can never emit the literal 'none' where the
+  // early-return branch above emits null.
+  return { provider: agentActiveProvider, restartScheduled: changed }
 }
 
 // ── IDE reverse-proxy (module scope — shared between startApiServer + main) ──
@@ -2108,10 +2153,16 @@ function startApiServer(workingDir: string, port: number): void {
               res.end(JSON.stringify({ error: 'Body must be a JSON object of { KEY: value }' }))
               return
             }
+            // Snapshot BEFORE the write — see reresolveAuthBackend.
+            const before = captureAuthBackend(agentActiveProvider ?? 'none')
             const result = setSecrets(parsed as Record<string, unknown>)
             console.log(`🔑 /secrets POST — set:[${result.set.join(',')}] deleted:[${result.deleted.join(',')}] rejected:[${result.rejected.join(',')}]`)
+            // setSecrets only mirrored values into process.env. The tier, base
+            // URL and model slots were resolved once at bootstrap, so without
+            // this a newly written provider is stored and never actually used.
+            const routing = applyRoutingChange([...result.set, ...result.deleted], before)
             res.writeHead(200, { 'Content-Type': 'application/json' })
-            res.end(JSON.stringify({ ...result, secrets: listSecretStatus() }))
+            res.end(JSON.stringify({ ...result, ...routing, secrets: listSecretStatus() }))
           } catch {
             res.writeHead(400, { 'Content-Type': 'application/json' })
             res.end(JSON.stringify({ error: 'Invalid JSON body' }))
@@ -2122,10 +2173,18 @@ function startApiServer(workingDir: string, port: number): void {
 
       if (req.method === 'DELETE') {
         const key = url.searchParams.get('key') ?? ''
+        const before = captureAuthBackend(agentActiveProvider ?? 'none')
         const existed = deleteSecret(key)
         console.log(`🔑 /secrets DELETE ${key} — ${existed ? 'removed' : 'not present / not allowed'}`)
+        // Removing a key can demote the tier (e.g. dropping ANTHROPIC_API_KEY
+        // hands the machine to OpenRouter), so it re-resolves exactly like a set.
+        // Keyed on the key, NOT on `existed`: deleteSecret clears process.env for
+        // any allowlisted key but reports only whether the VOLUME STORE held one,
+        // so a key that came from the Fly machine env is deleted from the live env
+        // and still reports existed=false. applyRoutingChange ignores non-routing keys.
+        const routing = applyRoutingChange([key], before)
         res.writeHead(200, { 'Content-Type': 'application/json' })
-        res.end(JSON.stringify({ deleted: existed, key, secrets: listSecretStatus() }))
+        res.end(JSON.stringify({ deleted: existed, key, ...routing, secrets: listSecretStatus() }))
         return
       }
 

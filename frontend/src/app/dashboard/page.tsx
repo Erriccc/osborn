@@ -1183,8 +1183,12 @@ export default function Dashboard() {
     } catch { /* ignore */ }
   }
 
-  // Set/rotate one user key. Writes the machine's volume store + live process.env
-  // (takes effect on the agent's next read — no reboot). Empty value deletes.
+  // Set/rotate one user key. Writes the machine's volume store + live process.env.
+  // The machine is never rebooted, but a key that changes which model backend
+  // answers (e.g. adding your own Anthropic key while on the house fallback) now
+  // re-resolves the provider and cold-starts the SDK subprocess before its next
+  // turn, resuming the same session — a turn already streaming is not cut off.
+  // Empty value deletes.
   const handleSaveSecret = async (key: string) => {
     if (!agentUrl || !syncToken) return
     const value = (secretDrafts[key] ?? '').trim()
