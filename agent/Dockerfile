@@ -90,7 +90,8 @@ rm -rf /app/.osborn
 ln -sf /workspace/.osborn /app/.osborn
 
 # ── Restore CLAUDE_CODE_OAUTH_TOKEN from persisted volume ──
-if [ -f /workspace/.claude/.oauth-token ]; then
+# Only when the config supplied none — ensureClaudeAuth() Check 0 precedence.
+if [ -z "$CLAUDE_CODE_OAUTH_TOKEN" ] && [ -f /workspace/.claude/.oauth-token ]; then
   export CLAUDE_CODE_OAUTH_TOKEN="$(cat /workspace/.claude/.oauth-token)"
   echo "✅ Restored CLAUDE_CODE_OAUTH_TOKEN from volume"
 fi
