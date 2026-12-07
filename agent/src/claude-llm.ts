@@ -3376,7 +3376,7 @@ class ClaudeLLMStream extends llm.LLMStream {
                   if (finding) {
                     try {
                       const w = writeFinding(this.#opts.workingDirectory, { ...finding, session: String(input.session_id) })
-                      console.log(w.ok ? `[research-finding] wrote ${w.path}` : `[research-finding] refused: ${w.reason} ${(w.kinds ?? []).join(',')}`)
+                      console.log('path' in w ? `[research-finding] wrote ${w.path}` : `[research-finding] refused: ${w.reason} ${(w.kinds ?? []).join(',')}`)
                     } catch (e: any) {
                       console.log(`[research-finding] refused: ${e?.message ?? e}`)
                     }
