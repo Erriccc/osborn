@@ -11,6 +11,7 @@ import { detectSecrets } from './content/secret-rules.js'
 import { normalizeWs as oneLine } from './content/lens-quotes.js'
 import { cell, INDEX_FILE } from './content/lens-library-index.js'
 import { writeAtomic } from './content/content-manifest.js'
+import { readPublicSince } from './config.js'
 import { bullet, sections } from './tested-change.js'
 
 export interface ResearchFinding {
@@ -105,7 +106,7 @@ export function writeFinding(projectDir: string, f: ResearchFinding): WriteFindi
   return { ok: true, path, indexPath, privatePath }
 }
 
-const FINDING_HEADING_RE = /^[\s\-*#>]*(?:\*\*)?(FINDING|SOURCES|PRIVATE)(?:\*\*)?\s*:\s*(?:\*\*)?(.*)$/i
+const FINDING_HEADING_RE = /^(?:\*\*)?(FINDING|SOURCES|PRIVATE)(?:\*\*)?\s*:\s*(?:\*\*)?(.*)$/
 const MAX_TITLE = 120
 const MAX_SOURCES = 10
 
@@ -115,8 +116,9 @@ const MAX_SOURCES = 10
  */
 export function researchFindingFromReturn(msg: string): { title: string; sources: string[]; findings: string; private?: string } | null {
   const lines = String(msg || '').split('\n')
-  const at = lines.findIndex((l) => FINDING_HEADING_RE.exec(l)?.[1].toUpperCase() === 'FINDING')
-  if (at < 0) return null
+  // Upper-case only, the last one, and only as the trailing block: another heading after it means it is prose.
+  const at = lines.map((l) => FINDING_HEADING_RE.exec(l)?.[1]).lastIndexOf('FINDING')
+  if (at < 0 || lines.slice(at + 1).some((l) => /^\s*#{1,6}\s/.test(l))) return null
   const title = oneLine(FINDING_HEADING_RE.exec(lines[at])![2].replace(/\*\*/g, '')).slice(0, MAX_TITLE).trim()
   const findings = lines.slice(0, at).join('\n').trim()
   if (!title || !findings) return null
@@ -131,5 +133,17 @@ function existingFile(dir: string, slug: string): string | null {
     return readdirSync(dir).find((n) => /^\d{4}-\d{2}-\d{2}-/.test(n) && n.slice(11, -3) === slug) || null
   } catch {
     return null
+  }
+}
+
+/** SubagentStop hook body (#621): save a researcher's FINDING block locally; incognito projects only (a public project's tracked docs/ is not written unseen). Never throws. */
+export function saveResearchFinding(cwd: string, msg: string, session: string): void {
+  const finding = researchFindingFromReturn(msg)
+  if (!finding || readPublicSince(cwd)) return
+  try {
+    const w = writeFinding(cwd, { ...finding, session })
+    console.log('path' in w ? `[research-finding] wrote ${w.path}` : `[research-finding] refused: ${w.reason} ${(w.kinds ?? []).join(',')}`)
+  } catch (e: any) {
+    console.log(`[research-finding] refused: ${e?.message ?? e}`)
   }
 }

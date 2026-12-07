@@ -34,7 +34,7 @@ import { stewardGate } from './steward-gate.js'
 import { issueGate } from './issue-gate.js'
 import { addressedPoints, turnPoints } from './points.js'
 import { testedChangeRecord } from './tested-change.js'
-import { researchFindingFromReturn, writeFinding } from './research-finding.js'
+import { saveResearchFinding } from './research-finding.js'
 import { buildTangentSnapshot, tangentRecord } from './tangent-snapshot.js'
 import { appendLoopRecord, classifyPromptOrigin, diffTodos, extractAsks, loopIds, MAX_PROMPT_BYTES, namesThread, parkableThreads, planFileRecord, readLoopRecords, takeLoopsRecap, workLedgerEnabled, type LoopRecordInput, type SpokenLine } from './loops-ledger.js'
 import { stripInjected } from './content/lens-strip.js'
@@ -3372,15 +3372,7 @@ class ClaudeLLMStream extends llm.LLMStream {
                   const tested = atRole === 'tester' ? testedChangeRecord(msg) : null
                   if (tested) this.#llmRef.recordLoop(tested, input?.session_id)
                   // A researcher's FINDING: block becomes a local docs/research file (#621); no GitHub call.
-                  const finding = atRole === 'researcher' && this.#opts.workingDirectory && input?.session_id ? researchFindingFromReturn(msg) : null
-                  if (finding) {
-                    try {
-                      const w = writeFinding(this.#opts.workingDirectory, { ...finding, session: String(input.session_id) })
-                      console.log('path' in w ? `[research-finding] wrote ${w.path}` : `[research-finding] refused: ${w.reason} ${(w.kinds ?? []).join(',')}`)
-                    } catch (e: any) {
-                      console.log(`[research-finding] refused: ${e?.message ?? e}`)
-                    }
-                  }
+                  if (atRole === 'researcher' && this.#opts.workingDirectory && input?.session_id) saveResearchFinding(this.#opts.workingDirectory, msg, String(input.session_id))
                   this.#recordSteward(result)
                   this.#eventEmitter.emit('agent_result', result)
                   if (input?.agent_id) this.#llmRef.noteWorkShown(loopIds.work(String(input.agent_id)), input?.session_id)

@@ -46,9 +46,9 @@ try {
     assert.ok(typeof r.private === 'string' && r.private.includes('Margin is thin'))
   }
 
-  // heading variants: case-insensitive, bold, bulleted
+  // heading variants: bold marks
   {
-    const msg = 'Body text here.\n\n**Finding:** Bold Title\n**Sources:**\n* https://example.com/b\n**Private:**\nlegal risk'
+    const msg = 'Body text here.\n\n**FINDING:** Bold Title\n**SOURCES:**\n* https://example.com/b\n**PRIVATE:**\nlegal risk'
     const r = researchFindingFromReturn(msg)!
     assert.ok(r)
     assert.equal(r.title, 'Bold Title')
@@ -56,6 +56,11 @@ try {
     assert.equal(r.findings, 'Body text here.')
     assert.ok(r.private && r.private.includes('legal risk'))
   }
+
+  // prose is not a finding: lower case, a bullet, or another heading after it
+  assert.equal(researchFindingFromReturn('Report.\n\n- **Finding:** x\nmore'), null)
+  assert.equal(researchFindingFromReturn('Report.\n\nFinding: x\nmore'), null)
+  assert.equal(researchFindingFromReturn('Report.\n\nFINDING: x\n## Next steps\ndo it'), null)
 
   // 3. empty title, or empty text before the heading
   assert.equal(researchFindingFromReturn('Some findings.\n\nFINDING:\nSOURCES:\n- https://example.com/a'), null)
