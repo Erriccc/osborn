@@ -79,7 +79,7 @@ export function parsePage(file: string, md: string): PageSummary {
   }
 }
 
-const cell = (s: string): string => s.replace(/\|/g, '\\|').replace(/\n+/g, ' ')
+export const cell = (s: string): string => s.replace(/\|/g, '\\|').replace(/\n+/g, ' ')
 const when = (iso: string): string => (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(iso) ? iso.slice(0, 16).replace('T', ' ') : iso || '?')
 
 /** Render INDEX.md. Pure. */

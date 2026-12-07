@@ -19,6 +19,7 @@ import {
   readOsbornHealth,
   checkSessionLayerConsistency,
   getLastUpdateResult,
+  growVolume,
 } from '@/lib/cloud'
 import { checkSandboxClaim, claimSandboxForUser, knownSandboxClaim } from '@/lib/sandbox-claims'
 import { connectUserAgent, lookupSandbox } from '@/lib/connect-agent'
@@ -409,6 +410,16 @@ export async function POST(request: Request) {
         }).eq('user_id', user.id)
       }
       return NextResponse.json({ success: ok })
+    }
+
+    case 'grow_disk': {
+      // Fly volumes only (#429). The machine's own /health decides; the caller sends no size.
+      if (!sandboxId) {
+        return NextResponse.json({ error: 'sandboxId required' }, { status: 400 })
+      }
+      const growDenied = await rejectIfNotOwned(sandboxId)
+      if (growDenied) return growDenied
+      return NextResponse.json(await growVolume(sandboxId))
     }
 
     case 'delete': {
