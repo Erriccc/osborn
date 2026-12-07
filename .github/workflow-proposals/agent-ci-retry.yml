@@ -50,7 +50,7 @@ jobs:
       group: agent-ci-retry-${{ github.event.workflow_run.conclusion == 'success' && 'wrapup-' || '' }}${{ github.event.workflow_run.name == 'agent-review' && github.event.workflow_run.display_title || github.event.workflow_run.head_branch }}
       cancel-in-progress: false
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 20
     permissions:
       contents: read
       pull-requests: write

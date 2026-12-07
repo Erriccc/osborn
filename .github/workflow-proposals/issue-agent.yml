@@ -464,7 +464,7 @@ jobs:
     needs: [target, agent, ci-dispatch]
     if: always() && needs.ci-dispatch.outputs.pr != '' && needs.agent.result != 'cancelled' && needs.agent.result != 'skipped'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 45
     permissions:
       actions: read
       contents: read

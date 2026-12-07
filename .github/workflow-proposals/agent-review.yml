@@ -38,7 +38,7 @@ jobs:
     permissions:
       pull-requests: read
       issues: read
-      statuses: read
+      statuses: write
     outputs:
       pr: ${{ steps.t.outputs.pr }}
       sha: ${{ steps.t.outputs.sha }}
@@ -74,16 +74,22 @@ jobs:
           }
           # A dispatch runs this file from the ref it names: only main's copy reviews.
           [ "$EVENT" != workflow_dispatch ] || [ "$REF" = "refs/heads/$DEFAULT_BRANCH" ] || { echo "Dispatch from $DEFAULT_BRANCH only."; exit 0; }
-          IFS=$'\t' read -r state cross ref head <<< "$(ghr pr view "$PR" --json state,isCrossRepository,headRefName,headRefOid \
-            --jq '[.state, .isCrossRepository, .headRefName, .headRefOid] | @tsv' || pending)"
+          # Assigned outside a command substitution so `pending` (which exits) leaves the job, not a subshell.
+          view=$(ghr pr view "$PR" --json state,isCrossRepository,headRefName,headRefOid \
+            --jq '[.state, .isCrossRepository, .headRefName, .headRefOid] | @tsv') || pending
+          IFS=$'\t' read -r state cross ref head <<< "$view"
           [ "$state" = OPEN ] && [ "$head" = "$SHA" ] || { echo "PR #$PR is closed or no longer at $SHA."; exit 0; }
           kind=other
           # The issue agent works on auto/* branches and on any same-repo PR the owner commented /agent on.
-          if [ "$cross" = false ] && { [[ "$ref" == auto/* ]] || [ -n "$(ghr api "repos/$GH_REPO/issues/$PR/comments?per_page=100" --paginate \
-              --jq '.[] | select(.user.login == "Erriccc" and (.body | startswith("/agent"))) | .id' | head -n 1)" ]; }; then
+          agentc=""
+          if [ "$cross" = false ] && [[ "$ref" != auto/* ]]; then
+            agentc=$(ghr api "repos/$GH_REPO/issues/$PR/comments?per_page=100" --paginate \
+              --jq '.[] | select(.user.login == "Erriccc" and (.body | startswith("/agent"))) | .id') || pending
+          fi
+          if [ "$cross" = false ] && { [[ "$ref" == auto/* ]] || [ -n "$(head -n 1 <<< "$agentc")" ]; }; then
             kind=agent
             # ready_for_review on a head already reviewed: nothing new to review.
-            done=$(ghr api "repos/$GH_REPO/commits/$SHA/status" --jq '[.statuses[] | select(.context == "agent-review") | .state][0] // ""' || pending)
+            done=$(ghr api "repos/$GH_REPO/commits/$SHA/status" --jq '[.statuses[] | select(.context == "agent-review") | .state][0] // ""') || pending
             if [ "$ACTION" = ready_for_review ] && [[ "$done" =~ ^(success|failure)$ ]]; then echo "$SHA already reviewed ($done)."; exit 0; fi
           fi
           printf 'pr=%s\nsha=%s\nkind=%s\n' "$PR" "$SHA" "$kind" >> "$GITHUB_OUTPUT"

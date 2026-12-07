@@ -17,9 +17,9 @@ export function isRateLimited({ status, text = '', headers = {} as Record<string
 }
 
 /** `HTTP 403` / `(HTTP 429)` out of a gh error text. */
-export const statusOf = (text: string): number | undefined => { const m = /HTTP (\d{3})/.exec(String(text)); return m ? +m[1] : undefined }
+const statusOf = (text: string): number | undefined => { const m = /HTTP (\d{3})/.exec(String(text)); return m ? +m[1] : undefined }
 /** A thrown `gh` error's text and the rate-limit verdict on it. */
-export const errText = (e: any) => `${e?.stderr ?? ''}\n${e?.stdout ?? ''}\n${e?.message ?? ''}`
+const errText = (e: any) => `${e?.stderr ?? ''}\n${e?.stdout ?? ''}\n${e?.message ?? ''}`
 export const isLimitError = (e: any) => e instanceof RateLimitError || isRateLimited({ status: statusOf(errText(e)), text: errText(e) })
 
 /**
@@ -54,7 +54,9 @@ export function withBackoff<T>(fn: () => T, { tries = 4, maxWaitMs = 12 * 60e3, 
   for (let i = 1; ; i++) {
     try { return fn() } catch (e: any) {
       if (!isLimitError(e)) throw e
-      const reset = e instanceof RateLimitError ? e.resetAt : budget()?.reset ?? 0
+      // A secondary limit leaves the core budget alone, so its reset (up to an hour off) is used only when core is spent.
+      const b = e instanceof RateLimitError ? null : budget()
+      const reset = e instanceof RateLimitError ? e.resetAt : b && b.remaining === 0 ? b.reset : 0
       const ms = waitMs({ headers: reset ? { 'x-ratelimit-reset': Math.ceil(reset / 1e3) } : {}, now: now(), rand: rand() })
       if (i >= tries || waited + ms > maxWaitMs) throw new RateLimitError(`GitHub API rate limit, resets ${reset ? new Date(reset).toISOString() : 'at an unknown time'}`, reset || now() + ms)
       console.error(`gh: rate limited; waiting ${Math.round(ms / 1000)}s (try ${i} of ${tries})`)
