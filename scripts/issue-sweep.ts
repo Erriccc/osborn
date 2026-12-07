@@ -725,7 +725,7 @@ export function planStale({ prs, marker = {} as Record<string, StaleEntry>, comm
   for (const p of live) {
     // Only the body line, never a "Superseded by" comment: the rework run must have opened p for o's own issue.
     const o = byNum.get(supersedes(p)), m = o && marker[String(o.number)]
-    if (!p.agent || !o?.agent || o.number === p.number || !m || !/^(rework|update)$/.test(m.action)) continue
+    if (!p.agent || !o?.agent || o.unread || o.number === p.number || !m || !/^(rework|update)$/.test(m.action)) continue
     if (!(next[String(o.number)]?.ran || ranSince(o, 'Rework', m.at)) || ms(p.created_at) <= ms(m.at)) continue
     const issue = linkedIssue({ head: { ref: o.headRef }, body: o.body })
     if (!issue || linkedIssue({ head: { ref: p.headRef }, body: p.body }) !== issue) continue
@@ -740,7 +740,7 @@ export function planStale({ prs, marker = {} as Record<string, StaleEntry>, comm
     const d = staleOne(p, { queueHead, pred, marker, own: next[String(p.number)], comments, waiting, now, owner })
     if (!d) continue
     if ('note' in d) { waits.push({ number: p.number, title: p.title, pr: true, since: d.since, question: null, needsFounder: false, note: d.note }); continue }
-    if (!act) continue
+    if (!act || p.unread) continue
     if (actions.filter((a) => a.action !== 'supersede').length >= max) { deferred.push({ number: p.number, title: p.title, action: d.action, sig: d.sig }); continue }
     // An update's attempt is the rework it falls back to when update-branch fails.
     actions.push({ action: d.action, pr: p.number, sha: p.headSha, attempt: Math.min(99, (d.action === 'restart' ? p.continues ?? 0 : p.reworks ?? 0) + 1) })
@@ -793,7 +793,7 @@ export const liveAgentRuns = () => ['queued', 'in_progress', 'waiting', 'pending
   gh(`repos/${REPO}/actions/workflows/issue-agent.yml/runs?status=${st}&per_page=100`).flatMap((p) => p.workflow_runs ?? []))
 
 /** Facts planStale needs for every open PR; full detail (commits, runs, mergeability) only for agent PRs. */
-function staleFacts(openPrs: any[], states: Record<string, Record<string, string> | null>, toRead: Set<number> = new Set(openPrs.map((p) => p.number)), readDone: number[] = [], facts: Map<number, ReturnType<typeof fromNode>> | null = null) {
+export function staleFacts(openPrs: any[], states: Record<string, Record<string, string> | null>, toRead: Set<number> = new Set(openPrs.map((p) => p.number)), readDone: number[] = [], prFactsByNumber: Map<number, ReturnType<typeof fromNode>> | null = null) {
   const required = tryGh(() => gh(`repos/${REPO}/rules/branches/main`), [])
     .filter((r) => r.type === 'required_status_checks').flatMap((r) => (r.parameters?.required_status_checks ?? []).map((c) => c.context))
   const day3 = new Date(Date.now() - 3 * DAY).toISOString().slice(0, 10)
@@ -805,18 +805,18 @@ function staleFacts(openPrs: any[], states: Record<string, Record<string, string
     const base = { number: p.number, title: p.title, body: p.body, created_at: p.created_at, draft: !!p.draft, state: p.state, agent, headSha: p.head?.sha, headRef: p.head?.ref }
     if (p.draft && !agent) return base
     const st = states[p.head.sha]
-    const facts = { ...base, green: st ? checksGreen(withoutLedgerJobs(st), required) : null, failing: st ? failingChecks(withoutLedgerJobs(st)) : [] }
-    if (!agent) return facts
-    // A PR the batch left out (unchanged since the last read, over the per-sweep read cap, or past the call cap) keeps its checks only: no action is planned for it this window.
-    if (!toRead.has(p.number) || overCap()) return facts
+    const row = { ...base, green: st ? checksGreen(withoutLedgerJobs(st), required) : null, failing: st ? failingChecks(withoutLedgerJobs(st)) : [] }
+    if (!agent) return row
+    const g = prFactsByNumber?.get(p.number)
+    // A PR the batch left out (unchanged since the last read, over the per-sweep read cap, or past the call cap) keeps its checks and, from the one GraphQL read, its commits and mergeability, so its notes stay and a supersede check never sees an empty list; planStale plans no action for it (`unread`: no runs were read).
+    if (!toRead.has(p.number) || overCap()) return { ...row, unread: true, ...(g ? { commits: g.commits, conflict: typeof g.mergeable === 'boolean' ? !g.mergeable : null, behindBy: 0 } : {}) }
     readDone.push(p.number)
-    const g = facts?.get(p.number)
     const full = g ? { merged: g.merged, state: g.state, mergeable: g.mergeable } : tryGh(() => ghOne(`repos/${REPO}/pulls/${p.number}`), {} as any)
     const titled = (kind: string) => agentRuns.filter((r) => runFor(r.display_title, p.number, [kind]))
     const runs = [...tryGh(() => gh(`repos/${REPO}/actions/runs?branch=${encodeURIComponent(p.head.ref)}&per_page=100`), []).flatMap((x) => x.workflow_runs ?? []),
       ...agentRuns.filter((r) => runFor(r.display_title, p.number))].map(run)
     return {
-      ...facts,
+      ...row,
       state: full.merged ? 'merged' : full.state ?? p.state,
       conflict: typeof full.mergeable === 'boolean' ? !full.mergeable : null,
       behindBy: tryGh(() => ghOne(`repos/${REPO}/compare/${encodeURIComponent(p.base?.ref ?? 'main')}...${p.head.sha}`).behind_by ?? 0, 0),
@@ -829,16 +829,15 @@ function staleFacts(openPrs: any[], states: Record<string, Record<string, string
 const graphql = (query: string) => withBackoff(() => {
   countCall()
   const [owner, name] = REPO.split('/')
-  return JSON.parse(execFileSync('gh', ['api', 'graphql', '-f', `query=${query}`, '-F', `o=${owner}`, '-F', `n=${name}`], { encoding: 'utf8', maxBuffer: 1 << 26 }))
+  return JSON.parse(ghExec(['api', 'graphql', '-f', `query=${query}`, '-F', `o=${owner}`, '-F', `n=${name}`]))
 })
 /** Head, mergeability, commits and every check of all open PRs in one call per 25 PRs; null when it could not be read (callers fall back to REST). */
 const prFacts = (numbers: number[]) => tryGh(() => readPrFacts(numbers, graphql), null)
 
 /** closingIssuesReferences of the 100 most recently updated merged (or open) PRs (GraphQL only): GitHub's own reading of the closing keywords. */
 function closingRefs(states: 'MERGED' | 'OPEN' = 'MERGED'): Map<number, number[]> {
-  const [owner, name] = REPO.split('/')
   const q = `query($o:String!,$n:String!){repository(owner:$o,name:$n){pullRequests(states:${states},first:100,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number closingIssuesReferences(first:25){nodes{number}}}}}}`
-  const out = tryGh(() => withBackoff(() => JSON.parse(execFileSync('gh', ['api', 'graphql', '-f', `query=${q}`, '-F', `o=${owner}`, '-F', `n=${name}`], { encoding: 'utf8', maxBuffer: 1 << 26 }))), null)
+  const out = tryGh(() => graphql(q), null)
   const nodes = out?.data?.repository?.pullRequests?.nodes ?? []
   return new Map<number, number[]>(nodes.map((p) => [p.number, (p.closingIssuesReferences?.nodes ?? []).map((i) => i.number)]))
 }
@@ -846,23 +845,26 @@ function closingRefs(states: 'MERGED' | 'OPEN' = 'MERGED'): Map<number, number[]
 /** Conditional reads (#980): with OSBORN_ETAG_DIR set, an unchanged list or object answers 304 and costs no rate limit. */
 const etags = fileStore(process.env.OSBORN_ETAG_DIR)
 let notModified = 0
-export const notModifiedCount = () => notModified
+const notModifiedCount = () => notModified
 const conditional = (path: string) => withBackoff(() => {
   const r = etagGet(path, etags, ghExec)
   if (r.cached) notModified++; else countCall()
   return JSON.parse(r.body)
 })
+/** Whether a first page may be cut: a bare list of a full page, or a wrapped list (`{workflow_runs}`, `{check_runs}`) that is a full page or shorter than its `total_count`. */
+const hasMorePages = (first: any) => Array.isArray(first) ? first.length >= 100
+  : Object.values(first ?? {}).some((v) => Array.isArray(v) && (v.length >= 100 || (typeof first.total_count === 'number' && v.length < first.total_count)))
 /** A list: one conditional page when the list fits in it (a longer one is paginated, uncached: its later pages are not covered by the first page's etag). */
 export const gh = (path) => {
-  if (etags) { const first = conditional(path); if (!Array.isArray(first) ? true : first.length < 100) return Array.isArray(first) ? first : [first] }
+  if (etags) { const first = conditional(path); if (!hasMorePages(first)) return Array.isArray(first) ? first : [first] }
   return withBackoff(() => {
     countCall()
-    const out = execFileSync('gh', ['api', '--paginate', '--slurp', path], { encoding: 'utf8', maxBuffer: 1 << 28 })
+    const out = ghExec(['api', '--paginate', '--slurp', path])
     return JSON.parse(out).flat()
   })
 }
 /** One page, for single-object endpoints that paginate a list inside (compare, a pull). */
-export const ghOne = (path) => etags ? conditional(path) : withBackoff(() => (countCall(), JSON.parse(execFileSync('gh', ['api', path], { encoding: 'utf8', maxBuffer: 1 << 28 }))))
+export const ghOne = (path) => etags ? conditional(path) : withBackoff(() => (countCall(), JSON.parse(ghExec(['api', path]))))
 /** One POST/PATCH; the JSON body goes on stdin, never on the command line. */
 export const ghSend = (method: string, path: string, body: object) => withBackoff(() => (countCall(),
   JSON.parse(execFileSync('gh', ['api', '-X', method, path, '--input', '-'], { input: JSON.stringify(body), encoding: 'utf8', maxBuffer: 1 << 26 }))))

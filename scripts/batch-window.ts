@@ -1,17 +1,9 @@
 // Batching of the repo's automation (#980). Every agent push used to start its own ledger sweep and decision pass, all
 // drawing on one hourly API budget. Now triggers collapse into 5-minute windows: a run waits for the next window
-// boundary (`sleep $((WINDOW_S - $(date +%s) % WINDOW_S))` in the workflows), its concurrency group keeps one run and one
+// boundary (`sleep $((300 - $(date +%s) % 300))` in the workflows: 300 is the 5-minute window), its concurrency group keeps one run and one
 // pending run (cancel-in-progress: false), so a burst makes one pass; and the sweep reads only PRs that changed.
-export const WINDOW_MS = 5 * 60e3
-export const WINDOW_S = WINDOW_MS / 1000
-
-/** The window a time falls in. */
-export const windowOf = (t: number) => Math.floor(t / WINDOW_MS)
-/** Milliseconds until the next window starts: how long a run waits before it reads anything. */
-export const msToNextWindow = (now: number) => (windowOf(now) + 1) * WINDOW_MS - now
-
-/** One full read of an open PR (pull, runs, compare, commits): what skipping a quiet PR saves. */
-export const CALLS_PER_PR_READ = 4
+/** One full read of an open PR (compare and branch runs; pulls and commits come from the GraphQL read): what skipping a quiet PR saves. */
+export const CALLS_PER_PR_READ = 2
 /** Most PRs read in full per sweep, and the most API calls one sweep may spend (about 6% of the 5,000/hour budget). */
 export const MAX_PR_READS = 8
 export const CALL_CAP = 300
@@ -35,7 +27,7 @@ export const seenMarker = (seen: Record<string, Seen>) => `<!-- batch-seen ${JSO
 type Pr = { number: number; headSha: string; updated_at?: string }
 /**
  * Which PRs get a full read this sweep. A PR is skipped when its head and its last update are what the last full read
- * saw (`updated_at` is not after `seen.at`), and that read is under MAX_SEEN_AGE_MS old. Only a PR touched within the last day is ever recorded as seen (`recordSeen`), so an idle one, a stale candidate, is always read. The rest are
+ * saw (`updated_at` is not after `seen.at`), and that read is under MAX_SEEN_AGE_MS old. Only a PR touched within the last 18h is ever recorded as seen (`recordSeen`), so one skipped for up to 6h is still under the 24h stale threshold and an idle one, a stale candidate, is always read. The rest are
  * read oldest-seen first, at most `maxReads`; the others wait for the next window (`deferred`).
  */
 export function planReads({ prs, seen = {} as Record<string, Seen>, now = Date.now(), maxReads = MAX_PR_READS }:
@@ -59,12 +51,12 @@ export const overCap = (cap = CALL_CAP) => spent >= cap
 export const batchLine = ({ read, skipped, deferred, calls, notModified = 0 }: { read: number; skipped: number; deferred: number; calls: number; notModified?: number }) =>
   `Batch (5-minute window): ${read} PR${read === 1 ? '' : 's'} read in full, ${skipped} unchanged and skipped (about ${skipped * CALLS_PER_PR_READ} calls saved), ${deferred} left for the next window; ${calls} API calls this run${notModified ? `, ${notModified} more answered 304 (free)` : ''}`
 
-/** The seen record after a sweep: the PRs read this time (idle under a day) and the earlier records still current. */
+/** The seen record after a sweep: the PRs read this time (touched in the last 18h) and the earlier records still current. */
 export function recordSeen({ prs, read, seen = {} as Record<string, Seen>, now = Date.now() }: { prs: Pr[]; read: number[]; seen?: Record<string, Seen>; now?: number }): Record<string, Seen> {
   const open = new Set(prs.map((p) => String(p.number)))
   const out: Record<string, Seen> = Object.fromEntries(Object.entries(seen).filter(([k]) => open.has(k)))
   for (const p of prs) if (read.includes(p.number)) {
-    if (now - Date.parse(p.updated_at ?? '') < 864e5) out[String(p.number)] = { sha: p.headSha, at: new Date(now).toISOString() }
+    if (now - Date.parse(p.updated_at ?? '') < 18 * 3600e3) out[String(p.number)] = { sha: p.headSha, at: new Date(now).toISOString() }
     else delete out[String(p.number)]
   }
   return out

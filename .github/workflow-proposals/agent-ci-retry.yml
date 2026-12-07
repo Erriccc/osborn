@@ -64,6 +64,7 @@ jobs:
       sha: ${{ steps.head.outputs.sha }}
       mode: ${{ steps.wrapup.outputs.mode }}
       limited: ${{ steps.decide.outputs.limited }}
+      limited_runs: ${{ steps.decide.outputs.limited_runs }}
     steps:
       # Batching (#980): wait for the next 5-minute boundary, so triggers inside one window make one pass. The group
       # (cancel-in-progress: false) holds this run and one newer pending run; the rest are cancelled before they read anything.
@@ -152,10 +153,19 @@ jobs:
         run: |
           # A check that failed only on a GitHub API rate limit (#980) is not a failed try: no fix run, no comment; the rerun job
           # starts the failed jobs again once the budget resets.
-          gh run view "$RUN_ID" --log-failed > "$RUNNER_TEMP/limit-probe.log" 2>&1 || true
-          if grep -qiE 'gh: .*rate limit.*\(HTTP (403|429)\)|GitHub API rate limit, resets' "$RUNNER_TEMP/limit-probe.log"; then
-            echo "$WORKFLOW failed on a GitHub API rate limit: not a failed try."
+          # Every failed run on this head is probed, not only the one that triggered this decide: a newer pending decide replaces an
+          # older one in the group (the 5-minute window), so its failure's event may never get a decide of its own.
+          limited_runs=""
+          for id in "$RUN_ID" $(gh api "repos/$GH_REPO/actions/runs?head_sha=$HEAD_SHA&per_page=100" \
+              --jq '.workflow_runs[] | select(.conclusion == "failure" and (.name == "typecheck" or .name == "agent-tests" or .name == "frontend-lint")) | .id' 2>/dev/null || true); do
+            case " $limited_runs " in *" $id "*) continue ;; esac
+            gh run view "$id" --log-failed > "$RUNNER_TEMP/limit-probe.log" 2>&1 || true
+            if grep -qiE 'gh: .*rate limit.*\(HTTP (403|429)\)|GitHub API rate limit, resets' "$RUNNER_TEMP/limit-probe.log"; then limited_runs="$limited_runs $id"; fi
+          done
+          if [ -n "$limited_runs" ]; then
+            echo "$WORKFLOW failed on a GitHub API rate limit (runs:$limited_runs): not a failed try."
             echo "limited=true" >> "$GITHUB_OUTPUT"
+            echo "limited_runs=${limited_runs# }" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           comments="$RUNNER_TEMP/comments.ndjson"
@@ -264,12 +274,12 @@ jobs:
       - env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_IDS: ${{ needs.decide.outputs.limited_runs }}
         run: |
           reset=$(gh api rate_limit --jq .resources.core.reset 2>/dev/null || echo 0)
           wait=$(( reset - $(date +%s) )); { [ "$wait" -ge 5 ] && [ "$wait" -le 900 ]; } || wait=120
           sleep $((wait + RANDOM % 30))
-          gh run rerun "$RUN_ID" --failed
+          for id in $RUN_IDS; do gh run rerun "$id" --failed || true; done
 
   # Its own job so only this token has actions: write. issue-agent.yml runs
   # only if the PR's head is still the failed (or, for a wrap-up, green) commit.

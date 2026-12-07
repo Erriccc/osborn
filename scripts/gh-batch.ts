@@ -2,6 +2,7 @@
 // with 2 more (pull, commits): about 4 to 6 per PR. `prFactsQuery` reads head, mergeability, commits and every check and
 // status of up to PR_CHUNK PRs in one GraphQL call; `fromNode` gives back the REST shapes the planners already take.
 // `etagGet` makes a repeat read of an unchanged list or object free: a 304 answer does not count against the rate limit.
+// It repeats the 304 rule of agent/src/repo-match.ts `makeGh` on purpose: these scripts run on their own with no agent/ imports (the workflows run them with plain tsx), so the agent's module is not pulled in.
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'

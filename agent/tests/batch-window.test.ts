@@ -1,19 +1,7 @@
 // Batching of ledger sweeps and decision passes into 5-minute windows (#980).
 import assert from 'node:assert/strict'
-import { WINDOW_MS, WINDOW_S, windowOf, msToNextWindow, planReads, recordSeen, readSeen, seenMarker, batchLine, MAX_SEEN_AGE_MS, CALLS_PER_PR_READ } from '../../scripts/batch-window.js'
-import { planStale, renderLedger, readStaleMarker } from '../../scripts/issue-sweep.js'
-
-// Window: runs wait for the next boundary, so a burst inside one window starts at one time.
-const t0 = Date.UTC(2026, 11, 7, 10, 0, 0)
-assert.equal(WINDOW_S, 300)
-assert.equal(msToNextWindow(t0), WINDOW_MS, 'exactly on a boundary waits a whole window')
-assert.equal(msToNextWindow(t0 + 1), WINDOW_MS - 1)
-assert.equal(msToNextWindow(t0 + 4 * 60e3 + 59e3), 1000)
-assert.equal(windowOf(t0 + 10), windowOf(t0 + WINDOW_MS - 1))
-assert.notEqual(windowOf(t0), windowOf(t0 + WINDOW_MS))
-// The shell form the workflows use gives the same wait.
-const shell = (now: number) => (WINDOW_S - Math.floor(now / 1000) % WINDOW_S) * 1000
-for (const d of [0, 1000, 123e3, 299e3]) assert.equal(shell(t0 + d), msToNextWindow(t0 + d))
+import { planReads, recordSeen, readSeen, seenMarker, batchLine, MAX_SEEN_AGE_MS, CALLS_PER_PR_READ } from '../../scripts/batch-window.js'
+import { planStale, renderLedger, readStaleMarker, staleFacts } from '../../scripts/issue-sweep.js'
 
 const sha = (c: string) => c.repeat(40)
 const iso = (t: number) => new Date(t).toISOString()
@@ -39,8 +27,8 @@ const two = planReads({ prs: [pr(10, 'f', now), pr(11, 'f', now), pr(12, 'f', no
 assert.deepEqual(two.read, [12, 11], 'never-seen, then the one seen longest ago')
 assert.deepEqual(two.deferred, [10])
 
-// The record: read PRs touched within a day are recorded; an idle PR is not (so it is always read); closed PRs drop out.
-const rec = recordSeen({ prs: [pr(1, 'a', now - 1000), pr(2, 'b', now - 2 * 864e5), pr(3, 'c', now - 1000)], read: [1, 2], seen: { '2': seen['2'], '9': seen['1'] }, now })
+// The record: read PRs touched within 18h are recorded; an idle PR is not (so it is always read); closed PRs drop out.
+const rec = recordSeen({ prs: [pr(1, 'a', now - 1000), pr(2, 'b', now - 2 * 864e5), pr(3, 'c', now - 1000), pr(4, 'd', now - 20 * 3600e3)], read: [1, 2, 4], seen: { '2': seen['2'], '9': seen['1'] }, now })
 assert.deepEqual(Object.keys(rec).sort(), ['1'])
 assert.equal(rec['1'].sha, sha('a'))
 assert.equal(rec['1'].at, iso(now))
@@ -108,3 +96,13 @@ assert.deepEqual([r1.body, r1.cached, mem.get('repos/o/r/pulls')?.etag], ['[3]',
 assert.throws(() => gb.etagGet('repos/o/r/pulls', store, () => { const e: any = new Error('HTTP 403'); e.stdout = 'HTTP/2.0 403 Forbidden\r\n\r\n{}'; throw e }), /403/)
 assert.match(batchLine({ read: 1, skipped: 0, deferred: 0, calls: 10, notModified: 4 }), /4 more answered 304/)
 console.log('gh-batch: ok')
+
+// An unread agent PR keeps its GraphQL commits and no runs (no action planned); a read one does not throw on the facts map.
+{
+  const open = [{ number: 5, title: 't', body: 'Refs #1', created_at: iso(now - 5 * 864e5), draft: true, state: 'open', user: { login: 'github-actions[bot]' }, head: { ref: 'auto/1-x', sha: sha('a') }, base: { ref: 'main' } }]
+  const facts = new Map([[5, { headSha: sha('a'), merged: false, state: 'open', mergeable: true, commits: [{ sha: 'c' }], checkRuns: [], statuses: [] } as any]])
+  const [u] = staleFacts(open, { [sha('a')]: {} }, new Set(), [], facts)
+  assert.equal(u.unread, true)
+  assert.deepEqual(u.commits, [{ sha: 'c' }])
+  assert.equal(u.runs, undefined)
+}
