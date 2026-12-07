@@ -56,28 +56,43 @@ export function finishReply(out: string): string {
   return clipReply(redactSecrets(out))
 }
 
+type Decision = { behavior: 'allow'; updatedInput: Record<string, unknown> } | { behavior: 'deny'; message: string }
+
+/** The one rule for a text turn's tool call: used by the PreToolUse hook and canUseTool alike. */
+export function textTurnDecision(toolName: string, input: unknown, cwd: string): Decision {
+  const i = (input ?? {}) as Record<string, unknown>
+  if (!(TEXT_TURN_TOOLS as readonly string[]).includes(toolName)) return { behavior: 'deny', message: 'Not available over text.' }
+  // Glob patterns and Grep globs can name a path too: a pattern that climbs out of the folder is refused.
+  const pat = [i.pattern, i.glob].filter((v) => typeof v === 'string') as string[]
+  const climbs = toolName === 'Glob' && pat.some((v) => v.includes('..') || isAbsolute(v))
+  if (climbs || !textTurnPathOk(i.file_path ?? i.path, cwd)) return { behavior: 'deny', message: 'Only project files, and not secrets, can be read over text.' }
+  // A search over the whole folder must not walk into secrets files either.
+  if (toolName === 'Grep') {
+    const own = typeof i.glob === 'string' && i.glob.trim() ? `${i.glob.trim()} ` : ''
+    return { behavior: 'allow', updatedInput: { ...i, glob: own + GREP_SECRET_EXCLUDES } }
+  }
+  return { behavior: 'allow', updatedInput: i }
+}
+
 export function textTurnOptions(cwd: string, abortController: AbortController): Options {
   return {
     cwd,
     model: 'sonnet',
     maxTurns: 8,
-    allowedTools: [...TEXT_TURN_TOOLS],
+    // No allowedTools: a pre-approved tool skips canUseTool, so the rule would never run.
+    // The PreToolUse hook runs for every call whatever the permission rules say.
     disallowedTools: ['Bash', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'WebFetch', 'WebSearch', 'Task'],
     permissionMode: 'default',
-    canUseTool: async (toolName, input) => {
-      if (!(TEXT_TURN_TOOLS as readonly string[]).includes(toolName)) return { behavior: 'deny', message: 'Not available over text.' }
-      const i = (input ?? {}) as Record<string, unknown>
-      // Glob patterns and Grep globs can name a path too: a pattern that climbs out of the folder is refused.
-      const pat = [i.pattern, i.glob].filter((v) => typeof v === 'string') as string[]
-      const climbs = toolName === 'Glob' && pat.some((v) => v.includes('..') || isAbsolute(v))
-      if (climbs || !textTurnPathOk(i.file_path ?? i.path, cwd)) return { behavior: 'deny', message: 'Only project files, and not secrets, can be read over text.' }
-      // A search over the whole folder must not walk into secrets files either.
-      if (toolName === 'Grep') {
-        const own = typeof i.glob === 'string' && i.glob.trim() ? `${i.glob.trim()} ` : ''
-        return { behavior: 'allow', updatedInput: { ...i, glob: own + GREP_SECRET_EXCLUDES } }
-      }
-      return { behavior: 'allow', updatedInput: input }
+    hooks: {
+      PreToolUse: [{
+        hooks: [async (input: any) => {
+          const d = textTurnDecision(String(input?.tool_name ?? ''), input?.tool_input, cwd)
+          if (d.behavior === 'deny') return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: d.message } }
+          return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow', updatedInput: d.updatedInput } }
+        }],
+      }],
     },
+    canUseTool: async (toolName, input) => textTurnDecision(toolName, input, cwd),
     settingSources: [], // no project hooks or MCP servers: only the three read tools can run
     settings: NO_CREDIT_SETTINGS,
     systemPrompt: TEXT_TURN_PROMPT,

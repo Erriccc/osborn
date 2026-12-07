@@ -8,7 +8,15 @@ const long = clipReply('x'.repeat(TEXT_TURN_MAX_REPLY + 50))
 assert(long.startsWith('x'.repeat(TEXT_TURN_MAX_REPLY)) && long.includes('Cut short'))
 
 const o = textTurnOptions('/tmp', new AbortController())
-assert.deepEqual(o.allowedTools, ['Read', 'Glob', 'Grep'])
+// a pre-approved tool skips canUseTool, so none may be pre-approved; the hook enforces the rule
+assert(!o.allowedTools || o.allowedTools.length === 0)
+const hook: any = o.hooks!.PreToolUse![0].hooks[0]
+const hk = async (tool: string, ti: any) => (await hook({ tool_name: tool, tool_input: ti }, undefined, {})).hookSpecificOutput
+assert.equal((await hk('Read', { file_path: '/tmp/.env' })).permissionDecision, 'deny')
+assert.equal((await hk('Read', { file_path: '/etc/passwd' })).permissionDecision, 'deny')
+assert.equal((await hk('Bash', { command: 'ls' })).permissionDecision, 'deny')
+assert.equal((await hk('Read', { file_path: '/tmp/a.ts' })).permissionDecision, 'allow')
+assert((await hk('Grep', { pattern: 'x' })).updatedInput.glob.includes('!**/.env*'))
 for (const t of ['Bash', 'Write', 'Edit']) assert(o.disallowedTools!.includes(t), t)
 const deny = await o.canUseTool!('Bash', { command: 'ls' }, {} as any)
 assert.equal(deny.behavior, 'deny')
