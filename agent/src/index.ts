@@ -8673,10 +8673,10 @@ async function main() {
         // A call is not a confirmed second factor: it may not link or create a repo (the same rule as other changes).
         if ((pending.kind === 'server-link' || pending.kind === 'server-create') && inPhoneRoom()) { sayLine('I can link a repo only in the app, not on a call. Nothing is linked.'); return true }
         if (pending.kind === 'server-link' || pending.kind === 'server-create') { void confirmServerLink(dir, pending, !!held!.andPublic); return true }
-        const res = applyProjectFiling(dir, pending.kind === 'link' ? { repo: pending.repo } : { mode: pending.mode })
+        // A spoken link is confirmed on the server first, where filing reads it; only then is it saved here and filing turned on.
+        if (pending.kind === 'link') { void confirmServerLink(dir, { kind: 'server-link', projectId: projectIdFor(dir), repo: pending.repo }, true); return true }
+        const res = applyProjectFiling(dir, { mode: pending.mode })
         sendToFrontend({ type: 'project_mode', mode: projectModeOf(dir), ...('error' in res ? { error: res.error } : {}) })
-        // The spoken link also confirms it on the server, where filing reads it: one yes for both.
-        if (res.ok && pending.kind === 'link') { void confirmServerLink(dir, { kind: 'server-link', projectId: projectIdFor(dir), repo: pending.repo }, false); return true }
         sayLine(sayFilingChanged(pending, res.ok, filingState(dir).repo))
         // Filing just went on: offer the server link now rather than at the next quiet tick.
         if (res.ok && pending.kind === 'mode' && pending.mode === 'public') { linkOfferAt.delete(dir); void offerProjectLinkOnce({ force: true }) }
