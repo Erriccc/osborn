@@ -70,9 +70,10 @@ async function main() {
 
   // replicate: steps in order
   calls.length = 0; bodies.length = 0
+  const keep = dests['osborn-alice-k']; delete dests['osborn-alice-k']
   const rep = await replicateApp(deps, { src: SRC, dst: DST }, 'osborn-alice-n')
   assert.equal(rep.dst, 'osborn-alice-k')
-  const order = ['POST /apps', 'POST /apps/osborn-alice-k/ips', 'GET /apps/osborn-alice-n/volumes', 'POST /apps/osborn-alice-k/volumes', 'POST /apps/osborn-alice-k/machines']
+  const order = ['POST /apps', 'POST /apps/osborn-alice-k/ip_assignments', 'GET /apps/osborn-alice-n/volumes', 'POST /apps/osborn-alice-k/volumes', 'POST /apps/osborn-alice-k/machines']
   let at = -1
   for (const step of order) {
     const i = calls.indexOf(step, at + 1)
@@ -89,6 +90,19 @@ async function main() {
   assert.deepEqual(Object.keys(env).sort(), ['FLY_API_TOKEN', 'KEEP', 'OSBORN_SYNC_TOKEN'])
   assert.equal(env.FLY_API_TOKEN, DST, 'FLY_API_TOKEN swapped')
   assert.ok(!JSON.stringify(bodies).includes(SRC), 'source token never reaches the dest org')
+
+  // a rerun on a dest that already has a machine creates no second volume or machine
+  dests['osborn-alice-k'] = keep
+  calls.length = 0
+  const again = await replicateApp(deps, { src: SRC, dst: DST }, 'osborn-alice-n')
+  assert.equal(again.machines.length, 1)
+  assert.ok(!calls.some((c) => c.startsWith('POST') && /\/(volumes|machines)$/.test(c)), 'no duplicate volume or machine')
+
+  // a failed Fly call stops the step instead of carrying on
+  const failing: MigrationDeps = { ...deps, fly: async (m, p, t, b) => (p === '/apps' && m === 'POST' ? { status: 401, data: {} } : deps.fly(m, p, t, b)) }
+  await assert.rejects(replicateApp(failing, { src: SRC, dst: DST }, 'osborn-alice-n'), /create app osborn-alice-k failed \(HTTP 401\)/)
+  const down: MigrationDeps = { ...deps, fly: async () => ({ status: 503, data: 'x' }) }
+  await assert.rejects(enumerateFleet(down, 'myorg', SRC), /HTTP 503/)
 
   // pool app gets a fresh osborn-pool-<hex> name
   const pool = await replicateApp(deps, { src: SRC, dst: DST }, 'osborn-pool-abc123')

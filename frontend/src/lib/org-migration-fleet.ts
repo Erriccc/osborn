@@ -74,6 +74,7 @@ export interface FleetApp {
 /** Enumerate the source org's sprite and pool apps. */
 export async function enumerateFleet(d: MigrationDeps, srcOrg: string, srcToken: string): Promise<FleetApp[]> {
   const list = await d.fly('GET', `/apps?org_slug=${encodeURIComponent(srcOrg)}`, srcToken)
+  must(list, 'list fleet apps')
   const rows: any[] = list.data?.apps ?? (Array.isArray(list.data) ? list.data : [])
   const out: FleetApp[] = []
   for (const row of rows) {
@@ -88,8 +89,16 @@ export async function enumerateFleet(d: MigrationDeps, srcOrg: string, srcToken:
   return out
 }
 
+/** Throw on a non-2xx Fly answer; `tolerate` is the one expected failure (already exists). Never echoes a token. */
+function must(r: { status: number; data: any }, what: string, tolerate?: RegExp): void {
+  if (r.status >= 200 && r.status < 300) return
+  if (tolerate && r.status === 422 && tolerate.test(JSON.stringify(r.data ?? ''))) return
+  throw new Error(`${what} failed (HTTP ${r.status})`)
+}
+
 async function listMachines(d: MigrationDeps, app: string, token: string): Promise<any[]> {
   const r = await d.fly('GET', `/apps/${app}/machines`, token)
+  must(r, `list machines for ${app}`)
   return Array.isArray(r.data) ? r.data : []
 }
 
@@ -119,11 +128,19 @@ export async function replicateApp(
   if (!ms.length) throw new Error(`no source machines for ${src}`)
   if (!String(ms[0].config?.image ?? '').includes('osborn-sandbox')) throw new Error(`${src} runs a non-sandbox image`)
 
-  await d.fly('POST', '/apps', t.dst, { app_name: dst })
-  await d.fly('POST', `/apps/${dst}/ips`, t.dst, { type: 'shared_v4' })
-  await d.fly('POST', `/apps/${dst}/ips`, t.dst, { type: 'v6' })
+  const taken = /taken|already|exists/i
+  must(await d.fly('POST', '/apps', t.dst, { app_name: dst }), `create app ${dst}`, taken)
+  must(await d.fly('POST', `/apps/${dst}/ip_assignments`, t.dst, { type: 'shared_v4' }), `allocate IPv4 for ${dst}`, taken)
+  must(await d.fly('POST', `/apps/${dst}/ip_assignments`, t.dst, { type: 'v6' }), `allocate IPv6 for ${dst}`, taken)
+
+  // A rerun after a partial failure must not add a second volume and machine.
+  const existing = await listMachines(d, dst, t.dst)
+  if (existing.length) {
+    return { src, dst, machines: existing.map((e: any) => ({ src: '', dst: e.id ?? null, volume: null })) }
+  }
 
   const vols = await d.fly('GET', `/apps/${src}/volumes`, t.src)
+  must(vols, `list volumes for ${src}`)
   const byId = new Map<string, any>((Array.isArray(vols.data) ? vols.data : []).map((v: any) => [v.id, v]))
   const image = `registry.fly.io/${opts.dstSandboxApp}:${opts.imageVer}`
   const result: ReplicateResult = { src, dst, machines: [] }
@@ -137,6 +154,7 @@ export async function replicateApp(
       const v = await d.fly('POST', `/apps/${dst}/volumes`, t.dst, {
         name: cfg.mounts[0].name ?? 'workspace', size_gb: size, region, encrypted: true,
       })
+      must(v, `create volume for ${dst}`)
       volume = v.data?.id ?? null
       if (!volume) throw new Error(`volume create failed for ${dst}`)
       for (const mt of cfg.mounts) mt.volume = volume
@@ -147,6 +165,7 @@ export async function replicateApp(
     if ('FLY_API_TOKEN' in env) env.FLY_API_TOKEN = t.dst
     cfg.env = env
     const made = await d.fly('POST', `/apps/${dst}/machines`, t.dst, { region, config: cfg })
+    must(made, `create machine for ${dst}`)
     result.machines.push({ src: m.id, dst: made.data?.id ?? null, volume })
   }
   return result
@@ -244,7 +263,10 @@ export async function parityReport(
   const out = []
   for (const p of pairs) {
     if (!isAppName(p.src) || !isAppName(p.dst)) continue
-    out.push({ ...p, replicated: (await listMachines(d, p.dst, t.dst)).length > 0 })
+    // A missing dest app answers 404: not replicated yet. Any other failure (bad token, outage) throws.
+    const r = await d.fly('GET', `/apps/${p.dst}/machines`, t.dst)
+    if (r.status !== 404) must(r, `list machines for ${p.dst}`)
+    out.push({ ...p, replicated: Array.isArray(r.data) && r.data.length > 0 })
   }
   return out
 }
