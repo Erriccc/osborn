@@ -39,6 +39,8 @@ import { randomUUID, randomBytes, createHmac } from 'node:crypto'
 import { dispatchFieldsOk, resolveDispatchTarget, spokePhoneNotice } from './dispatch.js'
 import { dispatchServers } from './dispatch-tool.js'
 import { founderServers } from './founder-tool.js'
+import { MailDrafts, mailBackendFromEnv } from './mail.js'
+import { mailServers } from './mail-tool.js'
 import { FounderAnswers, frontendFounderClient, unreadItems, getFounderQueueNote, type FounderItem } from './founder-queue.js'
 import { newCanvasKey, secretMatches, withCanvasKey, canvasRouteAllowed, ttsLineSig } from './canvas-key.js'
 import httpProxy from 'http-proxy'
@@ -3719,6 +3721,7 @@ async function main() {
   const founderAnswers = new FounderAnswers(
     { list: async (s) => founderClient()?.list(s) ?? null, answer: async (n, t) => founderClient()?.answer(n, t) ?? null },
     () => founderItems)
+  const mailDrafts = new MailDrafts(() => mailBackendFromEnv())  // #469: draft, read-back, send only on the very next spoken yes
   async function surfaceFounderQueue(): Promise<void> {
     try {
       const now = Date.now()
@@ -3742,7 +3745,7 @@ async function main() {
     } catch (err) { console.warn(`⚠️ Founder queue surfacing failed: ${(err as Error).message}`) }
   }
   setInterval(() => { void surfaceFounderQueue() }, 30_000).unref()
-  const hubTools = () => ({ ...dispatchServers(dispatchByName)(), ...founderServers(founderAnswers)() })
+  const hubTools = () => ({ ...dispatchServers(dispatchByName)(), ...founderServers(founderAnswers)(), ...mailServers(mailDrafts)() })
 
   // Backlog loop (#462), opt-in: OSBORN_BACKLOG_LOOP=on AND approval mode allow-all (the user already let tools run
   // without asking; a dispatch is an MCP call, so ask / auto-review never get here). Sends the next item this process
@@ -5133,7 +5136,7 @@ async function main() {
   // A demoted session's approval: the saved mode may answer it (never on a call); else it waits until the user switches back.
   function holdSlotPermission(slotId: string, inner: any, cwd: string, d: { toolName: string; input?: any; requestId: string }): void {
     // A demoted session still carries the hub's tools (dispatch, founder): never answered here, only by the user back in it.
-    const hubOnly = /^mcp__(dispatch|founder)__/.test(d.toolName)
+    const hubOnly = /^mcp__(dispatch|founder|mail)__/.test(d.toolName)
     if (!hubOnly && !inPhoneRoom() && isAlwaysAllowed(sessionAllows, d.toolName, d.input || {})) {
       console.log(`✅ Background ${slotId.slice(0, 8)} session always-allow: ${d.toolName}`)
       inner.respondToPermission(true, undefined, d.requestId)
@@ -8875,6 +8878,7 @@ async function main() {
 
   /** Spoken commands handled before the model turn: the phone actions, then "shh" (#587, any room; the gate's 'state' event tells the frontend). */
   function takeVoiceCommand(text: string): boolean {
+    mailDrafts.noteUserTurn(text)
     founderAnswers.noteUserTurn(text)  // #885: the confirm tool posts only after a yes that is the very next turn
     if (takePhoneVoiceAction(text)) return true
     if (isFilingQuestion(text)) {
