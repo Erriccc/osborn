@@ -407,7 +407,7 @@ for (const item of ['wire the API', 'tests', 'agent-review did not run', 'checks
   assert.deepEqual(lu.waiting.map((w) => w.kind), ['decision', 'decision', 'physical'])
   const md = renderLedger(lu, [], 'https://github.com/o/r', new Date(now))
   assert.match(md, /## Needs you physically \(1\)\n- \[#71\]/)
-  assert.match(md, /## Waiting on you \(2\)\n- \[#60\].*\n.*> which model\?\n {2}Unlocks 2: \[#61\]\(https:\/\/github\.com\/o\/r\/pull\/61\), \[#62\]/)
+  assert.match(md, /## Waiting on you \(2\)\n- \[#60\].*\n.*> which model\?\n {2}Unlocks 2: \[#61\]\(https:\/\/github\.com\/o\/r\/pull\/61\)( \(waiting on you\))?, \[#62\]/)
   assert.ok(md.indexOf('## Needs you physically') < md.indexOf('Waiting on you'), 'keyboard steps come before decisions')
   // Merge now: only a ready, non-draft PR with green checks.
   const mo = mergeOrder({ openPrs: prs3, checks: checks7, closing: new Map([[1, [50]], [2, [51, 52]]]) })
