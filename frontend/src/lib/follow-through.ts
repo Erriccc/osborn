@@ -112,5 +112,7 @@ export function mayFile(item: FollowUpItem, repoPrivate: boolean): boolean {
     const d = item.snapshot
     return !looksSecurityRelated([item.text, ...d.decisions, ...d.openQuestions, ...d.running].join('\n'))
   }
+  // A correction the user repeated across sessions (#845) files on the same terms, screened for security.
+  if (item.kind === 'correction') return !looksSecurityRelated(item.text)
   return isUserExplicit(item) && !looksSecurityRelated(item.text)
 }

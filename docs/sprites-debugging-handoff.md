@@ -510,7 +510,7 @@ docker run -p 8741:8741 \
 The entrypoint script (inlined in `Dockerfile.sandbox` via heredoc):
 1. **Symlinks `/root/.claude` → `/workspace/.claude`** so Claude credentials persist on the volume across container recreates
 2. **Pre-fills `~/.claude.json`** with onboarding-completed flags (suppresses Claude Code's interactive `hasCompletedOnboarding` prompt that would otherwise hang in headless containers)
-3. **Restores `CLAUDE_CODE_OAUTH_TOKEN`** from `/workspace/.claude/.oauth-token` if present (per-user OAuth survives machine recreation)
+3. **Restores `CLAUDE_CODE_OAUTH_TOKEN`** from `/workspace/.claude/.oauth-token` if present, and only when the machine config supplied none (per-user OAuth survives machine recreation; a token set on the machine config wins over it)
 4. `exec osborn` to launch the agent
 
 ### Why we ended up on Sprites instead
