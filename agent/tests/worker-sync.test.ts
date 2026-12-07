@@ -48,6 +48,17 @@ for (const f of readdirSync(join(dest, '.claude/agents'))) {
   for (const m of readFileSync(join(dest, '.claude/agents', f), 'utf8').matchAll(/`(agent\/plugin\/[^`]+)`/g)) assert.ok(existsSync(join(dest, m[1])), m[1])
 }
 
+// The real repo's synced roles must point only at files the sync copies.
+{
+  const real = join(root, 'real')
+  const repo = join(import.meta.dirname, '..', '..')
+  const rr = syncPaths(repo, real)
+  assert.ok(rr.agents.length > 0)
+  for (const f of readdirSync(join(real, '.claude/agents'))) {
+    for (const m of readFileSync(join(real, '.claude/agents', f), 'utf8').matchAll(/`(agent\/plugin\/[^`]+)`/g)) assert.ok(existsSync(join(real, m[1])), `${f}: ${m[1]}`)
+  }
+}
+
 // A worker that tracks a synced path is refused; otherwise the copies are excluded from git.
 const wk = join(root, 'wk')
 mkdirSync(wk)
