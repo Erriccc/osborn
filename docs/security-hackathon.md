@@ -55,4 +55,4 @@ Not possible from the repo, owner actions:
 
 ## Decisions
 
-**Credits, 100 US dollars** (confirmed by the owner in chat, recorded on #574). Credits buy agent runs on the project. Payout mechanism: not built; the ledger has no recipient field and no write path until #570. Cash would need a merchant-of-record provider and is not part of this run. The owner funds the pool before the event.
+**Credits, 100 US dollars** (the owner's `/agent` answer on #574). Credits buy agent runs on the project. Payout mechanism: not built; the ledger has no recipient field and no write path until #570. Cash would need a merchant-of-record provider and is not part of this run. The owner funds the pool before the event.
