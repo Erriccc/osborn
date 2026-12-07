@@ -862,7 +862,7 @@ export default function SettingsPage() {
       <CrossProjectRecall request={storeRequest} ready={!awaitingMachine} />
       <DonationCredits request={storeRequest} ready={!awaitingMachine} />
       {user && (
-        <SettingsRow label="Turbo" sublabel="Run all agents on a faster, lighter model">
+        <SettingsRow label="Turbo" sublabel="Run all agents, the steward and reviewer too, on a faster, lighter model">
           <Switch checked={turbo} onChange={handleTurboToggle} label="Toggle turbo mode" disabled={turboSaving} />
         </SettingsRow>
       )}
