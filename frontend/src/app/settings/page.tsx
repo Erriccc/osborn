@@ -13,6 +13,8 @@ import PhoneCalls from '@/components/settings/PhoneCalls'
 import ProjectFiling from '@/components/settings/ProjectFiling'
 import CrossProjectRecall from '@/components/settings/CrossProjectRecall'
 import DonationCredits from '@/components/settings/DonationCredits'
+import FeedList from '@/components/settings/FeedList'
+import { useFeedSubscription } from '@/lib/use-feed-subscription'
 import { AgentStore, ListState, SkillStore, SkillViewer, pill, rolesData, type NamedAgent, type RolesData } from '@/components/AgentStore'
 import { StoreBrowse } from '@/components/StoreBrowse'
 import { useUserAgents } from '@/lib/user-agents'
@@ -87,6 +89,7 @@ export default function SettingsPage() {
   const [skillsLoading, setSkillsLoading] = useState(true)
   const [skillsError, setSkillsError] = useState<string | null>(null)
   const storeRequest = useMemo(() => agentRequest(agentUrl), [agentUrl])
+  const feedSub = useFeedSubscription()
   const [syncToken, setSyncToken] = useState<string | null>(null)
   const [keysError, setKeysError] = useState<string | null>(null)
   const [dashSecrets, setDashSecrets] = useState<{ key: string; set: boolean; secret: boolean; masked: string; source: 'store' | 'env' | 'none' }[]>([])
@@ -869,6 +872,12 @@ export default function SettingsPage() {
     </SettingsSection>
   )
 
+  const FeedSection = user && (
+    <SettingsSection title="Feed" description="Open issues and PRs that match what you follow.">
+      <FeedList request={storeRequest} ready={!awaitingMachine} sub={feedSub.sub} save={feedSub.save} />
+    </SettingsSection>
+  )
+
   const EnvironmentSection = (
     <>
       <SettingsSection title="Environment" description="Where your agent runs and how it stays current.">
@@ -1245,7 +1254,7 @@ export default function SettingsPage() {
   const SECTION_BODIES: Record<SectionId, ReactNode> = {
     account: AccountSection,
     voice: VoiceSection,
-    preferences: PreferencesSection,
+    preferences: <>{PreferencesSection}{FeedSection}</>,
     environment: EnvironmentSection,
     keys: KeysSection,
     agents: AgentsSection,
