@@ -5,7 +5,7 @@ import { planStale, renderLedger, readStaleMarker, staleFacts } from '../../scri
 
 const sha = (c: string) => c.repeat(40)
 const iso = (t: number) => new Date(t).toISOString()
-const now = t0 + 3600e3
+const now = Date.parse("2026-01-01T00:00:00Z") + 3600e3
 const pr = (number: number, c: string, updated: number) => ({ number, headSha: sha(c), updated_at: iso(updated) })
 
 // An unchanged PR is skipped; a moved head, a later update, an old read or an unseen PR is read.
