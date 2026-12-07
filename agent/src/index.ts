@@ -3023,6 +3023,8 @@ async function main() {
     if (warmGraceTimer) { clearTimeout(warmGraceTimer); warmGraceTimer = null }
     if (warmWatchdog) { clearTimeout(warmWatchdog); warmWatchdog = null }
   }
+  // A session a switch left running in a slot (#832) that is still mid-turn.
+  const demotedBusy = (): boolean => slots.list().some(e => { const sl = slots.get(e.id); return !!sl?.demoted && !((sl.llm as any)?.busyState?.()?.idle ?? true) })
   // Called right after parkWarm, once the room teardown is armed.
   const keepWorkingAfterLeave = (): void => {
     if (!warmLLM) return
@@ -3044,7 +3046,7 @@ async function main() {
         armWarmTimers()
         return
       }
-      if (!(busy?.idle ?? true)) return
+      if (!(busy?.idle ?? true) || demotedBusy()) return
       stopKeepWorking()
       const mins = Math.max(1, Math.round((Date.now() - started) / 60000))
       console.log(`🏁 [KEEP-WORKING] finished after ~${mins} min — normal re-attach grace from here`)
@@ -5312,7 +5314,7 @@ async function main() {
       lastCompletedResearch = null
 
       // 3. Sub-agent rows of the closed session can't finish any more (a demoted one's still can).
-      if (plan.reason !== 'demote' && !plan.reattach && !slots.list().some(e => slots.get(e.id)?.demoted)) {
+      if (plan.reason !== 'demote' && !plan.reattach) {
         for (const d of statusManager.getActiveDispatches()) {
           statusManager.upsertDispatch(d.id, { dispatchState: 'failed' })
         }
@@ -7993,9 +7995,8 @@ async function main() {
         // Offered only when the hang-up will park the brain (the KEEP_WARM branch of
         // the disconnect handler) and it is working, not just waiting on an approval.
         const busy = (currentLLM as any)?.busyState?.()
-        const demotedBusy = slots.list().some(e => { const sl = slots.get(e.id); return sl?.demoted && !((sl.llm as any)?.busyState?.()?.idle ?? true) })
         const parks = KEEP_WARM && !activeMeetingBotId && !!warmParkKey(currentLLM as any)
-        await sendToFrontend({ type: 'busy_state', idle: ((busy?.idle ?? true) || !!busy?.permissionPending) && !demotedBusy, capMin: parks ? IDLE_EXIT_GRACE_MS / 60000 : 0, phone: isWatchBridgeEnabled() }, opts.sender)
+        await sendToFrontend({ type: 'busy_state', idle: ((busy?.idle ?? true) || !!busy?.permissionPending) && !demotedBusy(), capMin: parks ? IDLE_EXIT_GRACE_MS / 60000 : 0, phone: isWatchBridgeEnabled() }, opts.sender)
       }
       else if (data.type === 'keep_working') {
         keepWorkingRequested = true
