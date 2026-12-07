@@ -1,6 +1,6 @@
 // Client-safe half of org-migration.ts (no node imports): the stepper's step list and the delete gate.
 
-export const DELETE_OLD_WINDOW_MS = 7 * 24 * 3600 * 1000
+const DELETE_OLD_WINDOW_MS = 7 * 24 * 3600 * 1000
 
 /** The "delete old org" step opens only after a safety window since the cutover. */
 export function deleteOldGate(cutoverAt: string | null, now = Date.now(), windowMs = DELETE_OLD_WINDOW_MS): { open: boolean; opensAt: string | null } {

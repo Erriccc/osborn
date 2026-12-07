@@ -21,3 +21,9 @@ export async function pickGeminiModel(
   }
   return { model: null, tried }
 }
+
+// OpenRouter brain model (last provider tried): cheapest with tool use and image input; env override wins.
+export const DEFAULT_OPENROUTER_MODEL = 'anthropic/claude-haiku-5.5'
+export const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1'
+export const openRouterModel = (env: Record<string, string | undefined> = process.env): string =>
+  env.OSBORN_ENGINE_OPENROUTER_MODEL?.trim() || DEFAULT_OPENROUTER_MODEL
