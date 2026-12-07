@@ -13,7 +13,7 @@ import { acquireLock, releaseLock } from './content/lens-paths.js'
 import { fetchKnownIssues, postFollowThrough, type FollowThroughItem } from './follow-through-client.js'
 import { addFiledToday, filedToday, filerApiKey, filerDailyCap, runIssueFiler } from './issue-filer.js'
 import {
-  LOOPS_LOCK, LOOPS_LOCK_TTL_MS, appendLoopRecord, fileableLoops, getLoopsPath, loopKey, readLoopRecords, repoFromCwd,
+  FILEABLE_INFERRED_KINDS, LOOPS_LOCK, LOOPS_LOCK_TTL_MS, appendLoopRecord, fileableLoops, getLoopsPath, loopKey, readLoopRecords, repoFromCwd,
 } from './loops-ledger.js'
 import { orderForDispatch } from './project-backlog.js'
 import { osbornFrontendUrl } from './pushover.js'
@@ -64,17 +64,29 @@ function inGitCheckout(cwd: string): boolean {
 }
 
 /**
- * Where a project's follow-through goes: the cwd's own origin wins, then the project's linked repo (#685); a folder
+ * Where a project's follow-through goes: the project's linked repo (#685) wins, then the cwd's own origin (public projects only, #841); a folder
  * with neither falls back to the configured default (validated by the route, whose refusal the worker logs). The
- * default applies only outside a git checkout; an explicit link applies to any folder with no github.com origin.
+ * default applies only outside a git checkout.
  */
 export function filingRepo(cwd: string, deps: FlushDeps = {}): { repo?: string; via?: 'origin' | 'link' | 'default' } {
   const origin = (deps.repoFor ?? repoFromCwd)(cwd)
-  if (origin) return { repo: origin, via: 'origin' }
   const linked = (deps.linkedRepo ?? readProjectLink)(cwd)
+  // The user's confirmed link wins, even over the origin (#841). A public project with no link already chose to file
+  // (the Privacy chip, an earlier release), so its origin files; an origin never files before either (see `filingOffer`).
   if (linked) return { repo: linked, via: 'link' }
+  if (origin) return (deps.publicSince ?? readPublicSince)(cwd) ? { repo: origin, via: 'origin' } : {}
   const fallback = inGitCheckout(cwd) ? undefined : deps.defaultRepo ?? (process.env.OSBORN_FOLLOW_THROUGH_DEFAULT_REPO?.trim() || undefined)
   return fallback ? { repo: fallback, via: 'default' } : {}
+}
+
+/**
+ * The one-time "file this project's items to <repo>?" offer (#841): the cwd's github.com origin when the project has
+ * no stored link and is not yet public; a linked project is never offered another repo. Served by `filingState` as `offer`.
+ * An origin files only after a link is saved or the project is public (`filingRepo`), so the yes (`POST /project-filing {repo}` or `{mode: 'public'}`, the spoken yes) saves the link; no yes, no filing.
+ */
+export function filingOffer(cwd: string, deps: FlushDeps = {}): string | undefined {
+  if ((deps.linkedRepo ?? readProjectLink)(cwd) || (deps.publicSince ?? readPublicSince)(cwd)) return undefined
+  return (deps.repoFor ?? repoFromCwd)(cwd)
 }
 
 export async function flushSession(sessionId: string, cwd: string, deps: FlushDeps = {}): Promise<{ status: FlushStatus; filed: number; repo?: string; via?: 'origin' | 'link' | 'default'; detail?: string }> {
@@ -99,7 +111,7 @@ export async function flushSession(sessionId: string, cwd: string, deps: FlushDe
     const repoKey = repo.toLowerCase()
     const heldHere = new Set(records.filter((r) => r.kind === 'held' && r.repo?.toLowerCase() === repoKey).map((r) => r.id))
     const repoPublic = heldHere.size > 0
-    const items = orderForDispatch(open.filter((i) => !(repoPublic && i.source !== 'explicit' && i.kind !== 'tested_change' && i.kind !== 'tangent') && !heldHere.has(i.id)))
+    const items = orderForDispatch(open.filter((i) => !(repoPublic && i.source !== 'explicit' && !FILEABLE_INFERRED_KINDS.has(i.kind)) && !heldHere.has(i.id)))
       .slice(0, MAX_BATCH)
     if (!items.length) return { status: 'nothing', filed: 0 }
     const syncToken = deps.syncToken ?? process.env.OSBORN_SYNC_TOKEN
