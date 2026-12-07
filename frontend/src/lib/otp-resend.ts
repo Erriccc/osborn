@@ -8,8 +8,8 @@ const CODE_REJECTED_MESSAGE = 'That code did not work. Codes expire, and a new r
 const VERIFY_FAILED_MESSAGE = 'Could not check the code. Try again.'
 const CODE_LIMIT_MESSAGE = 'Email codes are used up for now. Continue with Google instead, or try again later.'
 const NETWORK_MESSAGE = 'Could not reach the server. Check your connection and try again.'
-const OAUTH_FAILED_MESSAGE = 'Sign-in did not finish. Try again, or use an email code.'
-const OAUTH_DENIED_MESSAGE = 'Sign-in was cancelled. Try again, or use an email code.'
+const OAUTH_FAILED_MESSAGE = 'Sign-in did not finish. Try again.'
+const OAUTH_DENIED_MESSAGE = 'Sign-in was cancelled. Try again.'
 const OAUTH_NO_EMAIL_MESSAGE = 'The sign-in provider did not share an email address. Use an email code instead.'
 
 type AuthErr = { status?: number; code?: string; name?: string; message?: string } | null | undefined

@@ -65,7 +65,7 @@ export default function EmailOtpLogin({ supabase, onOAuthStart }: { supabase: Su
     codeRef.current?.focus()
   }
 
-  const googleButton = codesUsedUp && <OAuthSignInButton supabase={supabase} provider="google" onStart={onOAuthStart} />
+  const googleButton = codesUsedUp && <OAuthSignInButton supabase={supabase} provider="google" onStart={() => { setError(null); onOAuthStart?.() }} />
 
   async function verify(value: string) {
     if (value.length < 6 || verifying) return
