@@ -445,11 +445,26 @@ for (const item of ['wire the API', 'tests', 'agent-review did not run', 'checks
   assert.deepEqual(lw.waiting.map((w) => [w.number, w.epic, w.sameEpic]), [[201, 200, [302, 303]], [202, 200, [301, 303]]])
   const md = renderLedger(lw, [], 'https://github.com/o/r', new Date(now))
   assert.match(md, /## Waiting on you \(2\)\n\*\*Epic \[#200\]\(https:\/\/github\.com\/o\/r\/issues\/200\) Ledger epic\*\* \(2 waiting\)\n- \[#201\]/)
-  assert.match(md, /Unlocks 1: \[#301\][^\n]*\n {2}Same epic, open PRs: \[#302\]\([^)]*\), \[#303\]/)
+  assert.match(md, /Unlocks 1: \[#301\][^\n]*\n {2}Same epic, open PRs: \[#302\]\([^)]*\) \([^)]*\), \[#303\]/)
   // The reply to an owner /agent on an issue ends with the PRs and issues linked to it.
   const mp = [{ number: 290, title: 'Earlier piece', body: 'Refs #201', merged_at: d(2) }]
   assert.equal(relatedToIssue(201, { items: its, openPrs: ps, mergedPrs: mp }), 'Related to #201:\n- PRs that refer to it: #290 (merged) Earlier piece; #301 (open) PR 301\n- Linked issues: #200 Ledger epic')
   assert.equal(relatedToIssue(200, { items: its, openPrs: ps, mergedPrs: [] }), 'Related to #200:\n- PRs that refer to it: #303 (open) PR 303\n- Linked issues: #201 First piece; #202 Second piece')
   assert.equal(relatedToIssue(77, { items: its, openPrs: ps }), 'Related to #77:\n- PRs that refer to it: none\n- Linked issues: none')
+}
+// Two-way (#783): an issue row shows each open PR's status; a PR's note quotes the open questions on its related issues; an answered one clears.
+{
+  const its = [issue(200, 'Ledger epic', 20), { ...issue(201, 'First piece', 9), body: 'Part of #200' }]
+  const ps = [pr(301, { head: { ref: 'auto/201-a', sha: 's301' } })]
+  const cm = { 201: [c('github-actions[bot]', 'Question for owner: keep the old order?', 3)] }
+  const lw = ledger({ items: its, openPrs: ps, comments: cm, checks: { s301: green } })
+  const e = lw.order.find((x) => x.number === 301)!
+  assert.deepEqual(e.asks, [{ number: 201, text: 'keep the old order?' }], 'the issue question shows on its PR')
+  assert.match(planNotes(lw.order, {}).find((n) => n.pr === 301)!.body, /Open on issues: #201 "keep the old order\?"\./)
+  assert.match(renderLedger(lw, [], 'https://github.com/o/r', new Date(now)), /Unlocks 1: \[#301\]\([^)]*\) \((?:not ready|waiting|ready|draft)[^)]*\)/, 'the issue row names the PR status')
+  // The owner answers on another item, naming the issue: the row retires and the PR note no longer carries it.
+  const ans = ledger({ items: its, openPrs: ps, comments: { ...cm, 202: [c('Erriccc', 'Answers #201: yes keep it', 1)] }, checks: { s301: green } })
+  assert.deepEqual(ans.order.find((x) => x.number === 301)!.asks, [], 'an answered question clears from the PR')
+  assert.doesNotMatch(planNotes(ans.order, {}).find((n) => n.pr === 301)!.body, /Open on issues/)
 }
 console.log('issue-sweep ok')
