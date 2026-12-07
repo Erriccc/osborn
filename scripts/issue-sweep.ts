@@ -384,7 +384,7 @@ export function renderLedger(l, duplicates: number[][], url = `https://github.co
   const verb = { restart: 'restarted', rework: 'sent to redo on fresh main', update: 'updated from main', supersede: 'closed' }
   const acted = (l.acted ?? []).map((a) => `- ${link(a.number, true)} ${t(a.title)}: ${verb[a.action] ?? a.action} (${quote(a.sig)})`)
   // A PR the sweep would restart but did not, because the installation's API budget is low or this run's dispatch cap was used: its own state, not stalled.
-  const limited = (l.rateLimited ?? []).map((a) => `- ${link(a.number, true)} ${t(a.title)}: **waiting on the GitHub API rate limit** (${verb[a.action] ?? a.action} next run, ${quote(a.sig)})`)
+  const limited = (l.rateLimited ?? []).map((a) => `- ${link(a.number, true)} ${t(a.title)}: **deferred** (at most 3 restarts per run, or the GitHub API budget is low; ${verb[a.action] ?? a.action} next run, ${quote(a.sig)})`)
   const left = l.leftovers.map((x) => `### ${link(x.number)} ${t(x.title)}\n${x.openPr ? `**blocked by ${link(x.openPr, true)}** (open PR)` : '**no open PR**: comment `/agent` on the issue to continue'}. Merged with Refs: ${x.prs.map((n) => link(n, true)).join(', ')}\n${x.items.map((s) => `- [ ] ${s}`).join('\n')}`)
   const dupes = duplicates.map((g) => `- ${g.map((n) => link(n)).join(' ')}`)
   // A long section folds so the issue reads on a phone; the count stays in its header.

@@ -34,7 +34,8 @@ permissions: {}
 jobs:
   target:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # ghr below may wait out a rate limit (up to 6 tries of 15 minutes), so this cannot be the usual 5.
+    timeout-minutes: 100
     permissions:
       pull-requests: read
       issues: read
@@ -69,7 +70,7 @@ jobs:
             printf '%s\n' "$out"
           }
           pending() {
-            gh api -X POST "repos/$GH_REPO/statuses/$SHA" -f state=pending -f context=agent-review -f description="waiting on the GitHub API rate limit; re-run when it resets" --silent || true
+            gh api -X POST "repos/$GH_REPO/statuses/$SHA" -f state=pending -f context=agent-review -f description="waiting on the GitHub API rate limit; re-run the workflow or push when it resets (nothing re-runs it by itself)" --silent || true
             echo "Rate limited: left agent-review pending."; exit 0
           }
           # A dispatch runs this file from the ref it names: only main's copy reviews.

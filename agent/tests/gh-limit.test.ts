@@ -59,7 +59,7 @@ assert.equal(planStale({ prs: [pr(100), pr(101)], now, owner: 'Erriccc' }).actio
 const md = renderLedger({ waiting: [], leftovers: [], budget: budgetLine({ limit: 5000, remaining: 90, reset: 1700000000e3 }, true), rateLimited: burst.deferred.slice(0, 1) }, [])
 assert.match(md, /GitHub API budget: 90 of 5000 left/)
 assert.match(md, /Waiting on the rate limit \(1\)/)
-assert.match(md, /waiting on the GitHub API rate limit/)
+assert.match(md, /\*\*deferred\*\* \(at most 3 restarts per run/)
 assert.doesNotMatch(md, /waiting on you\*\*/)
 
 console.log('gh-limit: ok')

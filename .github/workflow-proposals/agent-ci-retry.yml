@@ -149,7 +149,7 @@ jobs:
           # A check that failed only on a GitHub API rate limit (#980) is not a failed try: no fix run, no comment; the rerun job
           # starts the failed jobs again once the budget resets.
           gh run view "$RUN_ID" --log-failed > "$RUNNER_TEMP/limit-probe.log" 2>&1 || true
-          if grep -qiE 'API rate limit (already )?exceeded|secondary rate limit' "$RUNNER_TEMP/limit-probe.log"; then
+          if grep -qiE 'gh: .*rate limit.*\(HTTP (403|429)\)|GitHub API rate limit, resets' "$RUNNER_TEMP/limit-probe.log"; then
             echo "$WORKFLOW failed on a GitHub API rate limit: not a failed try."
             echo "limited=true" >> "$GITHUB_OUTPUT"
             exit 0
