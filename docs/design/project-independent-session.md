@@ -63,9 +63,9 @@ A live call is tied to one project's chat page (`/chat?session=...`). To see the
 4. Retitle and cross-project listing.
 5. #584.
 
-## Decisions (owner, 2026-12-07, #100)
+## Decisions (owner, 2026-12-07, answered on #100 for #580)
 
-- **Verbatim pass-through after a hop: yes.** "Like I said in the other project" works by passing the last utterance(s) verbatim to the new project's session, never a summary. **Privacy mode (#663) is a hard dependency:** the pass-through runs only when privacy mode allows it. With an incognito or private project on either side, nothing carries across, and Osborn says it has nothing from the other project. Not built yet: it is a part of step 3 (hop command), which must read both projects' modes first.
+- **Verbatim pass-through after a hop: yes.** "Like I said in the other project" works by passing the last utterance(s) verbatim to the new project's session, never a summary. **Privacy mode (#663) is a hard dependency, and it is off by default:** every project starts incognito, so nothing carries across until both projects are in public mode. The pass-through also obeys the recall-scope setting (#657, `crossProjectRecall`, `recallScope` / `rowInScope`): it runs only when both gates allow it, so #657 stays the one rule for whether text crosses projects and #663 adds the public-mode requirement on top. With an incognito project on either side, nothing carries across, and Osborn says it has nothing from the other project. Not built yet: it is a part of step 3 (hop command), which must read both projects' modes first.
 - **`OSBORN_MAX_BG_SLOTS` stays at 2.** Not dropped to 1.
 
 ## Rescope: background work goes out to the GitHub issue-agent path
@@ -80,12 +80,12 @@ Direction: the voice session stays on conversation and hands work down to agents
 | Parallel clusters of related issues (`/agent each`) | Short read-only lookups answered in the same call |
 
 Rules that follow from it:
-- Out is the default only for a public-mode project with a linked repo; otherwise the slot path is used, and the cap of 2 applies to it alone.
-- The voice session files the issue (the existing follow-through and filer path), tells the user in one line, and hears the result back as a `[NOTIFICATION]` from the PR or hand-off, not a held seat.
+- Out is available only for a public-mode project with a linked repo (whether it is automatic or offered first is the open question below); otherwise the slot path is used, and the cap of 2 applies to it alone.
+- The voice session files the issue, tells the user in one line, and hears the result back as a `[NOTIFICATION]` from the PR or hand-off, not a held seat. Filing needs an immediate flush (`flushSession` otherwise runs only at flush points, and the issue filer may skip or merge an item) or a direct file through the follow-through route. The run starts with an owner `/agent` comment posted through the frontend, the way `founder-queue.ts` posts its answer, because a cloud session posts no GitHub text.
 - Approvals stay the owner's: the worker opens drafts, never merges.
 - A slot is never used to wait on a worker.
 
-What this needs (not built): a voice "hand this to the agents" action that files an issue and starts a run on it, a way for the result to reach `reportSlotWhenIdle`'s notice path, and a rule for which tasks qualify. Open for the owner: should "out" be automatic for a qualifying task, or always a spoken offer first? Recommended default: offer first, because a run costs money and time the user did not ask for.
+What this needs (not built): a voice "hand this to the agents" action that files an issue and starts a run on it, a way for the result to reach the user by extending the founder-queue path (`surfaceFounderQueue`, #885) or the work ledger's `surfaceUndelivered` (not `reportSlotWhenIdle`, which polls a slot's `busyState()` and a worker is not a slot), and a rule for which tasks qualify. Open for the owner: should "out" be automatic for a qualifying task, or always a spoken offer first? Recommended default: offer first, because a run costs money and time the user did not ask for.
 
 ## First experiment
 
