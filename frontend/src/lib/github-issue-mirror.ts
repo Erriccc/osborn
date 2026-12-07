@@ -306,7 +306,7 @@ const KIND_LABEL: Record<string, string> = {
   dispatch_started: 'Unfinished agent run', dispatch_severed: 'Unfinished agent run',
   question: 'Unanswered question', permission_pending: 'Approval never given', permission_settled: 'Approval never given',
   slot_refused: 'Refused background session', queued: 'Queued, not started',
-  budget_denied: 'Work cut off', steward_block: 'Blocked change', plan_file: 'Plan file', tested_change: 'Tested change', open_loop: 'Open item',
+  budget_denied: 'Work cut off', steward_block: 'Blocked change', plan_file: 'Plan file', tested_change: 'Tested change', open_loop: 'Open item', correction: 'Repeated correction',
 }
 
 // Pure: shape the inert follow-up issue.
