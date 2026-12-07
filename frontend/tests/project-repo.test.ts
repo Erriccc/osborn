@@ -31,6 +31,7 @@ const mkBuilder = (table: string) => {
     maybeSingle: async () => ({ data: rows()[0] ?? null, error: null }),
     single: async () => ({ data: rows()[0] ?? null, error: null }),
     upsert: (row: any) => { pending = () => { writes++; links = links.filter((r) => !(r.user_id === row.user_id && r.project_id === row.project_id)); links.push(row) }; return b },
+    update: (patch: any) => { pending = () => { writes++; for (const r of rows()) Object.assign(r, patch) }; return b },
     insert: (row: any) => { pending = () => { writes++; links.push(row) }; return b },
     then: (res: any, rej: any) => { try { if (pending) { pending(); return Promise.resolve({ data: null, error: null }).then(res, rej) } return Promise.resolve({ data: rows(), error: null }).then(res, rej) } catch (e) { return Promise.reject(e).then(res, rej) } },
   }
@@ -154,12 +155,14 @@ async function main() {
     ok(links.length === 0, 'nothing linked')
   })
 
-  await t('a project linked to one repo cannot be linked to a different one (409 already linked)', async () => {
+  await t('a linked project can be relinked by a confirmed, authorized confirm; a refused repo leaves the link', async () => {
     reset()
     await post({ action: 'confirm', projectId: PID, repo: 'acme/widgets', confirmed: true })
+    const no = await post({ action: 'confirm', projectId: PID, repo: 'acme/readonly', confirmed: true })
+    ok(no.status === 403 && links[0].github_repo === 'acme/widgets', JSON.stringify(no))
     const r = await post({ action: 'confirm', projectId: PID, repo: 'acme/other', confirmed: true })
-    ok(r.status === 409 && r.body.error === 'already linked', JSON.stringify(r))
-    ok(links.length === 1 && links[0].github_repo === 'acme/widgets', 'link unchanged')
+    ok(r.status === 200 && r.body.repo === 'acme/other', JSON.stringify(r))
+    ok(links.length === 1 && links[0].github_repo === 'acme/other', 'link replaced, still one row')
   })
 
   await t('a non-repo folder: suggest, one confirmation, then linked (a git project is separate)', async () => {

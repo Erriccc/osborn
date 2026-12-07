@@ -4,7 +4,7 @@ import { validRepo } from '@/lib/follow-through'
 import { authorizeAccount, authorizeRepo } from '@/lib/follow-through-auth'
 import { bearerToken } from '@/lib/sync-token-auth'
 import { serviceClient } from '@/lib/sandbox-claims'
-import { insertLink, linkedRepo, rankCandidates, validProjectId, validRepoName } from '@/lib/project-repo'
+import { insertLink, linkedRepo, replaceLink, rankCandidates, validProjectId, validRepoName } from '@/lib/project-repo'
 
 /**
  * POST /api/project-repo — a project's GitHub repo link for follow-through filing (#653).
@@ -62,9 +62,10 @@ export async function POST(request: Request) {
 
   if (action === 'confirm') {
     const repo = body.repo as string
-    if (current) return current.toLowerCase() === repo.toLowerCase() ? json({ linked: true, repo: current }) : json({ error: 'already linked' }, 409)
+    if (current && current.toLowerCase() === repo.toLowerCase()) return json({ linked: true, repo: current })
     const access = await authorizeRepo(repo)
     if ('refusal' in access) return access.refusal
+    if (current) return (await replaceLink(admin, userId, projectId, repo)) ? json({ linked: true, repo, relinked: true }) : json({ error: 'unavailable' }, 503)
     const r = await insertLink(admin, userId, projectId, repo)
     if (r === 'conflict') return json({ error: 'already linked' }, 409)
     if (r === 'failed') return json({ error: 'unavailable' }, 503)

@@ -99,7 +99,7 @@ export const SECURITY_RE = /\b(security|vulnerabilit\w*|exploit\w*|cves?(?:-\d+)
 /**
  * Which items a public (or unknown-visibility) repo may receive: the user's own explicit asks from the mic, a tested
  * change (#373) and a parked tangent (#884). Security is not judged here: the route also holds whatever
- * `securityHeld` (security-hold.ts) returns. A private repo takes every item.
+ * `securityScreen` (security-hold.ts) holds or leaves unjudged. A private repo takes every item.
  */
 export function mayFile(item: FollowUpItem, repoPrivate: boolean): boolean {
   if (repoPrivate) return true

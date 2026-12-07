@@ -73,3 +73,13 @@ export async function insertLink(admin: any, userId: string, projectId: string, 
   if (now === null || now === undefined) return 'failed'
   return now.toLowerCase() === repo.toLowerCase() ? 'linked' : 'conflict'
 }
+
+/** Points an existing link at another repo; the caller has checked access to it. */
+export async function replaceLink(admin: any, userId: string, projectId: string, repo: string): Promise<boolean> {
+  try {
+    const { error } = await admin.from('project_repos').update({ github_repo: repo }).eq('user_id', userId).eq('project_id', projectId)
+    return !error
+  } catch {
+    return false
+  }
+}

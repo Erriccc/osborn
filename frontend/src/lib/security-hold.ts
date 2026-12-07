@@ -8,7 +8,7 @@ import type { FollowUpItem } from './github-issue-mirror'
 import { LOW_REASONING, resolveTextProvider } from './model-provider'
 
 /** Wider than SECURITY_RE: anything that may touch accounts, access, secrets or data exposure. */
-const WIDE_RE = /\b(?:passwords?|passwd|credentials?|secrets?|tokens?|2fa|mfa|auth\w*|log[- ]?in bypass|bypass(?:es|ed|ing)? (?:the )?(?:log[- ]?in|sign[- ]?in)|skip(?:s|ped|ping)? (?:the )?(?:log[- ]?in|sign[- ]?in)|\w*injection|saniti[sz]\w*|malware|backdoors?|phishing|ransomware|brute[- ]?forc\w*|pen-?test\w*|permissions?|access control|encrypt\w*|decrypt\w*|certificates?|session hijack\w*|hijack\w*|takeovers?|take(?:s|n)? over|taking over|took over|unauthenticated|unauthori[sz]ed|public buckets?|cors|csp|rls|leak\w*|breach\w*|disclos\w*|private keys?|ssh keys?|env files?|impersonat\w*|spoof\w*|admin\w*|anyone can|other (?:users?|people|accounts?)'?s?'? (?:data|accounts?|files?|messages?|sessions?)|denial of service|ddos)\b/i
+const WIDE_RE = /\b(?:passwords?|passwd|credentials?|secrets?|tokens?|2fa|mfa|auth(?:n|z|enticat\w*|oriz\w*)?|log[- ]?in bypass|bypass(?:es|ed|ing)? (?:the )?(?:log[- ]?in|sign[- ]?in)|skip(?:s|ped|ping)? (?:the )?(?:log[- ]?in|sign[- ]?in)|\w*injection|saniti[sz]\w*|malware|backdoors?|phishing|ransomware|brute[- ]?forc\w*|pen-?test\w*|permissions?|access control|encrypt\w*|decrypt\w*|certificates?|session hijack\w*|hijack\w*|takeovers?|take(?:s|n)? over|taking over|took over|unauthenticated|unauthori[sz]ed|public buckets?|cors|csp|rls|leak\w*|breach\w*|disclos\w*|private keys?|ssh keys?|env files?|impersonat\w*|spoof\w*|admin\w*|anyone can|other (?:users?|people|accounts?)'?s?'? (?:data|accounts?|files?|messages?|sessions?)|denial of service|ddos)\b/i
 const DOT_ENV_RE = /(?:^|[^\w])\.env\b/i
 
 /** Every string of an item that could carry the risky wording: text, tested-change detail, tangent snapshot. */
@@ -58,11 +58,6 @@ function parseAnswer(answer: unknown, count: number): { safe: Set<number>; hold:
     ;(m[2] === 'SAFE' ? safe : hold).add(n)
   }
   return { safe, hold }
-}
-
-/** The 1-based item numbers the answer releases; an unusable answer releases nothing. */
-export function parseVerdicts(answer: unknown, count: number): Set<number> {
-  return parseAnswer(answer, count)?.safe ?? new Set()
 }
 
 export const CLASSIFIER_TIMEOUT_MS = 6_000

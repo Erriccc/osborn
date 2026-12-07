@@ -12,7 +12,7 @@ export type LinkPending =
   | { kind: 'server-link'; projectId: string; repo: string }
   | { kind: 'server-create'; projectId: string; name: string }
 
-export interface LinkStatus { linked?: boolean; repo?: string; projectId?: string }
+export interface LinkStatus { linked?: boolean; repo?: string }
 export interface LinkCandidate { repo: string; private?: boolean; reason?: 'origin' | 'name' | 'other' }
 export interface LinkSuggestion { linked?: boolean; repo?: string; candidates?: LinkCandidate[] }
 
@@ -27,7 +27,7 @@ function repoNameFor(name: string): string {
  * What to say for a project with no confirmed link, and the change a spoken yes makes. Linked: nothing. A suggested
  * repo (the origin, or one named like the project): link it. None: create a new private repo named after the project.
  */
-export function planLinkOffer(status: LinkStatus, suggestion: LinkSuggestion | null | undefined, name: string, projectId = status?.projectId ?? ''): { say: string; pending?: LinkPending } {
+export function planLinkOffer(status: LinkStatus, suggestion: LinkSuggestion | null | undefined, name: string, projectId = ''): { say: string; pending?: LinkPending } {
   if (status?.linked || suggestion?.linked) return { say: '' }
   const candidate = (suggestion?.candidates ?? []).find((c) => c && typeof c.repo === 'string' && isRepoSlug(c.repo) && c.reason !== 'other')
   if (candidate) {

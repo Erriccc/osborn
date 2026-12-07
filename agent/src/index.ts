@@ -421,10 +421,10 @@ function applyProjectFiling(dir: string, c: { mode: ProjectMode } | { repo: stri
     if (!isRepoSlug(c.repo)) return { ok: false, status: 400, error: 'repo must look like owner/name' }
     if (!writeProjectMode(dir, 'public', undefined, undefined, c.repo)) return { ok: false, status: 500, error: 'config.yaml could not be written' }
   } else {
-    // Public with no link: the folder's own origin is the offered repo, and this yes confirms it (saved as the link).
+    // Public needs a repo to file to (a local link or the origin); the server link itself is confirmed through {repo}.
     const offered = c.mode === 'public' ? filingState(dir) : undefined
-    if (offered && !offered.repo && !offered.offer) return { ok: false, status: 409, error: 'no repo to file to: confirm one first' }
-    if (!writeProjectMode(dir, c.mode, undefined, undefined, offered && !offered.repo ? offered.offer : undefined)) return { ok: false, status: 500, error: 'config.yaml could not be written' }
+    if (offered && !offered.repo) return { ok: false, status: 409, error: 'no repo to file to: confirm one first' }
+    if (!writeProjectMode(dir, c.mode)) return { ok: false, status: 500, error: 'config.yaml could not be written' }
   }
   console.log(`🕶️ Project filing: ${JSON.stringify(filingState(dir))}`)
   return { ok: true }
@@ -972,7 +972,10 @@ function startApiServer(workingDir: string, port: number): void {
       const dir = projectDirHook?.() ?? workingDir
       if (req.method === 'GET') {
         if (storeRefused(true)) return
-        return reply(200, { ...filingState(dir), dir })
+        // `repo` is the server's confirmed link; the origin or local link is only `offer` (#653).
+        const { repo: _suggested, via: _via, ...state } = filingState(dir)
+        const linked = await linkedFilingState(dir)
+        return reply(200, { ...state, ...(linked.repo ? { repo: linked.repo } : {}), ...(!linked.repo && _suggested && !state.offer ? { offer: _suggested } : {}), dir })
       }
       if (req.method !== 'POST') return reply(405, { error: 'method not allowed' })
       if (storeRefused()) return
@@ -8728,7 +8731,7 @@ async function main() {
       sayLine(line)
       return 'offered'
     }
-    const plan = planLinkOffer({ linked: false, projectId }, sug.data as any, name, projectId)
+    const plan = planLinkOffer({ linked: false }, sug.data as any, name, projectId)
     if (!plan.say) return 'linked'
     if (plan.pending) filingPending = { change: plan.pending, dir, expires: Date.now() + 60_000, ...(o.andPublic ? { andPublic: true } : {}) }
     if (!o.ask) void sendToFrontend({ type: 'system', text: plan.say })
