@@ -88,10 +88,17 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
+      # Conditional requests (#980): the etags of the lists and objects the sweep reads. An unchanged one answers 304, which costs no rate limit.
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/etags
+          key: ledger-etags-${{ github.run_id }}
+          restore-keys: ledger-etags-
       # Stale PR actions only on the hourly or manual run; a merge-triggered run keeps the marker.
       - name: Rewrite the Backlog ledger issue
         id: ledger
         env:
+          OSBORN_ETAG_DIR: ${{ runner.temp }}/etags
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPO: ${{ github.repository }}
           OWNER: Erriccc

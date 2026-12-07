@@ -56,8 +56,8 @@ export const callsSpent = () => spent
 export const overCap = (cap = CALL_CAP) => spent >= cap
 
 /** The line the ledger shows: what this window read and what it saved. */
-export const batchLine = ({ read, skipped, deferred, calls }: { read: number; skipped: number; deferred: number; calls: number }) =>
-  `Batch (5-minute window): ${read} PR${read === 1 ? '' : 's'} read in full, ${skipped} unchanged and skipped (about ${skipped * CALLS_PER_PR_READ} calls saved), ${deferred} left for the next window; ${calls} API calls this run`
+export const batchLine = ({ read, skipped, deferred, calls, notModified = 0 }: { read: number; skipped: number; deferred: number; calls: number; notModified?: number }) =>
+  `Batch (5-minute window): ${read} PR${read === 1 ? '' : 's'} read in full, ${skipped} unchanged and skipped (about ${skipped * CALLS_PER_PR_READ} calls saved), ${deferred} left for the next window; ${calls} API calls this run${notModified ? `, ${notModified} more answered 304 (free)` : ''}`
 
 /** The seen record after a sweep: the PRs read this time (idle under a day) and the earlier records still current. */
 export function recordSeen({ prs, read, seen = {} as Record<string, Seen>, now = Date.now() }: { prs: Pr[]; read: number[]; seen?: Record<string, Seen>; now?: number }): Record<string, Seen> {

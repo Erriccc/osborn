@@ -7,6 +7,7 @@ import { terms } from '../agent/src/stopwords.js'
 import { CLAIMED_LABEL, claimState, refs, branchIssue, labelNames, openPrRefs, liveBranchIssues, mentionedBy } from '../agent/src/claim.js'
 import { FOLLOW_THROUGH_LABEL, REPO } from '../frontend/src/lib/github-issue-mirror.js'
 import { planReads, readSeen, seenMarker, recordSeen, countCall, callsSpent, overCap, batchLine } from './batch-window.js'
+import { fromNode, readPrFacts, etagGet, fileStore, ghExec } from './gh-batch.js'
 import { RateLimitError, isLimitError, withBackoff, readBudget, budgetLine, LOW_BUDGET, FLOOR_BUDGET, MAX_STALE_DISPATCH } from './gh-limit.js'
 
 export const DAY = 864e5
@@ -792,7 +793,7 @@ export const liveAgentRuns = () => ['queued', 'in_progress', 'waiting', 'pending
   gh(`repos/${REPO}/actions/workflows/issue-agent.yml/runs?status=${st}&per_page=100`).flatMap((p) => p.workflow_runs ?? []))
 
 /** Facts planStale needs for every open PR; full detail (commits, runs, mergeability) only for agent PRs. */
-function staleFacts(openPrs: any[], states: Record<string, Record<string, string> | null>, toRead: Set<number> = new Set(openPrs.map((p) => p.number)), readDone: number[] = []) {
+function staleFacts(openPrs: any[], states: Record<string, Record<string, string> | null>, toRead: Set<number> = new Set(openPrs.map((p) => p.number)), readDone: number[] = [], facts: Map<number, ReturnType<typeof fromNode>> | null = null) {
   const required = tryGh(() => gh(`repos/${REPO}/rules/branches/main`), [])
     .filter((r) => r.type === 'required_status_checks').flatMap((r) => (r.parameters?.required_status_checks ?? []).map((c) => c.context))
   const day3 = new Date(Date.now() - 3 * DAY).toISOString().slice(0, 10)
@@ -809,7 +810,8 @@ function staleFacts(openPrs: any[], states: Record<string, Record<string, string
     // A PR the batch left out (unchanged since the last read, over the per-sweep read cap, or past the call cap) keeps its checks only: no action is planned for it this window.
     if (!toRead.has(p.number) || overCap()) return facts
     readDone.push(p.number)
-    const full = tryGh(() => ghOne(`repos/${REPO}/pulls/${p.number}`), {} as any)
+    const g = facts?.get(p.number)
+    const full = g ? { merged: g.merged, state: g.state, mergeable: g.mergeable } : tryGh(() => ghOne(`repos/${REPO}/pulls/${p.number}`), {} as any)
     const titled = (kind: string) => agentRuns.filter((r) => runFor(r.display_title, p.number, [kind]))
     const runs = [...tryGh(() => gh(`repos/${REPO}/actions/runs?branch=${encodeURIComponent(p.head.ref)}&per_page=100`), []).flatMap((x) => x.workflow_runs ?? []),
       ...agentRuns.filter((r) => runFor(r.display_title, p.number))].map(run)
@@ -818,11 +820,19 @@ function staleFacts(openPrs: any[], states: Record<string, Record<string, string
       state: full.merged ? 'merged' : full.state ?? p.state,
       conflict: typeof full.mergeable === 'boolean' ? !full.mergeable : null,
       behindBy: tryGh(() => ghOne(`repos/${REPO}/compare/${encodeURIComponent(p.base?.ref ?? 'main')}...${p.head.sha}`).behind_by ?? 0, 0),
-      commits: tryGh(() => gh(`repos/${REPO}/pulls/${p.number}/commits?per_page=100`), []),
+      commits: g ? g.commits : tryGh(() => gh(`repos/${REPO}/pulls/${p.number}/commits?per_page=100`), []),
       runs, continues: titled('Continue').length, reworks: titled('Rework').length,
     }
   })
 }
+
+const graphql = (query: string) => withBackoff(() => {
+  countCall()
+  const [owner, name] = REPO.split('/')
+  return JSON.parse(execFileSync('gh', ['api', 'graphql', '-f', `query=${query}`, '-F', `o=${owner}`, '-F', `n=${name}`], { encoding: 'utf8', maxBuffer: 1 << 26 }))
+})
+/** Head, mergeability, commits and every check of all open PRs in one call per 25 PRs; null when it could not be read (callers fall back to REST). */
+const prFacts = (numbers: number[]) => tryGh(() => readPrFacts(numbers, graphql), null)
 
 /** closingIssuesReferences of the 100 most recently updated merged (or open) PRs (GraphQL only): GitHub's own reading of the closing keywords. */
 function closingRefs(states: 'MERGED' | 'OPEN' = 'MERGED'): Map<number, number[]> {
@@ -833,13 +843,26 @@ function closingRefs(states: 'MERGED' | 'OPEN' = 'MERGED'): Map<number, number[]
   return new Map<number, number[]>(nodes.map((p) => [p.number, (p.closingIssuesReferences?.nodes ?? []).map((i) => i.number)]))
 }
 
-export const gh = (path) => withBackoff(() => {
-  countCall()
-  const out = execFileSync('gh', ['api', '--paginate', '--slurp', path], { encoding: 'utf8', maxBuffer: 1 << 28 })
-  return JSON.parse(out).flat()
+/** Conditional reads (#980): with OSBORN_ETAG_DIR set, an unchanged list or object answers 304 and costs no rate limit. */
+const etags = fileStore(process.env.OSBORN_ETAG_DIR)
+let notModified = 0
+export const notModifiedCount = () => notModified
+const conditional = (path: string) => withBackoff(() => {
+  const r = etagGet(path, etags, ghExec)
+  if (r.cached) notModified++; else countCall()
+  return JSON.parse(r.body)
 })
+/** A list: one conditional page when the list fits in it (a longer one is paginated, uncached: its later pages are not covered by the first page's etag). */
+export const gh = (path) => {
+  if (etags) { const first = conditional(path); if (!Array.isArray(first) ? true : first.length < 100) return Array.isArray(first) ? first : [first] }
+  return withBackoff(() => {
+    countCall()
+    const out = execFileSync('gh', ['api', '--paginate', '--slurp', path], { encoding: 'utf8', maxBuffer: 1 << 28 })
+    return JSON.parse(out).flat()
+  })
+}
 /** One page, for single-object endpoints that paginate a list inside (compare, a pull). */
-export const ghOne = (path) => withBackoff(() => (countCall(), JSON.parse(execFileSync('gh', ['api', path], { encoding: 'utf8', maxBuffer: 1 << 28 }))))
+export const ghOne = (path) => etags ? conditional(path) : withBackoff(() => (countCall(), JSON.parse(execFileSync('gh', ['api', path], { encoding: 'utf8', maxBuffer: 1 << 28 }))))
 /** One POST/PATCH; the JSON body goes on stdin, never on the command line. */
 export const ghSend = (method: string, path: string, body: object) => withBackoff(() => (countCall(),
   JSON.parse(execFileSync('gh', ['api', '-X', method, path, '--input', '-'], { input: JSON.stringify(body), encoding: 'utf8', maxBuffer: 1 << 26 }))))
@@ -880,7 +903,12 @@ else if (isMain) try {
     const r = sweep({ issues: issues.filter((i) => !skip.includes(i.number)), prs, openPrs, branches, closedRefs, comments, config })
     // One read of each head's checks feeds the merge order and the stale sweep; unreadable (null) is not green.
     const checks: Record<string, Record<string, string> | null> = {}
-    for (const p of openPrs) checks[p.head?.sha] = headStates(p.head?.sha)
+    // One GraphQL call per 25 open PRs gives every head's checks, plus the mergeability and commits the stale pass reads; a PR it missed falls back to REST.
+    const facts = prFacts(openPrs.map((p) => p.number))
+    for (const p of openPrs) {
+      const g = facts?.get(p.number)
+      checks[p.head?.sha] = g && g.headSha === p.head?.sha ? checkStates(g.checkRuns, g.statuses) : headStates(p.head?.sha)
+    }
     const docs = (() => { try { return readdirSync(new URL('../docs/design/', import.meta.url)).filter((f) => f.endsWith('.md')) } catch { return [] } })().map((f) => readFileSync(new URL(`../docs/design/${f}`, import.meta.url), 'utf8'))
     const l: any = ledger({ items, openPrs, mergedPrs: prs, comments, checks, closing: closingRefs('OPEN'), skip, decided: decidedByDocs(docs) })
     const closing = closingRefs()
@@ -896,10 +924,10 @@ else if (isMain) try {
     const readDone: number[] = []
     const s = paused
       ? { actions: [], acted: [], deferred: [], waiting: [], marker: readStaleMarker(self?.body) }
-      : planStale({ prs: staleFacts(openPrs, checks, new Set(plan.read), readDone), marker: readStaleMarker(self?.body), comments, waiting: new Set([...l.waiting, ...l.notices].map((w) => w.number).concat(l.retired)), act: process.argv.includes('--act'), max: MAX_STALE_DISPATCH })
+      : planStale({ prs: staleFacts(openPrs, checks, new Set(plan.read), readDone, facts), marker: readStaleMarker(self?.body), comments, waiting: new Set([...l.waiting, ...l.notices].map((w) => w.number).concat(l.retired)), act: process.argv.includes('--act'), max: MAX_STALE_DISPATCH })
     const act = process.argv.includes('--act') && !paused
     l.budget = budgetLine(budget, paused)
-    l.batch = batchLine({ read: readDone.length, skipped: plan.skipped.length, deferred: plan.deferred.length + plan.read.length - readDone.length, calls: callsSpent() })
+    l.batch = batchLine({ read: readDone.length, skipped: plan.skipped.length, deferred: plan.deferred.length + plan.read.length - readDone.length, calls: callsSpent(), notModified: notModifiedCount() })
     l.seenMarker = seenMarker(paused ? seen : recordSeen({ prs: agentPrs.map((p) => ({ number: p.number, headSha: p.head?.sha, updated_at: p.updated_at })), read: readDone, seen }))
     l.rateLimited = s.deferred
     l.waiting = [...l.waiting, ...s.waiting].sort(byUnlock)

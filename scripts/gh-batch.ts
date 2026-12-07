@@ -1,0 +1,80 @@
+// Fewer API calls per ledger run (#980). A sweep used to read each open PR's checks with 2 REST calls and each agent PR
+// with 2 more (pull, commits): about 4 to 6 per PR. `prFactsQuery` reads head, mergeability, commits and every check and
+// status of up to PR_CHUNK PRs in one GraphQL call; `fromNode` gives back the REST shapes the planners already take.
+// `etagGet` makes a repeat read of an unchanged list or object free: a 304 answer does not count against the rate limit.
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+
+export const PR_CHUNK = 25
+
+/** One GraphQL query for these PRs: `p<number>` aliases, each with head, mergeability, last 100 commits and up to 100 checks. */
+export function prFactsQuery(numbers: number[]): string {
+  const one = (n: number) => `p${n}:pullRequest(number:${Number(n)}){number state merged mergeable headRefOid ` +
+    `commits(last:100){nodes{commit{committedDate authoredDate author{user{login} name}}}} ` +
+    `headCommit:commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{__typename ` +
+    `...on CheckRun{name status conclusion databaseId} ...on StatusContext{context state description}}}}}}}}`
+  return `query($o:String!,$n:String!){repository(owner:$o,name:$n){${numbers.map(one).join(' ')}}}`
+}
+
+/** A GraphQL pull node as the REST pieces the sweep reads: check runs, statuses, the pull's state, mergeable and commits. */
+export function fromNode(node: any) {
+  const contexts: any[] = node?.headCommit?.nodes?.[0]?.commit?.statusCheckRollup?.contexts?.nodes ?? []
+  const lower = (s: any) => (typeof s === 'string' ? s.toLowerCase() : s)
+  const checkRuns = contexts.filter((c) => c?.__typename === 'CheckRun')
+    .map((c) => ({ id: c.databaseId, name: c.name, status: lower(c.status), conclusion: lower(c.conclusion) }))
+  const statuses = contexts.filter((c) => c?.__typename === 'StatusContext')
+    .map((c) => ({ context: c.context, state: lower(c.state) === 'expected' ? 'pending' : lower(c.state), description: c.description ?? '' }))
+  const commits = (node?.commits?.nodes ?? []).map(({ commit: c }: any) => ({
+    author: c?.author?.user?.login ? { login: c.author.user.login } : null,
+    commit: { author: { name: c?.author?.name, date: c?.authoredDate }, committer: { date: c?.committedDate } } }))
+  const merged = !!node?.merged
+  return { checkRuns, statuses, commits, merged, state: merged ? 'merged' : lower(node?.state),
+    mergeable: node?.mergeable === 'MERGEABLE' ? true : node?.mergeable === 'CONFLICTING' ? false : null, headSha: node?.headRefOid as string }
+}
+
+/** Read every PR's facts in chunks of PR_CHUNK. `run` sends one query and returns its parsed answer. Map: number -> fromNode. */
+export function readPrFacts(numbers: number[], run: (query: string) => any) {
+  const out = new Map<number, ReturnType<typeof fromNode>>()
+  for (let i = 0; i < numbers.length; i += PR_CHUNK) {
+    const repo = run(prFactsQuery(numbers.slice(i, i + PR_CHUNK)))?.data?.repository ?? {}
+    for (const n of numbers.slice(i, i + PR_CHUNK)) if (repo[`p${n}`]) out.set(n, fromNode(repo[`p${n}`]))
+  }
+  return out
+}
+
+/** `gh api -i` output -> status, etag and body. */
+export function parseResponse(raw: string): { status: number; etag: string | null; body: string } {
+  const at = raw.search(/\r?\n\r?\n/)
+  const head = at < 0 ? raw : raw.slice(0, at)
+  return { status: Number(/^HTTP\/[\d.]+ (\d{3})/.exec(head)?.[1] ?? 0), etag: /^etag:\s*(.+?)\s*$/im.exec(head)?.[1] ?? null,
+    body: at < 0 ? '' : raw.slice(at).replace(/^\r?\n\r?\n/, '') }
+}
+
+export type EtagStore = { get(key: string): { etag: string; body: string } | undefined; set(key: string, v: { etag: string; body: string }): void }
+/** A file-backed store under `dir` (the workflow restores and saves it with actions/cache); no dir, no store. */
+export function fileStore(dir: string | undefined): EtagStore | null {
+  if (!dir) return null
+  const file = (k: string) => `${dir}/${createHash('sha256').update(k).digest('hex').slice(0, 40)}.json`
+  return {
+    get(k) { try { return JSON.parse(readFileSync(file(k), 'utf8')) } catch { return undefined } },
+    set(k, v) { try { if (!existsSync(dir)) mkdirSync(dir, { recursive: true }); writeFileSync(file(k), JSON.stringify(v)) } catch { /* a cache that cannot be written is only a miss */ } },
+  }
+}
+
+/**
+ * One conditional GET. With a cached etag it sends If-None-Match; a 304 returns the cached body (`cached: true`, no rate
+ * limit cost). `exec(args)` runs `gh` and returns its stdout, and may throw an error that carries `stdout` (gh exits non-zero on 304).
+ */
+export function etagGet(path: string, store: EtagStore | null, exec: (args: string[]) => string): { body: string; cached: boolean } {
+  const prior = store?.get(path)
+  const args = ['api', '-i', ...(prior ? ['-H', `If-None-Match: ${prior.etag}`] : []), path]
+  let raw: string
+  try { raw = exec(args) } catch (e: any) { raw = String(e?.stdout ?? ''); if (!/^HTTP\/[\d.]+ 304/.test(raw)) throw e }
+  const r = parseResponse(raw)
+  if (r.status === 304 && prior) return { body: prior.body, cached: true }
+  if (store && r.etag && r.status === 200) store.set(path, { etag: r.etag, body: r.body })
+  return { body: r.body, cached: false }
+}
+
+export const ghExec = (args: string[]) => execFileSync('gh', args, { encoding: 'utf8', maxBuffer: 1 << 28 })
