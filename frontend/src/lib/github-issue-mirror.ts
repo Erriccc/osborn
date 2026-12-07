@@ -473,8 +473,8 @@ export interface FounderItem {
 
 /** Open issues and PRs labelled needs:founder, with their comments newer than `since`. Null on any failure. */
 export async function listFounderQueue(repo: string, since: string | null): Promise<FounderItem[] | null> {
-  // Answering needs the explicit token (see postFounderAnswer), so do not announce items the user could not answer.
-  const tok = explicitToken()
+  // Reading works with an App token (#949); only answering needs the explicit one (see postFounderAnswer).
+  const tok = await githubToken(repo)
   if (!tok) return null
   try {
     const res = await fetch(`${GITHUB_API}/repos/${repo}/issues?labels=${encodeURIComponent(FOUNDER_LABEL)}&state=open&sort=updated&direction=desc&per_page=20`, { headers: ghJson(tok), ...withTimeout(FOLLOW_UP_FETCH_MS) })
