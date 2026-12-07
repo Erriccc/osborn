@@ -254,6 +254,18 @@ jobs:
             scripts/post-merge-check.ts --serve 8790 --driver "$TARGET" > "$RUNNER_TEMP/live-helper.log" 2>&1 &
           for _ in $(seq 1 30); do curl -s -o /dev/null http://127.0.0.1:8790/ && break; sleep 1; done
           cat "$RUNNER_TEMP/live-helper.log"
+      # Images in the issue, its comments and the PR (#962): downloaded to scratch/issue-images
+      # with the run's token; the agent reads scratch/issue-images/manifest.md first. A failure only costs the images.
+      - name: Fetch images from the issue and PR
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          ISSUE: ${{ needs.target.outputs.issue }}
+          PR: ${{ needs.target.outputs.pr }}
+        run: |
+          mkdir -p scratch
+          npx --yes tsx@4.23.15 scripts/issue-images.ts $ISSUE $PR --out scratch/issue-images
       - id: claude
         uses: anthropics/claude-code-action@v1
         # Read by .claude/hooks/pre-pr-gate.py and .githooks/pre-push: this PR's branch counts as the agent's own.
@@ -366,8 +378,8 @@ jobs:
   # pull_request and whose paths filter matches the PR's files. A PR that
   # edits a workflow keeps the click, so its new workflow code runs only once
   # approved. This is its own job so only this token has actions: write.
-  # Once the loop App token is live, the agent's pushes start these checks
-  # natively, so this job becomes redundant; kept until that is seen working.
+  # The loop App token's pushes start these checks natively: a workflow with a
+  # pull_request run on the head not held for approval is skipped (API error: run).
   ci-dispatch:
     needs: [target, agent]
     if: always() && (needs.target.outputs.issue || needs.target.outputs.pr)
@@ -443,6 +455,8 @@ jobs:
             on_pr=$(yq '.on | has("pull_request")' "$wf")
             [ "$on_pr" = true ] || continue
             if matches "$wf"; then
+              n=$(gh api "repos/$GH_REPO/actions/workflows/${wf##*/}/runs?head_sha=$sha&event=pull_request&per_page=20" --jq '[.workflow_runs[] | select(.status != "action_required" and .conclusion != "action_required")] | length' 2>/dev/null) || n=0
+              if [ "${n:-0}" -gt 0 ] 2>/dev/null; then echo "Skipped ${wf##*/}: pull_request run exists for $sha"; continue; fi
               gh workflow run "${wf##*/}" --ref "$branch" || failed=1
             else
               echo "Skipped ${wf##*/}: no changed file matches its paths."
