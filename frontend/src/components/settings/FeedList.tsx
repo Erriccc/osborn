@@ -10,6 +10,8 @@ import { SUBSCRIPTION_KINDS, normalizeValues, subscriptionIsEmpty, subscriptionQ
 // order=funded and the streamer subscription match nothing until #563 and #570 supply data, so neither is offered here.
 interface FeedEntry { kind: 'issue' | 'pr'; repo: string; number: number; title: string; url: string; matched: string[]; claim: { agent: string } | null }
 interface FeedState { entries: FeedEntry[]; repos: string[]; errors: string[] }
+// GET /match/repos (#564): maintained repos for a topic, each scored with named parts; the first followed topic seeds the suggestions.
+interface Suggestion { repo: string; description: string; score: number }
 
 const LABELS: Record<SubscriptionKind, [string, string]> = {
   topics: ['Topics', 'ai, voice'],
@@ -29,6 +31,8 @@ export default function FeedList({ request, ready = true, sub, save }: {
   const [feed, setFeed] = useState<FeedState | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
+  const [suggested, setSuggested] = useState<Suggestion[] | null>(null)
+  const [suggesting, setSuggesting] = useState(false)
 
   const load = useCallback(async () => {
     if (!sub || subscriptionIsEmpty(sub)) { setFeed(null); return }
@@ -41,6 +45,13 @@ export default function FeedList({ request, ready = true, sub, save }: {
   useEffect(() => { if (ready) void load() }, [ready, load])
 
   if (!sub) return null
+  const suggest = async () => {
+    setSuggesting(true)
+    try {
+      const { ok, status, d } = await request(`match/repos?${new URLSearchParams({ topic: sub.topics[0] })}`)
+      if (ok) { setSuggested(((d?.matches ?? []) as Suggestion[]).filter((m) => !sub.repos.includes(m.repo.toLowerCase())).slice(0, 5)); setError(null) } else setError(agentError(status, d, UNREACHABLE))
+    } catch { setError(UNREACHABLE) } finally { setSuggesting(false) }
+  }
   const change = async (k: SubscriptionKind, values: string[]) => {
     const err = await save({ ...sub, [k]: values })
     if (err) setError(err)
@@ -84,6 +95,16 @@ export default function FeedList({ request, ready = true, sub, save }: {
             ))}
           </>
         )}
+      {sub.topics.length > 0 && (
+        <SettingsRow label="Suggested repos" sublabel={`Maintained projects for "${sub.topics[0]}", scored from public GitHub data.`}>
+          <button type="button" className={secondaryClass} disabled={suggesting} onClick={() => void suggest()}>{suggesting ? 'Looking…' : 'Suggest'}</button>
+        </SettingsRow>
+      )}
+      {suggested?.map((m) => (
+        <SettingsRow key={m.repo} label={m.repo} sublabel={m.description || `Score ${m.score}`}>
+          <button type="button" className={secondaryClass} onClick={() => { setSuggested(suggested.filter((x) => x.repo !== m.repo)); void change('repos', [...sub.repos, m.repo.toLowerCase()]) }}>Follow</button>
+        </SettingsRow>
+      ))}
       {error && <SettingsRow label="Feed" sublabel={error} />}
     </>
   )

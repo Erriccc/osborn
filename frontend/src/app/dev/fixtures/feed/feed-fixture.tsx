@@ -10,7 +10,8 @@ const entry = (n: number, kind: 'issue' | 'pr', title: string, matched: string[]
   kind, repo: 'acme/voice-kit', number: n, title, url: `https://github.com/acme/voice-kit/issues/${n}`, matched, claim: claimed ? { agent: 'osborn' } : null,
 })
 const feed = { entries: [entry(41, 'issue', 'Endpointing cuts people off on slow connections', ['topic:voice', 'language:typescript']), entry(38, 'pr', 'Soniox fallback for the meeting canvas', ['repo:acme/voice-kit'], true), entry(35, 'issue', 'Docs: setting up a local agent', ['topic:voice'])], repos: ['acme/voice-kit'], errors: [] }
-const request: AgentRequest = async () => ({ ok: true, status: 200, d: feed })
+const suggest = { matches: [{ repo: 'acme/voice-sdk', description: 'Streaming speech SDK, merged within a day.', score: 82 }, { repo: 'acme/turn-detector', description: 'End-of-turn detection models.', score: 74 }] }
+const request: AgentRequest = async (path) => ({ ok: true, status: 200, d: path.startsWith('match/') ? suggest : feed })
 
 // ?s=empty shows the nothing-followed state.
 export function FeedFixture() {
