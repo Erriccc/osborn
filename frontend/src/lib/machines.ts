@@ -22,6 +22,7 @@
 
 import { forwardHostEnv, livekitRoom, stripDeniedMachineEnv } from './platform-env'
 import { volumeSyncProblem, type VolumeSyncStatus } from './volume-sync'
+import { planVolumeGrow } from './volume-grow'
 
 // ─────────────────────────────────────────
 // Types
@@ -762,6 +763,48 @@ export async function stopMachineCold(sandboxId: string): Promise<boolean> {
 }
 
 /**
+ * Auto-grow (#429): when the machine's own /health says its volume is 85%+ full, extend it by 10 GB
+ * up to 100 GB. The fullness is read here from the machine's /health, not from the caller; the machine
+ * runs the user's code, so it can ask for a grow: the real bounds are the 100 GB ceiling, the pending-resize
+ * check and the 60 s per-sandbox cooldown (in memory, reset on a frontend restart), at most +10 GB a minute.
+ * Triggered by a dashboard visit (the only sender of `grow_disk`).
+ */
+const growLastAt = new Map<string, number>()
+const GROW_COOLDOWN_MS = 60_000
+
+export async function growVolume(sandboxId: string): Promise<{ grew: boolean; fromGb?: number; toGb?: number; needsRestart?: boolean; reason?: string }> {
+  const appName = sandboxId
+  // Paid action: at most one attempt a minute per sandbox, whatever the caller does.
+  const now = Date.now()
+  if (now - (growLastAt.get(sandboxId) ?? 0) < GROW_COOLDOWN_MS) return { grew: false, reason: 'cooldown' }
+  growLastAt.set(sandboxId, now)
+  const { disk } = await readOsbornHealth(sandboxId)
+  if (!disk) return { grew: false, reason: 'no_disk_reading' }
+  try {
+    const vols = await api<{ id: string; size_gb: number; state?: string }[]>('GET', `/v1/apps/${appName}/volumes`)
+    // The volume mounted at /workspace, else the first one Fly is not destroying.
+    const mounted = ((await getFirstMachine(appName))?.config?.mounts as { volume?: string; path?: string }[] | undefined)?.find(x => x.path === '/workspace')?.volume
+    const live = (vols ?? []).filter(v => !/destroy|deleted/i.test(v.state ?? ''))
+    const vol = live.find(v => v.id === mounted) ?? live[0]
+    if (!vol) return { grew: false, reason: 'no_volume' }
+    const plan = planVolumeGrow(vol.size_gb, disk.pct, disk.totalGb)
+    if (!plan.grow) {
+      // The last grow has not reached the filesystem: tell the dashboard again on later visits.
+      if (plan.reason === 'pending_resize') return { grew: false, reason: plan.reason, toGb: vol.size_gb }
+      return { grew: false, reason: plan.reason }
+    }
+    const ext = await api<{ needs_restart?: boolean } | null>('PUT', `/v1/apps/${appName}/volumes/${vol.id}/extend`, { size_gb: plan.toGb })
+    const needsRestart = ext?.needs_restart === true
+    // Cost event: one line per extension so the owner can see every grow.
+    console.warn(`[machines] volume grown ${plan.fromGb} -> ${plan.toGb} GB on ${appName} (${disk.pct}% full${needsRestart ? ', restart needed' : ''})`)
+    return { grew: true, fromGb: plan.fromGb, toGb: plan.toGb, needsRestart }
+  } catch (err) {
+    console.warn(`[machines] growVolume failed on ${appName}: ${(err as Error).message}`)
+    return { grew: false, reason: 'fly_error' }
+  }
+}
+
+/**
  * Permanently delete a sandbox: destroy the machine, delete volumes, delete app.
  */
 export async function deleteSandbox(sandboxId: string): Promise<boolean> {
@@ -978,10 +1021,10 @@ export async function readInstalledOsbornVersion(sandboxId: string): Promise<str
 }
 
 /**
- * The running agent's /health: its version (null when unreachable, see below)
- * and the entrypoint's last volume sync outcome (null on older agents).
+ * The running agent's /health: its version (null when unreachable, see below),
+ * the entrypoint's last volume sync outcome and its volume fullness (null on older agents).
  */
-export async function readOsbornHealth(sandboxId: string): Promise<{ version: string | null; volumeSync: VolumeSyncStatus | null }> {
+export async function readOsbornHealth(sandboxId: string): Promise<{ version: string | null; volumeSync: VolumeSyncStatus | null; disk: { pct: number; totalGb: number } | null }> {
   const appName = sandboxId
   const previewUrl = `https://${appName}.fly.dev`
 
@@ -998,14 +1041,15 @@ export async function readOsbornHealth(sandboxId: string): Promise<{ version: st
       signal: AbortSignal.timeout(5000),
     })
     if (res.ok) {
-      const data = (await res.json()) as { version?: string; volumeSync?: VolumeSyncStatus | null }
-      return { version: data.version || null, volumeSync: data.volumeSync ?? null }
+      const data = (await res.json()) as { version?: string; volumeSync?: VolumeSyncStatus | null; disk?: { pct?: number; totalGb?: number } }
+      const disk = typeof data.disk?.pct === 'number' && typeof data.disk?.totalGb === 'number' ? { pct: data.disk.pct, totalGb: data.disk.totalGb } : null
+      return { version: data.version || null, volumeSync: data.volumeSync ?? null, disk }
     }
   } catch {
     // /health unreachable → unknown
   }
 
-  return { version: null, volumeSync: null }
+  return { version: null, volumeSync: null, disk: null }
 }
 
 // Per-sandbox in-flight lock for updateOsborn.

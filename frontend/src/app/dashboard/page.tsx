@@ -33,6 +33,7 @@ import { signInHere, signInHref } from '@/lib/signin-href'
 import Link from 'next/link'
 import { clearSignOutLocalState } from '@/lib/transcript-cache'
 import { pollVerifyUpdate } from '@/lib/verify-update'
+import { GROW_AT_PCT } from '@/lib/volume-grow'
 
 interface SessionInfo {
   sessionId: string
@@ -282,6 +283,9 @@ export default function Dashboard() {
   })
   // Volume fullness from agent /health `disk` (#429): shown as a banner at 80% and 90%.
   const [disk, setDisk] = useState<{ pct: number; freeGb: number; level: 'ok' | 'warn' | 'critical' } | null>(null)
+  const diskGrowAsked = useRef(false)
+  // Set when auto-grow extended the volume (#429): the banner then says so instead of warning.
+  const [diskGrown, setDiskGrown] = useState<{ toGb: number; needsRestart: boolean; pending: boolean } | null>(null)
   const [installedVersion, setInstalledVersion] = useState<string | null>(null)
   const [latestVersion, setLatestVersion] = useState<string | null>(null)
   const [statusMessage, setStatusMessage] = useState<{ text: string; type: 'success' | 'error' | 'info' } | null>(null)
@@ -436,6 +440,18 @@ export default function Dashboard() {
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         setDisk(d?.disk && d.disk.level !== 'ok' ? d.disk : null)
+        // Auto-grow (#429): the server re-reads /health itself and caps the size; once per page load.
+        if (d?.disk?.pct >= GROW_AT_PCT && sandboxId && !diskGrowAsked.current) {
+          diskGrowAsked.current = true
+          fetch('/api/sandbox', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'grow_disk', sandboxId }),
+          })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((g) => { if (g?.grew || g?.reason === 'pending_resize') setDiskGrown({ toGb: g.toGb, needsRestart: !!g.needsRestart, pending: g.reason === 'pending_resize' }) })
+            .catch(() => {})
+        }
         if (d?.region) {
           const city = FLY_REGION_CITIES[d.region] || String(d.region).toUpperCase()
           setMachineRegion(city)
@@ -443,7 +459,7 @@ export default function Dashboard() {
         }
       })
       .catch(() => {})
-  }, [agentUrl, connectionMode, cloudAsleep])
+  }, [agentUrl, connectionMode, cloudAsleep, sandboxId])
 
   // Persist prefs
   useEffect(() => {
@@ -1491,8 +1507,10 @@ export default function Dashboard() {
         {[
           machineIssue && { text: machineIssue, red: true },
           disk && {
-            text: `Your machine's disk is ${disk.pct}% full (${disk.freeGb} GB free).${disk.level === 'critical' ? ' Updates can fail until space is freed.' : ''}`,
-            red: disk.level === 'critical',
+            text: diskGrown
+              ? `Your machine's disk was ${disk.pct}% full, so it was grown to ${diskGrown.toGb} GB.${diskGrown.pending ? ' The new space has not appeared yet; restarting the machine applies it.' : diskGrown.needsRestart ? ' Restart the machine to use the new space.' : ''}`
+              : `Your machine's disk is ${disk.pct}% full (${disk.freeGb} GB free).${disk.level === 'critical' ? ' Updates can fail until space is freed.' : ''}`,
+            red: !diskGrown && disk.level === 'critical',
           },
         ].map((b) => b && (
           <div key={b.text} role="alert" className="mx-auto mt-3 w-full max-w-3xl px-4">
