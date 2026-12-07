@@ -45,3 +45,4 @@ assert.equal(one({ labels: L, branch: true, comments: ['claim: bot s1 2026-12-03
 assert.equal(one({ labels: L, branch: true, comments: ['claim: bot s1 2026-12-03T18:00:00'] }), null) // malformed expiry frees it even with a branch
 
 console.log('feed tests passed')
+assert.equal(one({ labels: L, openPr: true, comments: ['claim: bot s1 2026-12-03T18:00:00'] })?.agent, "bot") // malformed expiry but an open PR: still held

@@ -25,7 +25,7 @@ export function parseSubscription(q: URLSearchParams): Subscription {
 }
 
 /** Open items of one repo as feed items (a claim is read from the first 100 comments of a labelled item); throws on a GitHub failure (the caller names the repo). */
-export async function readRepoItems(gh: GhGet, repo: string, now: number): Promise<FeedItem[]> {
+async function readRepoItems(gh: GhGet, repo: string, now: number): Promise<FeedItem[]> {
   const meta = await gh(`/repos/${repo}`)
   if (!meta) throw new Error('not readable')
   if (meta.private) throw new Error('private repo skipped')

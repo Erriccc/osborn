@@ -48,7 +48,7 @@ const norm = (s: string) => s.trim().toLowerCase()
 /** The sweep's rule, shared through `claimState`. A hold with no claim line (label plus branch, or an open PR) has no named claimer. */
 function claimOf(item: FeedItem, now: number): Claim | null {
   const s = claimState({ bodies: item.comments ?? [], labelled: !!item.labels?.includes(CLAIMED_LABEL), openPr: !!item.openPr, branch: !!item.branch, now })
-  if (!s.claimed || s.expired) return null
+  if (!s.claimed || (s.expired && !item.openPr)) return null
   return s.claim ? { agent: s.claim.agent, session: s.claim.session, expires: s.claim.expiry } : { agent: '', session: '', expires: '' }
 }
 

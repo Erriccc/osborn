@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { terms } from '../agent/src/stopwords.js'
-import { CLAIMED_LABEL, claimState, refs, branchIssue, labelNames, openPrRefs, liveBranchIssues } from '../agent/src/claim.js'
+import { CLAIMED_LABEL, claimState, refs, branchIssue, labelNames, openPrRefs, liveBranchIssues, mentionedBy } from '../agent/src/claim.js'
 import { FOLLOW_THROUGH_LABEL, REPO } from '../frontend/src/lib/github-issue-mirror.js'
 
 export const DAY = 864e5
@@ -13,13 +13,6 @@ export const readConfig = () => JSON.parse(readFileSync(new URL('../docs/issue-s
 export const skipSet = (config: { parked?: number[]; founderDecision?: number[] } = {}) => new Set<number>([...(config.parked ?? []), ...(config.founderDecision ?? [])])
 
 export { refs }
-/** Each number the PRs' titles or bodies refer to → the first PR that does (a PR's own number excluded). */
-const mentionedBy = (prs: any[]) => {
-  const m = new Map<number, number>()
-  for (const p of prs) for (const n of refs(`${p.title} ${p.body ?? ''}`)) if (n !== p.number && !m.has(n)) m.set(n, p.number)
-  return m
-}
-
 export const shared = (a: Set<string>, b: Set<string>): number => {
   let n = 0
   for (const t of a) if (b.has(t)) n++
