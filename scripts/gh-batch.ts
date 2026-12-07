@@ -2,21 +2,32 @@
 // with 2 more (pull, commits): about 4 to 6 per PR. `prFactsQuery` reads head, mergeability, commits and every check and
 // status of up to PR_CHUNK PRs in one GraphQL call; `fromNode` gives back the REST shapes the planners already take.
 // `etagGet` makes a repeat read of an unchanged list or object free: a 304 answer does not count against the rate limit.
-// It repeats the 304 rule of agent/src/repo-match.ts `makeGh` on purpose: these scripts run on their own with no agent/ imports (the workflows run them with plain tsx), so the agent's module is not pulled in.
+// The same 304 rule as agent/src/repo-match.ts `makeGh`, over the `gh` CLI (its transport is `fetch`, so the code is not shared).
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 
 export const PR_CHUNK = 25
 
+/** `<!-- <name> {json} -->`: one line with no `<` or `>` inside, so a value cannot end the comment. The ledger body keeps its state in these. */
+export const jsonMarker = (name: string, value: unknown) => `<!-- ${name} ${JSON.stringify(value).replace(/</g, '\\u003c').replace(/>/g, '\\u003e')} -->`
+/** The parsed JSON of the first `<!-- <name> {json} -->` in `body`; null when absent or not JSON. */
+export function readJsonMarker(name: string, body: unknown): any {
+  const m = new RegExp(`<!-- ${name} (.*?) -->`).exec(String(body ?? ''))
+  try { return JSON.parse(m?.[1] ?? '{}') } catch { return null }
+}
+
 /** One GraphQL query for these PRs: `p<number>` aliases, each with head, mergeability, last 100 commits and up to 100 checks. */
 export function prFactsQuery(numbers: number[]): string {
   const one = (n: number) => `p${n}:pullRequest(number:${Number(n)}){number state merged mergeable headRefOid ` +
-    `commits(last:100){nodes{commit{committedDate authoredDate author{user{login} name}}}} ` +
+    `commits(last:100){nodes{commit{committedDate authoredDate author{user{login} name email}}}} ` +
     `headCommit:commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{__typename ` +
     `...on CheckRun{name status conclusion databaseId} ...on StatusContext{context state description}}}}}}}}`
   return `query($o:String!,$n:String!){repository(owner:$o,name:$n){${numbers.map(one).join(' ')}}}`
 }
+
+/** A commit author's login: a user's own, else a GitHub App's `<app>[bot]` (GraphQL gives a bot no `user`; REST names it by login, and `humanTouch` must not count it as a person). */
+const authorLogin = (a: any): string | null => a?.user?.login ?? (/\[bot\]$/.test(String(a?.name ?? '')) ? String(a.name) : null)
 
 /** A GraphQL pull node as the REST pieces the sweep reads: check runs, statuses, the pull's state, mergeable and commits. */
 export function fromNode(node: any) {
@@ -27,7 +38,7 @@ export function fromNode(node: any) {
   const statuses = contexts.filter((c) => c?.__typename === 'StatusContext')
     .map((c) => ({ context: c.context, state: lower(c.state) === 'expected' ? 'pending' : lower(c.state), description: c.description ?? '' }))
   const commits = (node?.commits?.nodes ?? []).map(({ commit: c }: any) => ({
-    author: c?.author?.user?.login ? { login: c.author.user.login } : null,
+    author: authorLogin(c?.author) ? { login: authorLogin(c.author) } : null,
     commit: { author: { name: c?.author?.name, date: c?.authoredDate }, committer: { date: c?.committedDate } } }))
   const merged = !!node?.merged
   return { checkRuns, statuses, commits, merged, state: merged ? 'merged' : lower(node?.state),

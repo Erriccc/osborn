@@ -7,7 +7,9 @@ export class RateLimitError extends Error {
   constructor(message: string, readonly resetAt: number) { super(message); this.name = 'RateLimitError' }
 }
 
-const LIMIT_TEXT = /API rate limit (already )?exceeded|secondary rate limit|abuse detection|rate limit exceeded for installation/i
+/** The one rate-limit text rule. The workflow proposals (agent-review, agent-ci-retry) grep for this same ERE; agent/tests/gh-limit.test.ts checks they carry it verbatim. */
+export const LIMIT_ERE = 'API rate limit (already )?exceeded|secondary rate limit|abuse detection|rate limit exceeded for installation|HTTP 429|GitHub API rate limit, resets'
+const LIMIT_TEXT = new RegExp(LIMIT_ERE, 'i')
 
 /** A failed call is a rate limit: the message says so, or a 403/429 came with no budget left (`x-ratelimit-remaining: 0`), or any 429. */
 export function isRateLimited({ status, text = '', headers = {} as Record<string, string | number | undefined> }: { status?: number; text?: string; headers?: Record<string, string | number | undefined> }): boolean {
@@ -70,8 +72,10 @@ export const budgetLine = (b: Budget | null, limited = false) => b
   ? `GitHub API budget: ${b.remaining} of ${b.limit} left, resets ${new Date(b.reset).toISOString().slice(11, 16)}Z${limited ? '; the stale-PR pass is paused until then' : ''}`
   : 'GitHub API budget: unreadable'
 
-/** Below this many calls left the hourly ledger skips its stale-PR pass; below `floor` it skips the whole pass. */
-export const LOW_BUDGET = 400
-export const FLOOR_BUDGET = 120
+/** Fractions of the budget's own `limit` (5,000/hour for a user token, about 1,000/hour per repository for GITHUB_TOKEN): below LOW the hourly ledger skips its stale-PR pass, below FLOOR the whole pass. */
+export const LOW_BUDGET_FRACTION = 0.08
+export const FLOOR_BUDGET_FRACTION = 0.024
+export const lowBudget = (b: Budget) => b.remaining < Math.ceil(b.limit * LOW_BUDGET_FRACTION)
+export const floorBudget = (b: Budget) => b.remaining < Math.ceil(b.limit * FLOOR_BUDGET_FRACTION)
 /** At most this many PRs are restarted, reworked or updated per sweep: a bulk restart must not drain the budget. */
 export const MAX_STALE_DISPATCH = 3

@@ -582,7 +582,7 @@ jobs:
       (needs.target.outputs.coordinate == 'true' && needs.target.outputs.issue != '' &&
        (needs.agent.result == 'success' || needs.agent.result == 'failure')))
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       actions: read
       contents: read

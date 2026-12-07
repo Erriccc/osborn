@@ -7,8 +7,8 @@ import { terms } from '../agent/src/stopwords.js'
 import { CLAIMED_LABEL, claimState, refs, branchIssue, labelNames, openPrRefs, liveBranchIssues, mentionedBy } from '../agent/src/claim.js'
 import { FOLLOW_THROUGH_LABEL, REPO } from '../frontend/src/lib/github-issue-mirror.js'
 import { planReads, readSeen, seenMarker, recordSeen, countCall, callsSpent, overCap, batchLine } from './batch-window.js'
-import { fromNode, readPrFacts, etagGet, fileStore, ghExec } from './gh-batch.js'
-import { RateLimitError, isLimitError, withBackoff, readBudget, budgetLine, LOW_BUDGET, FLOOR_BUDGET, MAX_STALE_DISPATCH } from './gh-limit.js'
+import { fromNode, readPrFacts, etagGet, fileStore, ghExec, jsonMarker, readJsonMarker } from './gh-batch.js'
+import { RateLimitError, isLimitError, withBackoff, readBudget, budgetLine, lowBudget, floorBudget, MAX_STALE_DISPATCH } from './gh-limit.js'
 
 export const DAY = 864e5
 /** docs/issue-sweep-config.json, and the issues it parks or leaves for a founder decision (no sweep entry, no fan-out run). */
@@ -386,7 +386,7 @@ export function renderLedger(l, duplicates: number[][], url = `https://github.co
   const verb = { restart: 'restarted', rework: 'sent to redo on fresh main', update: 'updated from main', supersede: 'closed' }
   const acted = (l.acted ?? []).map((a) => `- ${link(a.number, true)} ${t(a.title)}: ${verb[a.action] ?? a.action} (${quote(a.sig)})`)
   // A PR the sweep would restart but did not, because the installation's API budget is low or this run's dispatch cap was used: its own state, not stalled.
-  const limited = (l.rateLimited ?? []).map((a) => `- ${link(a.number, true)} ${t(a.title)}: **deferred** (at most 3 restarts per run, or the GitHub API budget is low; ${verb[a.action] ?? a.action} next run, ${quote(a.sig)})`)
+  const limited = (l.rateLimited ?? []).map((a) => `- ${link(a.number, true)} ${t(a.title)}: **deferred** (this run's cap of ${MAX_STALE_DISPATCH} restarts was used; ${verb[a.action] ?? a.action} next run, ${quote(a.sig)})`)
   const left = l.leftovers.map((x) => `### ${link(x.number)} ${t(x.title)}\n${x.openPr ? `**blocked by ${link(x.openPr, true)}** (open PR)` : '**no open PR**: comment `/agent` on the issue to continue'}. Merged with Refs: ${x.prs.map((n) => link(n, true)).join(', ')}\n${x.items.map((s) => `- [ ] ${s}`).join('\n')}`)
   const dupes = duplicates.map((g) => `- ${g.map((n) => link(n)).join(' ')}`)
   // A long section folds so the issue reads on a phone; the count stays in its header.
@@ -407,7 +407,7 @@ export function renderLedger(l, duplicates: number[][], url = `https://github.co
     sec('Close?', close),
     sec('Overlapping PRs', overlaps),
     sec('Stale PRs acted on this run', acted),
-    ...(limited.length ? [sec('Waiting on the rate limit', limited)] : []),
+    ...(limited.length ? [sec('Deferred to the next sweep', limited)] : []),
     sec('Leftovers after merge', left),
     sec('Likely duplicates', dupes),
     `Refreshed ${now.toISOString().slice(0, 16)}Z by the backlog-ledger workflow (\`scripts/issue-sweep.ts --ledger --write\`); do not edit by hand. It never closes issues or labels; Close? is for you to check, and each agent PR carries one merge-order comment it edits in place. Each hourly run restarts, redoes or updates agent PRs idle for 24h (planStale), closes one its redo superseded, and stops when the last try made no progress.`,
@@ -600,7 +600,6 @@ export function linkedByMergedPrs(openIssues: any[], merged: { number: number; c
     .map((n) => ({ number: n, title: open.get(n).title, prs: by.get(n) ?? [], ...(proof.has(n) ? { proof: true } : {}) }))
 }
 
-const STALE_MARK = /<!-- stale-sweep (.*?) -->/
 const SHA = /^[0-9a-f]{40}$/
 /**
  * Per-PR record of the sweep's last dispatch, kept in the ledger body: head sha, failure signature, time, action;
@@ -609,9 +608,8 @@ const SHA = /^[0-9a-f]{40}$/
  */
 export type StaleEntry = { sha: string; sig: string; at: string; action: string; ran?: boolean; notStarted?: number }
 export function readStaleMarker(body: string): Record<string, StaleEntry> {
-  const m = STALE_MARK.exec(String(body ?? ''))
-  let o: any
-  try { o = JSON.parse(m?.[1] ?? '{}') } catch { return {} }
+  const o = readJsonMarker('stale-sweep', body)
+  if (o == null) return {}
   const out: Record<string, StaleEntry> = {}
   if (o && typeof o === 'object') for (const [k, e] of Object.entries<any>(o))
     if (/^\d+$/.test(k) && SHA.test(String(e?.sha)) && typeof e?.sig === 'string' && Date.parse(e?.at)) {
@@ -622,8 +620,7 @@ export function readStaleMarker(body: string): Record<string, StaleEntry> {
   return out
 }
 /** One line, no `<` or `>`, so a check name cannot end the comment. */
-export const staleMarker = (entries: Record<string, StaleEntry>) =>
-  `<!-- stale-sweep ${JSON.stringify(entries).replace(/</g, '\\u003c').replace(/>/g, '\\u003e')} -->`
+export const staleMarker = (entries: Record<string, StaleEntry>) => jsonMarker('stale-sweep', entries)
 
 const PASS = new Set(['success', 'neutral', 'skipped'])
 /** Newest check run per name, then commit statuses: name -> pass, fail or pending. */
@@ -764,6 +761,8 @@ function staleOne(p, { queueHead, pred, marker, own, comments, waiting, now, own
   const since = new Date(last).toISOString()
   const human = humanTouch({ commits: p.commits, runs, owner })
   if (human) return { note: `stale, left alone: ${human}`, since }
+  // No runs were read for it this sweep, so "no progress" and "dispatch did not start" cannot be judged.
+  if (p.unread) return null
   if (typeof p.conflict !== 'boolean' || p.green == null) return null
   const behindHead = !p.conflict && p.behindBy > 0 && p.number === queueHead
   const sig = p.conflict ? 'conflict' : behindHead ? 'behind main' : p.failing?.length ? `failing: ${p.failing.join(', ')}` : 'no failure, no activity'
@@ -877,7 +876,7 @@ else if (isMain && process.argv.includes('--wrapup')) console.log(decide(wrapupC
 else if (isMain) try {
   const budget = readBudget()
   // Almost no budget left: skip the whole pass (a read now would only fail and burn what the running workers need).
-  if (budget && budget.remaining < FLOOR_BUDGET && process.argv.includes('--ledger')) { console.log(`${budgetLine(budget, true)}; the ledger pass is skipped until then.`); process.exit(0) }
+  if (budget && floorBudget(budget) && process.argv.includes('--ledger')) { console.log(`${budgetLine(budget, true)}; the ledger pass is skipped until then.`); process.exit(0) }
   const config = readConfig()
   const items = gh(`repos/${REPO}/issues?state=open&per_page=100`)
   const issues = items.filter((i) => !i.pull_request)
@@ -919,7 +918,7 @@ else if (isMain) try {
     l.closeNow = closeNow(l.close, l.leftovers, l.order)
     // --act only on the hourly or manual run; a merge-triggered run keeps the marker and dispatches nothing.
     // A low installation budget pauses the stale-PR pass: no facts are read (about 4 calls per PR) and nothing is dispatched; the marker is kept.
-    const paused = !!budget && budget.remaining < LOW_BUDGET
+    const paused = !!budget && lowBudget(budget)
     const seen = readSeen(self?.body)
     const agentPrs = openPrs.filter((p) => isBot(p.user?.login) && isAgentPr(p))
     const plan = planReads({ prs: agentPrs.map((p) => ({ number: p.number, headSha: p.head?.sha, updated_at: p.updated_at })), seen })

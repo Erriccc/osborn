@@ -106,3 +106,19 @@ console.log('gh-batch: ok')
   assert.deepEqual(u.commits, [{ sha: 'c' }])
   assert.equal(u.runs, undefined)
 }
+
+// A GitHub App's commit has no GraphQL user: it is still a bot, not a person (humanTouch must not hold the PR as touched).
+{
+  const { fromNode } = await import('../../scripts/gh-batch.js')
+  const { humanTouch } = await import('../../scripts/issue-sweep.js')
+  const node = { commits: { nodes: [{ commit: { author: { user: null, name: 'osborn-voice-native[bot]' }, committedDate: iso(now), authoredDate: iso(now) } }] } }
+  assert.equal(humanTouch({ commits: fromNode(node).commits, runs: [], owner: 'Erriccc' }), null)
+}
+
+// Both state markers round-trip through the one serialiser.
+{
+  const { jsonMarker, readJsonMarker } = await import('../../scripts/gh-batch.js')
+  assert.deepEqual(readJsonMarker('x', `a\n${jsonMarker('x', { k: '<>' })}`), { k: '<>' })
+  assert.doesNotMatch(jsonMarker('x', { k: '<>' }), /<>/)
+  assert.deepEqual(readJsonMarker('x', 'none'), {})
+}

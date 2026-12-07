@@ -123,6 +123,13 @@ jobs:
           out=$(npx --yes tsx@4.23.15 scripts/issue-sweep.ts --wrapup --pr "$PR" --issue "$ISSUE" --branch "$BRANCH" --sha "$SHA") \
             || out='skip the wrap-up decision failed'
           echo "$out"
+          # A limited wrap-up (#980) is tried again, never dropped: the decision already waited for the reset once.
+          for try in 1 2; do
+            case "$(tail -n 1 <<< "$out")" in limited*) sleep $((30 * try)) ;; *) break ;; esac
+            out=$(npx --yes tsx@4.23.15 scripts/issue-sweep.ts --wrapup --pr "$PR" --issue "$ISSUE" --branch "$BRANCH" --sha "$SHA") \
+              || out='skip the wrap-up decision failed'
+            echo "$out"
+          done
           if [ "$(tail -n 1 <<< "$out")" = wrapup ]; then
             printf 'pr=%s\nattempt=1\nmode=wrapup\n' "$PR" >> "$GITHUB_OUTPUT"
           fi
@@ -156,11 +163,12 @@ jobs:
           # Every failed run on this head is probed, not only the one that triggered this decide: a newer pending decide replaces an
           # older one in the group (the 5-minute window), so its failure's event may never get a decide of its own.
           limited_runs=""
-          for id in "$RUN_ID" $(gh api "repos/$GH_REPO/actions/runs?head_sha=$HEAD_SHA&per_page=100" \
-              --jq '.workflow_runs[] | select(.conclusion == "failure" and (.name == "typecheck" or .name == "agent-tests" or .name == "frontend-lint")) | .id' 2>/dev/null || true); do
+          # agent-review's own log quotes findings (maybe about rate limits), so only the three watched checks are probed.
+          for id in $(gh api "repos/$GH_REPO/actions/runs?head_sha=$HEAD_SHA&per_page=100" \
+              --jq '.workflow_runs[] | select(.conclusion == "failure" and .run_attempt < 3 and (.name == "typecheck" or .name == "agent-tests" or .name == "frontend-lint")) | .id' 2>/dev/null || true); do
             case " $limited_runs " in *" $id "*) continue ;; esac
             gh run view "$id" --log-failed > "$RUNNER_TEMP/limit-probe.log" 2>&1 || true
-            if grep -qiE 'gh: .*rate limit.*\(HTTP (403|429)\)|GitHub API rate limit, resets' "$RUNNER_TEMP/limit-probe.log"; then limited_runs="$limited_runs $id"; fi
+            if grep -qiE 'API rate limit (already )?exceeded|secondary rate limit|abuse detection|rate limit exceeded for installation|HTTP 429|GitHub API rate limit, resets' "$RUNNER_TEMP/limit-probe.log"; then limited_runs="$limited_runs $id"; fi
           done
           if [ -n "$limited_runs" ]; then
             echo "$WORKFLOW failed on a GitHub API rate limit (runs:$limited_runs): not a failed try."

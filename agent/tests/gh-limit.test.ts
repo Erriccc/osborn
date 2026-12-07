@@ -1,6 +1,7 @@
 // GitHub API rate limits are transient (#980): classification, backoff, decision paths, the dispatch cap and the ledger's own state.
 import assert from 'node:assert/strict'
-import { isRateLimited, waitMs, withBackoff, RateLimitError, isLimitError, budgetLine, readBudget, MAX_STALE_DISPATCH } from '../../scripts/gh-limit.js'
+import { readFileSync } from 'node:fs'
+import { LIMIT_ERE, lowBudget, floorBudget, isRateLimited, waitMs, withBackoff, RateLimitError, isLimitError, budgetLine, readBudget, MAX_STALE_DISPATCH } from '../../scripts/gh-limit.js'
 import { planStale, renderLedger } from '../../scripts/issue-sweep.js'
 
 // Classification: the text, or a 403 with nothing left, or any 429; a plain 403 is not a limit.
@@ -58,8 +59,18 @@ assert.equal(planStale({ prs: [pr(100), pr(101)], now, owner: 'Erriccc' }).actio
 // The ledger names the budget and the waiting state as its own, not as stalled or waiting on you.
 const md = renderLedger({ waiting: [], leftovers: [], budget: budgetLine({ limit: 5000, remaining: 90, reset: 1700000000e3 }, true), rateLimited: burst.deferred.slice(0, 1) }, [])
 assert.match(md, /GitHub API budget: 90 of 5000 left/)
-assert.match(md, /Waiting on the rate limit \(1\)/)
-assert.match(md, /\*\*deferred\*\* \(at most 3 restarts per run/)
+assert.match(md, /Deferred to the next sweep \(1\)/)
+assert.match(md, /\*\*deferred\*\* \(this run's cap of 3 restarts/)
 assert.doesNotMatch(md, /waiting on you\*\*/)
+
+// One classifier: both workflow proposals grep for the same text rule as gh-limit.ts.
+for (const f of ['agent-review', 'agent-ci-retry']) assert.ok(readFileSync(new URL(`../../.github/workflow-proposals/${f}.yml`, import.meta.url), 'utf8').includes(LIMIT_ERE), `${f} carries LIMIT_ERE`)
+assert.equal(isRateLimited({ text: 'HTTP 429 from gh' }), true)
+
+// Thresholds scale with the budget's own limit (a GITHUB_TOKEN has about 1,000 an hour).
+assert.equal(lowBudget({ limit: 1000, remaining: 79, reset: 0 }), true)
+assert.equal(lowBudget({ limit: 1000, remaining: 80, reset: 0 }), false)
+assert.equal(floorBudget({ limit: 5000, remaining: 119, reset: 0 }), true)
+assert.equal(floorBudget({ limit: 5000, remaining: 120, reset: 0 }), false)
 
 console.log('gh-limit: ok')
