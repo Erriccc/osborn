@@ -75,7 +75,7 @@ import type { FastBrainPanelResult } from './pipeline-direct-llm.js'
 import { ensureClaudeAuth, applyAuthFallback, replayInFlightAuth, startClaudeAuthOnDemand, isOnDemandAuthInFlight, probeActiveProviderKey, reresolveAuthBackend, captureAuthBackend, FALLBACK_MODEL_KEY_VARS, type ActiveProvider, type AuthBackendSnapshot, type KeyHealthEntry } from './claude-auth.js'
 import { statusManager } from './status-manager.js'
 import { outboundText } from './follow-through-client.js'
-import { loopIds, noticeThrottled, pendingPoints, appendLoopRecord, appendQueuedLoop, markQueuedStarted, pendingDeliveries, staleWork, expiredWork, interruptedWork, readLoopRecords, repoFromCwd, workLedgerEnabled } from './loops-ledger.js'
+import { loopIds, noticeThrottled, pendingPoints, appendLoopRecord, appendQueuedLoop, markQueuedStarted, pendingDeliveries, staleWork, expiredWork, interruptedWork, readLoopRecords, workLedgerEnabled } from './loops-ledger.js'
 import { makeOfferer } from './loops-offer.js'
 import { decideNextSession, planSwitch, resolveSessionCwd, keepNonConversationItems, recoverySessionId as pickRecoverySessionId, warmParkKey, sessionMessagesDir, createSwitchGuard, scanSlugCwd, connectWorkingDir } from './session-switch.js'
 import { confirmGate, dryRunKey, REWIND_PREVIEW_TTL_MS, type RewindPreviewed } from './rewind-confirm.js'
@@ -104,7 +104,7 @@ import { AGENT_SELF_IDENTITY, CONNECT_ROOM_MAX_BODY, PHONE_ACTION_TYPES, PHONE_K
 import { SlotRegistry, buildSlotEnv, cleanUpSlotOnFailure, type SessionSlot as SlotRecord } from './slot-manager.js'
 import { PHONE_CODE_HANGUP_GRACE_MS, PHONE_CODE_TIMEOUT_MS, addCodeDigit, checkPhoneCode, heldCode, isPhoneLinePlayer as isLinePlayer, offerPhoneCode, phoneCallerAdmission, phoneCodeAction, removePhoneCaller } from './phone-code.js'
 import { alwaysScope, answerPending, answerPendingWithoutId, approvalModeAnnouncement, approvalModeLabel, autoApproval, describePermission, isAlwaysAllowed, isApprovalMode, newSessionAllows, phoneApprovalPrompt, speakablePermission, type ApprovalMode, type PermissionAnswer } from './approval-policy.js'
-import { filingOffer, filingRepo, sweepDue } from './loops-flush.js'
+import { filingOffer, filingRepo, projectRepo, sweepDue } from './loops-flush.js'
 import { filerApiKey, filerDailyCap } from './issue-filer.js'
 import { matchFilingCommand, planFiling, filingAnswer, sayFilingChanged, noRepoNotice, type FilingPending } from './filing-voice.js'
 import { isFilingQuestion, sayFiling, matchVoiceAction, phoneMayChangeMode, promptHeard, sayBlocked, sayModeChanged, sayOutputs, saySessions, sayStatus, saySwitchOutcome, type SessionChoice, type VoiceAction } from './phone-voice-actions.js'
@@ -772,6 +772,7 @@ interface BugReportPayload {
 }
 
 function startApiServer(workingDir: string, port: number): void {
+  let feedGhCache: ReturnType<typeof makeGh> | undefined
   const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
     // CORS headers for cloud frontend
     res.setHeader('Access-Control-Allow-Origin', '*')
@@ -1061,12 +1062,11 @@ function startApiServer(workingDir: string, port: number): void {
       // Open issues and PRs of the focused project's repo (a saved link, else the folder's own github.com origin, else `OSBORN_FOLLOW_THROUGH_DEFAULT_REPO`) plus any `repo` in the query, matching the query's subscription (#568): topic, repo, language; streamer and order=funded match nothing until #563 and #570 supply the data. Read from GitHub on each call, nothing stored. Same gate as /match/repos.
       if (unauthorized() || storeRefused(true)) return
       const feedDir = projectDirHook?.() ?? workingDir
-      const projectRepo = filingRepo(feedDir).repo ?? repoFromCwd(feedDir) // reading public issues is not filing: an incognito clone counts
-      const repos = parseFeedRepos([projectRepo ?? '', ...url.searchParams.getAll('repo')])
+      const repos = parseFeedRepos([projectRepo(feedDir) ?? '', ...url.searchParams.getAll('repo')])
       if (!repos.length) return reply(200, { entries: [], repos, errors: ['this project has no GitHub repo (no github.com origin, none linked)'] })
       const sub = parseSubscription(url.searchParams)
       if (!sub.topics.length && !sub.repos.length && !sub.languages.length && !sub.streamers.length) return reply(200, { entries: [], repos, errors: [] }) // an empty subscription matches nothing: spare the GitHub calls
-      try { return reply(200, await readFeed(makeGh(process.env.GITHUB_TOKEN, fetch), repos, [sub], { order: url.searchParams.get('order') === 'funded' ? 'funded' : 'newest' })) } catch (e) { return reply(502, { error: e instanceof Error ? e.message : String(e) }) }
+      try { return reply(200, await readFeed(feedGhCache ??= makeGh(process.env.GITHUB_TOKEN, fetch, { conditional: true }), repos, [sub], { order: url.searchParams.get('order') === 'funded' ? 'funded' : 'newest' })) } catch (e) { return reply(502, { error: e instanceof Error ? e.message : String(e) }) }
     }
 
     if (url.pathname.startsWith('/store/')) {
@@ -3670,7 +3670,7 @@ async function main() {
   const FOUNDER_GAP_MS = 10 * 60_000
   const founderClient = (): ReturnType<typeof frontendFounderClient> | null => {
     const cwd = (currentLLM as any)?.workingDirectory as string | undefined
-    const repo = cwd ? filingRepo(cwd).repo ?? repoFromCwd(cwd) : undefined
+    const repo = cwd ? projectRepo(cwd) : undefined
     return repo ? frontendFounderClient(osbornFrontendUrl(), process.env.OSBORN_SYNC_TOKEN, repo, fetch, (d) => console.warn(`⚠️ [founder-queue] ${d}`)) : null
   }
   const founderAnswers = new FounderAnswers(

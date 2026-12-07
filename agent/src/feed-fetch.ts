@@ -7,7 +7,7 @@ import { buildFeed, type FeedEntry, type FeedItem, type Subscription } from './f
 import { CLAIMED_LABEL, labelNames, openPrRefs, liveBranchIssues } from './claim.js'
 import { isRepoSlug } from './config.js'
 import { list as listOf } from './store-catalog.js'
-import { RateLimited, type GhGet } from './repo-match.js'
+import type { GhGet } from './repo-match.js'
 
 export const MAX_FEED_REPOS = 20
 
@@ -64,7 +64,7 @@ export async function readFeed(gh: GhGet, repos: string[], subs: Subscription[],
   const errors: string[] = []
   const read = await Promise.all(repos.map(async (repo) => {
     try { return await readRepoItems(gh, repo, now) } catch (e) {
-      errors.push(`${repo}: ${e instanceof RateLimited ? `${e.message}; set GITHUB_TOKEN for more` : e instanceof Error ? e.message : String(e)}`)
+      errors.push(`${repo}: ${e instanceof Error ? e.message : String(e)}`)
       return []
     }
   }))
