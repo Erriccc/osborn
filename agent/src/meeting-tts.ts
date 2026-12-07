@@ -68,7 +68,7 @@ export function sniffAudioFormat(buf: Buffer): SniffedAudioFormat {
   return 'unknown'
 }
 
-const LIMIT_RE = /\b429\b|rate.?limit|too many (requests|streams|concurrent)|concurrent[^.]{0,30}(stream|request)|stream limit/i
+const LIMIT_RE = /\b429\b|rate.?limit|too many (requests|streams|concurrent)|concurrent[^.]{0,30}(stream|request)|concurrent[^.]{0,40}connections? limit|stream limit/i
 
 /** A Soniox rate or concurrent-stream limit (#670): HTTP 429 or limit wording, from a soniox-labelled source
  *  (meeting TTS requests here, the live pipeline's soniox.TTS / soniox.STT errors in index.ts). */

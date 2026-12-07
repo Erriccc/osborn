@@ -147,7 +147,60 @@ export interface ClaudeAuthHandle {
  * Token generated via `claude setup-token` on local machine.
  */
 function hasOAuthTokenEnv(): boolean {
-  return !!process.env.CLAUDE_CODE_OAUTH_TOKEN
+  const token = process.env.CLAUDE_CODE_OAUTH_TOKEN
+  // A token the server has rejected is not a login: report signed out so the
+  // fallback tier or the sign-in flow takes over instead of a silent dead end.
+  return !!token && token !== revokedOAuthToken
+}
+
+/** The env token the last probe saw rejected (kept in memory only, never logged). */
+let revokedOAuthToken: string | null = null
+
+/**
+ * Ask Anthropic whether CLAUDE_CODE_OAUTH_TOKEN really answers. Only a 401 is a
+ * verdict of 'revoked'; anything ambiguous (network error, 5xx, 403, 400) returns
+ * null and leaves the token trusted, so a blip never signs a user out. A token
+ * that works again (re-signed in, same value) clears an earlier verdict.
+ */
+export async function verifyClaudeOAuthToken(
+  env: NodeJS.ProcessEnv = process.env,
+  timeoutMs = 8000,
+): Promise<'ok' | 'revoked' | null> {
+  const token = cleanEnvKey(env.CLAUDE_CODE_OAUTH_TOKEN)
+  if (!token) return null
+  try {
+    const r = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'anthropic-version': '2023-06-01',
+        'anthropic-beta': 'oauth-2025-04-20',
+        authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        model: 'claude-haiku-4-5',
+        max_tokens: 1,
+        messages: [{ role: 'user', content: 'hi' }],
+      }),
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+    if (r.status === 401) {
+      revokedOAuthToken = token
+      return 'revoked'
+    }
+    if (classifyProbeStatus(r.status) === 'ok') {
+      if (revokedOAuthToken === token) revokedOAuthToken = null
+      return 'ok'
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+/** Test hook: forget a stored revoked-token verdict. */
+export function resetClaudeOAuthVerdict(): void {
+  revokedOAuthToken = null
 }
 
 /**
@@ -1009,7 +1062,11 @@ export async function ensureClaudeAuth(
     } catch {}
   }
 
-  // Check 1: Env var (cloud best practice — set via Fly secrets or persisted from setup-token)
+  // Check 1: Env var (cloud best practice — set via Fly secrets or persisted from setup-token).
+  // Present is not working: a revoked token must read as signed out.
+  if (hasOAuthTokenEnv() && (await verifyClaudeOAuthToken()) === 'revoked') {
+    console.warn('⚠️  CLAUDE_CODE_OAUTH_TOKEN was rejected by Anthropic (revoked or expired) — treating Claude as signed out')
+  }
   if (hasOAuthTokenEnv()) {
     console.log('✅ Claude authenticated via CLAUDE_CODE_OAUTH_TOKEN env var')
     return {}
@@ -1022,7 +1079,10 @@ export async function ensureClaudeAuth(
   }
 
   // Check 3: CLI status (handles Keychain on macOS, other storage backends)
-  const cliStatus = await checkClaudeAuthStatus()
+  // (A rejected env token would be echoed back by the CLI as logged in, so skip it then.)
+  const cliStatus = revokedOAuthToken && process.env.CLAUDE_CODE_OAUTH_TOKEN === revokedOAuthToken
+    ? false
+    : await checkClaudeAuthStatus()
   if (cliStatus) {
     console.log('✅ Claude authenticated (CLI status confirmed)')
     return {}
