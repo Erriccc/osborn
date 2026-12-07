@@ -4644,7 +4644,7 @@ async function main() {
   function parkCutText(d: SayItem, cut = true) {
     if (cut && d.messageId) {
       cutTurnIds.add(d.messageId)
-      if (cutTurnIds.size > 16) cutTurnIds.delete(cutTurnIds.values().next().value)  // buffered blocks expire in 60s; only recent cuts matter
+      if (cutTurnIds.size > 16) cutTurnIds.delete(cutTurnIds.values().next().value)  // buffered blocks expire after the max age (5 min); only recent cuts matter
     }
     appendSuppressedText(d.text, d.messageId)
   }
@@ -4799,7 +4799,7 @@ async function main() {
     const { speak, keep, expired } = partitionForReplay(blocks, now, isCutBlock)
     lastInterruption = rest && { ...rest, suppressedBlocks: keep }
     dropExpired(blocks, now)
-    if (expired) console.log(`🤐 [suppressed] REPLAY EXPIRED ${expired} block(s) older than 60s`)
+    if (expired) console.log(`🤐 [suppressed] REPLAY EXPIRED ${expired} block(s) older than the max age`)
     if (keep.length) console.log(`🔇 [suppressed] REPLAY DROPPED ${keep.length} block(s), ${totalChars(keep)} chars (their turn was interrupted)`)
     if (!speak.length) return
     const text = joinBlocks(speak)
@@ -4842,10 +4842,10 @@ async function main() {
     speak: () => speakBuffered('user quiet, no new turn'),
     expire: () => {
       const d = expireDecision(lastInterruption, Date.now())
-      if (d === 'clear') clearInterruption('expired 60s')
+      if (d === 'clear') clearInterruption('expired')
       else if (d === 'drop-blocks') {
         dropExpired(lastInterruption.suppressedBlocks, Date.now())  // every block is past the max age here
-        console.warn(`🤐 [suppressed] DISCARDED ${totalChars(lastInterruption.suppressedBlocks)} chars unspoken (expired 60s, heard context kept)`)
+        console.warn(`🤐 [suppressed] DISCARDED ${totalChars(lastInterruption.suppressedBlocks)} chars unspoken (expired, heard context kept)`)
         lastInterruption = { ...lastInterruption, suppressedBlocks: [] }
       }
     },
@@ -4889,7 +4889,7 @@ async function main() {
     const live = liveBlocks(lastInterruption.suppressedBlocks, now)
     const heard = !isExpired(lastInterruption.timestamp, now)
     if (!heard && !live.length) {
-      clearInterruption('expired 60s')
+      clearInterruption('expired')
       return null
     }
     dropExpired(lastInterruption.suppressedBlocks, now)

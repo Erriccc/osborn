@@ -66,7 +66,7 @@ export function currentIdOnPush(retired: Set<string>, current: string | null): s
 }
 
 /** Buffered reply text and the interruption context both expire after this (#539 A). */
-const SUPPRESSED_MAX_AGE_MS = 60_000
+export const SUPPRESSED_MAX_AGE_MS = 5 * 60_000
 export const isExpired = (timestamp: number, now: number): boolean => now - timestamp > SUPPRESSED_MAX_AGE_MS
 const MAX_REPLAY_REARMS = 5
 
