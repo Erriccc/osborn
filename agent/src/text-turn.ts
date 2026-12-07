@@ -49,6 +49,13 @@ export function textTurnPathOk(target: unknown, cwd: string): boolean {
   } catch { return false }
 }
 
+export const GREP_SECRET_EXCLUDES = ['.env*', '.npmrc', '.netrc', '.ssh', '.aws', '.gnupg', '.git', '.credentials.json', 'credentials*', 'config.yaml', 'id_rsa*', 'id_ed25519*', 'id_ecdsa*', '*.pem', '*.key', '*.p12', '*.pfx'].map((g) => `!**/${g}`).join(' ')
+
+/** What goes back to the chat: secret-redacted, then clipped. */
+export function finishReply(out: string): string {
+  return clipReply(redactSecrets(out))
+}
+
 export function textTurnOptions(cwd: string, abortController: AbortController): Options {
   return {
     cwd,
@@ -64,9 +71,14 @@ export function textTurnOptions(cwd: string, abortController: AbortController): 
       const pat = [i.pattern, i.glob].filter((v) => typeof v === 'string') as string[]
       const climbs = toolName === 'Glob' && pat.some((v) => v.includes('..') || isAbsolute(v))
       if (climbs || !textTurnPathOk(i.file_path ?? i.path, cwd)) return { behavior: 'deny', message: 'Only project files, and not secrets, can be read over text.' }
+      // A search over the whole folder must not walk into secrets files either.
+      if (toolName === 'Grep') {
+        const own = typeof i.glob === 'string' && i.glob.trim() ? `${i.glob.trim()} ` : ''
+        return { behavior: 'allow', updatedInput: { ...i, glob: own + GREP_SECRET_EXCLUDES } }
+      }
       return { behavior: 'allow', updatedInput: input }
     },
-    settingSources: ['project'],
+    settingSources: [], // no project hooks or MCP servers: only the three read tools can run
     settings: NO_CREDIT_SETTINGS,
     systemPrompt: TEXT_TURN_PROMPT,
     abortController,
@@ -82,7 +94,7 @@ export async function runTextTurn(text: string, cwd: string): Promise<string> {
     for await (const m of query({ prompt: text.slice(0, TEXT_TURN_MAX_INPUT), options: textTurnOptions(cwd, ac) })) {
       if (m.type === 'result' && m.subtype === 'success') out = m.result
     }
-    return clipReply(redactSecrets(out))
+    return finishReply(out)
   } finally {
     clearTimeout(timer)
   }
