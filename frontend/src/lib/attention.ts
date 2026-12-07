@@ -14,13 +14,14 @@ function reportAttention(detail: AttentionDetail): void {
 /** Props for a media element: reports play, pause and end (a removed video is caught by the relay's heartbeat check). */
 export function attentionHandlers(kind: AttentionDetail['kind'], summary?: string) {
   return {
-    onPlay: () => reportAttention({ kind, state: 'playing', summary }),
+    onPlay: (e: { currentTarget: HTMLMediaElement }) => reportAttention({ kind, state: e.currentTarget.muted || e.currentTarget.volume === 0 ? 'paused' : 'playing', summary }),
+    onVolumeChange: (e: { currentTarget: HTMLMediaElement }) => { const v = e.currentTarget; if (!v.paused && !v.ended) reportAttention({ kind, state: v.muted || v.volume === 0 ? 'paused' : 'playing', summary }) },
     onPause: () => reportAttention({ kind, state: 'paused', summary }),
     onEnded: () => reportAttention({ kind, state: 'closed' }),
   }
 }
 
-const anyVideoPlaying = () => typeof document !== 'undefined' && Array.from(document.querySelectorAll('video')).some(v => !v.paused && !v.ended)
+const anyVideoPlaying = () => typeof document !== 'undefined' && Array.from(document.querySelectorAll('video')).some(v => !v.paused && !v.ended && !v.muted && v.volume > 0)
 
 /** Forward viewer reports to the agent as `user_attention`, repeating while media plays. A heartbeat
  *  that finds no playing video (it was removed, e.g. a session switch) sends `closed` and stops, and

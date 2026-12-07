@@ -113,7 +113,7 @@ import { z } from 'zod'
 import { closeSessionBounded } from './lib/settle-within.js'
 import { markTranscript, markReplay, markUserState, markSay, markAudio } from './turn-timing.js'
 import { rambleDelayMs, speechTimeline, speechTimelineHold } from './speech-timeline.js'
-import { attention, parseAttention } from './attention.js'
+import { attention, parseAttention, ATTENTION_TTL_MS } from './attention.js'
 
 // ============================================================
 // PIPELINE MODE: STT (Deepgram) → Claude Agent SDK → TTS
@@ -3569,11 +3569,11 @@ async function main() {
   // A person is in the room, the agent is listening, the user is quiet, nothing is queued to speak, no meeting.
   const hubQuiet = (): boolean =>
     !!currentLLM && !!activeRoom && peopleIn(activeRoom) > 0 && !activeMeetingBotId
-    && agentState === 'listening' && userState !== 'speaking' && !haikuInFlight && !isProcessingQueue && voiceQueue.length === 0
+    && agentState === 'listening' && userState !== 'speaking' && !attention.holding() && !haikuInFlight && !isProcessingQueue && voiceQueue.length === 0
   const hubIdle = (): boolean => hubQuiet() && ((currentLLM as any).busyState?.()?.idle ?? false)
   function surfaceUndelivered(): void {
     try {
-      if (!workLedgerEnabled() || !hubIdle() || attention.holding()) return
+      if (!workLedgerEnabled() || !hubIdle()) return
       // An id handed over that was never followed by speech stays open (and may be surfaced again, twice at most);
       // aged out only here, once the agent is idle, so a long silent tool run does not lose it.
       for (const [id, at] of workSpoken) if (Date.now() - at > 90_000) workSpoken.delete(id)
@@ -3603,7 +3603,7 @@ async function main() {
   // Reply text that aged out unspoken (#612) is restated once in a quiet gap, never over the user, at most one per 2 minutes.
   function surfaceUnheard(): void {
     try {
-      if (!speechTimelineHold() || !hubIdle() || attention.holding()) return
+      if (!speechTimelineHold() || !hubIdle()) return
       if (noticeTimes.length && Date.now() - noticeTimes[noticeTimes.length - 1] < NOTICE_GAP_MS) return
       const text = unheardGap.take(Date.now())
       if (!text) return
@@ -3617,7 +3617,7 @@ async function main() {
   // Points of a long turn the reply never covered (#455) come back once at the next quiet pause; they stay local rows.
   function surfaceOpenPoints(): void {
     try {
-      if (!hubIdle() || attention.holding()) return
+      if (!hubIdle()) return
       const now = Date.now()
       if ((noticeTimes.length && now - noticeTimes[noticeTimes.length - 1] < NOTICE_GAP_MS) || now - lastUnheardAt < NOTICE_GAP_MS) return
       const sid = currentLLM.sessionId
@@ -3667,7 +3667,7 @@ async function main() {
   async function surfaceFounderQueue(): Promise<void> {
     try {
       const now = Date.now()
-      if (!hubIdle() || attention.holding() || now - founderLastAt < FOUNDER_GAP_MS || inPhoneRoom()) return
+      if (!hubIdle() || now - founderLastAt < FOUNDER_GAP_MS || inPhoneRoom()) return
       if ((noticeTimes.length && now - noticeTimes[noticeTimes.length - 1] < NOTICE_GAP_MS) || now - lastUnheardAt < NOTICE_GAP_MS) return
       if (process.env.OSBORN_FOUNDER_QUEUE === 'off') return
       const client = founderClient()
@@ -3678,7 +3678,7 @@ async function main() {
       founderRead = new Date(now).toISOString()
       founderItems = items
       const fresh = unreadItems(items, founderTold)
-      if (!fresh.length || !hubIdle() || attention.holding()) return  // the user started talking, or a video started, during the read: next gap
+      if (!fresh.length || !hubIdle()) return  // the user started talking, or a video started, during the read: next gap
       for (const i of items) founderTold.set(i.number, founderRead)
       noticeTimes.push(Date.now())
       const ctx = new llm.ChatContext()
@@ -3697,7 +3697,7 @@ async function main() {
   const loopSentAt: number[] = []
   function runBacklogLoop(): void {
     try {
-      if (!envFlagOn(process.env.OSBORN_BACKLOG_LOOP) || !hubQuiet() || attention.holding()) return
+      if (!envFlagOn(process.env.OSBORN_BACKLOG_LOOP) || !hubQuiet()) return
       if (inPhoneRoom() || (phoneParkedBrain && currentLLM === phoneParkedBrain)) return
       const now = Date.now()
       if (noticeThrottled([], now, loopSentAt, { gapMs: 10 * 60 * 1000, perHour: 3 })) return
@@ -4774,6 +4774,14 @@ async function main() {
   }
 
   // Quiet for 1.2s with no new turn: speak the buffered text (#539 A).
+  let attentionLapse: ReturnType<typeof setTimeout> | null = null
+  // Held text ages from the moment playback ends, so a long video never cuts the reply short.
+  const releaseHeldText = (): void => {
+    if (attentionLapse) { clearTimeout(attentionLapse); attentionLapse = null }
+    if (attention.holding()) return
+    for (const b of lastInterruption?.suppressedBlocks ?? []) b.at = Date.now()
+    replayTimer.arm()
+  }
   const replayTimer = new ReplayScheduler({
     current: () => lastInterruption,
     userListening: () => userState === 'listening',
@@ -8211,9 +8219,12 @@ async function main() {
       }
       // What the user is watching (#836): hold spoken replies while media plays; the held text replays when it stops.
       else if (data.type === 'user_attention') {
-        if (attention.set(parseAttention(data))) replayTimer.arm()
-        // Held text ages only after playback ends: each heartbeat restarts its 60 s clock, so a long video never cuts the reply short.
-        else if (attention.holding()) for (const b of lastInterruption?.suppressedBlocks ?? []) b.at = Date.now()
+        if (attention.set(parseAttention(data))) releaseHeldText()
+        else if (attention.holding()) {
+          // A report that stops coming (dropped connection) lapses after the TTL: replay then.
+          if (attentionLapse) clearTimeout(attentionLapse)
+          attentionLapse = setTimeout(releaseHeldText, ATTENTION_TTL_MS + 250)
+        }
       }
       // Noise cancellation (noise gate) — UI toggle. Meeting chunks auto-engage
       // it pipeline-side; this is the explicit button next to mute.
@@ -8681,7 +8692,7 @@ async function main() {
   function tellNoRepoOnce(): void {
     try {
       // Only into a quiet room, never on a call (the link command is refused there); the 15 s tick tries again.
-      if (!hubQuiet() || attention.holding() || inPhoneRoom()) return
+      if (!hubQuiet() || inPhoneRoom()) return
       const dir = workingDir
       if (noRepoToldFor.has(dir) || projectModeOf(dir) !== 'public') return
       const st = filingState(dir)

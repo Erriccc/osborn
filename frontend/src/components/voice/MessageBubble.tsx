@@ -364,7 +364,7 @@ function MessageContent({ content }: { content: string }) {
         if (p.type === 'video') {
           return (
             <div key={i} className="rounded-lg overflow-hidden">
-              <video src={p.url} controls preload="metadata" playsInline {...attentionHandlers('video')}
+              <video src={p.url} controls preload="metadata" playsInline {...attentionHandlers('video', p.name)}
                 className="max-w-full max-h-64 sm:max-h-80 rounded-lg bg-black" />
               {p.name && <p className="text-[10px] text-gray-500 mt-1 truncate">{p.name}</p>}
             </div>
