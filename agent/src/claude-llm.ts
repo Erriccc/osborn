@@ -10,6 +10,7 @@
 import { llm, shortuuid, DEFAULT_API_CONNECT_OPTIONS, type APIConnectOptions, type ToolContextLike } from '@livekit/agents'
 import { query, type Options, type McpServerConfig, type SDKMessage, type SDKUserMessage, type Query as SDKQuery, type RewindFilesResult } from '@anthropic-ai/claude-agent-sdk'
 import { EventEmitter } from 'events'
+import { cleanEnvKey } from './env-key.js'
 import { saveSessionMetadata, getSessionWorkspace, previewUserText, readSessionSpec } from './config.js'
 import { statusManager } from './status-manager.js'
 import { getResearchSystemPrompt, getDirectModeResearchPrompt, getTurnShapeReminder, SPEAK_CADENCE_N, getSpeakCadenceNudge, loadAgentDef, getChainReminder, getGroundingBlock, getRecalledContextBlock, getFollowThroughRecap, getPointsChecklist, getLongLocalWriteNote, PHONE_TOOLS_DENIED, SCREEN_NO_FRAME_NOTE, getScreenFrameCapNote } from './prompts.js'
@@ -44,6 +45,7 @@ import { isOwnApiCurl } from './canvas-key.js'
 import { currentIdOnPush } from './stale-turn.js'
 import { markPush, markHookDone } from './turn-timing.js'
 import { envWholeNumber } from './env-keys.js'
+import { noteCorrections, stripCorrectionsForSkill } from './corrections.js'
 import { latestScreenImage, turnTakesFrame, screenShareLive, MAX_FRAMES_PER_SHARE, MAX_TOTAL_FRAMES, MAX_TOTAL_FRAME_BYTES, shareEpoch, sessionFrameTotals, type ScreenImage } from './screen-frame.js'
 
 // Directory of this module — used to locate co-located prompt files (e.g., compact-learnings instruction).
@@ -555,13 +557,43 @@ export const FAST_MODEL = 'haiku'
 // and background slots: flag settings sit above project and user settings, so no settings file turns them back on.
 export const NO_CREDIT_SETTINGS = { attribution: { commit: '', pr: '', sessionUrl: false } }
 
-// OpenRouter fallback-tier baseline model. Used by applyAuthFallback() (tier 3)
+// OpenRouter fallback-tier baseline model. Used by applyAuthFallback() (tier 4)
 // when a user has NO Claude login and NO Anthropic key — the agent runs through
 // the central OpenRouter key against this cheap, tool-loop-capable model.
 // Proven end-to-end env-var-only (no proxy): the Claude Code tool loop completes.
+//
+// Verified live 2026-12-06 on a Fly machine against OpenRouter: this model runs
+// the full Claude Code tool loop (Write then Read back), same as the previous
+// minimax/minimax-m3 baseline. Prices per million on that date:
+//   deepseek-v4.1-flash-1017  in $0.02  out $0.20  cache-read $0.001
+//   minimax/minimax-m3        in $0.30  out $1.20  cache-read $0.060
+// DeepSeek caches automatically (no cache_control breakpoints needed), so the
+// Anthropic-style breakpoints we already emit are harmless no-ops and cache
+// reads still bill at the discounted rate. The context cap stays pinned at
+// 131072 below regardless of the model's advertised window.
+//
+// The older note that DeepSeek "needs a proxy — thinking mode breaks the tool
+// loop" was about deepseek-chat (V3); it does NOT apply to the v4.1-flash line,
+// which was re-tested before this change.
 // alternatives: 'qwen/qwen3-coder' (a hair faster), 'moonshotai/kimi-k2.6',
-//   'deepseek/deepseek-chat' (needs proxy — thinking mode breaks the tool loop)
-export const FALLBACK_MODEL = 'minimax/minimax-m3'  // OpenRouter tier baseline
+//   'minimax/minimax-m3' (previous baseline), 'deepseek/deepseek-chat' (avoid)
+//
+// OSBORN_FALLBACK_MODEL overrides it, so the model can be changed from the admin
+// dashboard (a live /secrets write) without shipping a release.
+export const DEFAULT_FALLBACK_MODEL = 'deepseek/deepseek-v4.1-flash-1017'
+
+/**
+ * The OpenRouter-tier model, resolved AT CALL TIME.
+ *
+ * Deliberately a function, not a const: OSBORN_FALLBACK_MODEL can be written
+ * live through /secrets, and a module-level const would freeze the value at
+ * import and silently ignore every later change. applyAuthFallback() calls this
+ * on each resolve, so a dashboard model switch takes effect on the next
+ * re-resolve rather than the next deploy.
+ */
+export function fallbackModel(env: NodeJS.ProcessEnv = process.env): string {
+  return cleanEnvKey(env.OSBORN_FALLBACK_MODEL) || DEFAULT_FALLBACK_MODEL
+}
 
 // ── Deferred restart after an auth-backend change ──
 // The persistent SDK subprocess inherits process.env (ANTHROPIC_BASE_URL /
@@ -3137,7 +3169,7 @@ class ClaudeLLMStream extends llm.LLMStream {
                   while ((um = updateRe.exec(summary)) !== null) {
                     const targetSkill = um[1].trim()
                     const targetHeading = um[2].trim()
-                    const newBody = um[3].trim()
+                    const newBody = targetSkill === 'learned-behaviors' ? stripCorrectionsForSkill(um[3].trim()) : um[3].trim()
                     const skillPath = join(skillDir, '.claude', 'skills', targetSkill, 'SKILL.md')
                     if (!existsSyncFs(skillPath)) {
                       console.warn(`⚠️ PostCompact: UPDATE_SECTION skipped — no such skill '${targetSkill}'`)
@@ -3185,11 +3217,12 @@ class ClaudeLLMStream extends llm.LLMStream {
                     const skillPath = join(skillFolder, 'SKILL.md')
                     mkdirSync(skillFolder, { recursive: true })
                     const header = `---\nname: learned-behaviors\ndescription: "User corrections, preferences, domain knowledge, effective patterns, and anti-patterns learned across sessions; apply to align with how this user works."\nmetadata:\n  type: learned\n  source: postcompact\n  updated: ${today}\n---\n\n# Learned Behaviors\n\nAuto-extracted from voice sessions via PostCompact.\nLast updated: ${today} | Session: ${sessionId.substring(0, 8)}...\n\n`
-                    writeSyncFs(skillPath, header + learnings + '\n', 'utf-8')
+                    writeSyncFs(skillPath, header + stripCorrectionsForSkill(learnings) + '\n', 'utf-8')
                     console.log(`🧠 PostCompact: wrote learned behaviors to ${skillPath} (${learnings.length} chars)`)
                     skillsWritten++
                     skillNames.push('learned-behaviors')
                     progress('Wrote skill', 'learned-behaviors')
+                    if (this.#opts.followThrough) for (const rec of noteCorrections(learnings, sessionId, this.#opts.workingDirectory || process.cwd())) this.#llmRef.recordLoop(rec, sessionId) // #845
                   } else {
                     console.log('🧠 PostCompact: no BEHAVIORAL_LEARNINGS section found or too short — skipping')
                   }
