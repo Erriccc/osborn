@@ -10,18 +10,9 @@ import { createRateLimiter } from './demo-rate-limit'
 /** Room prefix of calls we place. Not "call-": that is the inbound dispatch rule's, and routes callers. */
 export const OUTBOUND_ROOM_PREFIX = 'ocall-'
 
-export type OutboundEvent = 'done' | 'approval'
-
-/** What the user hears first. Fixed text per event: the agent's own words never reach the line. */
-export const OUTBOUND_LINES: Record<OutboundEvent, string> = {
-  done: 'Hi, this is Osborn. The work you left running is finished. I am staying on the line if you want to hear it.',
-  approval: 'Hi, this is Osborn. The work you left running needs your approval to go on. I am staying on the line so you can answer.',
-}
-
-/** The event named in a request body, or null. */
-export function parseOutboundEvent(body: unknown): OutboundEvent | null {
-  const e = (body as { event?: unknown } | null)?.event
-  return e === 'done' || e === 'approval' ? e : null
+/** The only event that rings the user: `done`. (An approval call waits for #362: phone approvals are off.) */
+export function parseOutboundEvent(body: unknown): 'done' | null {
+  return (body as { event?: unknown } | null)?.event === 'done' ? 'done' : null
 }
 
 /** A fresh room name for one call: `ocall-` plus 16 hex characters. */
@@ -50,14 +41,14 @@ export function outboundDecision(i: { trunkId: string | null; consentAt: string 
   return to ? { ok: true, to } : { ok: false, reason: 'no-number' }
 }
 
-// One call per user and event in 10 minutes (a repeat ask joins the first), and at most 6 a day per user.
-const perEvent = createRateLimiter({ limit: 1, windowMs: 10 * 60_000, maxKeys: 2000 })
+// One call per user in 10 minutes (a repeat ask joins the first), and at most 6 a day.
+const recent = createRateLimiter({ limit: 1, windowMs: 10 * 60_000, maxKeys: 2000 })
 const perDay = createRateLimiter({ limit: 6, windowMs: 24 * 3_600_000, maxKeys: 2000 })
 
-/** True (and nothing recorded) when this user may not be called for this event right now; else records the call. */
-export function outboundThrottled(userId: string, event: OutboundEvent, now = Date.now()): boolean {
-  if (perEvent.atLimit(`${userId}:${event}`, now) || perDay.atLimit(userId, now)) return true
-  perEvent.limited(`${userId}:${event}`, now)
+/** True (and nothing recorded) when this user may not be called right now; else records the call. */
+export function outboundThrottled(userId: string, now = Date.now()): boolean {
+  if (recent.atLimit(userId, now) || perDay.atLimit(userId, now)) return true
+  recent.limited(userId, now)
   perDay.limited(userId, now)
   return false
 }

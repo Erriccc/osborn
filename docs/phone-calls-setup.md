@@ -15,7 +15,7 @@ Frontend host secrets (Railway), never forwarded to user machines:
 - `LIVEKIT_SIP_OUTBOUND_TRUNK_ID` — the `ST_…` id. Unset: no call is placed, the route answers `not-configured`.
 - Already set for inbound: `LIVEKIT_URL` (or `NEXT_PUBLIC_LIVEKIT_URL`), `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `SUPABASE_SERVICE_ROLE_KEY`.
 
-How it runs: when a keep-working task finishes, or stops for an approval, the agent asks `POST /api/phone/outbound` with its sync token. The frontend checks consent and the verified number, dials through the trunk, brings the agent into the `ocall-…` room and speaks a fixed line. At most one call per user and event in 10 minutes, 6 a day.
+How it runs: when a keep-working task finishes, the agent asks `POST /api/phone/outbound` with its sync token. The frontend checks consent and the verified number, dials through the trunk and brings the agent into the `ocall-…` room (through the same helper inbound calls use), where the agent greets. At most one call per user in 10 minutes, 6 a day. A call for an approval waits for phone approvals (#362).
 
 ## WhatsApp calls in (#368)
 

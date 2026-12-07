@@ -196,7 +196,7 @@ export function canBecomeController(
  */
 const PHONE_ROOM_PREFIX = 'call-'
 /** Rooms of calls Osborn places to a user (#369): the frontend dials, then asks the agent to join. */
-export const OUTBOUND_PHONE_ROOM_PREFIX = 'ocall-'
+const OUTBOUND_PHONE_ROOM_PREFIX = 'ocall-'
 
 /** A room name POST /connect-room may join for a phone call. */
 export function isPhoneRoomName(name: unknown): name is string {

@@ -1,11 +1,11 @@
 /**
  * phone-call-out.ts — ask the frontend to ring the user's phone (#369). The frontend checks
  * consent and the verified number, dials through the carrier trunk, and brings this agent into
- * the call; the agent only asks, once per kind of event until the user is back.
+ * the call; the agent only asks.
  */
 import { osbornFrontendUrl } from './pushover.js'
 
-export type PhoneCallEvent = 'done' | 'approval'
+export type PhoneCallEvent = 'done'
 export type PhoneCallResult = 'placed' | 'refused' | 'error'
 
 /** The frontend's answer to POST /api/phone/outbound, read strictly. */
@@ -33,18 +33,5 @@ export async function requestPhoneCall(
     return readPhoneCallReply(r.status, await r.json().catch(() => null))
   } catch {
     return 'error'
-  }
-}
-
-/** One call per kind of event per stretch of working: `reset` when the user is back. */
-export function createCallOnce(ask: (e: PhoneCallEvent) => Promise<PhoneCallResult> = requestPhoneCall) {
-  const asked = new Set<PhoneCallEvent>()
-  return {
-    async call(event: PhoneCallEvent): Promise<PhoneCallResult | 'already'> {
-      if (asked.has(event)) return 'already'
-      asked.add(event)
-      return ask(event)
-    },
-    reset(): void { asked.clear() },
   }
 }

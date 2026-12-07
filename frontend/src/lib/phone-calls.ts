@@ -27,7 +27,7 @@ export const livekitHost = () => process.env.LIVEKIT_URL || process.env.NEXT_PUB
 const roomService = (host: string) => new RoomServiceClient(host, process.env.LIVEKIT_API_KEY, process.env.LIVEKIT_API_SECRET)
 // A line spoken by the agent's own /tts. LiveKit's ingress fetches it with no headers, so it carries a
 // signature (agent canvas-key.ts ttsLineSig) that only lets this exact text be spoken.
-export const agentLine = (agentUrl: string, syncToken: string, text: string) =>
+const agentLine = (agentUrl: string, syncToken: string, text: string) =>
   `${agentUrl}/tts?text=${encodeURIComponent(text)}&sig=${createHmac('sha256', syncToken).update(`tts:${text}`).digest('base64url')}`
 
 export async function hangUp(roomName: string): Promise<void> {
@@ -45,7 +45,7 @@ export async function hangUp(roomName: string): Promise<void> {
  * function that stops it, or null when nothing plays (no LiveKit, no URL, or
  * the ingress could not be created).
  */
-export async function playInto(roomName: string, name: string, url: string | undefined): Promise<(() => Promise<void>) | null> {
+async function playInto(roomName: string, name: string, url: string | undefined): Promise<(() => Promise<void>) | null> {
   const host = livekitHost()
   if (!host || !url) return null
   const ingress = new IngressClient(host, process.env.LIVEKIT_API_KEY, process.env.LIVEKIT_API_SECRET)
@@ -66,7 +66,7 @@ export async function playInto(roomName: string, name: string, url: string | und
 
 
 /** Plays a line into the caller's room and lets it finish; `end` then hangs up. */
-export async function say(roomName: string, name: string, url: string | undefined, ms: number, end = false): Promise<void> {
+async function say(roomName: string, name: string, url: string | undefined, ms: number, end = false): Promise<void> {
   const stop = await playInto(roomName, name, url)
   if (stop) await sleep(ms)
   if (end) await hangUp(roomName)
@@ -147,6 +147,41 @@ async function codeStep(
 }
 
 /**
+ * The agent joins a call's room while the caller hears the hold line (a sleeping machine can take
+ * minutes), then the emailed code step if the machine asks for one; a busy or unreachable agent
+ * gets a spoken line and a hang-up. Shared by inbound (routeCall) and outbound (#369) calls.
+ */
+export async function bringAgentIn(
+  admin: NonNullable<ReturnType<typeof serviceClient>>,
+  roomName: string,
+  owner: { userId: string; sandboxId: string; syncToken: string },
+  publicOrigin?: string,
+): Promise<'connected' | 'busy' | 'rejected'> {
+  const { userId, sandboxId, syncToken } = owner
+  const lineUrl = (path: string) => (publicOrigin ? `${publicOrigin}${path}` : undefined)
+  const hold: { playing?: ReturnType<typeof playInto> } = {}
+  let r: Awaited<ReturnType<typeof connectUserAgent>>
+  try {
+    r = await connectUserAgent(userId, sandboxId, async () => syncToken, roomName,
+      () => { hold.playing = playInto(roomName, 'hold', lineUrl(HOLD_AUDIO_PATH)) })
+  } finally {
+    await (await hold.playing)?.()
+  }
+  if (r.ok) {
+    const out = r.callCode ? await codeStep(admin, userId, roomName, r.agentUrl, syncToken) : 'connected'
+    if (out === 'connected') touchLastSeen(admin, userId)
+    return out
+  }
+  if (r.reason === 'busy') {
+    await sayThenHangUp(roomName, 'busy', r.agentUrl && agentLine(r.agentUrl, syncToken, BUSY_LINE), BUSY_HANGUP_MS)
+    return 'busy'
+  }
+  console.warn(`[phone] could not bring the agent into ${roomName}: ${r.reason}`)
+  await sayThenHangUp(roomName, 'failed', lineUrl(FAILED_AUDIO_PATH), FAILED_HANGUP_MS)
+  return 'rejected'
+}
+
+/**
  * Caller → verified account → that account's machine → agent joins the caller's room.
  * `publicOrigin` (this frontend's public URL) serves the static hold and
  * could-not-reach lines; without it the caller hears ringing/silence as before.
@@ -170,30 +205,7 @@ export async function routeCall(
       await hangUp(call.roomName)
       return 'rejected'
     }
-    const { userId, sandboxId, syncToken } = owner
-    // A sleeping machine can take minutes: the caller hears the hold line
-    // until the agent has joined (or the wake has failed).
-    const lineUrl = (path: string) => (publicOrigin ? `${publicOrigin}${path}` : undefined)
-    const hold: { playing?: ReturnType<typeof playInto> } = {}
-    let r: Awaited<ReturnType<typeof connectUserAgent>>
-    try {
-      r = await connectUserAgent(userId, sandboxId, async () => syncToken, call.roomName,
-        () => { hold.playing = playInto(call.roomName, 'hold', lineUrl(HOLD_AUDIO_PATH)) })
-    } finally {
-      await (await hold.playing)?.()
-    }
-    if (r.ok) {
-      const out = r.callCode ? await codeStep(admin, userId, call.roomName, r.agentUrl, syncToken) : 'connected'
-      if (out === 'connected') touchLastSeen(admin, userId)
-      return out
-    }
-    if (r.reason === 'busy') {
-      await sayThenHangUp(call.roomName, 'busy', r.agentUrl && agentLine(r.agentUrl, syncToken, BUSY_LINE), BUSY_HANGUP_MS)
-      return 'busy'
-    }
-    console.warn(`[phone] could not bring the agent into ${call.roomName}: ${r.reason}`)
-    await sayThenHangUp(call.roomName, 'failed', lineUrl(FAILED_AUDIO_PATH), FAILED_HANGUP_MS)
-    return 'rejected'
+    return await bringAgentIn(admin, call.roomName, owner, publicOrigin)
   } catch (e) {
     await hangUp(call.roomName)
     throw e
