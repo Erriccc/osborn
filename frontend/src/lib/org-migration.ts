@@ -50,7 +50,7 @@ export class CutoverRefusal extends Error {
   }
 }
 
-const DST_SUFFIX = '-k'
+export const DST_SUFFIX = '-k'
 
 export type NameMap = Record<string, string>
 
