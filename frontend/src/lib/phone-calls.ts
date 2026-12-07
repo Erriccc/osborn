@@ -22,15 +22,15 @@ export const FAILED_AUDIO_PATH = '/phone/call-failed.mp3'
 const FAILED_HANGUP_MS = 7_000
 
 // The server SDK clients take the wss:// URL as is (TwirpRpc maps ws→http).
-const livekitHost = () => process.env.LIVEKIT_URL || process.env.NEXT_PUBLIC_LIVEKIT_URL
+export const livekitHost = () => process.env.LIVEKIT_URL || process.env.NEXT_PUBLIC_LIVEKIT_URL
 
 const roomService = (host: string) => new RoomServiceClient(host, process.env.LIVEKIT_API_KEY, process.env.LIVEKIT_API_SECRET)
 // A line spoken by the agent's own /tts. LiveKit's ingress fetches it with no headers, so it carries a
 // signature (agent canvas-key.ts ttsLineSig) that only lets this exact text be spoken.
-const agentLine = (agentUrl: string, syncToken: string, text: string) =>
+export const agentLine = (agentUrl: string, syncToken: string, text: string) =>
   `${agentUrl}/tts?text=${encodeURIComponent(text)}&sig=${createHmac('sha256', syncToken).update(`tts:${text}`).digest('base64url')}`
 
-async function hangUp(roomName: string): Promise<void> {
+export async function hangUp(roomName: string): Promise<void> {
   const host = livekitHost()
   if (!host) return
   try {
@@ -45,7 +45,7 @@ async function hangUp(roomName: string): Promise<void> {
  * function that stops it, or null when nothing plays (no LiveKit, no URL, or
  * the ingress could not be created).
  */
-async function playInto(roomName: string, name: string, url: string | undefined): Promise<(() => Promise<void>) | null> {
+export async function playInto(roomName: string, name: string, url: string | undefined): Promise<(() => Promise<void>) | null> {
   const host = livekitHost()
   if (!host || !url) return null
   const ingress = new IngressClient(host, process.env.LIVEKIT_API_KEY, process.env.LIVEKIT_API_SECRET)
@@ -66,7 +66,7 @@ async function playInto(roomName: string, name: string, url: string | undefined)
 
 
 /** Plays a line into the caller's room and lets it finish; `end` then hangs up. */
-async function say(roomName: string, name: string, url: string | undefined, ms: number, end = false): Promise<void> {
+export async function say(roomName: string, name: string, url: string | undefined, ms: number, end = false): Promise<void> {
   const stop = await playInto(roomName, name, url)
   if (stop) await sleep(ms)
   if (end) await hangUp(roomName)

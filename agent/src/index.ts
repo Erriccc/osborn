@@ -93,6 +93,7 @@ import { getRecallClient } from './recall-client.js'
 import { synthMeetingAudio, selectMeetingTtsProviders, isSonioxLimit } from './meeting-tts.js'
 import { MeetingTranscriptPoller } from './meeting-transcript-poller.js'
 import { envFlagOn, envWholeNumber, missingRequiredEnv, parseAecWarmupMs, parseInterruptionMode } from './env-keys.js'
+import { createCallOnce } from './phone-call-out.js'
 import { armPermissionPush, handleWatchAck, setWatchResultHandler, osbornFrontendUrl, notifyPhone, isWatchBridgeEnabled, phonePushPending, settlePermissionPush } from './pushover.js'
 import { startWatchGateway } from './watch-gateway.js'
 import { noiseGate, isShhCue } from './noise-gate.js'
@@ -3030,6 +3031,9 @@ async function main() {
     const started = Date.now()
     warmExpiry = started + IDLE_EXIT_GRACE_MS  // a reconnect while it works re-attaches
     keepWorkingActive = true
+    // Osborn rings the user (#369; the frontend checks consent and the number): once for an approval, once when done.
+    const phoneCalls = createCallOnce()
+    let approvalCall: 'asking' | 'placed' | 'none' | null = null
     console.log(`🏃 [KEEP-WORKING] user hung up mid-task — working on for up to ${IDLE_EXIT_GRACE_MS / 60000} min`)
     keepWorkingPoll = setInterval(() => {
       const busy = (warmLLM as any)?.busyState?.()
@@ -3038,6 +3042,13 @@ async function main() {
         // parked brain, so keep waiting (the cap still applies); otherwise nobody
         // can answer, so fall back to the grace.
         if (phonePushPending()) return
+        if (approvalCall === null) {
+          approvalCall = 'asking'
+          void phoneCalls.call('approval').then((r) => { approvalCall = r === 'placed' ? 'placed' : 'none' })
+          return
+        }
+        // A call is ringing or answered: the user can approve on it, so keep waiting (the cap still applies).
+        if (approvalCall === 'asking' || approvalCall === 'placed') return
         stopKeepWorking()
         console.log('✋ [KEEP-WORKING] waiting on an approval no phone can answer — normal re-attach grace from here')
         warmExpiry = Date.now() + REATTACH_GRACE_MS
@@ -3049,6 +3060,7 @@ async function main() {
       const mins = Math.max(1, Math.round((Date.now() - started) / 60000))
       console.log(`🏁 [KEEP-WORKING] finished after ~${mins} min — normal re-attach grace from here`)
       void notifyPhone(`Osborn finished the work you left running (${mins} min). Open Voice Native to see the result.`)
+      if (approvalCall !== 'placed') void phoneCalls.call('done')
       warmExpiry = Date.now() + REATTACH_GRACE_MS
       armWarmTimers()
     }, 15_000)
