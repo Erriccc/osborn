@@ -162,9 +162,11 @@ export const sameRepo = (p: { head?: { repo?: any }; base?: { repo?: any } }) =>
 export const isAgentPr = (p: { head?: { ref?: string; repo?: any }; base?: { repo?: any } }) =>
   sameRepo(p) && /^auto\/\d+-/.test(p.head?.ref ?? '')
 
-/** The newest bot comment with a Not done list, the merge-order note and agent-review's comment aside (both can say "Not done" themselves). */
-export const newestNotDone = (cs: any[] = []) => [...cs]
-  .filter((c) => isBot(c.user?.login) && String(c.body ?? '').includes('Not done') && !String(c.body).includes(MERGE_MARKER) && !String(c.body).includes('<!-- agent-review -->'))
+/** A bot comment with a Not done list; the merge-order note and agent-review's comment say "Not done" themselves and are not one. */
+const botNotDone = (c: any) => isBot(c.user?.login) && String(c.body ?? '').includes('Not done') && !String(c.body).includes(MERGE_MARKER) && !String(c.body).includes('<!-- agent-review -->')
+/** The newest such comment: where the agent keeps its Not done list. */
+const newestNotDone = (cs: any[] = []) => [...cs]
+  .filter(botNotDone)
   .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at)).pop()
 
 // ---- Merge order (#783): derived each run from PR links, CI and sign-off, never stored. ----
@@ -185,10 +187,10 @@ export function claimedItems(body: string): string[] {
 const targets = (body: string, keywords: string): number[] => [...stripComments(body).matchAll(new RegExp(`\\b(?:${keywords}):?\\s+#(\\d+)\\b`, 'gi'))].map((m) => +m[1])
 /** `Depends on|Blocked by|Based on #N` targets: the PR must merge after those. */
 const dependsOn = (body: string) => targets(body, 'depends on|blocked by|based on|stacked on|builds on')
-/** The verdict text in the PR body's "## Steward" section (the author's word, not read from the head commit). For an agent PR a passing agent-review check on the head counts too: it is the steward and reviewer run fresh in CI, and the issue agent need not copy its verdict into the body. */
+/** The verdict text in the PR body's "## Steward" section (the author's word, not read from the head commit). `agent` is an `auto/<n>-*` PR (`isAgentPr`); a same-repo PR on another branch, such as an owner `/agent` one, needs the verdict in its body. For an agent PR a passing agent-review check on the head counts too: it is the steward and reviewer run fresh in CI, and the issue agent need not copy its verdict into the body. */
 export const signedOff = (body: string, st?: Record<string, string> | null, agent = false): boolean =>
   /\b(CLEAN|REFACTORED|BLOCK-resolved)\b/.test(bodySection(body, 'Steward')) || (agent && st?.['agent-review'] === 'pass')
-/** The backlog-ledger workflow's own jobs: a newer ledger run cancels an older one, so a cancelled one of these is not a failure. */
+/** The backlog-ledger workflow's own jobs: its `backlog-ledger` concurrency group has cancel-in-progress, so a newer run cancels an older one's jobs on the same head; a cancelled one of these is not a failure. */
 const LEDGER_JOBS = ['proof', 'ledger', 'stale-act', 'live-check']
 /** red | pending | green | none, from a head's check states (checkStates: runs and commit statuses, agent-review included). Unreadable (null) is pending, never green; a cancelled check, other than a superseded ledger job, is red. */
 export const ciState = (st: Record<string, string> | null | undefined): 'red' | 'pending' | 'green' | 'none' => {
@@ -196,7 +198,7 @@ export const ciState = (st: Record<string, string> | null | undefined): 'red' | 
   const f = withoutLedgerJobs(st ?? {})
   return !Object.keys(f).length ? 'none' : failingChecks(f).length ? 'red' : checksGreen(f) ? 'green' : 'pending'
 }
-export const withoutLedgerJobs = (st: Record<string, string>) => Object.fromEntries(Object.entries(st).filter(([k]) => !LEDGER_JOBS.includes(k)))
+const withoutLedgerJobs = (st: Record<string, string>) => Object.fromEntries(Object.entries(st).filter(([k]) => !LEDGER_JOBS.includes(k)))
 /** What the PR does, in one plain line: its "What changed" first line, else the title. Raw: quote it where it is shown. */
 const plainLine = (p: { title: string; body?: string }, max = 140) => {
   const sentence = (claimedItems(p.body ?? '')[0] || p.title).replace(/`/g, '').split(/(?<=[.!?])\s/)[0].replace(/[.:]+$/, '')
@@ -230,7 +232,7 @@ export function mergeOrder({ openPrs, items = [] as any[], comments = {} as Reco
     const asked = [p.number, issue].some((n) => n && (openQuestion(comments[n] ?? [], owner) || [...items, ...openPrs].some((i) => i.number === n && labelNames(i).includes('needs:founder'))))
     // CI and sign-off are judged first: the issue agent opens every PR as a draft, and a draft with green CI is one click from ready.
     const why = ci === 'red' ? 'CI red' : ci === 'pending' ? 'CI running' : !sameRepo(p) ? 'fork, needs your review' : !signed ? 'no steward sign-off' : findings ? 'open findings in Not done' : ''
-    const mark = blockedBy.length ? `blocked by ${blockedBy.map((n) => `#${n}`).join(', ')}`
+    const mark = blockedBy.length ? `blocked by ${refList(blockedBy)}`
       : asked ? 'waiting on you'
       : why ? `not ready: ${why}${p.draft ? ' (draft)' : ''}`
       : p.draft ? 'draft: CI green and steward signed off, mark it ready' : 'ready'
@@ -368,7 +370,7 @@ export function writeLedger(self: { number: number } | undefined, body: string, 
 // ---- Auto-continue (issue-agent.yml `continue` job): start the next run from this run's hand-off. ----
 const isHandoff = (c) => {
   const b = String(c.body ?? '')
-  return isBot(c.user?.login) && b.includes('Not done') && !b.includes(MERGE_MARKER) && !b.startsWith('Issue agent result') && !/<!-- agent-(ci-retry|continue)/.test(b)
+  return botNotDone(c) && !b.startsWith('Issue agent result') && !/<!-- agent-(ci-retry|continue)/.test(b)
 }
 /** A Not done item that only waits on CI ("checks pending on <sha>", "agent-review pending on <sha>"): agent-ci-retry.yml
  * follows the checks (a fix run when one goes red, a wrap-up when all are green), so it starts no continuation. */
@@ -820,7 +822,7 @@ else if (isMain) {
     l.acted = s.acted
     l.staleMarker = staleMarker(s.marker)
     let body = renderLedger(l, r.duplicates)
-    if (body.length > 65000) body = `${body.slice(0, 64000)}${(body.slice(0, 64000).match(/<details>/g) ?? []).length > (body.slice(0, 64000).match(/<\/details>/g) ?? []).length ? '\n\n</details>' : ''}\n\n(truncated at GitHub's body limit: run \`npx tsx scripts/issue-sweep.ts --ledger\` for the full list)`
+    if (body.length > 65000) body = `${((cut) => cut + ((cut.match(/<details>/g) ?? []).length > (cut.match(/<\/details>/g) ?? []).length ? '\n\n</details>' : ''))(body.slice(0, 64000))}\n\n(truncated at GitHub's body limit: run \`npx tsx scripts/issue-sweep.ts --ledger\` for the full list)`
     if (!process.argv.includes('--write')) console.log(process.argv.includes('--json') ? JSON.stringify(l, null, 2) : body)
     else {
       console.log(writeLedger(self, body))
