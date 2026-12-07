@@ -31,6 +31,10 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: message }, { status })
   }
 
+  // A cross-site form post (text/plain) cannot set this header without a preflight.
+  if (!(req.headers.get('content-type') ?? '').toLowerCase().startsWith('application/json')) {
+    return NextResponse.json({ error: 'JSON body required' }, { status: 415 })
+  }
   let body: Record<string, any>
   try {
     body = await req.json()

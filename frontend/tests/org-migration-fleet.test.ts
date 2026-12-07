@@ -3,7 +3,7 @@
 // dormant machines skipped, Claude login files copied.
 import assert from 'node:assert'
 import {
-  CREDENTIAL_FILES, enumerateFleet, newPoolAppName, pullData, replicateApp, type MigrationDeps,
+  CREDENTIAL_FILES, enumerateFleet, isAppName, newPoolAppName, pullData, replicateApp, type MigrationDeps,
 } from '../src/lib/org-migration-fleet'
 import { resolveDstApp } from '../src/lib/org-migration'
 
@@ -115,6 +115,9 @@ async function main() {
   const write = execs.find((e) => e.app === 'osborn-alice-k' && e.cmd.includes('base64 -d'))!
   assert.ok(write.cmd.includes(CREDENTIAL_FILES[0]) && write.cmd.includes('chmod 600'))
   assert.deepEqual(res.parity, { src: 7, dst: 7, equal: true })
+
+  assert.ok(isAppName('osborn-alice-n') && !isAppName('other-app') && !isAppName('osborn-x; rm'), 'only osborn fleet apps')
+  await assert.rejects(pullData(deps, { src: SRC, dst: DST }, 'other-app', 'osborn-alice-k'), /bad app name/)
 
   console.log('org-migration: enumerate, replicate (order, env, volume, pool name), dormant skip, m2m pull, credentials, parity OK')
 }

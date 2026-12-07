@@ -39,7 +39,8 @@ export interface MigrationOpts {
 
 export const DEFAULT_OPTS: MigrationOpts = { dstSandboxApp: 'osborn-sandbox4', imageVer: 'latest', suffix: DST_SUFFIX }
 
-const APP_RE = /^[a-z0-9][a-z0-9-]{0,62}$/
+/** Only osborn fleet apps: a mistyped or hostile name never reaches another app in either org. */
+const APP_RE = /^osborn-[a-z0-9-]{1,56}$/
 const EXCLUDE_APP = /(^fly-builder-|sandbox|voice-e2e|browser-spike)/
 const STRIP_ENV = (k: string) => k === 'HOME' || k === 'OSBORN_CWD' || k.startsWith('DEV_')
 /** Claude login + config: /sessions/export does not carry them. */
@@ -219,6 +220,7 @@ export async function pullData(
     if (done === 'OK' || done === 'FAIL') break
     await d.sleep(10000)
   }
+  if (done !== 'OK') await exec(d, dst, t.dst, 'rm -f /tmp/srctok', 30).catch(() => {})
   if (done !== 'OK') return { ...base, status: 'failed', reason: done === 'FAIL' ? 'download or extract failed' : 'timed out' }
 
   const credentialsCopied: string[] = []
