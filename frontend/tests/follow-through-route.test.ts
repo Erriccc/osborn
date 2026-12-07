@@ -237,13 +237,14 @@ async function main() {
     ok(gh.creates.length === 1 && gh.patches.length === 1 && gh.patches[0].body.includes('Step two') && !gh.patches[0].body.includes('Step one'), 'edited in place, no second issue')
   })
 
-  await t('plan file: with no open issue an update files normally; a dismissed one is left alone', async () => {
+  await t('plan file: an update with no open issue never files a new one (none found: error; closed: skipped with its url)', async () => {
     reset()
     const fresh = await post({ repo: 'acme/private-repo', items: [plan(71, { update: true })] })
-    ok(fresh.body.results[0].action === 'created' && gh.patches.length === 0, JSON.stringify(fresh.body.results))
-    gh.issues.get('acme/private-repo')![0].state = 'closed'; gh.issues.get('acme/private-repo')![0].state_reason = 'not_planned'
-    const dismissed = await post({ repo: 'acme/private-repo', items: [plan(71, { update: true })] })
-    ok(dismissed.body.results[0].action === 'skipped' && gh.creates.length === 1 && gh.patches.length === 0, JSON.stringify(dismissed.body.results))
+    ok(fresh.body.results[0].action === 'error' && gh.creates.length === 0 && gh.patches.length === 0, JSON.stringify(fresh.body.results))
+    await post({ repo: 'acme/private-repo', items: [plan(71)] })
+    gh.issues.get('acme/private-repo')![0].state = 'closed'
+    const closed = await post({ repo: 'acme/private-repo', items: [plan(71, { update: true })] })
+    ok(closed.body.results[0].action === 'skipped' && !!closed.body.results[0].url && gh.creates.length === 1 && gh.patches.length === 0, JSON.stringify(closed.body.results))
   })
 
   await t('plan file: nothing about a plan reaches a public repo (no body, no update)', async () => {

@@ -282,7 +282,8 @@ export function foldLoops(records: LoopRecord[]): Map<string, LoopItem> {
     if (!r || !r.id) continue
     if (r.kind === 'filed') {
       const it = items.get(r.id)
-      if (it) { it.filedUrl = r.url; it.filedAt = r.at; it.recapped = false; it.stale = false }
+      if (it) { if (r.url !== it.filedUrl) it.recapped = false
+      it.filedUrl = r.url; it.filedAt = r.at; it.stale = false }
       continue
     }
     if (r.kind === 'judged') {
@@ -309,7 +310,7 @@ export function foldLoops(records: LoopRecord[]): Map<string, LoopItem> {
     const item: LoopItem = prev ?? {
       id: r.id, kind: r.kind, text: '', source: 'inferred', origin, fg: false, at: r.at, open: true,
     }
-    // A plan file rewritten with Write keeps its newest text until it is filed.
+    // A sectioned item (spec.md) keeps its newest text until it is filed; a plan file's text is handled below.
     if (r.text && (!prev || !item.text || (SECTIONED_KINDS.has(r.kind) && !item.filedUrl))) item.text = r.text
     // A rewrite after filing is kept too (newest excerpt), and marks the issue out of date; the same content again does not.
     if (r.kind === 'plan_file' && r.text) {

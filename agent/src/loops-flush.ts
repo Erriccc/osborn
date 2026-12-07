@@ -89,18 +89,23 @@ export function filingOffer(cwd: string, deps: FlushDeps = {}): string | undefin
   return (deps.repoFor ?? repoFromCwd)(cwd)
 }
 
-/** Sends each rewritten plan file's newest excerpt for its issue; a confirmed answer closes the update (`filed` clears the stale mark). */
-async function updateFiledPlans(sessionId: string, cwd: string, repo: string, updates: LoopItem[], deps: FlushDeps): Promise<void> {
+/** Sends each rewritten plan file's newest excerpt for its issue; a confirmed answer closes the update (`filed` clears the stale mark). Returns how many closed. */
+async function updateFiledPlans(sessionId: string, cwd: string, repo: string, updates: LoopItem[], deps: FlushDeps): Promise<number> {
   const syncToken = deps.syncToken ?? process.env.OSBORN_SYNC_TOKEN
-  if (!syncToken) return
+  if (!syncToken) return 0
   const byKey = new Map(updates.slice(0, MAX_BATCH).map((it) => [loopKey(it.kind, `${sessionId} ${it.id}`), it]))
   const payload: FollowThroughItem[] = [...byKey].map(([key, it]) => ({ key, kind: it.kind, text: it.text, body: it.body, update: true, source: it.source, origin: it.origin }))
   const results = await postFollowThrough(deps.frontendUrl ?? osbornFrontendUrl(), syncToken, repo, payload, deps.fetchFn)
-  if (results === 'error') return
+  if (results === 'error') return 0
+  let sent = 0
   for (const r of results) {
     const it = byKey.get(r.key)
-    if (it && r.url && (r.action === 'updated' || r.action === 'created' || r.action === 'skipped')) appendLoopRecord(sessionId, cwd, { kind: 'filed', id: it.id, url: r.url })
+    if (!it) continue
+    // Held: the repo is public, so the update is never sent again from this repo (as an open item held is not).
+    if (r.action === 'held') appendLoopRecord(sessionId, cwd, { kind: 'held', id: it.id, repo })
+    else if (r.url && (r.action === 'updated' || r.action === 'created' || r.action === 'skipped') && appendLoopRecord(sessionId, cwd, { kind: 'filed', id: it.id, url: r.url })) sent++
   }
+  return sent
 }
 
 export async function flushSession(sessionId: string, cwd: string, deps: FlushDeps = {}): Promise<{ status: FlushStatus; filed: number; repo?: string; via?: 'origin' | 'link' | 'default'; detail?: string }> {
@@ -128,8 +133,8 @@ export async function flushSession(sessionId: string, cwd: string, deps: FlushDe
     const repoPublic = heldHere.size > 0
     // A plan file rewritten after its issue was filed (#451): the issue is edited in place. The issue filer is skipped (it
     // would call the item a duplicate of its own issue); a public repo holds it back (the route answers `held`).
-    if (updates.length && !repoPublic) await updateFiledPlans(sessionId, cwd, repo, updates, deps)
-    if (!open.length) return { status: 'done', filed: 0, repo, via }
+    const updated = updates.length && !repoPublic ? await updateFiledPlans(sessionId, cwd, repo, updates, deps) : 0
+    if (!open.length) return { status: updated ? 'done' : 'nothing', filed: 0, repo, via }
     const items = orderForDispatch(open.filter((i) => !(repoPublic && i.source !== 'explicit' && i.kind !== 'tested_change' && i.kind !== 'tangent') && !heldHere.has(i.id)))
       .slice(0, MAX_BATCH)
     if (!items.length) return { status: 'nothing', filed: 0 }

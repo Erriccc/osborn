@@ -327,7 +327,7 @@ await t('plan_file (#451): the body goes with the item; a rewrite after filing i
   calls.length = 0
   await flushSession(sid, cwd, d())
   assert.equal(calls.length, 0, 'the answer closed the update')
-  // A held answer (public repo) leaves it stale and writes nothing else.
+  // A held answer (public repo) leaves it stale and records the repo as held.
   const heldSid = 's-plan-held'
   L.appendLoopRecord(heldSid, cwd, { ...L.planFileRecord('/x/osb/s/plan.md', '# A')!, fg: true })
   L.appendLoopRecord(heldSid, cwd, { kind: 'filed', id: L.loopIds.plan('plan.md'), url: 'https://github.com/o/r/issues/2' })
@@ -336,6 +336,7 @@ await t('plan_file (#451): the body goes with the item; a rewrite after filing i
   await flushSession(heldSid, cwd, deps({ fetchFn: routeStub() }))
   assert.equal(sent[0].items[0].update, true)
   assert.equal(L.planUpdates(L.readLoopRecords(heldSid, cwd)).length, 1)
+  assert.ok(L.readLoopRecords(heldSid, cwd).some((r) => r.kind === 'held'), 'a held update is recorded')
 })
 
 await t('periodic sweep (#452): 25 min while a session is connected, daily otherwise', () => {

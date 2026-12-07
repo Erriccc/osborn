@@ -29,7 +29,7 @@ function scrubPaths(text: string): string {
 }
 
 /** A plan excerpt: the same scrub per line, line breaks kept, capped. Only a private repo's issue ever carries it. */
-export const MAX_BODY_TEXT = 1200
+const MAX_BODY_TEXT = 1200
 export function scrubBody(text: string): string {
   return redactSecrets(text ?? '').split('\n').map((l) => scrubText(l).slice(0, 300)).join('\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, MAX_BODY_TEXT)
 }
