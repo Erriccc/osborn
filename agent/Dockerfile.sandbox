@@ -172,8 +172,8 @@ echo "$ONBOARDING_JSON" > "$HOME/.claude.json"
 echo "$ONBOARDING_JSON" > "$HOME/.claude/.config.json"
 echo "$ONBOARDING_JSON" > "$HOME/.claude/claude.json"
 
-# Restore OAuth token if persisted
-if [ -f "$HOME/.claude/.oauth-token" ]; then
+# Restore OAuth token if persisted — only when the config supplied none (ensureClaudeAuth() Check 0 precedence).
+if [ -z "$CLAUDE_CODE_OAUTH_TOKEN" ] && [ -f "$HOME/.claude/.oauth-token" ]; then
   export CLAUDE_CODE_OAUTH_TOKEN="$(cat "$HOME/.claude/.oauth-token")"
   echo "[sandbox-d] restored CLAUDE_CODE_OAUTH_TOKEN from volume"
 fi
