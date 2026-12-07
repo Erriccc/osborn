@@ -3536,7 +3536,7 @@ async function main() {
       const hubUp = !!currentLLM && !!activeRoom && peopleIn(activeRoom) > 0
       console.log(`📬 [DISPATCH] ${project} ${status}; ${hubUp ? 'telling the hub' : 'notifying the phone'}`)
       // owner/text too: after a session switch this lands in the new session's ledger, where it must still read as a task.
-      if (workId) hubWrite({ kind: 'work_result', id: workId, owner: `local:${project}`, text: `Sent to ${project}`, result: outboundText(`${status}: ${last || '(no final message)'}`) })
+      if (workId) hubWrite({ kind: 'work_result', id: workId, owner: `local:${project}`, text: slot.demoted ? `Left running in ${project}` : `Sent to ${project}`, result: outboundText(`${status}: ${last || '(no final message)'}`) })
       if (hubUp) {
         try {
           const ctx = new llm.ChatContext()
@@ -5082,7 +5082,14 @@ async function main() {
 
   // A demoted session's approval: the saved mode may answer it (never on a call); else it waits until the user switches back.
   function holdSlotPermission(slotId: string, inner: any, cwd: string, d: { toolName: string; input?: any; requestId: string }): void {
-    const auto = inPhoneRoom() ? null : autoApproval(approvalMode, d.toolName, d.input || {}, cwd)
+    // A demoted session still carries the hub's tools (dispatch, founder): never answered here, only by the user back in it.
+    const hubOnly = /^mcp__(dispatch|founder)__/.test(d.toolName)
+    if (!hubOnly && !inPhoneRoom() && isAlwaysAllowed(sessionAllows, d.toolName, d.input || {})) {
+      console.log(`✅ Background ${slotId.slice(0, 8)} session always-allow: ${d.toolName}`)
+      inner.respondToPermission(true, undefined, d.requestId)
+      return
+    }
+    const auto = hubOnly || inPhoneRoom() ? null : autoApproval(approvalMode, d.toolName, d.input || {}, cwd)
     if (auto?.approve) {
       console.log(`⚡ Background ${slotId.slice(0, 8)} auto-approved (${approvalMode}, ${auto.tier}): ${d.toolName}`)
       void sendToFrontend({ type: 'system', text: `Background session (${basename(cwd)}): ${d.toolName} approved by ${approvalMode} mode (${auto.tier})` })
@@ -5093,8 +5100,13 @@ async function main() {
     void sendToFrontend({ type: 'system', text: `A background session (${basename(cwd)}) is waiting on your approval for ${d.toolName}. Switch back to it to answer; an approval card already open for it no longer works.` })
   }
 
+  // The seat a demote plan counted (a re-attach frees the target's).
+  function demoteSeatHeld(target: string, plan: { reattach?: boolean }, leftId: string | null | undefined): boolean {
+    return !!leftId && slots.admit(leftId, { leaving: true, freeing: plan.reattach ? findSlotKey(target) : null }).ok
+  }
+
   /**
-   * Step 4 of performSessionSwitch for a demote or a re-attach. The voice moves onto the target's demoted slot
+   * Step 3 of performSessionSwitch for a demote or a re-attach. The voice moves onto the target's demoted slot
    * (re-attach: same live subprocess, no cold start) or onto a fresh inner that cold-starts the target. The
    * session left goes to a background slot when busy (demote; its result is reported through reportSlotWhenIdle
    * and tracked in the target's work ledger), else it is closed. False = nothing changed (caller closes as before).
@@ -5108,7 +5120,7 @@ async function main() {
     const demote = plan.reason === 'demote'
     if (demote && !leftId) return false
     // The seat the plan counted must still be there (a re-attach frees the target's).
-    if (demote && !slots.admit(leftId!, { leaving: true, freeing: plan.reattach ? findSlotKey(target) : null }).ok) return false
+    if (demote && !demoteSeatHeld(target, plan, leftId)) return false
     let next: any
     if (plan.reattach) {
       const key = findSlotKey(target)
@@ -5120,8 +5132,10 @@ async function main() {
       console.log(`🔁 Re-attaching demoted session ${key!.slice(0, 8)} to the voice (no cold start)`)
     } else {
       next = wrapper.newInner({ ...userAgentOptions(), mcpServers: left.getMcpServers?.(), resumeSessionId: target, workingDirectory: cwd })
-      next.setTurbo?.(turboMode)
     }
+    // A toggle changed while the session sat in the background applies to it now.
+    next.setTurbo?.(turboMode)
+    next.setAgents?.(userNamedAgents || turboMode ? applyTurbo(mergeAgents<any>(NAMED_AGENTS, userNamedAgents), turboMode) : undefined, userAgentRoles)
     next.setPhoneCall?.(inPhoneRoom())
     moveListeners(left.events, next.events, DIRECT_SESSION_WIRED_EVENTS)
     wrapper.swapInner(next)
@@ -5299,6 +5313,13 @@ async function main() {
         }
       }
 
+      // A seat the plan counted may be gone after the await above: wait for the session to finish instead of closing it.
+      if (plan.reason === 'demote' && !demoteSeatHeld(target, plan, warmParkKey(llmAny))) {
+        console.log(`🔲 Switch to ${target.slice(0, 8)}: the background seat is gone, planning again`)
+        void requestSessionSwitch(target, cwd, { origin: `reseat:${origin}`, reply })
+        return null
+      }
+
       // 2. Voice-side state of the session being left.
       try { currentSession?.interrupt() } catch {}
       voiceQueue.length = 0
@@ -5313,18 +5334,15 @@ async function main() {
       }
       lastCompletedResearch = null
 
-      // 3. Sub-agent rows of the closed session can't finish any more (a demoted one's still can).
-      if (plan.reason !== 'demote' && !plan.reattach) {
-        for (const d of statusManager.getActiveDispatches()) {
-          statusManager.upsertDispatch(d.id, { dispatchState: 'failed' })
-        }
-      }
-
-      // 4. Demote / re-attach (#832): the voice moves to another inner brain; the one left keeps running in a
+      // 3. Demote / re-attach (#832): the voice moves to another inner brain; the one left keeps running in a
       //    slot (busy) or is closed (idle). Otherwise close the old query (idle, or forced) and clear its resume state.
       const handed = (plan.reason === 'demote' || !!plan.reattach) && handOverInner(target, cwd, plan, sendToFrontend)
       if (!handed) {
         if (plan.reason === 'demote' || plan.reattach) console.warn(`⚠️ Switch to ${target.slice(0, 8)}: hand-over not possible, closing the old session instead`)
+        // Sub-agent rows of a closed session can't finish any more (a handed-over one's still can).
+        for (const d of statusManager.getActiveDispatches()) {
+          statusManager.upsertDispatch(d.id, { dispatchState: 'failed' })
+        }
         // One process per JSONL: a target slot that could not move back is stopped before the target resumes.
         const stale = plan.reattach ? findSlotKey(target) : undefined
         if (stale) { slots.remove(stale); await sendToFrontend({ type: 'background_session_stopped', slotId: stale }) }
@@ -6695,6 +6713,12 @@ async function main() {
     }
 
     if (!reattached) {
+      // One process per JSONL: a session a switch left running (#832) and kept past a hang-up is stopped before this join resumes it.
+      const demotedKey = resumeSessionId ? findSlotKey(resumeSessionId) : undefined
+      if (demotedKey && slots.get(demotedKey)?.demoted) {
+        console.warn(`⚠️ Join resumes demoted session ${demotedKey.slice(0, 8)}: stopping its background run first`)
+        slots.remove(demotedKey)
+      }
       clientNotes.dropRestored() // a restore note belongs to the session it was made in
       console.log(`🎯 PIPELINE MODE: Claude SDK + parallel fast brain`)
       // Pipeline mode = direct mode underneath + parallel fast brain

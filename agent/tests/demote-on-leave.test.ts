@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict'
 import { canDemote, decideNextSession, planSwitch, type SwitchPlanContext } from '../src/session-switch.js'
 import { EventEmitter } from 'node:events'
+import { readFileSync } from 'node:fs'
 import { SlotRegistry, moveListeners, type SessionSlot } from '../src/slot-manager.js'
 
 let pass = 0
@@ -150,11 +151,11 @@ t('moveListeners moves on and once listeners, keeps once as once, leaves other e
   assert.equal(got.at(-1), 'keep')
 })
 
-t('canDemote is on by default and off only with OSBORN_DEMOTE_ON_LEAVE=off/0/false/no', () => {
+t('canDemote is off by default and on only with OSBORN_DEMOTE_ON_LEAVE=on/1/true', () => {
   const base = { swappable: true, leftSessionId: OLD }
-  assert.equal(canDemote({ ...base, env: {} }), true)
-  for (const v of ['off', '0', 'false', 'no', 'OFF']) assert.equal(canDemote({ ...base, env: { OSBORN_DEMOTE_ON_LEAVE: v } }), false, v)
-  for (const v of ['on', '1', '']) assert.equal(canDemote({ ...base, env: { OSBORN_DEMOTE_ON_LEAVE: v } }), true, v)
+  assert.equal(canDemote({ ...base, env: {} }), false)
+  for (const v of ['off', '0', 'false', 'no', '']) assert.equal(canDemote({ ...base, env: { OSBORN_DEMOTE_ON_LEAVE: v } }), false, v)
+  for (const v of ['on', '1', 'true', 'ON']) assert.equal(canDemote({ ...base, env: { OSBORN_DEMOTE_ON_LEAVE: v } }), true, v)
 })
 
 t('canDemote needs a swappable brain and a session id even when on', () => {
@@ -164,3 +165,10 @@ t('canDemote needs a swappable brain and a session id even when on', () => {
 })
 
 console.log(`\n${pass} passed`)
+
+t('the executor guards a demoted session: hub tools never auto-approved, join stops it, seat re-checked', () => {
+  const src = readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8')
+  assert.ok(/mcp__\(dispatch\|founder\)__/.test(src) && /isAlwaysAllowed\(sessionAllows, d\.toolName/.test(src))
+  assert.ok(/Join resumes demoted session/.test(src))
+  assert.ok(/demoteSeatHeld\(target, plan, warmParkKey\(llmAny\)\)/.test(src))
+})

@@ -18,7 +18,6 @@
  * session is never 'close'd here; it is 'background'.
  */
 
-import { envFlagUnlessOff } from './env-keys.js'
 
 import { dirname, isAbsolute } from 'node:path'
 import { projectPathToSlug } from './session-access.js'
@@ -102,7 +101,7 @@ export function decideNextSession(state: SessionSwitchState): SessionSwitchDecis
 
 /**
  * Whether a busy session being left may be demoted to a background slot (#832):
- * on unless OSBORN_DEMOTE_ON_LEAVE is off/0/false/no, and only when the live
+ * opt-in with OSBORN_DEMOTE_ON_LEAVE=on/1/true (unverified live with a real SDK subprocess), and only when the live
  * brain can hand its subprocess over (a PipelineDirectLLM wrapper, `swappable`)
  * and the left session has an id to key the slot by.
  */
@@ -111,7 +110,7 @@ export function canDemote(opts: {
   swappable: boolean
   leftSessionId: string | null | undefined
 }): boolean {
-  return envFlagUnlessOff((opts.env ?? process.env).OSBORN_DEMOTE_ON_LEAVE) && opts.swappable && !!opts.leftSessionId
+  return /^(on|1|true)$/i.test(String((opts.env ?? process.env).OSBORN_DEMOTE_ON_LEAVE ?? '').trim()) && opts.swappable && !!opts.leftSessionId
 }
 
 export interface SwitchPlanContext {
