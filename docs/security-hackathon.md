@@ -8,8 +8,8 @@ First public hackathon of the weekly series (#569, #562). Developers and testers
 |---|---|
 | Scope and rules published | this file and [SECURITY.md](../SECURITY.md) |
 | Secrets and permissions pass | repo scan done (below); token scope and test environment are owner actions |
-| Written disclosure policy | [SECURITY.md](../SECURITY.md); private reporting must be switched on in repo settings (owner action) |
-| Prize pool and payout form | owner decision, not made: see Decisions |
+| Written disclosure policy | [SECURITY.md](../SECURITY.md); the owner is switching private reporting on in repo settings |
+| Prize pool and payout form | decided: credits, 100 US dollars (see Decisions); funding the pool is an owner action |
 | Five claimed items, summary and payouts in the ledger | after the event |
 
 ## Scope
@@ -55,4 +55,4 @@ Not possible from the repo, owner actions:
 
 ## Decisions
 
-**Cash or credits.** Cash prizes need payment handling and tax forms; credits use the built-in ledger, which has no payment path yet. Recommended default: credits for the first run (a funded pool paid as project credits, with cash only through a merchant-of-record provider once the webhook exists), pool of 100 US dollars as in the issue. This spends money, so it is the owner's call: reply `/agent <answer>` on #574.
+**Credits, 100 US dollars** (owner decision on #574). The pool is paid as project credits through the built-in ledger, so there is no payment or tax handling. Cash would need a merchant-of-record provider once the payment webhook exists and is not part of this run. The owner funds the pool (`donate` entry) before the event; payouts are `spend` entries after acceptance.
