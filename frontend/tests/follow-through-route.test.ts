@@ -79,7 +79,8 @@ const json = (o: any, status = 200) => new Response(JSON.stringify(o), { status,
     return json({ private: p === true, permissions: { push: p !== 'readonly' } })
   }
   if (method === 'GET' && (m = u.pathname.match(/^\/repos\/([^/]+\/[^/]+)\/issues$/))) {
-    return json((gh.issues.get(m[1]) ?? []).map(row))
+    const st = u.searchParams.get('state') ?? 'open'
+    return json((gh.issues.get(m[1]) ?? []).filter((i) => st === 'all' || i.state === st).map(row))
   }
   if (method === 'GET' && u.pathname === '/search/issues') {
     const q = u.searchParams.get('q') ?? ''
