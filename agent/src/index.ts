@@ -1058,11 +1058,12 @@ function startApiServer(workingDir: string, port: number): void {
     }
 
     if (req.method === 'GET' && url.pathname === '/feed') {
-      // Open issues and PRs of the focused project's repo (its filing repo: origin, else the linked one, else `OSBORN_FOLLOW_THROUGH_DEFAULT_REPO`) plus any `repo` in the query, matching the query's subscription (#568): topic, repo, language; streamer and order=funded match nothing until #563 and #570 supply the data. Read from GitHub on each call, nothing stored. Same gate as /match/repos.
+      // Open issues and PRs of the focused project's repo (a saved link, else the folder's own github.com origin, else `OSBORN_FOLLOW_THROUGH_DEFAULT_REPO`) plus any `repo` in the query, matching the query's subscription (#568): topic, repo, language; streamer and order=funded match nothing until #563 and #570 supply the data. Read from GitHub on each call, nothing stored. Same gate as /match/repos.
       if (unauthorized() || storeRefused(true)) return
-      const projectRepo = filingRepo(projectDirHook?.() ?? workingDir).repo
+      const feedDir = projectDirHook?.() ?? workingDir
+      const projectRepo = filingRepo(feedDir).repo ?? repoFromCwd(feedDir) // reading public issues is not filing: an incognito clone counts
       const repos = parseFeedRepos([projectRepo ?? '', ...url.searchParams.getAll('repo')])
-      if (!repos.length) return reply(200, { entries: [], repos, errors: ['this project has no GitHub repo (no origin, none linked)'] })
+      if (!repos.length) return reply(200, { entries: [], repos, errors: ['this project has no GitHub repo (no github.com origin, none linked)'] })
       const sub = parseSubscription(url.searchParams)
       if (!sub.topics.length && !sub.repos.length && !sub.languages.length && !sub.streamers.length) return reply(200, { entries: [], repos, errors: [] }) // an empty subscription matches nothing: spare the GitHub calls
       try { return reply(200, await readFeed(makeGh(process.env.GITHUB_TOKEN, fetch), repos, [sub], { order: url.searchParams.get('order') === 'funded' ? 'funded' : 'newest' })) } catch (e) { return reply(502, { error: e instanceof Error ? e.message : String(e) }) }
