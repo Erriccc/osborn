@@ -230,13 +230,13 @@ t('stale work rows never recap, flag off or on', () => {
   const old = new Date(Date.now() - 3 * 86400_000).toISOString()
   const prev = process.env.OSBORN_WORK_LEDGER
   try {
-    for (const flag of ['off', 'on']) {
+    for (const flag of ['off', 'on', undefined]) {
       const sid = `s-stale-${flag}`
       for (let i = 0; i < 30; i++) {
         L.appendLoopRecord(sid, cwd, { kind: 'work_opened', id: L.loopIds.work(`${sid}${i}`), text: `researcher: task ${i}`, fg: true, at: old } as any)
         L.appendLoopRecord(sid, cwd, { kind: 'work_result', id: L.loopIds.work(`${sid}${i}`), result: 'r', fg: true, at: old } as any)
       }
-      process.env.OSBORN_WORK_LEDGER = flag
+      if (flag === undefined) delete process.env.OSBORN_WORK_LEDGER; else process.env.OSBORN_WORK_LEDGER = flag
       assert.ok(!L.takeLoopsRecap(cwd, undefined, 'live').some((x) => x.text.includes('researcher: task')))
     }
   } finally { if (prev === undefined) delete process.env.OSBORN_WORK_LEDGER; else process.env.OSBORN_WORK_LEDGER = prev }

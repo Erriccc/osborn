@@ -24,6 +24,7 @@ import { appendJsonlLine, readJsonlLines } from './jsonl-sidecar.js'
 import { acquireLock, claudeDir, releaseLock } from './content/lens-paths.js'
 import { clip } from './content/lens-ingest.js'
 import { terms } from './stopwords.js'
+import { envFlagUnlessOff } from './env-keys.js'
 import { githubIssueBase } from './steward-verdict.js'
 import type { TangentSnapshot } from './tangent-snapshot.js'
 import type { TestedChangeDetail } from './tested-change.js'
@@ -55,7 +56,7 @@ export const WORK_SURFACE_WINDOW_MS = 20 * 60 * 1000
 const WORK_NOTICE_GAP_MS = 5 * 60 * 1000
 const WORK_NOTICE_PER_HOUR = 3
 /** Delegation tracking is on by default (#686, foreground session only, see `recordWork`); OSBORN_WORK_LEDGER=off|0|false|no is the kill switch. */
-export const workLedgerEnabled = (env: NodeJS.ProcessEnv = process.env): boolean => !/^(off|0|false|no)$/i.test(String(env.OSBORN_WORK_LEDGER ?? '').trim())
+export const workLedgerEnabled = (env: NodeJS.ProcessEnv = process.env): boolean => envFlagUnlessOff(env.OSBORN_WORK_LEDGER)
 
 export type LoopOrigin = 'user_mic' | 'meeting' | 'phone' | 'tool' | 'system'
 export type LoopSource = 'explicit' | 'inferred'
