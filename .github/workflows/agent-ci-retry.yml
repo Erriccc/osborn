@@ -63,7 +63,6 @@ jobs:
       attempt: ${{ steps.decide.outputs.attempt || steps.wrapup.outputs.attempt }}
       sha: ${{ steps.head.outputs.sha }}
       mode: ${{ steps.wrapup.outputs.mode }}
-      limited: ${{ steps.decide.outputs.limited }}
     steps:
       - id: head
         env:
@@ -143,17 +142,8 @@ jobs:
           HEAD_SHA: ${{ steps.head.outputs.sha }}
           WORKFLOW: ${{ github.event.workflow_run.name }}
           RUN_URL: ${{ github.event.workflow_run.html_url }}
-          RUN_ID: ${{ github.event.workflow_run.id }}
           OWNER: Erriccc
         run: |
-          # A check that failed only on a GitHub API rate limit (#980) is not a failed try: no fix run, no comment; the rerun job
-          # starts the failed jobs again once the budget resets.
-          gh run view "$RUN_ID" --log-failed > "$RUNNER_TEMP/limit-probe.log" 2>&1 || true
-          if grep -qiE 'API rate limit (already )?exceeded|secondary rate limit' "$RUNNER_TEMP/limit-probe.log"; then
-            echo "$WORKFLOW failed on a GitHub API rate limit: not a failed try."
-            echo "limited=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
           comments="$RUNNER_TEMP/comments.ndjson"
           gh api "repos/$GH_REPO/issues/$PR/comments?per_page=100" --paginate \
             --jq '.[] | {user: .user.login, body, created_at, on: "pr"}' > "$comments"
@@ -247,25 +237,6 @@ jobs:
           if [ -s "$RUNNER_TEMP/retry-comment.md" ]; then
             gh pr comment "$PR" --body-file "$RUNNER_TEMP/retry-comment.md"
           fi
-
-  # A rate-limit failure: wait for the reset (with jitter), then rerun only the failed jobs, at most twice per run.
-  rerun:
-    needs: decide
-    if: needs.decide.outputs.limited == 'true' && github.event.workflow_run.run_attempt < 3
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    permissions:
-      actions: write
-    steps:
-      - env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-          RUN_ID: ${{ github.event.workflow_run.id }}
-        run: |
-          reset=$(gh api rate_limit --jq .resources.core.reset 2>/dev/null || echo 0)
-          wait=$(( reset - $(date +%s) )); { [ "$wait" -ge 5 ] && [ "$wait" -le 900 ]; } || wait=120
-          sleep $((wait + RANDOM % 30))
-          gh run rerun "$RUN_ID" --failed
 
   # Its own job so only this token has actions: write. issue-agent.yml runs
   # only if the PR's head is still the failed (or, for a wrap-up, green) commit.

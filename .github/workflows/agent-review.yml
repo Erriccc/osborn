@@ -56,34 +56,18 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           [[ "$PR" =~ ^[0-9]+$ && "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Bad inputs."; exit 0; }
-          # A GitHub API rate limit (#980) is transient: retry gh until the budget resets (bounded), and if it still fails leave a
-          # pending status, never an exit before reviewing that reads as red or as "no progress".
-          ghr() {
-            local out n=0 reset wait
-            until out=$(gh "$@" 2>&1); do
-              if ! grep -qiE 'rate limit|HTTP 429' <<< "$out" || [ $((++n)) -gt 6 ]; then printf '%s\n' "$out" >&2; return 1; fi
-              reset=$(gh api rate_limit --jq .resources.core.reset 2>/dev/null || echo 0)
-              wait=$(( reset - $(date +%s) )); [ "$wait" -ge 5 ] && [ "$wait" -le 900 ] || wait=60
-              echo "Rate limited; waiting $((wait + RANDOM % 10))s (try $n)." >&2; sleep $((wait + RANDOM % 10))
-            done
-            printf '%s\n' "$out"
-          }
-          pending() {
-            gh api -X POST "repos/$GH_REPO/statuses/$SHA" -f state=pending -f context=agent-review -f description="waiting on the GitHub API rate limit; re-run when it resets" --silent || true
-            echo "Rate limited: left agent-review pending."; exit 0
-          }
           # A dispatch runs this file from the ref it names: only main's copy reviews.
           [ "$EVENT" != workflow_dispatch ] || [ "$REF" = "refs/heads/$DEFAULT_BRANCH" ] || { echo "Dispatch from $DEFAULT_BRANCH only."; exit 0; }
-          IFS=$'\t' read -r state cross ref head <<< "$(ghr pr view "$PR" --json state,isCrossRepository,headRefName,headRefOid \
-            --jq '[.state, .isCrossRepository, .headRefName, .headRefOid] | @tsv' || pending)"
+          IFS=$'\t' read -r state cross ref head <<< "$(gh pr view "$PR" --json state,isCrossRepository,headRefName,headRefOid \
+            --jq '[.state, .isCrossRepository, .headRefName, .headRefOid] | @tsv')"
           [ "$state" = OPEN ] && [ "$head" = "$SHA" ] || { echo "PR #$PR is closed or no longer at $SHA."; exit 0; }
           kind=other
           # The issue agent works on auto/* branches and on any same-repo PR the owner commented /agent on.
-          if [ "$cross" = false ] && { [[ "$ref" == auto/* ]] || [ -n "$(ghr api "repos/$GH_REPO/issues/$PR/comments?per_page=100" --paginate \
+          if [ "$cross" = false ] && { [[ "$ref" == auto/* ]] || [ -n "$(gh api "repos/$GH_REPO/issues/$PR/comments?per_page=100" --paginate \
               --jq '.[] | select(.user.login == "Erriccc" and (.body | startswith("/agent"))) | .id' | head -n 1)" ]; }; then
             kind=agent
             # ready_for_review on a head already reviewed: nothing new to review.
-            done=$(ghr api "repos/$GH_REPO/commits/$SHA/status" --jq '[.statuses[] | select(.context == "agent-review") | .state][0] // ""' || pending)
+            done=$(gh api "repos/$GH_REPO/commits/$SHA/status" --jq '[.statuses[] | select(.context == "agent-review") | .state][0] // ""')
             if [ "$ACTION" = ready_for_review ] && [[ "$done" =~ ^(success|failure)$ ]]; then echo "$SHA already reviewed ($done)."; exit 0; fi
           fi
           printf 'pr=%s\nsha=%s\nkind=%s\n' "$PR" "$SHA" "$kind" >> "$GITHUB_OUTPUT"
