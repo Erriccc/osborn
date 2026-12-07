@@ -66,7 +66,7 @@ import { freemem } from 'os'
 import { installReactiveMic, speakText, warmUpSpeech, isNoMic } from '../lib/reactive-mic'
 import { installActionVisualizer } from '../lib/action-visualizer'
 import { startLiveStream } from '../lib/live-stream'
-import { pickGeminiModel } from '../lib/brain-model'
+import { pickGeminiModel, openRouterModel, OPENROUTER_BASE_URL } from '../lib/brain-model'
 import { artifactMissing } from '../lib/artifact-missing'
 import { saveCapture, peekCapture, startElementCapture, installPageAudioTap, recordingMsAt, AUDIO_DECODE_CAP_MS, decodeBudgetMs, recordingAge, type AudioClock } from '../lib/audio-capture'
 import { enterFreshRoom, ensureSessionLive } from '../lib/steps'
@@ -400,7 +400,14 @@ async function main() {
     const z = optionalEnvKey('Z_AI_API_KEY') || optionalEnvKey('ZAI_API_KEY')
     if (z && await probe('z.ai', 'https://api.z.ai/api/anthropic/v1/messages', { 'x-api-key': z, 'anthropic-version': '2023-06-01' }, anthropicBody('glm-4.7')))
       return { model: 'anthropic/glm-4.7', opts: { apiKey: z, baseURL: 'https://api.z.ai/api/anthropic/v1' } }
-    throw new Error(tried.length ? `no working brain key — ${tried.join(', ')}` : 'no brain key — set GOOGLE_API_KEY (or GEMINI_API_KEY), ANTHROPIC_API_KEY or Z_AI_API_KEY')
+    const o = optionalEnvKey('OPENROUTER_API_KEY')
+    if (o) {
+      const orModel = openRouterModel()
+      // Probed the way the SDK calls it: Anthropic Messages on OpenRouter, key as a Bearer token.
+      if (await probe('openrouter', `${OPENROUTER_BASE_URL}/messages`, { Authorization: `Bearer ${o}`, 'anthropic-version': '2023-06-01' }, anthropicBody(orModel)))
+        return { model: `anthropic/${orModel.replace(/^anthropic\//, '')}`, opts: { apiKey: o, baseURL: OPENROUTER_BASE_URL } }
+    }
+    throw new Error(tried.length ? `no working brain key — ${tried.join(', ')}` : 'no brain key — set GOOGLE_API_KEY (or GEMINI_API_KEY), ANTHROPIC_API_KEY, Z_AI_API_KEY or OPENROUTER_API_KEY')
   }
   // TEST SEAM: OSBORN_BRAIN_STUB=1 swaps the brain for one that "acts" by
   // doing nothing. It exists to exercise everything AROUND the brain — effect
