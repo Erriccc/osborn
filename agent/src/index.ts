@@ -12,7 +12,7 @@ import { SayPacer } from './say-pacer.js'
 import { runTextTurn } from './text-turn.js'
 import { SpeechLead, formatSpeechLead, type LeadSummary } from './speech-lead.js'
 import { speechRecord, appendSpeechRecord, type SpeechOutcome, type SpeechParts } from './speech-record.js'
-import { staleIdOnConsume, isStaleBlock, heardSlice, playedSeconds, expiredChars, isExpired, ReplayScheduler, takePending, putBack, settleAfterSay, expireDecision, foldsIntoCut, appendBlock, partitionForReplay, liveBlocks, joinBlocks, totalChars, UnheardGap, type SuppressedBlock } from './stale-turn.js'
+import { staleIdOnConsume, isStaleBlock, heardSlice, playedSeconds, expiredChars, isExpired, isHeardExpired, SUPPRESSED_MAX_AGE_MS, HEARD_MAX_AGE_MS, ReplayScheduler, takePending, putBack, settleAfterSay, expireDecision, foldsIntoCut, appendBlock, partitionForReplay, liveBlocks, joinBlocks, totalChars, UnheardGap, type SuppressedBlock } from './stale-turn.js'
 import {
   Room, RoomEvent, RemoteParticipant, LocalParticipant, DisconnectReason, ParticipantKind,
 } from '@livekit/rtc-node'
@@ -4609,12 +4609,14 @@ async function main() {
     droppedUnspokenChars += expiredChars(blocks, now)
     const heardNever: string[] = []
     let rawChars = 0
+    let oldest = now
     for (const b of blocks) {
       if (!isExpired(b.at, now)) continue
+      oldest = Math.min(oldest, b.at)
       recordSpeech('stale', { messageId: b.turnId, unheard: b.text })
       if (!isCutBlock(b.turnId)) { heardNever.push(b.text); rawChars += b.text.length }
     }
-    if (heardNever.length) unheardGap.add(heardNever.join(' '), now, rawChars)
+    if (heardNever.length) unheardGap.add(heardNever.join(' '), oldest, rawChars)
   }
   /** A late block from a turn the user already cut off (#456): dropped, never buffered, or the 1.2s replay could still speak it. */
   function staleSay(d: SayItem): boolean {
@@ -4644,7 +4646,7 @@ async function main() {
   function parkCutText(d: SayItem, cut = true) {
     if (cut && d.messageId) {
       cutTurnIds.add(d.messageId)
-      if (cutTurnIds.size > 16) cutTurnIds.delete(cutTurnIds.values().next().value)  // buffered blocks expire after the max age (5 min); only recent cuts matter
+      if (cutTurnIds.size > 64) cutTurnIds.delete(cutTurnIds.values().next().value)  // blocks live 5 min; only recent cuts matter
     }
     appendSuppressedText(d.text, d.messageId)
   }
@@ -4799,7 +4801,7 @@ async function main() {
     const { speak, keep, expired } = partitionForReplay(blocks, now, isCutBlock)
     lastInterruption = rest && { ...rest, suppressedBlocks: keep }
     dropExpired(blocks, now)
-    if (expired) console.log(`🤐 [suppressed] REPLAY EXPIRED ${expired} block(s) older than the max age`)
+    if (expired) console.log(`🤐 [suppressed] REPLAY EXPIRED ${expired} block(s) older than ${SUPPRESSED_MAX_AGE_MS / 1000}s`)
     if (keep.length) console.log(`🔇 [suppressed] REPLAY DROPPED ${keep.length} block(s), ${totalChars(keep)} chars (their turn was interrupted)`)
     if (!speak.length) return
     const text = joinBlocks(speak)
@@ -4845,7 +4847,7 @@ async function main() {
       if (d === 'clear') clearInterruption('expired')
       else if (d === 'drop-blocks') {
         dropExpired(lastInterruption.suppressedBlocks, Date.now())  // every block is past the max age here
-        console.warn(`🤐 [suppressed] DISCARDED ${totalChars(lastInterruption.suppressedBlocks)} chars unspoken (expired, heard context kept)`)
+        console.warn(`🤐 [suppressed] DISCARDED ${totalChars(lastInterruption.suppressedBlocks)} chars unspoken (expired ${SUPPRESSED_MAX_AGE_MS / 1000}s, heard context kept)`)
         lastInterruption = { ...lastInterruption, suppressedBlocks: [] }
       }
     },
@@ -4887,9 +4889,9 @@ async function main() {
     // Every live block is folded in, retired or stale turns too: the agent should know the user never heard them (they are never spoken, see speakBuffered).
     const now = Date.now()
     const live = liveBlocks(lastInterruption.suppressedBlocks, now)
-    const heard = !isExpired(lastInterruption.timestamp, now)
+    const heard = !isHeardExpired(lastInterruption.timestamp, now)
     if (!heard && !live.length) {
-      clearInterruption('expired')
+      clearInterruption(`expired ${HEARD_MAX_AGE_MS / 1000}s`)
       return null
     }
     dropExpired(lastInterruption.suppressedBlocks, now)

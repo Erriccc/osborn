@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { wasCut, foldsIntoCut, staleIdOnConsume, isStaleBlock, currentIdOnPush, ReplayScheduler, takePending, putBack, settleAfterSay, isExpired, expireDecision, appendBlock, partitionForReplay, liveBlocks, joinBlocks, expiredChars, heardSlice, playedSeconds, SUPPRESSED_MAX_AGE_MS as MAX } from '../src/stale-turn.js'
+import { wasCut, foldsIntoCut, staleIdOnConsume, isStaleBlock, currentIdOnPush, ReplayScheduler, takePending, putBack, settleAfterSay, isExpired, expireDecision, appendBlock, partitionForReplay, liveBlocks, joinBlocks, expiredChars, heardSlice, playedSeconds, SUPPRESSED_MAX_AGE_MS as MAX, HEARD_MAX_AGE_MS as HEARD, isHeardExpired } from '../src/stale-turn.js'
 import { noiseGate } from '../src/noise-gate.js'
 
 let stale: string | null = null
@@ -189,6 +189,9 @@ assert.equal(isExpired(0, MAX), false); assert.equal(isExpired(0, MAX + 1), true
   assert.equal(expireDecision(null, MAX + 100), 'keep', 'no context: no-op')
   assert.equal(expireDecision(heard(MAX - 500, 30_000), MAX + 100), 'keep', 'a live block: nothing expired')
 }
+// #664: the heard context keeps its own 60s limit while blocks live 5 min
+assert.equal(HEARD, 60_000); assert.equal(isHeardExpired(0, HEARD + 1), true); assert.equal(isExpired(0, HEARD + 1), false)
+
 // B3: heardSlice
 assert.equal(heardSlice('hello world again', 8), 'hello', 'cut at the last space')
 assert.equal(heardSlice('extraordinarily long', 5), 'extra', 'first word longer than charCount: the chars, not the whole block')
