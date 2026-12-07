@@ -215,7 +215,7 @@ def cmd_audit(_):
     print('Supabase instances (user -> sandbox_id):')
     for r in (inst or []): print(f'  {r.get("sandbox_id"):28} user={r.get("user_id","")[:8]}')
     print('Supabase machine_pool:', [r.get('app_name') for r in (pool or [])])
-    print('Railway vars to flip: FLY_API_TOKEN, FLY_SANDBOX_APP, FLY_SANDBOX_IMAGE, FLY_HARNESS_APP, BROWSER_ENGINE_HOST')
+    print('Railway vars to flip: FLY_API_TOKEN, FLY_ORG_SLUG, FLY_SANDBOX_APP, FLY_SANDBOX_IMAGE, FLY_HARNESS_APP, BROWSER_ENGINE_HOST')
 
 def cmd_cutover_plan(_):
     nm = nm_load()

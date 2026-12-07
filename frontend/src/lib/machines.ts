@@ -22,6 +22,7 @@
 
 import { forwardHostEnv, livekitRoom, stripDeniedMachineEnv } from './platform-env'
 import { volumeSyncProblem, type VolumeSyncStatus } from './volume-sync'
+import { planVolumeGrow } from './volume-grow'
 
 // ─────────────────────────────────────────
 // Types
@@ -69,7 +70,7 @@ function getApiToken(): string {
   return token
 }
 
-function getOrgSlug(): string {
+export function getOrgSlug(): string {
   return process.env.FLY_ORG_SLUG || 'personal'
 }
 
@@ -762,6 +763,48 @@ export async function stopMachineCold(sandboxId: string): Promise<boolean> {
 }
 
 /**
+ * Auto-grow (#429): when the machine's own /health says its volume is 85%+ full, extend it by 10 GB
+ * up to 100 GB. The fullness is read here from the machine's /health, not from the caller; the machine
+ * runs the user's code, so it can ask for a grow: the real bounds are the 100 GB ceiling, the pending-resize
+ * check and the 60 s per-sandbox cooldown (in memory, reset on a frontend restart), at most +10 GB a minute.
+ * Triggered by a dashboard visit (the only sender of `grow_disk`).
+ */
+const growLastAt = new Map<string, number>()
+const GROW_COOLDOWN_MS = 60_000
+
+export async function growVolume(sandboxId: string): Promise<{ grew: boolean; fromGb?: number; toGb?: number; needsRestart?: boolean; reason?: string }> {
+  const appName = sandboxId
+  // Paid action: at most one attempt a minute per sandbox, whatever the caller does.
+  const now = Date.now()
+  if (now - (growLastAt.get(sandboxId) ?? 0) < GROW_COOLDOWN_MS) return { grew: false, reason: 'cooldown' }
+  growLastAt.set(sandboxId, now)
+  const { disk } = await readOsbornHealth(sandboxId)
+  if (!disk) return { grew: false, reason: 'no_disk_reading' }
+  try {
+    const vols = await api<{ id: string; size_gb: number; state?: string }[]>('GET', `/v1/apps/${appName}/volumes`)
+    // The volume mounted at /workspace, else the first one Fly is not destroying.
+    const mounted = ((await getFirstMachine(appName))?.config?.mounts as { volume?: string; path?: string }[] | undefined)?.find(x => x.path === '/workspace')?.volume
+    const live = (vols ?? []).filter(v => !/destroy|deleted/i.test(v.state ?? ''))
+    const vol = live.find(v => v.id === mounted) ?? live[0]
+    if (!vol) return { grew: false, reason: 'no_volume' }
+    const plan = planVolumeGrow(vol.size_gb, disk.pct, disk.totalGb)
+    if (!plan.grow) {
+      // The last grow has not reached the filesystem: tell the dashboard again on later visits.
+      if (plan.reason === 'pending_resize') return { grew: false, reason: plan.reason, toGb: vol.size_gb }
+      return { grew: false, reason: plan.reason }
+    }
+    const ext = await api<{ needs_restart?: boolean } | null>('PUT', `/v1/apps/${appName}/volumes/${vol.id}/extend`, { size_gb: plan.toGb })
+    const needsRestart = ext?.needs_restart === true
+    // Cost event: one line per extension so the owner can see every grow.
+    console.warn(`[machines] volume grown ${plan.fromGb} -> ${plan.toGb} GB on ${appName} (${disk.pct}% full${needsRestart ? ', restart needed' : ''})`)
+    return { grew: true, fromGb: plan.fromGb, toGb: plan.toGb, needsRestart }
+  } catch (err) {
+    console.warn(`[machines] growVolume failed on ${appName}: ${(err as Error).message}`)
+    return { grew: false, reason: 'fly_error' }
+  }
+}
+
+/**
  * Permanently delete a sandbox: destroy the machine, delete volumes, delete app.
  */
 export async function deleteSandbox(sandboxId: string): Promise<boolean> {
@@ -978,10 +1021,10 @@ export async function readInstalledOsbornVersion(sandboxId: string): Promise<str
 }
 
 /**
- * The running agent's /health: its version (null when unreachable, see below)
- * and the entrypoint's last volume sync outcome (null on older agents).
+ * The running agent's /health: its version (null when unreachable, see below),
+ * the entrypoint's last volume sync outcome and its volume fullness (null on older agents).
  */
-export async function readOsbornHealth(sandboxId: string): Promise<{ version: string | null; volumeSync: VolumeSyncStatus | null }> {
+export async function readOsbornHealth(sandboxId: string): Promise<{ version: string | null; volumeSync: VolumeSyncStatus | null; disk: { pct: number; totalGb: number } | null }> {
   const appName = sandboxId
   const previewUrl = `https://${appName}.fly.dev`
 
@@ -998,14 +1041,15 @@ export async function readOsbornHealth(sandboxId: string): Promise<{ version: st
       signal: AbortSignal.timeout(5000),
     })
     if (res.ok) {
-      const data = (await res.json()) as { version?: string; volumeSync?: VolumeSyncStatus | null }
-      return { version: data.version || null, volumeSync: data.volumeSync ?? null }
+      const data = (await res.json()) as { version?: string; volumeSync?: VolumeSyncStatus | null; disk?: { pct?: number; totalGb?: number } }
+      const disk = typeof data.disk?.pct === 'number' && typeof data.disk?.totalGb === 'number' ? { pct: data.disk.pct, totalGb: data.disk.totalGb } : null
+      return { version: data.version || null, volumeSync: data.volumeSync ?? null, disk }
     }
   } catch {
     // /health unreachable → unknown
   }
 
-  return { version: null, volumeSync: null }
+  return { version: null, volumeSync: null, disk: null }
 }
 
 // Per-sandbox in-flight lock for updateOsborn.
@@ -1758,5 +1802,67 @@ export async function checkSessionLayerConsistency(
     containerSessionCount,
     mismatch: false,
     projects: [],
+  }
+}
+
+/**
+ * Merge env vars into a machine's Fly config — the admin-only layer.
+ *
+ * THIS IS THE ADMIN TRUST BOUNDARY. The agent's /secrets endpoint authenticates
+ * with the machine's own sync token, which the machine's USER holds, so anything
+ * writable there is writable by that user. Platform routing (which provider and
+ * model the agent runs on) is billed to keys shared across the fleet, so it must
+ * not sit behind a per-user credential. Writing the Fly machine config requires
+ * FLY_API_TOKEN, which an end user never has.
+ *
+ * Only a fully STOPPED machine is written. A config POST is an in-place Fly
+ * replacement: patched while stopped it settles stopped, but replacing a running
+ * machine kills a live voice session, replacing a suspended one discards its
+ * suspend snapshot, and one mid-transition ('stopping', 'replacing') races that
+ * transition. Routing is read at boot, so there is nothing to gain by racing any
+ * of them — they are reported back and pick the change up when next written.
+ *
+ * That a config POST on a stopped machine settles back to "stopped" is the
+ * behaviour repointAndStartSandbox already relies on and documents above — it
+ * stops cold precisely so the patch lands that way. The difference here is that
+ * this one does not start the machine afterwards, which is the point: routing is
+ * read at boot, so the next ordinary start picks it up.
+ *
+ * The settle is verified rather than assumed: an unverified POST leaves the
+ * machine in `replacing`, where a user waking it hits the 412 "machine getting
+ * replaced, refusing to start" documented in updateOsbornImpl. A machine that
+ * does not settle is reported `unsettled`, never `applied`. An empty-string
+ * value deletes the key.
+ */
+export async function setMachineEnv(
+  appName: string,
+  patch: Record<string, string>,
+): Promise<{ status: 'applied' | 'skipped-running' | 'no-machine' | 'unsettled' | 'failed'; reason?: string }> {
+  try {
+    const machine = await getFirstMachine(appName)
+    if (!machine) return { status: 'no-machine' }
+    // Allowlist, not a denylist: an unfamiliar future state must not be written.
+    if (machine.state !== 'stopped') return { status: 'skipped-running', reason: `machine is ${machine.state}` }
+
+    const existingConfig = (machine.config ?? {}) as Record<string, unknown>
+    const env = { ...((existingConfig.env as Record<string, string>) ?? {}) }
+    for (const [k, v] of Object.entries(patch)) {
+      if (v === '') delete env[k]
+      else env[k] = v
+    }
+    // Never let a host-only secret that older provisioning baked in survive a rewrite.
+    stripDeniedMachineEnv(env)
+    await api('POST', `/v1/apps/${appName}/machines/${machine.id}`, {
+      config: { ...existingConfig, env },
+    })
+    // Same settle gate the image-roll path uses; without it a wedged machine
+    // would still be reported as applied.
+    // 300s, matching the image-roll path: its comment records a production wedge
+    // where a shorter wait left a machine stuck in `replacing` and offline.
+    const settled = await waitForReplacementComplete(appName, machine.id, 300)
+    if (!settled) return { status: 'unsettled', reason: 'config replacement did not settle in 300s' }
+    return { status: 'applied' }
+  } catch (err) {
+    return { status: 'failed', reason: (err as Error).message }
   }
 }

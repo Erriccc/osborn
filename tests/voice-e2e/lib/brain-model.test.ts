@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { pickGeminiModel, DEFAULT_GEMINI_MODEL } from './brain-model'
+import { pickGeminiModel, DEFAULT_GEMINI_MODEL, openRouterModel, DEFAULT_OPENROUTER_MODEL } from './brain-model'
 
 const run = async (statuses: Record<string, number | null>, env: Record<string, string> = {}) => {
   const calls: string[] = []
@@ -26,5 +26,8 @@ void (async () => {
     assert.equal(r.model, null); assert.equal(r.calls.length, 1, `status ${s} must not try the fallback list`)
     assert.deepEqual(r.tried, [`gemini ${s ?? 'network'} (gemini-3.5-flash-lite)`])
   }
+  assert.equal(openRouterModel({}), DEFAULT_OPENROUTER_MODEL)
+  assert.equal(openRouterModel({ OSBORN_ENGINE_OPENROUTER_MODEL: ' google/gemini-3.5-flash-lite ' }), 'google/gemini-3.5-flash-lite')
+  assert.equal(openRouterModel({ OSBORN_ENGINE_OPENROUTER_MODEL: '  ' }), DEFAULT_OPENROUTER_MODEL)
   console.log('brain-model tests passed')
 })()
