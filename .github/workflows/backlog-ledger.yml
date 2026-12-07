@@ -131,8 +131,14 @@ jobs:
             gh workflow run issue-agent.yml --ref "$DEFAULT_BRANCH" -f mode="$1" -f pr="$2" -f sha="$3" -f attempt="$4" -f reason="$5" || failed=1
           }
           failed=0
+          # #980: a low installation budget (shared by every workflow) skips the dispatches; the next hourly sweep plans them again.
+          left=$(gh api rate_limit --jq .resources.core.remaining 2>/dev/null || echo 0)
+          if [ "$left" -lt 400 ]; then echo "GitHub API budget low ($left left): no restarts this run."; exit 0; fi
+          first=1
           while read -r action pr sha n; do
             [ -n "$action" ] || continue
+            # Stagger the starts so a bulk restart does not hit CI, agent-review and the ledger in one burst.
+            [ "$first" = 1 ] || sleep $((20 + RANDOM % 20)); first=0
             [[ "$pr" =~ ^[0-9]+$ && "$sha" =~ ^[0-9a-f]{40}$ && "$n" =~ ^[1-9][0-9]*$ ]] || { echo "Bad line: $action $pr"; failed=1; continue; }
             case "$action" in
               restart) dispatch continue "$pr" "$sha" "$n" "Restart: no commits, comments or runs for 24h" ;;

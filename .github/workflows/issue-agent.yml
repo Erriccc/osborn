@@ -497,8 +497,16 @@ jobs:
           TRIGGER: ${{ github.event_name == 'workflow_dispatch' && inputs.mode != 'start' && inputs.mode || 'owner' }}
           RUN_ID: ${{ github.run_id }}
         run: |
-          out=$(npx --yes tsx@4.23.15 scripts/issue-sweep.ts --continue --pr "$PR" --issue "$ISSUE" \
-            --moved "$MOVED" --sha "$SHA" --run-id "$RUN_ID" --trigger "$TRIGGER") || out='stop the continue decision failed'
+          # A GitHub API rate limit is transient (#980): the decision waits for the reset itself and prints "limited <time>"; a try or two more
+          # here, then no stop notice and no spent try (the hourly ledger sweep picks the PR up again).
+          for try in 1 2 3; do
+            out=$(npx --yes tsx@4.23.15 scripts/issue-sweep.ts --continue --pr "$PR" --issue "$ISSUE" \
+              --moved "$MOVED" --sha "$SHA" --run-id "$RUN_ID" --trigger "$TRIGGER" 2> "$RUNNER_TEMP/decide.err") || out='stop the continue decision failed'
+            cat "$RUNNER_TEMP/decide.err" >&2
+            if [ "$out" = 'stop the continue decision failed' ] && grep -qiE 'API rate limit|secondary rate limit' "$RUNNER_TEMP/decide.err"; then out='limited at an unknown time'; fi
+            case "$(tail -n 1 <<< "$out")" in limited*) [ "$try" = 3 ] || sleep $((30 * try)) ;; *) break ;; esac
+          done
+          case "$(tail -n 1 <<< "$out")" in limited*) out="skip GitHub API rate limit: no try spent ($(tail -n 1 <<< "$out"))"; echo "::warning::$out" ;; esac
           echo "$out"
           read -r action rest <<< "$(tail -n 1 <<< "$out")"
           case "$action" in
