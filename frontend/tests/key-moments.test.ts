@@ -66,7 +66,7 @@ console.log('key-moments replay: ok')
 assert.deepEqual(checkpointAt(two, 't2', [{ id: 'k1', text: 'fix this', clipped: true }, { id: 'k2', text: 'fix this test too' }]), { rowId: 't2', checkpointId: 'k2' }, 'an exact hit beats a clipped prefix')
 
 // Clip link: moments ride in the fragment; the fragment is untrusted on the way back.
-import { encodeClip, decodeClip, clipUrl, MAX_CLIP_MOMENTS } from '../src/lib/moment-clip'
+import { encodeClip, decodeClip, clipUrl, shareOrigin, MAX_CLIP_MOMENTS } from '../src/lib/moment-clip'
 const enc = encodeClip(m)
 assert.deepEqual(decodeClip(enc).map(x => [x.kind, x.label]), m.map(x => [x.kind, x.label]))
 assert.deepEqual(decodeClip('#' + enc), decodeClip(enc))
@@ -82,4 +82,7 @@ const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url')
 for (const bad of ['', '%%%', 'not-base64!!', b64({ a: 1 }), b64('x'), b64([['nope', 'x', 0]]), b64([['file', 5, 0]]), b64([null, 3, ['file']])]) assert.deepEqual(decodeClip(bad), [], bad)
 assert.deepEqual(decodeClip(b64([['file', 'ok', 'NaN'], ['bogus', 'x', 0]])), [{ kind: 'file', label: 'ok', at: 0 }])
 assert.equal(decodeClip(b64([['result', 'x', 9e15]]))[0].at, 0)
+assert.equal(decodeClip(b64([['result', 'pay\u202e now\u0000\u200bhere', 0]]))[0].label, 'pay now here')
+for (const o of ['http://localhost:3000', 'http://0.0.0.0:3000', 'http://mac.local:3000', 'http://100.64.1.2:3000', 'http://[fd00::1]:3000', 'http://192.168.1.5']) assert.equal(shareOrigin(o, 'https://site.test'), 'https://site.test', o)
+assert.equal(shareOrigin('https://www.voice-native.com', 'https://site.test'), 'https://www.voice-native.com')
 console.log('key-moments clip: ok')
