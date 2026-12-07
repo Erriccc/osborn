@@ -1,6 +1,7 @@
 // Local write of one research finding as docs/research/YYYY-MM-DD-<slug>.md plus an INDEX.md row
 // (#842, slice 1 of docs/design/research-findings-storage.md). Pure file I/O inside the project
-// folder: no GitHub or network call. Incognito and no-repo projects will use only this (no caller yet; #842 lists wiring as a later slice).
+// folder: no GitHub or network call. Incognito and no-repo projects use only this. Caller: a researcher's
+// return ending in a FINDING: block (researchFindingFromReturn), written at SubagentStop in claude-llm.ts.
 // Only the Findings file is in the tracked folder. The Private text and INDEX.md go to
 // docs/research/.private/, which holds a `*` .gitignore, so a `git add -A` never publishes them.
 import { createHash } from 'node:crypto'
@@ -10,6 +11,7 @@ import { detectSecrets } from './content/secret-rules.js'
 import { normalizeWs as oneLine } from './content/lens-quotes.js'
 import { cell, INDEX_FILE } from './content/lens-library-index.js'
 import { writeAtomic } from './content/content-manifest.js'
+import { bullet, sections } from './tested-change.js'
 
 export interface ResearchFinding {
   title: string
@@ -101,6 +103,27 @@ export function writeFinding(projectDir: string, f: ResearchFinding): WriteFindi
   }
   writeAtomic(indexPath, lines.join('\n'))
   return { ok: true, path, indexPath, privatePath }
+}
+
+const FINDING_HEADING_RE = /^[\s\-*#>]*(?:\*\*)?(FINDING|SOURCES|PRIVATE)(?:\*\*)?\s*:\s*(?:\*\*)?(.*)$/i
+const MAX_TITLE = 120
+const MAX_SOURCES = 10
+
+/**
+ * A researcher's return ending in `FINDING: <title>` (then `SOURCES:`, `PRIVATE:`), as writeFinding input without the
+ * session; null when there is no FINDING heading, title or findings text. Not redacted: writeFinding refuses secrets.
+ */
+export function researchFindingFromReturn(msg: string): { title: string; sources: string[]; findings: string; private?: string } | null {
+  const lines = String(msg || '').split('\n')
+  const at = lines.findIndex((l) => FINDING_HEADING_RE.exec(l)?.[1].toUpperCase() === 'FINDING')
+  if (at < 0) return null
+  const title = oneLine(FINDING_HEADING_RE.exec(lines[at])![2].replace(/\*\*/g, '')).slice(0, MAX_TITLE).trim()
+  const findings = lines.slice(0, at).join('\n').trim()
+  if (!title || !findings) return null
+  const sec = sections(lines.slice(at).join('\n'), FINDING_HEADING_RE)
+  const sources = (sec.get('SOURCES') ?? []).map((l) => oneLine(bullet(l))).filter(Boolean).slice(0, MAX_SOURCES)
+  const priv = (sec.get('PRIVATE') ?? []).join('\n').trim()
+  return { title, sources, findings, ...(priv ? { private: priv } : {}) }
 }
 
 function existingFile(dir: string, slug: string): string | null {
