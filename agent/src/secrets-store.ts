@@ -88,9 +88,14 @@ export function loadSecrets(): Record<string, string> {
 
 /**
  * Copy stored user secrets into process.env so osborn's own code sees them.
- * Call ONCE at bootstrap, BEFORE applyAuthFallback() and before recall-client
- * is imported (both read these keys at module/boot time). Store values win over
+ * Call at bootstrap, BEFORE applyAuthFallback() and before recall-client is
+ * imported (both read these keys at module/boot time). Store values win over
  * pre-existing machine env only when non-empty. Returns the keys hydrated.
+ *
+ * Idempotent, and deliberately re-run on a routing-relevant /secrets write
+ * (index.ts applyRoutingChange): a redirect tier blanks ANTHROPIC_API_KEY in
+ * process.env, so re-resolving without re-reading the store would strand the
+ * user's own key.
  */
 export function hydrateSecretsIntoEnv(): string[] {
   const store = loadSecrets()

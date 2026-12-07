@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useDocumentTitle } from '@/lib/use-document-title'
 import Link from 'next/link'
 import MigrateOrg from '@/components/MigrateOrg'
+import ModelRouting from '@/components/ModelRouting'
 
 /**
  * /admin — admin-only users view (standalone route, deliberately not linked
@@ -179,6 +180,7 @@ export default function AdminPage() {
         </div>
 
         {!loading && !denied && <MigrateOrg />}
+        {!loading && !denied && users && <ModelRouting users={users.map((u) => ({ id: u.id, email: u.email }))} />}
 
         {/* ── Loading ────────────────────────────────────────── */}
         {loading && (
