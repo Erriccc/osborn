@@ -8,7 +8,7 @@ import type { Backup, NameMap } from '@/lib/org-migration'
  * Admin "Migrate org" stepper (#863, #507). Modelled on the roster card of /admin
  * (same surface, border and text tokens). Each step needs the one before it and a
  * confirm; the Fly tokens live only in this component's state and are sent per
- * request. Steps image..verify call the fleet routes (#862); cutover runs
+ * request. Steps replicate..verify call /api/admin/migrate/fleet once per app (#862); cutover runs
  * backup -> dry-run plan -> commit through /api/admin/migrate/cutover.
  */
 
@@ -25,6 +25,8 @@ async function post(path: string, body: unknown): Promise<{ ok: boolean; status:
 }
 
 const KEEP = 'osborn-migrate-org'
+const FLEET = '/api/admin/migrate/fleet'
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 /** migrate.py writes `src dst` per line (its nm_load reads them). */
 function parseNamemap(raw: string): NameMap {
@@ -48,6 +50,7 @@ export default function MigrateOrg() {
   const [srcToken, setSrcToken] = useState('')
   const [dstToken, setDstToken] = useState('')
   const [expectOrg, setExpectOrg] = useState('')
+  const [srcOrg, setSrcOrg] = useState('')
   const [states, setStates] = useState<Record<string, StepState>>({})
   const [namemap, setNamemap] = useState<NameMap>({})
   const [backup, setBackup] = useState<Backup | null>(null)
@@ -119,6 +122,47 @@ export default function MigrateOrg() {
         }
         setCutoverAt((prev) => (prev && !deleteOldGate(prev).open ? prev : c.data.cutoverAt)) // a retry keeps its first time; a time whose gate already opened is an earlier migration's
         set(id, { phase: 'done', msg: `${c.data.applied.length} flipped, ${c.data.repaired.length} repaired, ${c.data.pool} pool rows` })
+      } else if (id === 'replicate' || id === 'pull' || id === 'verify') {
+        // One request per app: no call outlasts a proxy, a rerun skips what exists (the namemap keeps each pool app's new name).
+        const tokens = { srcToken, dstToken }
+        const list = await post(FLEET, { action: 'fleet', srcOrg: srcOrg.trim(), ...tokens })
+        if (!list.ok) throw new Error(list.data?.error || `Fleet list failed (HTTP ${list.status})`)
+        const apps: { app: string }[] = list.data.apps
+        const map: NameMap = { ...namemap }
+        const dstOf = (app: string) => map[app] ?? (/-pool-/.test(app) ? undefined : app.replace(/-n$/, '') + '-k')
+        let ok = 0
+        const problems: string[] = []
+        for (let i = 0; i < apps.length; i++) {
+          const app = apps[i].app
+          set(id, { phase: 'running', msg: `${app} (${i + 1}/${apps.length})` })
+          if (id === 'replicate') {
+            const r = await post(FLEET, { action: 'replicate', app, dstApp: map[app], ...tokens })
+            if (!r.ok) { problems.push(`${app}: ${r.data?.error || r.status}`); continue }
+            map[app] = r.data.dst
+            setNamemap({ ...map })
+            ok++
+          } else if (id === 'pull') {
+            const dstApp = dstOf(app)
+            if (!dstApp) { problems.push(`${app}: no new name, run Replicate`); continue }
+            let r = await post(FLEET, { action: 'pull', app, dstApp, ...tokens })
+            for (let n = 0; r.ok && r.data.status === 'running' && n < 360; n++) {
+              await wait(10_000)
+              r = await post(FLEET, { action: 'pullStatus', app, dstApp, ...tokens })
+            }
+            if (!r.ok || r.data.status === 'failed' || r.data.status === 'running') problems.push(`${app}: ${r.data?.reason || r.data?.error || 'not finished'}`)
+            else if (r.data.status === 'ok' && !r.data.parity?.equal) problems.push(`${app}: ${r.data.parity?.src} sessions there, ${r.data.parity?.dst} here`)
+            else ok++ // skipped (dormant) has nothing to pull
+          } else {
+            const dstApp = dstOf(app)
+            if (!dstApp) { problems.push(`${app}: no new name`); continue }
+            const r = await post(FLEET, { action: 'parity', pairs: [{ src: app, dst: dstApp }], ...tokens })
+            if (r.ok && r.data.pairs?.[0]?.replicated) ok++
+            else problems.push(`${app}: not replicated`)
+          }
+        }
+        setNamemap(map)
+        const summary = `${ok} of ${apps.length} apps${problems.length ? `; ${problems.length} need a look: ${problems.slice(0, 3).join('; ')}` : ''}`
+        set(id, { phase: problems.length ? 'error' : 'done', msg: summary })
       } else {
         const r = await post(`/api/admin/migrate/${id}`, { srcToken, dstToken, namemap })
         if (r.status === 404) {
@@ -179,10 +223,11 @@ export default function MigrateOrg() {
           <p className="text-[var(--text-secondary)] text-[13px]">
             Moves the fleet to a new Fly org one step at a time. Tokens stay in this page and are never stored.
           </p>
-          <div className="grid gap-3 md:grid-cols-3">
+          <div className="grid gap-3 md:grid-cols-2">
             {[
               { label: 'Source org token', value: srcToken, on: setSrcToken, type: 'password' },
               { label: 'Destination org token', value: dstToken, on: setDstToken, type: 'password' },
+              { label: 'Source org slug', value: srcOrg, on: setSrcOrg, type: 'text' },
               { label: 'New org slug (live on this deploy)', value: expectOrg, on: setExpectOrg, type: 'text' },
             ].map((f) => (
               <label key={f.label} className="flex flex-col gap-1 min-w-0">
@@ -206,7 +251,7 @@ export default function MigrateOrg() {
               const blocked =
                 prev !== 'done' ||
                 phase === 'running' ||
-                (fleet && !tokensReady) ||
+                (fleet && (!tokensReady || (step.id !== 'image' && !srcOrg.trim()))) ||
                 (step.id === 'cutover' && !expectOrg.trim()) ||
                 (step.id === 'delete' && !gate.open)
               const msg =

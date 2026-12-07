@@ -214,32 +214,40 @@ function mapMachineState(state: string): SandboxInfo['status'] {
 // Raw API helpers
 // ─────────────────────────────────────────
 
+/** One Fly Machines call that reports the status instead of throwing; `token` overrides FLY_API_TOKEN (org migration). */
+export async function flyRequest(
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH',
+  path: string,
+  body?: unknown,
+  token?: string,
+): Promise<{ status: number; data: any }> {
+  const res = await fetch(`${FLY_API_BASE}${path}`, {
+    method,
+    headers: {
+      'Authorization': `Bearer ${token ?? getApiToken()}`,
+      'Content-Type': 'application/json',
+    },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+    ...(token ? { signal: AbortSignal.timeout(180_000) } : {}),
+  })
+  const text = await res.text()
+  let data: any = text
+  try { data = JSON.parse(text) } catch { /* keep text */ }
+  return { status: res.status, data }
+}
+
 async function api<T = unknown>(
   method: 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH',
   path: string,
   body?: unknown,
 ): Promise<T> {
-  const res = await fetch(`${FLY_API_BASE}${path}`, {
-    method,
-    headers: {
-      'Authorization': `Bearer ${getApiToken()}`,
-      'Content-Type': 'application/json',
-    },
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  })
-
-  if (!res.ok) {
-    const text = await res.text()
-    throw new Error(`Fly API ${method} ${path} → ${res.status}: ${text.substring(0, 300)}`)
+  const { status, data } = await flyRequest(method, path, body)
+  if (status < 200 || status >= 300) {
+    const text = typeof data === 'string' ? data : JSON.stringify(data)
+    throw new Error(`Fly API ${method} ${path} → ${status}: ${text.substring(0, 300)}`)
   }
-
-  if (res.status === 204) return null as T
-  const contentLength = res.headers.get('content-length')
-  const contentType = res.headers.get('content-type') || ''
-  if (contentLength === '0' || !contentType.includes('json')) {
-    try { return await res.json() as T } catch { return null as T }
-  }
-  return res.json() as Promise<T>
+  if (status === 204 || typeof data === 'string') return null as T
+  return data as T
 }
 
 /**

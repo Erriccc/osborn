@@ -18,6 +18,7 @@
  * session is never 'close'd here; it is 'background'.
  */
 
+
 import { dirname, isAbsolute } from 'node:path'
 import { projectPathToSlug } from './session-access.js'
 
@@ -91,23 +92,41 @@ export function decideNextSession(state: SessionSwitchState): SessionSwitchDecis
 
 // ── Executor plan (S3): what to DO with a decision, given live context ────────
 //
-// Interim behaviour until true background-on-leave ships (demoteSupported):
-// FINISH-THEN-SWITCH. A switch requested while the current session is busy is
-// deferred until it goes idle (its turn finishes normally), unless the user
-// forces it ("Switch now" — today's behaviour: the old session's work stops).
+// With demote (canDemote, #832) a busy session being left moves to a background
+// slot and keeps working; with no free seat the switch waits for idle
+// (deferred) unless forced. Without demote: FINISH-THEN-SWITCH. A switch requested while
+// the current session is busy is deferred until it goes idle (its turn finishes
+// normally), unless the user forces it ("Switch now": the old session's work stops).
 // A pending permission is never queued silently: the user answers it or forces.
+
+/**
+ * Whether a busy session being left may be demoted to a background slot (#832):
+ * opt-in with OSBORN_DEMOTE_ON_LEAVE=on/1/true (unverified live with a real SDK subprocess), and only when the live
+ * brain can hand its subprocess over (a PipelineDirectLLM wrapper, `swappable`)
+ * and the left session has an id to key the slot by.
+ */
+export function canDemote(opts: {
+  env?: Record<string, string | undefined>
+  swappable: boolean
+  leftSessionId: string | null | undefined
+}): boolean {
+  return /^(on|1|true)$/i.test(String((opts.env ?? process.env).OSBORN_DEMOTE_ON_LEAVE ?? '').trim()) && opts.swappable && !!opts.leftSessionId
+}
 
 export interface SwitchPlanContext {
   /** A permission prompt is waiting on the user in the current session. */
   permissionPending: boolean
   /** A Recall meeting bot is live (its transcript feeds the current session). */
   meetingActive: boolean
-  /** The target already runs as a background slot: none / idle / busy. */
-  targetSlot: 'none' | 'idle' | 'busy'
+  /** The target already runs as a background slot: none / idle / busy, or 'demoted' (this agent's own
+   *  session left running by a demote, #832: its live subprocess moves back to the foreground). */
+  targetSlot: 'none' | 'idle' | 'busy' | 'demoted'
   /** User chose "Switch now". */
   force: boolean
-  /** Phase 2: a busy session can be demoted to the background instead of closed. */
+  /** Phase 2: a busy session can be demoted to the background instead of closed (canDemote). */
   demoteSupported: boolean
+  /** The seat for the session being left (SlotRegistry.admit with leaving). Absent or null = a seat is free. */
+  demoteSeat?: { ok: boolean } | null
 }
 
 export type SwitchPlanKind = 'noop' | 'execute' | 'defer' | 'reject'
@@ -129,12 +148,16 @@ export interface SwitchPlan {
   leave: LeftSessionFate
   /** The target runs as an idle background slot: stop it before resuming it. */
   stopSlotFirst: boolean
+  /** The target is a demoted slot: move its live subprocess back to the foreground (no cold start). */
+  reattach: boolean
 }
 
 export function planSwitch(decision: SessionSwitchDecision, ctx: SwitchPlanContext): SwitchPlan {
+  // A demoted slot is this agent's own live session: moving it back is one process, busy or idle.
+  const reattach = ctx.targetSlot === 'demoted'
   const stopSlotFirst = ctx.targetSlot === 'idle'
   const plan = (kind: SwitchPlanKind, reason: SwitchPlanReason, leave: LeftSessionFate = 'none'): SwitchPlan =>
-    ({ kind, reason, leave, stopSlotFirst: kind === 'execute' && stopSlotFirst })
+    ({ kind, reason, leave, stopSlotFirst: kind === 'execute' && stopSlotFirst, reattach: kind === 'execute' && reattach })
 
   if (decision.action === 'push') return plan('noop', 'already_live')
   // The meeting transcript and the meeting brain belong to the current session.
@@ -145,7 +168,13 @@ export function planSwitch(decision: SessionSwitchDecision, ctx: SwitchPlanConte
   if (decision.action === 'cold-start') return plan('execute', 'no_live_query')
 
   if (decision.leave === 'background') {
-    if (ctx.demoteSupported) return plan('execute', 'demote', 'background')
+    if (ctx.demoteSupported) {
+      // A waiting approval is answered first; "Switch now" moves it with the session (held there).
+      if (ctx.permissionPending && !ctx.force) return plan('reject', 'needs_you')
+      if (ctx.demoteSeat?.ok !== false) return plan('execute', 'demote', 'background')
+      if (ctx.force) return plan('execute', 'forced', 'close')
+      return plan('defer', 'busy')
+    }
     if (ctx.force) return plan('execute', 'forced', 'close')
     if (ctx.permissionPending) return plan('reject', 'needs_you')
     return plan('defer', 'busy')
