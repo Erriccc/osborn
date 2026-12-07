@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { terms } from '../agent/src/stopwords.js'
 import { CLAIMED_LABEL, claimState, refs, branchIssue, labelNames, openPrRefs, liveBranchIssues, mentionedBy } from '../agent/src/claim.js'
 import { FOLLOW_THROUGH_LABEL, REPO } from '../frontend/src/lib/github-issue-mirror.js'
+import { RateLimitError, isLimitError, withBackoff, readBudget, budgetLine, LOW_BUDGET, FLOOR_BUDGET, MAX_STALE_DISPATCH } from './gh-limit.js'
 
 export const DAY = 864e5
 /** docs/issue-sweep-config.json, and the issues it parks or leaves for a founder decision (no sweep entry, no fan-out run). */
@@ -382,6 +383,8 @@ export function renderLedger(l, duplicates: number[][], url = `https://github.co
   const close = (l.close ?? []).map((c) => `- ${link(c.number)} ${t(c.title)}: ${[...c.prs.map((p) => `${p.how} in ${link(p.pr, true)}`), ...(c.proof ? ['proof posted'] : [])].join(', ')}`)
   const verb = { restart: 'restarted', rework: 'sent to redo on fresh main', update: 'updated from main', supersede: 'closed' }
   const acted = (l.acted ?? []).map((a) => `- ${link(a.number, true)} ${t(a.title)}: ${verb[a.action] ?? a.action} (${quote(a.sig)})`)
+  // A PR the sweep would restart but did not, because the installation's API budget is low or this run's dispatch cap was used: its own state, not stalled.
+  const limited = (l.rateLimited ?? []).map((a) => `- ${link(a.number, true)} ${t(a.title)}: **deferred** (at most 3 restarts per run, or the GitHub API budget is low; ${verb[a.action] ?? a.action} next run, ${quote(a.sig)})`)
   const left = l.leftovers.map((x) => `### ${link(x.number)} ${t(x.title)}\n${x.openPr ? `**blocked by ${link(x.openPr, true)}** (open PR)` : '**no open PR**: comment `/agent` on the issue to continue'}. Merged with Refs: ${x.prs.map((n) => link(n, true)).join(', ')}\n${x.items.map((s) => `- [ ] ${s}`).join('\n')}`)
   const dupes = duplicates.map((g) => `- ${g.map((n) => link(n)).join(' ')}`)
   // A long section folds so the issue reads on a phone; the count stays in its header.
@@ -390,6 +393,7 @@ export function renderLedger(l, duplicates: number[][], url = `https://github.co
     : `## ${h} (${a.length})\n${a.length ? a.join('\n') : 'none'}`
   return [
     l.staleMarker ? `${LEDGER_MARKER}\n${l.staleMarker}` : LEDGER_MARKER,
+    ...(l.budget ? [l.budget] : []),
     sec('Merge now', now_),
     `## Merge next (${merge.length})`,
     ...(merge.length ? ['In the order to merge them (ready ones first, then those that unblock the most):', merge.join('\n')] : ['none']),
@@ -400,6 +404,7 @@ export function renderLedger(l, duplicates: number[][], url = `https://github.co
     sec('Close?', close),
     sec('Overlapping PRs', overlaps),
     sec('Stale PRs acted on this run', acted),
+    ...(limited.length ? [sec('Waiting on the rate limit', limited)] : []),
     sec('Leftovers after merge', left),
     sec('Likely duplicates', dupes),
     `Refreshed ${now.toISOString().slice(0, 16)}Z by the backlog-ledger workflow (\`scripts/issue-sweep.ts --ledger --write\`); do not edit by hand. It never closes issues or labels; Close? is for you to check, and each agent PR carries one merge-order comment it edits in place. Each hourly run restarts, redoes or updates agent PRs idle for 24h (planStale), closes one its redo superseded, and stops when the last try made no progress.`,
@@ -696,12 +701,14 @@ export const staleActionLines = (actions: { action: string; pr: number; sha: str
  * touched M.
  * act=false plans nothing new.
  */
-export function planStale({ prs, marker = {} as Record<string, StaleEntry>, comments = {} as Record<number, any[]>, waiting = new Set<number>(), now = Date.now(), owner = OWNER, act = true }) {
+export function planStale({ prs, marker = {} as Record<string, StaleEntry>, comments = {} as Record<number, any[]>, waiting = new Set<number>(), now = Date.now(), owner = OWNER, act = true, max = Infinity }) {
   const live = prs.filter((p) => /^open$/i.test(String(p.state ?? 'open')))
   const queueHead = [...live].filter((p) => !p.draft && p.green).sort((a, b) => ms(a.created_at) - ms(b.created_at))[0]?.number
   const pred = predecessors(live, comments)
   const actions: { action: 'restart' | 'rework' | 'update' | 'supersede'; pr: number; sha: string; attempt: number }[] = []
   const acted: { number: number; title: string; action: string; sig: string }[] = []
+  /** Restarts past `max`: left for the next sweep so a bulk restart cannot drain the API budget (#980). */
+  const deferred: { number: number; title: string; action: string; sig: string }[] = []
   const waits: { number: number; title: string; pr: true; since: string; question: null; needsFounder: false; note: string }[] = []
   const open = new Set(live.map((p) => String(p.number)))
   const next: Record<string, StaleEntry> = Object.fromEntries(Object.entries(marker).filter(([k, e]) => open.has(k) || now - ms(e.at) < 30 * DAY))
@@ -731,12 +738,13 @@ export function planStale({ prs, marker = {} as Record<string, StaleEntry>, comm
     if (!d) continue
     if ('note' in d) { waits.push({ number: p.number, title: p.title, pr: true, since: d.since, question: null, needsFounder: false, note: d.note }); continue }
     if (!act) continue
+    if (actions.filter((a) => a.action !== 'supersede').length >= max) { deferred.push({ number: p.number, title: p.title, action: d.action, sig: d.sig }); continue }
     // An update's attempt is the rework it falls back to when update-branch fails.
     actions.push({ action: d.action, pr: p.number, sha: p.headSha, attempt: Math.min(99, (d.action === 'restart' ? p.continues ?? 0 : p.reworks ?? 0) + 1) })
     acted.push({ number: p.number, title: p.title, action: d.action, sig: d.sig })
     next[String(p.number)] = { sha: p.headSha, sig: d.sig, at: new Date(now).toISOString(), action: d.action, ...(d.notStarted ? { notStarted: d.notStarted } : {}) }
   }
-  return { actions, acted, waiting: waits, marker: act ? next : marker }
+  return { actions, acted, deferred, waiting: waits, marker: act ? next : marker }
 }
 
 /** One open PR: null (leave it), a note for Waiting on you, or the action with its failure signature. */
@@ -770,7 +778,7 @@ function staleOne(p, { queueHead, pred, marker, own, comments, waiting, now, own
   return { action: p.conflict ? 'rework' : behindHead ? 'update' : 'restart', sig, notStarted: same ? (own.notStarted ?? 0) + 1 : 0 }
 }
 
-const tryGh = <T,>(f: () => T, fallback: T): T => { try { return f() } catch (e) { console.error(`gh: ${String((e as Error)?.message).split('\n')[0]}`); return fallback } }
+const tryGh = <T,>(f: () => T, fallback: T): T => { try { return f() } catch (e) { if (isLimitError(e)) throw e; console.error(`gh: ${String((e as Error)?.message).split('\n')[0]}`); return fallback } }
 /** A commit's check runs and commit statuses, or null when GitHub could not be read. */
 const headChecks = (sha: string): { checkRuns: any[]; statuses: any[] } | null => tryGh(() => ({
   checkRuns: gh(`repos/${REPO}/commits/${sha}/check-runs?per_page=100`).flatMap((x) => x.check_runs ?? []),
@@ -815,25 +823,30 @@ function staleFacts(openPrs: any[], states: Record<string, Record<string, string
 function closingRefs(states: 'MERGED' | 'OPEN' = 'MERGED'): Map<number, number[]> {
   const [owner, name] = REPO.split('/')
   const q = `query($o:String!,$n:String!){repository(owner:$o,name:$n){pullRequests(states:${states},first:100,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number closingIssuesReferences(first:25){nodes{number}}}}}}`
-  const out = tryGh(() => JSON.parse(execFileSync('gh', ['api', 'graphql', '-f', `query=${q}`, '-F', `o=${owner}`, '-F', `n=${name}`], { encoding: 'utf8', maxBuffer: 1 << 26 })), null)
+  const out = tryGh(() => withBackoff(() => JSON.parse(execFileSync('gh', ['api', 'graphql', '-f', `query=${q}`, '-F', `o=${owner}`, '-F', `n=${name}`], { encoding: 'utf8', maxBuffer: 1 << 26 }))), null)
   const nodes = out?.data?.repository?.pullRequests?.nodes ?? []
   return new Map<number, number[]>(nodes.map((p) => [p.number, (p.closingIssuesReferences?.nodes ?? []).map((i) => i.number)]))
 }
 
-export const gh = (path) => {
+export const gh = (path) => withBackoff(() => {
   const out = execFileSync('gh', ['api', '--paginate', '--slurp', path], { encoding: 'utf8', maxBuffer: 1 << 28 })
   return JSON.parse(out).flat()
-}
+})
 /** One page, for single-object endpoints that paginate a list inside (compare, a pull). */
-export const ghOne = (path) => JSON.parse(execFileSync('gh', ['api', path], { encoding: 'utf8', maxBuffer: 1 << 28 }))
+export const ghOne = (path) => withBackoff(() => JSON.parse(execFileSync('gh', ['api', path], { encoding: 'utf8', maxBuffer: 1 << 28 })))
 /** One POST/PATCH; the JSON body goes on stdin, never on the command line. */
-export const ghSend = (method: string, path: string, body: object) =>
-  JSON.parse(execFileSync('gh', ['api', '-X', method, path, '--input', '-'], { input: JSON.stringify(body), encoding: 'utf8', maxBuffer: 1 << 26 }))
+export const ghSend = (method: string, path: string, body: object) => withBackoff(() =>
+  JSON.parse(execFileSync('gh', ['api', '-X', method, path, '--input', '-'], { input: JSON.stringify(body), encoding: 'utf8', maxBuffer: 1 << 26 })))
 
 const isMain = process.argv[1] === fileURLToPath(import.meta.url)
-if (isMain && process.argv.includes('--continue')) console.log(continueCli(process.argv))
-else if (isMain && process.argv.includes('--wrapup')) console.log(wrapupCli(process.argv))
-else if (isMain) {
+/** A decision that hit a rate limit (after waiting for the reset) answers "limited <reset time>": never "stop", so no stop notice is posted and no try is spent. */
+const decide = (f: (argv: string[]) => string, argv: string[]) => { try { return f(argv) } catch (e) { if (isLimitError(e)) return `limited ${e instanceof RateLimitError ? new Date(e.resetAt).toISOString() : 'at an unknown time'}`; throw e } }
+if (isMain && process.argv.includes('--continue')) console.log(decide(continueCli, process.argv))
+else if (isMain && process.argv.includes('--wrapup')) console.log(decide(wrapupCli, process.argv))
+else if (isMain) try {
+  const budget = readBudget()
+  // Almost no budget left: skip the whole pass (a read now would only fail and burn what the running workers need).
+  if (budget && budget.remaining < FLOOR_BUDGET && process.argv.includes('--ledger')) { console.log(`${budgetLine(budget, true)}; the ledger pass is skipped until then.`); process.exit(0) }
   const config = readConfig()
   const items = gh(`repos/${REPO}/issues?state=open&per_page=100`)
   const issues = items.filter((i) => !i.pull_request)
@@ -869,8 +882,14 @@ else if (isMain) {
     l.mergeNow = mergeNow(l.order)
     l.closeNow = closeNow(l.close, l.leftovers, l.order)
     // --act only on the hourly or manual run; a merge-triggered run keeps the marker and dispatches nothing.
-    const act = process.argv.includes('--act')
-    const s = planStale({ prs: staleFacts(openPrs, checks), marker: readStaleMarker(self?.body), comments, waiting: new Set([...l.waiting, ...l.notices].map((w) => w.number).concat(l.retired)), act })
+    // A low installation budget pauses the stale-PR pass: no facts are read (about 4 calls per PR) and nothing is dispatched; the marker is kept.
+    const paused = !!budget && budget.remaining < LOW_BUDGET
+    const s = paused
+      ? { actions: [], acted: [], deferred: [], waiting: [], marker: readStaleMarker(self?.body) }
+      : planStale({ prs: staleFacts(openPrs, checks), marker: readStaleMarker(self?.body), comments, waiting: new Set([...l.waiting, ...l.notices].map((w) => w.number).concat(l.retired)), act: process.argv.includes('--act'), max: MAX_STALE_DISPATCH })
+    const act = process.argv.includes('--act') && !paused
+    l.budget = budgetLine(budget, paused)
+    l.rateLimited = s.deferred
     l.waiting = [...l.waiting, ...s.waiting].sort(byUnlock)
     l.acted = s.acted
     l.staleMarker = staleMarker(s.marker)
@@ -885,4 +904,8 @@ else if (isMain) {
       for (const n of planNotes(l.order, comments)) try { console.log(writeNotes([n])) } catch (e) { console.log(`PR #${n.pr}: merge-order note not written (${(e as Error).message.split('\n')[0].slice(0, 120)})`) }
     }
   }
+} catch (e) {
+  // A limit that outlasted the backoff is not a failed run: nothing was half-written, the next run looks again.
+  if (!isLimitError(e)) throw e
+  console.log(`${(e as Error).message}; the ledger pass is skipped, the next run looks again.`)
 }
