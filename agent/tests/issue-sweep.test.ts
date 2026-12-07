@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { parseClaim } from '../src/claim.js'
 import { sweep, render, refs, ledger, renderLedger, refsOnly, notDone, findLedger, writeLedger, mergeOrder, isAgentPr, planNotes, writeNotes, ciState, signedOff, MERGE_MARKER, quote, groupComments, openQuestion, continueDecision, ciPending, ownerCommentsToHandle, LEDGER_MARKER, LEDGER_TITLE,
-  linkedByMergedPrs, proofPosted, PROOF_MARKER, isNotice, decidedByDocs, mergeNow, closeNow, overlappingPrs } from '../../scripts/issue-sweep.js'
+  linkedByMergedPrs, proofPosted, PROOF_MARKER, isNotice, decidedByDocs, mergeNow, closeNow, overlappingPrs, relatedOf, relatedLine, relatedToIssue, epicOf } from '../../scripts/issue-sweep.js'
 
 const now = Date.parse('2026-11-24T00:00:00Z')
 const d = (n: number) => new Date(now - n * 864e5).toISOString()
@@ -421,5 +421,35 @@ for (const item of ['wire the API', 'tests', 'agent-review did not run', 'checks
   const ov = overlappingPrs([pr(82, { head: { ref: 'auto/90-a', sha: 'a' } }), pr(83, { head: { ref: 'auto/90-b', sha: 'b' } }), pr(84, { title: 'Voice fallback speech provider switch' }), pr(85, { title: 'Voice fallback speech provider switch retry' }), pr(86, { title: 'Unrelated thing', head: { ref: 'auto/86-x', sha: 'c' } }), pr(87, { head: { ref: 'auto/90-c', sha: 'd', repo: { full_name: 'fork/x' } }, base: { ref: 'main', repo: { full_name: 'o/r' } } })])
   assert.deepEqual(ov, [[82, 83], [84, 85]], 'a fork is never grouped')
   assert.match(renderLedger({ waiting: [], leftovers: [], overlaps: ov }, [], 'https://github.com/o/r', new Date(now)), /## Overlapping PRs \(2\)\n- \[#82\].*\[#83\]/)
+}
+// Related (#783): issues, epic, sibling PRs on the epic, open PRs changing the same files; derived, nothing stored.
+{
+  const its = [issue(200, 'Ledger epic', 20), { ...issue(201, 'First piece', 9), body: 'Part of #200' }, { ...issue(202, 'Second piece', 8), body: 'Part of #200' }]
+  const ps = [pr(301, { head: { ref: 'auto/201-a', sha: 's301' } }), pr(302, { head: { ref: 'auto/202-b', sha: 's302' } }), pr(303, { head: { ref: 'auto/999-z', sha: 's303' }, body: 'Part of #200\n## Steward\nCLEAN' }), pr(304, { head: { ref: 'auto/998-q', sha: 's304' } })]
+  const files = { 301: ['a.ts', 'package-lock.json'], 302: ['b.ts', 'a.ts', 'package-lock.json'], 303: ['a.ts'], 304: ['package-lock.json', 'CHANGELOG.md'] }
+  assert.equal(epicOf(its[1]), 200)
+  assert.equal(epicOf({ body: 'Fixes #5' }), null)
+  const r1 = relatedOf(301, { openPrs: ps, items: its, files })
+  assert.deepEqual(r1, { issues: [201], epic: 200, siblings: [302, 303], sameFiles: [{ pr: 302, files: ['a.ts'] }, { pr: 303, files: ['a.ts'] }] })
+  assert.equal(relatedLine(r1), 'Related: issues #201; epic #200; sibling PRs #302, #303; same files as #302 (`a.ts`), #303 (`a.ts`).')
+  assert.equal(relatedLine(relatedOf(304, { openPrs: ps, items: its, files })), 'Related: issues #998.', 'a lockfile or the changelog is not a shared file')
+  assert.equal(relatedLine(relatedOf(999, { openPrs: ps })), '', 'an unknown PR is connected to nothing')
+  assert.equal(relatedOf(301, { openPrs: [ps[0], pr(305, { head: { ref: 'auto/201-b', sha: 's305' } })], items: its }).siblings[0], 305, 'two PRs on one issue are siblings')
+  const mo = mergeOrder({ openPrs: ps, items: its, files, checks: { s301: green } })
+  const notes = planNotes(mo, {})
+  assert.match(notes.find((n) => n.pr === 301)!.body, /\n\nWhy here: [^\n]*\n\nRelated: issues #201; epic #200; sibling PRs #302, #303; same files as/)
+  assert.deepEqual(planNotes(mo, { 301: [{ id: 9, user: { login: 'github-actions[bot]' }, body: notes.find((n) => n.pr === 301)!.body, created_at: d(1) }] }).map((n) => n.pr).includes(301), false, 'same related line: no write')
+  // Ledger: waiting rows group under their epic with the epic's other open PRs.
+  const cm = { 201: [c('github-actions[bot]', 'Question for owner: which?', 3)], 202: [c('github-actions[bot]', 'Question for owner: and this?', 2)] }
+  const lw = ledger({ items: its, openPrs: ps, comments: cm, checks: { s301: green }, files })
+  assert.deepEqual(lw.waiting.map((w) => [w.number, w.epic, w.sameEpic]), [[201, 200, [302, 303]], [202, 200, [301, 303]]])
+  const md = renderLedger(lw, [], 'https://github.com/o/r', new Date(now))
+  assert.match(md, /## Waiting on you \(2\)\n\*\*Epic \[#200\]\(https:\/\/github\.com\/o\/r\/issues\/200\) Ledger epic\*\* \(2 waiting\)\n- \[#201\]/)
+  assert.match(md, /Unlocks 1: \[#301\][^\n]*\n {2}Same epic, open PRs: \[#302\]\([^)]*\), \[#303\]/)
+  // The reply to an owner /agent on an issue ends with the PRs and issues linked to it.
+  const mp = [{ number: 290, title: 'Earlier piece', body: 'Refs #201', merged_at: d(2) }]
+  assert.equal(relatedToIssue(201, { items: its, openPrs: ps, mergedPrs: mp }), 'Related to #201:\n- PRs that refer to it: #290 (merged) Earlier piece; #301 (open) PR 301\n- Linked issues: #200 Ledger epic')
+  assert.equal(relatedToIssue(200, { items: its, openPrs: ps, mergedPrs: [] }), 'Related to #200:\n- PRs that refer to it: #303 (open) PR 303\n- Linked issues: #201 First piece; #202 Second piece')
+  assert.equal(relatedToIssue(77, { items: its, openPrs: ps }), 'Related to #77:\n- PRs that refer to it: none\n- Linked issues: none')
 }
 console.log('issue-sweep ok')

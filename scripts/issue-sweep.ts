@@ -193,7 +193,7 @@ const plainLine = (p: { title: string; body?: string }, max = 140) => {
  * Order: ready (not draft, CI green, steward signed off) before still-checking before the rest; inside a group, the PR that
  * unblocks more (PRs built on it, issues it closes) first, then the oldest; a PR never precedes an open PR it depends on.
  */
-export function mergeOrder({ openPrs, items = [] as any[], comments = {} as Record<number, any[]>, checks = {} as Record<string, Record<string, string> | null>, closing = new Map<number, number[]>(), owner = OWNER }: { openPrs: any[]; items?: any[]; comments?: Record<number, any[]>; checks?: Record<string, Record<string, string> | null>; closing?: Map<number, number[]>; owner?: string }) {
+export function mergeOrder({ openPrs, items = [] as any[], comments = {} as Record<number, any[]>, checks = {} as Record<string, Record<string, string> | null>, closing = new Map<number, number[]>(), owner = OWNER, files = {} as Record<number, string[]> }: { openPrs: any[]; items?: any[]; comments?: Record<number, any[]>; checks?: Record<string, Record<string, string> | null>; closing?: Map<number, number[]>; owner?: string; files?: Record<number, string[]> }) {
   const open = new Set(openPrs.map((p) => p.number))
   // A fork's branch names (its `main` too) are not this repo's: only a same-repo head can be stacked on or get a note.
   const headOf = new Map<string, number>(openPrs.filter((p) => p.head?.ref && sameRepo(p)).map((p) => [p.head.ref, p.number]))
@@ -222,7 +222,7 @@ export function mergeOrder({ openPrs, items = [] as any[], comments = {} as Reco
     const group = mark === 'ready' ? 0 : /CI red|blocked|waiting|findings/.test(mark) ? 2 : 1
     const closes = [...new Set(closing.get(p.number) ?? [])]
     return { number: p.number, title: p.title, line: plainLine(p), draft: !!p.draft, agent, ci,
-      created_at: p.created_at, mark, ready: mark === 'ready', group, blockedBy, closes, worksOn: issue && !closes.includes(issue) ? [issue] : [], unblocks: [] as number[] }
+      created_at: p.created_at, mark, ready: mark === 'ready', group, blockedBy, closes, worksOn: issue && !closes.includes(issue) ? [issue] : [], unblocks: [] as number[], related: relatedOf(p.number, { openPrs, items, files, closes }) }
   })
   const byNum = new Map(entries.map((e) => [e.number, e]))
   // PRs that wait on this one, directly or through others.
@@ -252,10 +252,11 @@ const whyHere = (e: { ci?: string; ready: boolean; mark: string; blockedBy: numb
 }
 
 /** The one marker comment on an agent PR: its place in the merge order. No timestamps, so an unchanged order edits nothing. */
-const mergeNote = (e: { position: number; total: number; mark: string; why: string; blockedBy: number[]; unblocks: number[]; closes: number[]; worksOn: number[] }) => [
+const mergeNote = (e: { position: number; total: number; mark: string; why: string; blockedBy: number[]; unblocks: number[]; closes: number[]; worksOn: number[]; related?: ReturnType<typeof relatedOf> }) => [
   MERGE_MARKER,
   `**Merge order: ${e.position} of ${e.total} open PRs. Status: ${e.mark}.**`,
   `Why here: ${e.why}.`,
+  ...(e.related ? [relatedLine(e.related)] : []).filter(Boolean),
   'Edited in place by the backlog-ledger workflow; the full list is in the Backlog ledger issue.',
 ].join('\n\n')
 
@@ -314,13 +315,59 @@ export function overlappingPrs(openPrs: any[], threshold = 0.5): number[][] {
 export const closeNow = (close: any[] = [], leftovers: any[] = [], order: any[] = []) =>
   close.filter((c) => !leftovers.some((x) => x.number === c.number) && !order.some((e) => [...e.closes, ...e.worksOn].includes(c.number)))
 
+// ---- Related (#783): derived each run from #N links, closing references, branch names and shared changed files; nothing stored. ----
+const RELATED_KEYS = 'fixes|closes(?: on proof)?|resolves|refs|part of|parent|epic|child of|depends on|blocked by|based on|stacked on|builds on|found while working on|supersedes'
+/** The epic an issue or PR belongs to: `Part of|Parent|Epic|Child of #E` in its body. */
+export const epicOf = (x: { body?: string } | undefined): number | null => targets(x?.body ?? '', 'part of|parent|epic|child of')[0] ?? null
+/** A PR's epic: its own body, else its issue's. */
+const prEpic = (p: any, items: any[]) => { const i = linkedIssue(p); return epicOf(p) ?? (i ? epicOf(items.find((x) => x.number === i)) : null) }
+/** Lockfiles and the changelog change in nearly every PR: sharing them says nothing. */
+const SHARED_NOISE = /(^|\/)(package-lock\.json|CHANGELOG\.md)$/
+/** What a PR is connected to: issues it names or closes, its epic, open sibling PRs on the same epic or issue, open PRs changing the same files. `files`: {[pr]: changed paths}. */
+export function relatedOf(n: number, { openPrs = [] as any[], items = [] as any[], files = {} as Record<number, string[]>, closes = [] as number[] }) {
+  const p = openPrs.find((x) => x.number === n)
+  if (!p) return { issues: [], epic: null, siblings: [], sameFiles: [] }
+  const prNums = new Set(openPrs.map((x) => x.number))
+  const issue = linkedIssue(p), epic = prEpic(p, items)
+  const issues = [...new Set([...targets(p.body ?? '', RELATED_KEYS), ...(issue ? [issue] : []), ...closes])].filter((x) => x !== n && x !== epic && !prNums.has(x)).sort((a, b) => a - b)
+  const others = openPrs.filter((q) => q.number !== n && sameRepo(q))
+  const siblings = others.filter((q) => (epic && prEpic(q, items) === epic) || (issue && linkedIssue(q) === issue)).map((q) => q.number).sort((a, b) => a - b)
+  const mine = new Set((files[n] ?? []).filter((f) => !SHARED_NOISE.test(f)))
+  const sameFiles = others.map((q) => ({ pr: q.number, files: (files[q.number] ?? []).filter((f) => mine.has(f)).sort() })).filter((x) => x.files.length).sort((a, b) => a.pr - b.pr)
+  return { issues, epic, siblings, sameFiles }
+}
+const more = (a: string[], max = 6) => a.length > max ? `${a.slice(0, max).join(', ')} and ${a.length - max} more` : a.join(', ')
+/** One line for the merge-order note; '' when the PR is connected to nothing. */
+export function relatedLine(r: ReturnType<typeof relatedOf>): string {
+  const parts = [
+    r.issues.length ? `issues ${more(r.issues.map((x) => `#${x}`))}` : '',
+    r.epic ? `epic #${r.epic}` : '',
+    r.siblings.length ? `sibling PRs ${more(r.siblings.map((x) => `#${x}`))}` : '',
+    r.sameFiles.length ? `same files as ${more(r.sameFiles.map((x) => `#${x.pr} (${x.files.slice(0, 2).map((f) => `\`${f}\``).join(', ')}${x.files.length > 2 ? `, ${x.files.length - 2} more` : ''})`), 4)}` : '',
+  ].filter(Boolean)
+  return parts.length ? `Related: ${parts.join('; ')}.` : ''
+}
+/** What an owner `/agent` on issue `n` should end with: the PRs (open and merged) that refer to it, and the issues linked to it (its references, its epic, issues that refer to or belong to it). Plain text, one block. */
+export function relatedToIssue(n: number, { openPrs = [] as any[], mergedPrs = [] as any[], items = [] as any[] }): string {
+  const issue = items.find((i) => i.number === n && !i.pull_request)
+  const names = (b: string) => [...targets(b ?? '', RELATED_KEYS), ...refs(stripComments(b ?? ''))]
+  const prs = [...openPrs.map((p) => ({ p, state: 'open' })), ...mergedPrs.map((p) => ({ p, state: 'merged' }))]
+    .filter(({ p }) => p.number !== n && (linkedIssue(p) === n || names(p.body).includes(n)))
+    .sort((a, b) => a.p.number - b.p.number).map(({ p, state }) => `#${p.number} (${state}) ${quote(p.title, 100)}`)
+  const prNums = new Set([...openPrs, ...mergedPrs].map((p) => p.number))
+  const linked = new Set<number>([...names(issue?.body ?? ''), ...(epicOf(issue) ? [epicOf(issue)!] : [])])
+  for (const i of items) if (!i.pull_request && i.number !== n && (names(i.body).includes(n) || epicOf(i) === n)) linked.add(i.number)
+  const issues = [...linked].filter((x) => x !== n && !prNums.has(x)).sort((a, b) => a - b).map((x) => `#${x}${items.find((i) => i.number === x) ? ` ${quote(items.find((i) => i.number === x).title, 100)}` : ''}`)
+  return [`Related to #${n}:`, `- PRs that refer to it: ${prs.length ? prs.join('; ') : 'none'}`, `- Linked issues: ${issues.length ? issues.join('; ') : 'none'}`].join('\n')
+}
+
 /**
  * items: open issues AND PRs (the issues API shape: number, title, created_at, labels, pull_request?);
  * openPrs: open PRs {number,title,body,draft,created_at,head,base}; mergedPrs: {number,title,body,merged_at};
  * comments: {[number]: [{user:{login},body,created_at}]}; checks: {[head sha]: checkStates}.
  * Waiting on you: openQuestion(), plus `needs:founder`.
  */
-export function ledger({ items, openPrs = [] as any[], mergedPrs = [] as any[], comments = {} as Record<number, any[]>, checks = {} as Record<string, Record<string, string> | null>, closing = new Map<number, number[]>(), owner = OWNER, skip = [] as number[], decided = new Set<number>() }) {
+export function ledger({ items, openPrs = [] as any[], mergedPrs = [] as any[], comments = {} as Record<number, any[]>, checks = {} as Record<string, Record<string, string> | null>, closing = new Map<number, number[]>(), owner = OWNER, skip = [] as number[], decided = new Set<number>(), files = {} as Record<number, string[]> }) {
   const own = new Set(skip)
   const live = items.filter((i) => !own.has(i.number))
   const waiting = []
@@ -345,8 +392,15 @@ export function ledger({ items, openPrs = [] as any[], mergedPrs = [] as any[], 
   }
   const bySince = (a, b) => Date.parse(a.since) - Date.parse(b.since)
   notices.sort(bySince)
-  const order = mergeOrder({ openPrs, items, comments, checks, closing, owner })
-  for (const w of waiting) { w.kind = askKind(w); w.unlocks = unlocksOf(w.number, { order, openPrs, items: live }) }
+  const order = mergeOrder({ openPrs, items, comments, checks, closing, owner, files })
+  for (const w of waiting) {
+    w.kind = askKind(w); w.unlocks = unlocksOf(w.number, { order, openPrs, items: live })
+    // Group by epic (#783): the issue's own `Part of #E`, and the other open PRs on that epic beside what the answer unlocks.
+    const item = live.find((x) => x.number === w.number)
+    w.epic = epicOf(item) ?? null
+    w.epicTitle = w.epic ? (items.find((x) => x.number === w.epic)?.title ?? '') : ''
+    w.sameEpic = w.epic ? openPrs.filter((p) => p.number !== w.number && sameRepo(p) && prEpic(p, items) === w.epic && !w.unlocks.prs.includes(p.number)).map((p) => p.number).sort((a, b) => a - b) : []
+  }
   waiting.sort(byUnlock)
   const inPr = new Map<number, number>()
   for (const p of openPrs) { const n = linkedIssue(p); if (n && !inPr.has(n)) inPr.set(n, p.number) }
@@ -372,9 +426,20 @@ export function renderLedger(l, duplicates: number[][], url = `https://github.co
     const u = w.unlocks, n = (u?.prs.length ?? 0) + (u?.issues.length ?? 0)
     return n ? `\n  Unlocks ${n}: ${[...u.prs.map((x) => link(x, true)), ...u.issues.map((x) => link(x))].join(', ')}` : ''
   }
-  const row = (w) => `- ${link(w.number, w.pr)} ${t(w.title)}: **waiting on you** (since ${w.since.slice(0, 10)}${w.needsFounder ? ', needs:founder' : ''})${w.question ? `\n  > ${w.question}` : ''}${w.note ? `\n  > ${quote(w.note)}` : ''}${unlock(w)}`
-  const waiting = l.waiting.filter((w) => w.kind !== 'physical').map(row)
-  const physical = l.waiting.filter((w) => w.kind === 'physical').map(row)
+  const row = (w) => `- ${link(w.number, w.pr)} ${t(w.title)}: **waiting on you** (since ${w.since.slice(0, 10)}${w.needsFounder ? ', needs:founder' : ''})${w.question ? `\n  > ${w.question}` : ''}${w.note ? `\n  > ${quote(w.note)}` : ''}${unlock(w)}${w.sameEpic?.length ? `\n  Same epic, open PRs: ${w.sameEpic.map((x) => link(x, true)).join(', ')}` : ''}`
+  // One epic's rows sit together under its name (at the place of its first row), so one answer shows everything it unblocks.
+  const byEpic = (ws: any[]) => {
+    const seen = new Set<number>()
+    return ws.flatMap((w) => {
+      if (!w.epic) return [row(w)]
+      if (seen.has(w.epic)) return []
+      seen.add(w.epic)
+      const g = ws.filter((x) => x.epic === w.epic)
+      return [`**Epic ${link(w.epic)}${w.epicTitle ? ` ${t(w.epicTitle)}` : ''}** (${g.length} waiting)\n${g.map(row).join('\n')}`]
+    })
+  }
+  const waiting = byEpic(l.waiting.filter((w) => w.kind !== 'physical'))
+  const physical = byEpic(l.waiting.filter((w) => w.kind === 'physical'))
   const now_ = (l.mergeNow ?? []).map((e) => `- ${link(e.number, true)} ${t(e.line)}${e.unblocks.length ? ` (unblocks ${refList(e.unblocks)})` : ''}`)
   const closeNowRows = (l.closeNow ?? []).map((c) => `- ${link(c.number)} ${t(c.title)}: ${[...c.prs.map((p) => `${p.how} in ${link(p.pr, true)}`), ...(c.proof ? ['proof posted'] : []), 'no unchecked leftovers, no open PR on it'].join(', ')}`)
   const overlaps = (l.overlaps ?? []).map((g) => `- ${g.map((n) => link(n, true)).join(' ')}: one piece of work, pick one or merge them in order`)
@@ -385,16 +450,16 @@ export function renderLedger(l, duplicates: number[][], url = `https://github.co
   const left = l.leftovers.map((x) => `### ${link(x.number)} ${t(x.title)}\n${x.openPr ? `**blocked by ${link(x.openPr, true)}** (open PR)` : '**no open PR**: comment `/agent` on the issue to continue'}. Merged with Refs: ${x.prs.map((n) => link(n, true)).join(', ')}\n${x.items.map((s) => `- [ ] ${s}`).join('\n')}`)
   const dupes = duplicates.map((g) => `- ${g.map((n) => link(n)).join(' ')}`)
   // A long section folds so the issue reads on a phone; the count stays in its header.
-  const sec = (h: string, a: string[]) => a.length > 3
-    ? `<details>\n<summary><b>${h} (${a.length})</b></summary>\n\n${a.join('\n')}\n\n</details>`
-    : `## ${h} (${a.length})\n${a.length ? a.join('\n') : 'none'}`
+  const sec = (h: string, a: string[], n = a.length) => n > 3
+    ? `<details>\n<summary><b>${h} (${n})</b></summary>\n\n${a.join('\n')}\n\n</details>`
+    : `## ${h} (${n})\n${a.length ? a.join('\n') : 'none'}`
   return [
     l.staleMarker ? `${LEDGER_MARKER}\n${l.staleMarker}` : LEDGER_MARKER,
     sec('Merge now', now_),
     `## Merge next (${merge.length})`,
     ...(merge.length ? ['In the order to merge them (ready ones first, then those that unblock the most):', merge.join('\n')] : ['none']),
-    sec('Needs you physically', physical),
-    sec('Waiting on you', waiting),
+    sec('Needs you physically', physical, l.waiting.filter((w) => w.kind === 'physical').length),
+    sec('Waiting on you', waiting, l.waiting.filter((w) => w.kind !== 'physical').length),
     sec('Workflow notices', notices),
     sec('Close now', closeNowRows),
     sec('Close?', close),
@@ -831,7 +896,12 @@ export const ghSend = (method: string, path: string, body: object) =>
   JSON.parse(execFileSync('gh', ['api', '-X', method, path, '--input', '-'], { input: JSON.stringify(body), encoding: 'utf8', maxBuffer: 1 << 26 }))
 
 const isMain = process.argv[1] === fileURLToPath(import.meta.url)
-if (isMain && process.argv.includes('--continue')) console.log(continueCli(process.argv))
+if (isMain && process.argv.includes('--related')) {
+  // `--related <n>`: what an owner `/agent` on issue n should end its reply with (#783).
+  const n = +process.argv[process.argv.indexOf('--related') + 1]
+  if (!Number.isInteger(n) || n < 1) throw new Error('usage: issue-sweep.ts --related <issue number>')
+  console.log(relatedToIssue(n, { items: gh(`repos/${REPO}/issues?state=open&per_page=100`), openPrs: gh(`repos/${REPO}/pulls?state=open&per_page=100`), mergedPrs: gh(`repos/${REPO}/pulls?state=closed&per_page=100`).filter((p) => p.merged_at) }))
+} else if (isMain && process.argv.includes('--continue')) console.log(continueCli(process.argv))
 else if (isMain && process.argv.includes('--wrapup')) console.log(wrapupCli(process.argv))
 else if (isMain) {
   const config = readConfig()
@@ -863,7 +933,10 @@ else if (isMain) {
     const checks: Record<string, Record<string, string> | null> = {}
     for (const p of openPrs) checks[p.head?.sha] = headStates(p.head?.sha)
     const docs = (() => { try { return readdirSync(new URL('../docs/design/', import.meta.url)).filter((f) => f.endsWith('.md')) } catch { return [] } })().map((f) => readFileSync(new URL(`../docs/design/${f}`, import.meta.url), 'utf8'))
-    const l: any = ledger({ items, openPrs, mergedPrs: prs, comments, checks, closing: closingRefs('OPEN'), skip, decided: decidedByDocs(docs) })
+    // Changed paths of each open PR, for "same files" in the merge-order note; unreadable is none.
+    const files: Record<number, string[]> = {}
+    for (const p of openPrs) files[p.number] = tryGh(() => gh(`repos/${REPO}/pulls/${p.number}/files?per_page=100`), []).map((f) => f.filename)
+    const l: any = ledger({ items, openPrs, mergedPrs: prs, comments, checks, closing: closingRefs('OPEN'), skip, decided: decidedByDocs(docs), files })
     const closing = closingRefs()
     l.close = linkedByMergedPrs(items.filter((i) => !skip.includes(i.number)), prs.map((p) => ({ number: p.number, body: p.body, closing: closing.get(p.number) ?? [] })), comments)
     l.mergeNow = mergeNow(l.order)
