@@ -266,6 +266,10 @@ export interface FollowUpItem {
   detail?: { steps: string[]; doneWhen: string[]; tests: string[]; unfinished?: string; result?: 'PASS' | 'FAIL' }
   /** `tangent` (#884): where the conversation stood when the thread was parked, scrubbed by `cleanItem`. */
   snapshot?: { decisions: string[]; openQuestions: string[]; running: string[] }
+  /** `plan_file` (#451): the file's opening lines, scrubbed. The route passes it only for a private repo. */
+  body?: string
+  /** `plan_file`: edit the issue already filed under this key instead of skipping it. */
+  update?: boolean
 }
 
 export const FOLLOW_THROUGH_LABEL = 'follow-through'
@@ -364,7 +368,8 @@ function buildFollowUpContent(item: FollowUpItem): { title: string; body: string
     ? 'Source: the user asked for this in their own words. Proposed, not agreed.'
     : `Source: inferred by Osborn (${item.origin === 'user_mic' ? 'from the conversation' : `from ${item.origin}`}), not asked for or agreed.`)
   if (typeof item.turn === 'number' && item.turn > 0) lines.push(`Turn ${Math.floor(item.turn)} · ${new Date().toISOString().slice(0, 10)}`)
-  lines.push('')
+  if (item.body) lines.push('Opening of the file:', '', ...item.body.split('\n').map((l) => `> ${escapeHtml(neutralizeMarkdown(neutralizeMentions(l)))}`), '')
+  else lines.push('')
   lines.push('<sub>Follow-up record, not a work order. Filed automatically by Osborn follow-through; reply or close to dismiss.</sub>')
   lines.push(`<!-- ${fingerprintToken(item.key)} do-not-remove -->`)
   return { title, body: lines.join('\n'), labels: [FOLLOW_THROUGH_LABEL, explicit ? PROPOSED_LABEL : NOTED_LABEL], assignees: [] }
@@ -389,6 +394,13 @@ async function findFollowUpByLabel(tok: string, repo: string, tokenStr: string):
   return hit ? hitOf(repo, hit) : null
 }
 
+/** The open issue carrying this key (an update edits it). */
+async function findOpenFollowUp(tok: string, repo: string, tokenStr: string): Promise<IssueHit | null> {
+  const rows = await listIssueRows(tok, repo, `labels=${encodeURIComponent(FOLLOW_THROUGH_LABEL)}&state=open&sort=created&direction=desc&per_page=50`)
+  const hit = rows?.find((it) => it.state !== 'closed' && typeof it.body === 'string' && it.body.includes(tokenStr))
+  return hit ? hitOf(repo, hit) : findDuplicate(tok, repo, tokenStr, 'open', FOLLOW_UP_FETCH_MS)
+}
+
 /** The wire shape of POST /api/follow-through/known; the agent reads it as `KnownIssue` in follow-through-client.ts. */
 export interface KnownIssue { number: number; title: string; state: 'open' | 'closed'; notPlanned?: boolean; url: string }
 /** The repo's 100 most recently updated issues, open and closed (never pull requests), for the issue filer's duplicate check. */
@@ -401,7 +413,7 @@ export async function listKnownIssues(repo: string): Promise<KnownIssue[] | null
     .map((it) => ({ number: it.number, title: it.title!, state: it.state === 'closed' ? 'closed' as const : 'open' as const, ...(it.state_reason === 'not_planned' ? { notPlanned: true } : {}), url: hitOf(repo, it).url }))
 }
 
-export type FollowUpResult = { ok: true; action: 'created' | 'skipped'; url: string } | { ok: false; error: string }
+export type FollowUpResult = { ok: true; action: 'created' | 'updated' | 'skipped'; url: string } | { ok: false; error: string }
 
 /**
  * What the server's GitHub token may do in `repo`: push access, and visibility. Unknown
@@ -444,6 +456,16 @@ async function fileFollowUpOnce(repo: string, item: FollowUpItem): Promise<Follo
   if (!tok) return { ok: false, error: 'GITHUB_TOKEN not configured' }
   const tokenStr = fingerprintToken(item.key)
   try {
+    if (item.update) {
+      // The issue filed under this key, still open: its title and body are replaced. None open: the normal path below (a new issue, or a dismissed one is left alone).
+      const open = await findOpenFollowUp(tok, repo, tokenStr)
+      if (open) {
+        const { title, body } = buildFollowUpContent(item)
+        const res = await fetch(`${GITHUB_API}/repos/${repo}/issues/${open.number}`, { method: 'PATCH', headers: ghHeaders(tok), body: JSON.stringify({ title, body }), ...withTimeout(FOLLOW_UP_FETCH_MS) })
+        if (!res.ok) return { ok: false, error: `update failed: ${res.status} ${await safeText(res)}` }
+        return { ok: true, action: 'updated', url: open.url }
+      }
+    }
     const dup = (await findFollowUpByLabel(tok, repo, tokenStr)) ?? (await findDuplicate(tok, repo, tokenStr, 'open-or-dismissed', FOLLOW_UP_FETCH_MS))
     if (dup) return { ok: true, action: 'skipped', url: dup.url }
     const { title, body, labels } = item.kind === 'tested_change' && item.detail ? buildTestedChangeContent(repo, item) : item.kind === 'tangent' && item.snapshot ? buildTangentContent(item) : buildFollowUpContent(item)

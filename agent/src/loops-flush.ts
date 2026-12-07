@@ -13,7 +13,7 @@ import { acquireLock, releaseLock } from './content/lens-paths.js'
 import { fetchKnownIssues, postFollowThrough, type FollowThroughItem } from './follow-through-client.js'
 import { addFiledToday, filedToday, filerApiKey, filerDailyCap, runIssueFiler } from './issue-filer.js'
 import {
-  LOOPS_LOCK, LOOPS_LOCK_TTL_MS, appendLoopRecord, fileableLoops, getLoopsPath, loopKey, readLoopRecords, repoFromCwd,
+  LOOPS_LOCK, LOOPS_LOCK_TTL_MS, appendLoopRecord, fileableLoops, type LoopItem, getLoopsPath, loopKey, planUpdates, readLoopRecords, repoFromCwd,
 } from './loops-ledger.js'
 import { orderForDispatch } from './project-backlog.js'
 import { osbornFrontendUrl } from './pushover.js'
@@ -89,6 +89,20 @@ export function filingOffer(cwd: string, deps: FlushDeps = {}): string | undefin
   return (deps.repoFor ?? repoFromCwd)(cwd)
 }
 
+/** Sends each rewritten plan file's newest excerpt for its issue; a confirmed answer closes the update (`filed` clears the stale mark). */
+async function updateFiledPlans(sessionId: string, cwd: string, repo: string, updates: LoopItem[], deps: FlushDeps): Promise<void> {
+  const syncToken = deps.syncToken ?? process.env.OSBORN_SYNC_TOKEN
+  if (!syncToken) return
+  const byKey = new Map(updates.slice(0, MAX_BATCH).map((it) => [loopKey(it.kind, `${sessionId} ${it.id}`), it]))
+  const payload: FollowThroughItem[] = [...byKey].map(([key, it]) => ({ key, kind: it.kind, text: it.text, body: it.body, update: true, source: it.source, origin: it.origin }))
+  const results = await postFollowThrough(deps.frontendUrl ?? osbornFrontendUrl(), syncToken, repo, payload, deps.fetchFn)
+  if (results === 'error') return
+  for (const r of results) {
+    const it = byKey.get(r.key)
+    if (it && r.url && (r.action === 'updated' || r.action === 'created' || r.action === 'skipped')) appendLoopRecord(sessionId, cwd, { kind: 'filed', id: it.id, url: r.url })
+  }
+}
+
 export async function flushSession(sessionId: string, cwd: string, deps: FlushDeps = {}): Promise<{ status: FlushStatus; filed: number; repo?: string; via?: 'origin' | 'link' | 'default'; detail?: string }> {
   // Incognito (the default) files nothing; a public project files only what was recorded after the switch.
   const since = (deps.publicSince ?? readPublicSince)(cwd)
@@ -101,7 +115,8 @@ export async function flushSession(sessionId: string, cwd: string, deps: FlushDe
   try {
     const records = readLoopRecords(sessionId, cwd)
     const open = fileableLoops(records).filter((i) => i.at >= since)
-    if (!open.length) return { status: 'nothing', filed: 0 }
+    const updates = planUpdates(records).filter((i) => i.at >= since)
+    if (!open.length && !updates.length) return { status: 'nothing', filed: 0 }
     const { repo, via } = filingRepo(cwd, deps)
     if (!repo) return { status: 'no-repo', filed: 0 }
     // Once this repo has held an item back it is known public: inferred items, and any ask it held
@@ -111,6 +126,10 @@ export async function flushSession(sessionId: string, cwd: string, deps: FlushDe
     const repoKey = repo.toLowerCase()
     const heldHere = new Set(records.filter((r) => r.kind === 'held' && r.repo?.toLowerCase() === repoKey).map((r) => r.id))
     const repoPublic = heldHere.size > 0
+    // A plan file rewritten after its issue was filed (#451): the issue is edited in place. The issue filer is skipped (it
+    // would call the item a duplicate of its own issue); a public repo holds it back (the route answers `held`).
+    if (updates.length && !repoPublic) await updateFiledPlans(sessionId, cwd, repo, updates, deps)
+    if (!open.length) return { status: 'done', filed: 0, repo, via }
     const items = orderForDispatch(open.filter((i) => !(repoPublic && i.source !== 'explicit' && i.kind !== 'tested_change' && i.kind !== 'tangent') && !heldHere.has(i.id)))
       .slice(0, MAX_BATCH)
     if (!items.length) return { status: 'nothing', filed: 0 }
@@ -125,7 +144,7 @@ export async function flushSession(sessionId: string, cwd: string, deps: FlushDe
       const key = loopKey(it.kind, it.kind === 'plan_file' ? `${sessionId} ${it.id}` : it.text)
       if (byKey.has(key)) continue
       byKey.set(key, it.id)
-      payload.push({ key, kind: it.kind, text: it.text, source: it.source, origin: it.origin, ...(typeof it.turn === 'number' ? { turn: it.turn } : {}), ...(it.detail ? { detail: it.detail } : {}), ...(it.snapshot ? { snapshot: it.snapshot } : {}) })
+      payload.push({ key, kind: it.kind, text: it.text, ...(it.kind === 'plan_file' && it.body ? { body: it.body } : {}), source: it.source, origin: it.origin, ...(typeof it.turn === 'number' ? { turn: it.turn } : {}), ...(it.detail ? { detail: it.detail } : {}), ...(it.snapshot ? { snapshot: it.snapshot } : {}) })
     }
     if (!payload.length) return { status: 'nothing', filed: 0 }
 

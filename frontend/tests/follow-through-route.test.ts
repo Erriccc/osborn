@@ -65,7 +65,7 @@ const mocks: Record<string, any> = {
 // ── GitHub stub ──
 type Issue = { number: number; html_url: string; body: string; state: string; state_reason?: string; labels: string[]; title: string; payload: any }
 const row = (i: Issue) => ({ title: i.title, number: i.number, html_url: i.html_url, body: i.body, state: i.state, state_reason: i.state_reason ?? null })
-const gh = { issues: new Map<string, Issue[]>(), labelPosts: [] as string[], creates: [] as any[], calls: [] as string[] }
+const gh = { issues: new Map<string, Issue[]>(), labelPosts: [] as string[], creates: [] as any[], patches: [] as any[], calls: [] as string[] }
 const privacy: Record<string, boolean | 'error' | 'readonly'> = { 'acme/public-repo': false, 'acme/private-repo': true, 'acme/broken-repo': 'error', 'acme/readonly-repo': 'readonly' }
 const json = (o: any, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json' } })
 ;(globalThis as any).fetch = async (url: string, init: any = {}) => {
@@ -100,10 +100,18 @@ const json = (o: any, status = 200) => new Response(JSON.stringify(o), { status,
     list.push(issue); gh.issues.set(m[1], list); gh.creates.push({ repo: m[1], ...payload })
     return json({ number: issue.number, html_url: issue.html_url }, 201)
   }
+  if (method === 'PATCH' && (m = u.pathname.match(/^\/repos\/([^/]+\/[^/]+)\/issues\/(\d+)$/))) {
+    const issue = (gh.issues.get(m[1]) ?? []).find((i) => i.number === Number(m![2]))
+    if (!issue) return json({}, 404)
+    const payload = JSON.parse(init.body)
+    issue.title = payload.title; issue.body = payload.body
+    gh.patches.push({ repo: m[1], number: issue.number, ...payload })
+    return json({ number: issue.number, html_url: issue.html_url })
+  }
   if (method === 'POST' && u.pathname.endsWith('/comments')) return json({}, 201)
   return json({ message: 'unexpected ' + url }, 404)
 }
-const reset = () => { gh.issues.clear(); gh.labelPosts = []; gh.creates = []; gh.calls = []; asNewAccount() }
+const reset = () => { gh.issues.clear(); gh.labelPosts = []; gh.creates = []; gh.patches = []; gh.calls = []; asNewAccount() }
 
 const key = (n: number) => n.toString(16).padStart(12, '0')
 const item = (n: number, extra: any = {}) => ({ key: key(n), kind: 'ask', text: `remind me to do thing ${n}`, source: 'explicit', origin: 'user_mic', turn: 3, ...extra })
@@ -213,6 +221,36 @@ async function main() {
     const again = await post({ repo: 'acme/private-repo', items: [item(10), item(11)] })
     ok(again.body.results.every((x: any) => x.action === 'skipped'), JSON.stringify(again.body.results))
     ok(gh.creates.length === 1, `creates ${gh.creates.length}`)
+  })
+
+  const plan = (n: number, extra: any = {}) => item(n, { kind: 'plan_file', source: 'inferred', origin: 'tool', text: 'Plan file plan.md: Ship it', body: '# Ship it\nStep one: call sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUVWX from /home/founder/proj\n[x](http://evil)', ...extra })
+
+  await t('plan file (#451): a private repo\'s issue carries a scrubbed excerpt; a rewrite edits that issue', async () => {
+    reset()
+    const first = await post({ repo: 'acme/private-repo', items: [plan(70)] })
+    ok(first.body.results[0].action === 'created', JSON.stringify(first.body.results))
+    const body = gh.creates[0].body
+    ok(body.includes('> # Ship it') && body.includes('Step one'), body)
+    for (const s of ['ABCDEFGHIJKLMNOP', '/home/founder', '](http://evil)']) ok(!body.includes(s), `leaked ${s}`)
+    const second = await post({ repo: 'acme/private-repo', items: [plan(70, { update: true, body: '# Ship it v2\nStep two' })] })
+    ok(second.body.results[0].action === 'updated' && second.body.results[0].url === 'https://github.com/acme/private-repo/issues/1', JSON.stringify(second.body.results))
+    ok(gh.creates.length === 1 && gh.patches.length === 1 && gh.patches[0].body.includes('Step two') && !gh.patches[0].body.includes('Step one'), 'edited in place, no second issue')
+  })
+
+  await t('plan file: with no open issue an update files normally; a dismissed one is left alone', async () => {
+    reset()
+    const fresh = await post({ repo: 'acme/private-repo', items: [plan(71, { update: true })] })
+    ok(fresh.body.results[0].action === 'created' && gh.patches.length === 0, JSON.stringify(fresh.body.results))
+    gh.issues.get('acme/private-repo')![0].state = 'closed'; gh.issues.get('acme/private-repo')![0].state_reason = 'not_planned'
+    const dismissed = await post({ repo: 'acme/private-repo', items: [plan(71, { update: true })] })
+    ok(dismissed.body.results[0].action === 'skipped' && gh.creates.length === 1 && gh.patches.length === 0, JSON.stringify(dismissed.body.results))
+  })
+
+  await t('plan file: nothing about a plan reaches a public repo (no body, no update)', async () => {
+    reset()
+    const r = await post({ repo: 'acme/public-repo', items: [plan(72), plan(73, { update: true })] })
+    ok(r.body.results.every((x: any) => x.action === 'held'), JSON.stringify(r.body.results))
+    ok(gh.creates.length === 0 && gh.patches.length === 0, 'nothing written')
   })
 
   await t('labels created once per repo per batch', async () => {

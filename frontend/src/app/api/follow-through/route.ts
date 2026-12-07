@@ -38,11 +38,14 @@ export async function POST(request: Request) {
   if ('refusal' in auth) return auth.refusal
   const { userId, repoPrivate } = auth
   const started = Date.now()
-  const results: Array<{ key: string; action: 'created' | 'skipped' | 'held' | 'error'; url?: string }> = []
+  const results: Array<{ key: string; action: 'created' | 'updated' | 'skipped' | 'held' | 'error'; url?: string }> = []
   let sent = 0
   for (const rawItem of items) {
-    const item = cleanItem(rawItem)
-    if (!item) continue
+    const cleaned = cleanItem(rawItem)
+    if (!cleaned) continue
+    // A plan excerpt goes only into a private repo's issue.
+    const { body: _body, ...bare } = cleaned
+    const item = repoPrivate ? cleaned : bare
     if (!mayFile(item, repoPrivate)) {
       results.push({ key: item.key, action: 'held' })
       continue
