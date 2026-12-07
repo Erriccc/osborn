@@ -1,7 +1,7 @@
 name: backlog-ledger
 
 # Rewrites the one "Backlog ledger" issue (scripts/issue-sweep.ts --ledger --write):
-# Waiting on you (#710's rule), PRs awaiting merge, Leftovers after merge, Likely
+# Merge now / Merge next, Needs you physically, Waiting on you (#710's rule, with what each answer unlocks), Close now, Overlapping PRs, Leftovers after merge, Likely
 # duplicates. Replaces #710's unapplied waiting-on-owner.yml. On a merged agent PR
 # it also posts one "Prove on live" checklist, and after a website deploy it runs
 # merged PRs' `Live check:` lines on the hosted browser engine
@@ -15,6 +15,9 @@ name: backlog-ledger
 on:
   pull_request:
     types: [closed]
+  # #783: refresh as soon as the owner comments, or a "Question for owner:" is posted, so a decision shows its effect in the ledger at once (not an hour later).
+  issue_comment:
+    types: [created]
   schedule:
     - cron: '17 * * * *'
   workflow_dispatch:
@@ -52,6 +55,8 @@ jobs:
   ledger:
     if: >-
       github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'issue_comment' &&
+       (github.event.comment.user.login == 'Erriccc' || contains(github.event.comment.body, 'Question for owner:'))) ||
       (github.event_name == 'pull_request' && github.event.pull_request.merged == true &&
        github.event.pull_request.head.repo.full_name == github.repository)
     # Each run rewrites the whole body, so a newer run replaces an older one.
@@ -84,7 +89,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPO: ${{ github.repository }}
           OWNER: Erriccc
-          ACT: ${{ github.event_name != 'pull_request' && '--act' || '' }}
+          ACT: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '--act' || '' }}
         run: |
           export STALE_ACTIONS="$RUNNER_TEMP/stale-actions.txt"
           : > "$STALE_ACTIONS"
