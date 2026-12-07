@@ -22,10 +22,7 @@ export async function pickGeminiModel(
   return { model: null, tried }
 }
 
-// OpenRouter brain model (Anthropic-compatible endpoint, last provider tried). Chosen from OpenRouter's
-// public model list for tool use + image input (the #478 vision fallback) at the lowest price:
-// claude-haiku-5.5 ($0.10/$0.50 per M) vs gemini-3.5-flash-lite ($0.30/$2.50), gpt-5-mini ($0.25/$2.00),
-// glm-4.7 (no image input). An env override wins.
+// OpenRouter brain model (last provider tried): cheapest with tool use and image input; env override wins.
 export const DEFAULT_OPENROUTER_MODEL = 'anthropic/claude-haiku-5.5'
 export const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1'
 export const openRouterModel = (env: Record<string, string | undefined> = process.env): string =>

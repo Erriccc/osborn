@@ -363,7 +363,7 @@ async function main() {
   // fix/engine-voice-deepgram-gemini): a single depleted key (Gemini prepay
   // ran dry, 402) must not leave the engine brainless. Probe each configured
   // key with a 1-token real completion and build the brain on the first
-  // provider that answers: Gemini → Anthropic → z.ai (Anthropic-compatible).
+  // provider that answers: Gemini → Anthropic → z.ai → OpenRouter (Anthropic-compatible).
   // Keys travel in headers, never in a URL, so a failed probe can't leak one
   // into a log line.
   let brainModel = ''
@@ -403,9 +403,9 @@ async function main() {
     const o = optionalEnvKey('OPENROUTER_API_KEY')
     if (o) {
       const orModel = openRouterModel()
-      // Probed the way the SDK calls it: Anthropic Messages on OpenRouter, key as a Bearer token.
-      if (await probe('openrouter', `${OPENROUTER_BASE_URL}/messages`, { Authorization: `Bearer ${o}`, 'anthropic-version': '2023-06-01' }, anthropicBody(orModel)))
-        return { model: `anthropic/${orModel.replace(/^anthropic\//, '')}`, opts: { apiKey: o, baseURL: OPENROUTER_BASE_URL } }
+      // Probed the way the SDK calls it: Anthropic Messages on OpenRouter, key in x-api-key.
+      if (await probe('openrouter', `${OPENROUTER_BASE_URL}/messages`, { 'x-api-key': o, 'anthropic-version': '2023-06-01' }, anthropicBody(orModel)))
+        return { model: `anthropic/${orModel}`, opts: { apiKey: o, baseURL: OPENROUTER_BASE_URL } }
     }
     throw new Error(tried.length ? `no working brain key — ${tried.join(', ')}` : 'no brain key — set GOOGLE_API_KEY (or GEMINI_API_KEY), ANTHROPIC_API_KEY, Z_AI_API_KEY or OPENROUTER_API_KEY')
   }
