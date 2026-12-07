@@ -48,7 +48,8 @@ export default function ClipPlayer() {
           </li>
         ))}
       </ol>
-      <div className="mt-6 flex gap-2">
+      <p className="mt-4 text-[13px] text-[var(--text-secondary)] border border-[var(--border-subtle)] rounded-lg px-3 py-2">This text comes from the link. Voice Native did not write or verify it.</p>
+      <div className="mt-4 flex gap-2">
         {!done && <button className={btn} onClick={() => setPlaying(p => !p)}>{playing ? 'Pause' : 'Play'}</button>}
         {!done && <button className={btn} onClick={() => { setShown(total); setPlaying(false) }}>Skip to end</button>}
         {done && <button className={btn} onClick={() => { setShown(0); setPlaying(true) }}>Replay</button>}

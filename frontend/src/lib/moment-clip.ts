@@ -11,7 +11,7 @@ export interface ClipMoment { kind: MomentKind; label: string; at: number }
 
 // Control, zero-width and bidi-override characters can hide or reorder text on a page anyone can write to.
 const HIDDEN = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g
-const cleanLabel = (s: unknown) => (typeof s === 'string' ? momentLabel(s.replace(HIDDEN, ' ')) : '')
+const cleanLabel = (s: unknown) => (typeof s === 'string' ? momentLabel(s.slice(0, 400).replace(HIDDEN, ' ')) : '')
 
 const toB64 = (s: string) => btoa(String.fromCharCode(...new TextEncoder().encode(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 const fromB64 = (s: string) => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)))
