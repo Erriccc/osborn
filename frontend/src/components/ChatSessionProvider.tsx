@@ -30,14 +30,18 @@ import React, { createContext, useCallback, useContext, useEffect, useLayoutEffe
 import { useRouter, useSearchParams } from 'next/navigation'
 import { connectWorkingDirectory as pickConnectCwd, liveSessionKey, sessionParamsFromSearch, takeoverSessionUrl } from '@/lib/chat-url'
 import { LiveKitRoom, RoomAudioRenderer, useDataChannel, useRoomContext, useVoiceAssistant } from '@livekit/components-react'
-import { DisconnectReason, type Room } from 'livekit-client'
+import { DisconnectReason, type Room, type RoomConnectOptions } from 'livekit-client'
 import '@livekit/components-styles'
 import { MIC_DENIED_EVENT, isMicDenied, reconcileMicDenied, type MicPermissionState } from '@/lib/mic-permission'
 import { TAB_LOCK_NAME, TAB_LOCK_RETRY_MS, controlsEnabled, lockOutcomeAfterRestore, shouldConnectOnTransition, shouldRetryLockProbe, tabGuardCopy, tabGuardReducer, type TabRole } from '@/lib/tab-guard'
-import { CONNECT_WATCHDOG_MS, connectProgressText, connectTimeoutMessage, isAwaitingAgent, nextAuthRequired, flushQueue, isAgentIdentity, rejoinMode, roomHasAgent, roomVerdict, sendOrQueue, unsentNotice, type AgentHealthProbe, type ConnectStage, type QueuedText } from '@/lib/connect-gate'
+import { CONNECT_WATCHDOG_MS, MEDIA_BLOCKED_MESSAGE, connectProgressText, connectTimeoutMessage, isAwaitingAgent, joinTransport, nextAuthRequired, flushQueue, isAgentIdentity, rejoinMode, roomHasAgent, roomVerdict, sendOrQueue, unsentNotice, type AgentHealthProbe, type ConnectStage, type QueuedText } from '@/lib/connect-gate'
 import { createSupabaseBrowser } from '@/lib/supabase-browser'
 import { isLocalAgentUrl } from '@/lib/agent-read'
 import { callKeepAlive, callTargetChanged, holdAgentMessage, shouldConnectOnRoute, type HeldAgentState } from '@/lib/call-shell'
+
+// The escalated ICE config; see joinTransport() for why. Undefined (the
+// default) leaves LiveKit's own ICE alone.
+const RELAY_ONLY: RoomConnectOptions = { rtcConfig: { iceTransportPolicy: 'relay' } }
 
 interface ChatSessionContextValue {
   // ── Connection state ───────────────────────
@@ -1006,6 +1010,21 @@ export function ChatSessionProvider({ children, onChatRoute = true, onKeepAliveC
   const connectingRef = useRef(connecting)
   connectingRef.current = connecting
 
+  const agentReadyRef = useRef(agentReady)
+  agentReadyRef.current = agentReady
+  // Both of these are set by a data message FROM the agent, so either one
+  // proves this join's media path opened. authRequired is the sign-in prompt:
+  // a user sitting at that modal through a couple of network drops must not be
+  // told their audio link is dead.
+  const authRequiredRef = useRef(authRequired)
+  authRequiredRef.current = authRequired
+  // Joins that never reached agent_ready, so no data message got through and
+  // their WebRTC connection never opened: see joinTransport(). Kept apart from
+  // the rejoin budget above, which counts every rejoin — a session that blips
+  // on a working network must not be told its firewall is at fault.
+  const deadJoinsRef = useRef(0)
+  const [transport, setTransport] = useState<'default' | 'relay'>('default')
+
   // One rejoin path for every "the room is gone" signal. A disconnected Room
   // takes the new token in place: the chat stays mounted under the page's
   // "Reconnecting…" overlay (`rejoining`) and keeps the composer's text. A Room
@@ -1013,15 +1032,34 @@ export function ChatSessionProvider({ children, onChatRoute = true, onKeepAliveC
   // connect-room returns a new room, so that one is dropped and remounted.
   // agent_ready (markAgentReady) ends it.
   const rejoin = useCallback((roomState: string | null, why: string) => {
+    if (!agentReadyRef.current && !authRequiredRef.current) deadJoinsRef.current += 1
+    const next = joinTransport(deadJoinsRef.current)
+    if (next === 'blocked') {
+      console.log(`🧱 ${why} — media path never opened on any transport, stopping`)
+      captureSessionLog()
+      cancelConnect()
+      dropRoom()
+      setError(MEDIA_BLOCKED_MESSAGE)
+      giveUpQueuedText()
+      // Off /chat nothing renders `error`: end the call instead of leaving a
+      // call bar on a session that cannot come back.
+      if (!onChatRef.current) setEnded(true)
+      return
+    }
     reconnectAttemptsRef.current += 1
     connectingRef.current = true // a second signal in the same tick must not rejoin twice
-    const mode = rejoinMode(roomState)
+    // A transport flip re-enters room.connect on the mounted room, and
+    // Room.connect returns early while it is still connected — so the new
+    // token would be dropped for the old one. That is the stale-token case
+    // rejoinMode's remount branch already exists for, so reuse it.
+    const mode = next === 'relay' ? 'remount' : rejoinMode(roomState)
+    if (next === 'relay') setTransport('relay')
     console.log(`🔁 ${why} — rejoin attempt ${reconnectAttemptsRef.current}/${MAX_AUTO_RECONNECTS} (${mode})`)
     if (mode === 'remount') dropRoom()
     else setRejoining(true)
     setStatusMsg('Reconnecting…')
     void connect()
-  }, [connect, dropRoom])
+  }, [connect, dropRoom, giveUpQueuedText, cancelConnect, captureSessionLog])
 
   // LiveKit lifecycle disconnect — now REASON-GATED (reconnect-survival Phase 0b).
   // `onDisconnected` hands us a DisconnectReason; the old code bounced to the
@@ -1073,6 +1111,14 @@ export function ChatSessionProvider({ children, onChatRoute = true, onKeepAliveC
   // Retry / Reconnect: start from a clean slate so the pre-token screen shows
   // the progress text and a fresh room mounts with the new token.
   const retry = useCallback(() => {
+    // A user-pressed Reconnect is a fresh start, transport included: the new
+    // network may allow direct media but not the relay, and a page stuck
+    // TURN-only could never land there. Without the budget reset, Reconnect
+    // re-ran connect() with a spent one and roomVerdict sent it straight back
+    // to the same screen — the "I press reconnect and it comes back" report.
+    reconnectAttemptsRef.current = 0
+    deadJoinsRef.current = 0
+    setTransport('default')
     dropRoom()
     return connect()
   }, [dropRoom, connect])
@@ -1085,8 +1131,10 @@ export function ChatSessionProvider({ children, onChatRoute = true, onKeepAliveC
     setAgentReady(true)
     setStatusMsg(null)
     setRejoining(false)
-    // A clean ready = reconnect succeeded → reset the auto-rejoin budget.
+    // A clean ready = reconnect succeeded → reset the auto-rejoin budget and
+    // the dead-join tally (the media path demonstrably works on this transport).
     reconnectAttemptsRef.current = 0
+    deadJoinsRef.current = 0
     flushQueuedText()
   }, [flushQueuedText])
 
@@ -1137,8 +1185,6 @@ export function ChatSessionProvider({ children, onChatRoute = true, onKeepAliveC
   // ── P1.8 (2026-10-24): foreground fast-rejoin + screen wake lock ──────────
   const idleStoppedRef = useRef(idleStopped)
   idleStoppedRef.current = idleStopped
-  const agentReadyRef = useRef(agentReady)
-  agentReadyRef.current = agentReady
   // Set once a session has been live at least once — gates foreground rejoins
   // so a cold tab merely brought to focus never tries to connect.
   const everConnectedRef = useRef(false)
@@ -1400,6 +1446,7 @@ export function ChatSessionProvider({ children, onChatRoute = true, onKeepAliveC
           token={token}
           serverUrl={livekitUrl}
           connect={true}
+          connectOptions={transport === 'relay' ? RELAY_ONLY : undefined}
           audio={audioCapture}
           video={enableVideo}
           onDisconnected={disconnectFromLiveKitLifecycle}
