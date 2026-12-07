@@ -53,8 +53,8 @@ const SONIOX_DEFAULT_MODEL = 'tts-rt-v1'
 const SONIOX_DEFAULT_VOICE = 'Victoria'
 // Same speed as the pipeline's soniox.TTS (voice-io.ts) so both sound alike.
 const SONIOX_SPEED = 0.9
-const OPENAI_DEFAULT_MODEL = 'tts-1-hd'
-const OPENAI_DEFAULT_VOICE = 'fable'
+export const OPENAI_DEFAULT_MODEL = 'tts-1-hd'
+export const OPENAI_DEFAULT_VOICE = 'fable'
 const OPENAI_VOICES = new Set(['alloy', 'ash', 'ballad', 'coral', 'echo', 'fable', 'onyx', 'nova', 'sage', 'shimmer', 'verse'])
 // Cloudflare in front of tts-rt.soniox.com rejects some default client UAs (error 1010).
 const USER_AGENT = 'osborn-agent'

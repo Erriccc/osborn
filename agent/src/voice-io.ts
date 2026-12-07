@@ -9,7 +9,7 @@ import * as fishaudio from '@livekit/agents-plugin-fishaudio'
 import * as openai from '@livekit/agents-plugin-openai'
 import * as rime from '@livekit/agents-plugin-rime'
 import * as soniox from '@livekit/agents-plugin-soniox'
-import { isSonioxLimit } from './meeting-tts.js'
+import { isSonioxLimit, OPENAI_DEFAULT_MODEL, OPENAI_DEFAULT_VOICE } from './meeting-tts.js'
 
 export interface STTConfig {
   provider: 'soniox' | 'deepgram' | 'deepgram-flux' | 'groq-whisper' | 'openai-whisper'
@@ -91,15 +91,16 @@ export function createSTT(config: STTConfig) {
   }
 }
 
-/**
- * Create TTS (Text-to-Speech) instance based on config
- */
-/** Soniox caps concurrent streams (#670): a voice call whose Soniox TTS fails falls back to OpenAI, as meeting TTS does.
- *  Only with an OpenAI key; the chat's error line (`voiceProviderFault`) still shows when the fallback fails too. */
+/** Soniox caps concurrent streams (#670): a voice call whose Soniox TTS fails falls back to OpenAI, as meeting TTS does
+ *  (`selectMeetingTtsProviders`: same key rule, same voice). `OSBORN_TTS_FALLBACK=off` turns it off. A failing child's own
+ *  `error` event is forwarded by the adapter, so the chat's error line (`voiceProviderFault`) still names it. */
 export function wantsOpenAiFallback(provider: string, env: NodeJS.ProcessEnv = process.env): boolean {
   return provider === 'soniox' && !!env.OPENAI_API_KEY?.trim() && env.OSBORN_TTS_FALLBACK !== 'off'
 }
 
+/**
+ * Create TTS (Text-to-Speech) instance based on config
+ */
 export function createTTS(config: TTSConfig) {
   let tts: any
 
@@ -173,17 +174,17 @@ export function createTTS(config: TTSConfig) {
       throw new Error(`Unknown TTS provider: ${config.provider}`)
   }
 
+  if (wantsOpenAiFallback(config.provider)) {
+    const primary = tts
+    tts = new lkTts.FallbackAdapter({ ttsInstances: [primary, new openai.TTS({ voice: OPENAI_DEFAULT_VOICE as any, model: OPENAI_DEFAULT_MODEL })] })
+    // The speed control (index.ts `updateOptions`) is Soniox's; the adapter has none of its own, so [SPEED:x] is ignored while OpenAI speaks.
+    tts.updateOptions = (o: any) => primary.updateOptions?.(o)
+  }
+
   // Increase max listeners to prevent memory leak warnings
   // TTS instances can have many concurrent listeners during active conversations
   if (tts && typeof tts.setMaxListeners === 'function') {
     tts.setMaxListeners(100)
-  }
-
-  if (wantsOpenAiFallback(config.provider)) {
-    const primary = tts
-    tts = new lkTts.FallbackAdapter({ ttsInstances: [primary, new openai.TTS({ voice: 'alloy' as any, model: 'tts-1' })] })
-    // The speed control (index.ts `updateOptions`) is Soniox's; the adapter has none of its own.
-    tts.updateOptions = (o: any) => primary.updateOptions?.(o)
   }
 
   return tts
