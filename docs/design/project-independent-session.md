@@ -38,7 +38,7 @@ A live call is tied to one project's chat page (`/chat?session=...`). To see the
 2. Finish-then-switch: if the current session is busy it is deferred (`session_switch_pending`), with "Switch now" and Cancel.
 3. The switch runs through `requestSessionSwitch` / `performSessionSwitch`. Same room, new `query()` with `resume`.
 4. The chip, files, history and recap swap to the new project. Nothing from the old project's context is injected, unless the owner wants the verbatim pass-through (open question below).
-5. Leaving a busy session should park it as a background slot (`demoteSupported:false` today). It takes a background-slot seat (`OSBORN_MAX_BG_SLOTS`, default 2, `slot-manager.ts`) and can be refused at the cap. Its result comes back as a `[NOTIFICATION]` turn (`reportSlotWhenIdle` / `getSpokeReport`); the work ledger tracks delivery only when `OSBORN_WORK_LEDGER=on`.
+5. Leaving a busy session should park it as a background slot (`demoteSupported:false` today). It takes a background-slot seat (`OSBORN_MAX_BG_SLOTS`, default 2, `slot-manager.ts`) and can be refused at the cap. Its result comes back as a `[NOTIFICATION]` turn (`reportSlotWhenIdle` / `getSpokeReport`); the work ledger tracks delivery unless `OSBORN_WORK_LEDGER=off`.
 
 ## Already in the code
 

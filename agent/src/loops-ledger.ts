@@ -20,7 +20,6 @@ import { createHash } from 'node:crypto'
 import { existsSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { getSidecarPath } from './session-store.js'
-import { envFlagOn } from './env-keys.js'
 import { appendJsonlLine, readJsonlLines } from './jsonl-sidecar.js'
 import { acquireLock, claudeDir, releaseLock } from './content/lens-paths.js'
 import { clip } from './content/lens-ingest.js'
@@ -55,8 +54,8 @@ export const WORK_SURFACE_WINDOW_MS = 20 * 60 * 1000
 /** At most one surfaced notice per this gap, and this many per hour. */
 const WORK_NOTICE_GAP_MS = 5 * 60 * 1000
 const WORK_NOTICE_PER_HOUR = 3
-/** OSBORN_WORK_LEDGER=on|1|true turns delegation tracking on; default off (foreground session only, see `recordWork`). */
-export const workLedgerEnabled = (env: NodeJS.ProcessEnv = process.env): boolean => envFlagOn(env.OSBORN_WORK_LEDGER)
+/** Delegation tracking is on by default (#686, foreground session only, see `recordWork`); OSBORN_WORK_LEDGER=off|0|false|no is the kill switch. */
+export const workLedgerEnabled = (env: NodeJS.ProcessEnv = process.env): boolean => !/^(off|0|false|no)$/i.test(String(env.OSBORN_WORK_LEDGER ?? '').trim())
 
 export type LoopOrigin = 'user_mic' | 'meeting' | 'phone' | 'tool' | 'system'
 export type LoopSource = 'explicit' | 'inferred'
