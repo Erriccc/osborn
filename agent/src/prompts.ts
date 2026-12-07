@@ -45,6 +45,9 @@ export const getLongLocalWriteNote = (tasks: Array<{ taskId: string; description
     return note
   } catch { return null }
 }
+/** A CORRECTION line as saved in the learned-behaviors skill (so a later compaction cannot echo it back as a new one). */
+export const getCorrectionSkillLine = (wrong: string, wanted: string): string =>
+  readFileSync(join(PROMPTS_FILE_DIR, 'correction-skill-line.md'), 'utf-8').trim().replace('{{wrong}}', () => wrong).replace('{{wanted}}', () => wanted)
 /** The non-blocking note claude-llm.ts injects every SPEAK_CADENCE_N main-agent calls. */
 export const getSpeakCadenceNudge = (calls: number): string | null => {
   try { return fillMainAgentLimits(readFileSync(join(PROMPTS_FILE_DIR, 'speak-cadence-nudge.md'), 'utf-8').trim().replaceAll('{{calls}}', String(calls))) } catch { return null }
