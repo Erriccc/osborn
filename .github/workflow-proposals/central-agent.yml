@@ -12,7 +12,7 @@ permissions: {}
 
 jobs:
   guard:
-    # Only the App sends this in practice; a person with write access can too, so the owner list is re-checked here.
+    # Only the App's own dispatch passes this; the repo owner list is still re-checked below.
     if: github.event.sender.login == 'osborn-voice-native[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -25,7 +25,7 @@ jobs:
           REPO: ${{ github.event.client_payload.repo }}
           OWNER: ${{ vars.CENTRAL_AGENT_OWNER }}
         run: |
-          [[ "$REPO" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || { echo "bad repo"; exit 1; }
+          [[ "$REPO" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ && "$REPO" != *..* ]] || { echo "bad repo"; exit 1; }
           [ "${REPO%%/*}" = "$OWNER" ] || { echo "owner not allowed"; exit 1; }
           echo "name=${REPO#*/}" >> "$GITHUB_OUTPUT"
       - id: mint
@@ -46,16 +46,19 @@ jobs:
           ALLOW_UNPROTECTED: ${{ vars.CENTRAL_AGENT_ALLOW_UNPROTECTED }}
           NUMBER: ${{ github.event.client_payload.number }}
           IS_PR: ${{ github.event.client_payload.is_pr }}
+          CID: ${{ github.event.client_payload.comment_id }}
         run: |
           [[ "$NUMBER" =~ ^[0-9]+$ ]] || { echo "bad number"; exit 1; }
+          [ -z "$CID" ] || [[ "$CID" =~ ^[0-9]+$ ]] || { echo "bad comment id"; exit 1; }
           # A PR from a fork would make the agent check out and push on someone else's code: refuse it. No `|| true`: a failed lookup fails the guard.
           if [ "$IS_PR" = "true" ]; then
             cross=$(gh pr view "$NUMBER" -R "$REPO" --json isCrossRepository --jq .isCrossRepository)
             [ "$cross" = "false" ] || { echo "PR is not from a branch of $REPO: refusing."; exit 1; }
           fi
-          # PR required on the default branch (rulesets and classic protection both show in /rules/branches).
+          # PR required on the default branch: a ruleset rule (/rules/branches lists rulesets only) or classic protection (404 when none, so that lookup may fail).
           branch=$(gh api "repos/$REPO" --jq .default_branch)
-          if ! gh api "repos/$REPO/rules/branches/$branch" --jq '.[].type' | grep -qx pull_request; then
+          if ! gh api "repos/$REPO/rules/branches/$branch" --jq '.[].type' | grep -qx pull_request \
+             && [ "$(gh api "repos/$REPO/branches/$branch/protection" --jq '.required_pull_request_reviews != null' 2>/dev/null)" != true ]; then
             case " $ALLOW_UNPROTECTED " in
               *" $REPO "*) echo "unprotected, owner opted in" ;;
               *) echo "No PR rule on $REPO/$branch and no opt-in: refusing."; exit 1 ;;
@@ -110,10 +113,11 @@ jobs:
           allowed_bots: 'osborn-voice-native'
           bot_id: '97201349'
           bot_name: Erriccc
+          settings: '{"env":{"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS":"1"}}'
           # The plugin is the central one; the target's own hooks are not meant to run (verify on the first run).
           claude_args: >-
             --plugin-dir central/agent/plugin --permission-mode auto --max-turns 200
-            --disallowedTools "Bash(gh pr merge:*)" "Bash(gh pr close:*)" "Bash(gh issue close:*)" "Bash(git push -f:*)" "Bash(git push --force:*)"
+            --disallowedTools "Bash(gh pr merge:*)" "Bash(gh pr close:*)" "Bash(gh issue close:*)" "Bash(git push -f:*)" "Bash(git push --force:*)" "Bash(git push origin main:*)" "Bash(git push origin HEAD:main:*)"
             --allowedTools "Bash(gh issue comment:*)" "Bash(gh issue edit:*)" "Bash(gh pr create:*)" "Bash(gh pr edit:*)" "Bash(gh issue view:*)" "Bash(gh pr view:*)" "Bash(gh pr diff:*)" "Bash(gh pr list:*)"
           prompt: |
             Repository: ${{ needs.guard.outputs.repo }}

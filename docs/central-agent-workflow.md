@@ -22,7 +22,7 @@ Code: `frontend/src/lib/github-agent-dispatch.ts` (rules, App JWT, dispatch), `f
 Decisions and why:
 
 - **`repository_dispatch`, not `workflow_dispatch`.** Free-form `client_payload`, only `contents: write` on the central repo ([peter-evans/repository-dispatch](https://github.com/peter-evans/repository-dispatch); one community report says contents write was not enough for an org repo, so verify on first use). It runs only from the default branch's workflow file, so a target repo can never change what runs.
-- **The App sends the dispatch** (token minted for the central repo alone), so the workflow's `sender` check is the gate the existing loop already uses. A person with write access could dispatch too, so the guard re-checks owner and branch protection.
+- **The App sends the dispatch** (token minted for the central repo alone), so the workflow's `sender` check is the gate the existing loop already uses. The workflow's `sender` check admits only the App, and the guard still re-checks owner and branch protection.
 - **No issue text in the payload.** Only repo, number, comment id; the agent reads the issue itself with the target-scoped token, so untrusted text never enters a workflow expression.
 - **Trigger rules unchanged:** owner-opened issue or owner `/agent` comment; never labels; no bots; `user-report` issues skipped.
 - **Owner list** `OSBORN_AGENT_OWNERS` (receiver, default `Erriccc`) and `CENTRAL_AGENT_OWNER` (workflow) must agree.
@@ -35,7 +35,7 @@ Decisions and why:
 | Secrets the central repo holds | `LOOP_APP_PRIVATE_KEY` (+ `LOOP_APP_CLIENT_ID` variable) and `CLAUDE_CODE_OAUTH_TOKEN`. The webhook secret and App id/key for the receiver live on the frontend host only. |
 | Malicious issue in repo A reaching repo B | Only an owner-authored issue or `/agent` comment starts a run (receiver, then guard), the run's GitHub token cannot name another repo, and runs are separate jobs with their own concurrency group, no shared cache and `persist-credentials: false` on the checkouts (the agent job then puts its repo-scoped token in the target checkout's `origin` URL for the push, so that token is readable in that job's `target/.git/config` until the 1 h expiry). |
 | Residual risk | `CLAUDE_CODE_OAUTH_TOKEN` sits in the agent job's environment and is not repo-scoped; hostile file content the agent reads could try to exfiltrate it. Today's per-repo files have the same exposure; the limits here are the owner-only trigger and owner-owned repos only. The central plugin is used (`--plugin-dir central/...`), but project settings and hooks in `target/` may still load: verify on the first run. A narrower per-run model credential is the real fix; not built. |
-| Ruleset / protection | The guard refuses a repo whose default branch has no `pull_request` rule (`GET /repos/{r}/rules/branches/{b}` covers rulesets and classic protection) unless the owner lists it in `CENTRAL_AGENT_ALLOW_UNPROTECTED`. Private repos on the free plan cannot have rulesets, so they are refused by default. |
+| Ruleset / protection | The guard refuses a repo whose default branch has no `pull_request` rule (`GET /repos/{r}/rules/branches/{b}` for rulesets, else `GET /repos/{r}/branches/{b}/protection` for classic protection, which needs `administration: read`) unless the owner lists it in `CENTRAL_AGENT_ALLOW_UNPROTECTED`. Private repos on the free plan cannot have rulesets, so they are refused by default. |
 
 ## Not built
 

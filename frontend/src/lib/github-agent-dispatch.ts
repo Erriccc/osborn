@@ -7,12 +7,12 @@
  * Server-only. Design and security model: docs/central-agent-workflow.md.
  */
 import { createSign } from 'node:crypto'
-import { ghHeaders, USER_REPORT_LABEL } from './github-issue-mirror'
+import { ghHeaders, GITHUB_API, USER_REPORT_LABEL } from './github-issue-mirror'
 import { validRepo } from './follow-through'
 
 // A fixed literal on purpose (not github-issue-mirror's env-driven REPO): a retargeted mirror must not retarget the dispatch.
-export const CENTRAL_REPO = 'Erriccc/osborn'
-export const DISPATCH_EVENT = 'external-agent'
+const CENTRAL_REPO = 'Erriccc/osborn'
+const DISPATCH_EVENT = 'external-agent'
 
 export type Decision =
   | { run: true; repo: string; number: number; isPr: boolean; trigger: 'opened' | 'comment'; commentId: number | null }
@@ -21,7 +21,7 @@ export type Decision =
 interface Payload {
   action?: string
   sender?: { login?: string; type?: string }
-  repository?: { full_name?: string; fork?: boolean; owner?: { login?: string } }
+  repository?: { full_name?: string; owner?: { login?: string } }
   issue?: { number?: number; user?: { login?: string }; pull_request?: unknown; labels?: { name?: string }[] }
   comment?: { id?: number; body?: string; user?: { login?: string } }
 }
@@ -58,7 +58,6 @@ export function decideDispatch(event: string, p: Payload, owners: string[]): Dec
   return no('event not handled')
 }
 
-const API = 'https://api.github.com'
 const b64u = (b: Buffer | string) => Buffer.from(b).toString('base64url')
 
 /** The App's own JWT (RS256, 9 minutes), used only to ask for installation tokens. */
@@ -70,10 +69,7 @@ export function appJwt(appId: string, privateKeyPem: string, nowSec = Math.floor
 }
 
 async function gh(path: string, init: RequestInit, bearer: string): Promise<Response> {
-  return fetch(`${API}${path}`, {
-    ...init,
-    headers: ghHeaders(bearer),
-  })
+  return fetch(`${GITHUB_API}${path}`, { ...init, headers: ghHeaders(bearer), signal: AbortSignal.timeout(10_000) })
 }
 
 /**

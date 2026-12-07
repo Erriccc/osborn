@@ -44,7 +44,7 @@ export type MirrorResult =
   | { ok: true; action: 'skipped'; reason: string }
   | { ok: false; error: string }
 
-const GITHUB_API = 'https://api.github.com'
+export const GITHUB_API = 'https://api.github.com'
 // Default to this repo; overridable so forks/staging can retarget without code edits.
 export const REPO = (process.env.GITHUB_REPO || 'Erriccc/osborn').trim()
 export const USER_REPORT_LABEL = 'user-report'
