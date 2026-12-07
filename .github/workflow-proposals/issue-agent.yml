@@ -264,7 +264,6 @@ jobs:
           ISSUE: ${{ needs.target.outputs.issue }}
           PR: ${{ needs.target.outputs.pr }}
         run: |
-          mkdir -p scratch
           npx --yes tsx@4.23.15 scripts/issue-images.ts $ISSUE $PR --out scratch/issue-images
       - id: claude
         uses: anthropics/claude-code-action@v1
@@ -378,8 +377,8 @@ jobs:
   # pull_request and whose paths filter matches the PR's files. A PR that
   # edits a workflow keeps the click, so its new workflow code runs only once
   # approved. This is its own job so only this token has actions: write.
-  # Once the loop App token is live, the agent's pushes start these checks
-  # natively, so this job becomes redundant; kept until that is seen working.
+  # The loop App token's pushes start these checks natively: a workflow with a
+  # pull_request run on the head not held for approval is skipped (API error: run).
   ci-dispatch:
     needs: [target, agent]
     if: always() && (needs.target.outputs.issue || needs.target.outputs.pr)
@@ -455,6 +454,8 @@ jobs:
             on_pr=$(yq '.on | has("pull_request")' "$wf")
             [ "$on_pr" = true ] || continue
             if matches "$wf"; then
+              n=$(gh api "repos/$GH_REPO/actions/workflows/${wf##*/}/runs?head_sha=$sha&event=pull_request&per_page=20" --jq '[.workflow_runs[] | select(.status != "action_required" and .conclusion != "action_required")] | length' 2>/dev/null) || n=0
+              if [ "${n:-0}" -gt 0 ] 2>/dev/null; then echo "Skipped ${wf##*/}: pull_request run exists for $sha"; continue; fi
               gh workflow run "${wf##*/}" --ref "$branch" || failed=1
             else
               echo "Skipped ${wf##*/}: no changed file matches its paths."

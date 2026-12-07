@@ -9,7 +9,7 @@ import { gh, ghOne } from './issue-sweep.js'
 const MAX_IMAGES = 12
 const MAX_BYTES = 8 * 1024 * 1024
 const MD_IMG = /!\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+["'][^)]*["'])?\s*\)/g
-const HTML_IMG = /<img\b[^>]*?\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)')/gi
+const HTML_IMG = /<img\b[^>]*?\bsrc\s*=\s*(?:"([^"\s]+)"|'([^'\s]+)')/gi
 const IMG_EXT = /\.(png|jpe?g|gif|webp)(?:[?#]|$)/i
 /** Hosts the run may fetch from (never an arbitrary host named in untrusted text). */
 const HOSTS = /^(github\.com|(?:[\w-]+\.)?githubusercontent\.com)$/
@@ -23,7 +23,7 @@ export function extractImageLinks(texts: string[]): string[] {
     for (const m of (text ?? '').matchAll(HTML_IMG)) found.push({ at: m.index!, url: m[1] ?? m[2] })
     found.sort((a, b) => a.at - b.at)
     for (const { url } of found) {
-      const u = url.replace(/&amp;/g, '&')
+      const u = url.replace(/&amp;/g, '&').replace(/^(https:\/\/github\.com\/[^/]+\/[^/]+)\/blob\//i, '$1/raw/')
       if (/^https:\/\//i.test(u) && isImageUrl(u)) seen.add(u)
     }
   }
