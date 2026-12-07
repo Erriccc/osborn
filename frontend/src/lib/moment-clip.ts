@@ -9,7 +9,9 @@ const MAX_AT = 8.64e15
 
 export interface ClipMoment { kind: MomentKind; label: string; at: number }
 
-const cleanLabel = (s: unknown) => (typeof s === 'string' ? momentLabel(s) : '')
+// Control, zero-width and bidi-override characters can hide or reorder text on a page anyone can write to.
+const HIDDEN = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g
+const cleanLabel = (s: unknown) => (typeof s === 'string' ? momentLabel(s.replace(HIDDEN, ' ')) : '')
 
 const toB64 = (s: string) => btoa(String.fromCharCode(...new TextEncoder().encode(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 const fromB64 = (s: string) => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)))
@@ -42,3 +44,6 @@ export const clipUrl = (origin: string, moments: KeyMoment[]) => {
   const f = encodeClip(moments)
   return f ? `${origin}/clip#${f}` : ''
 }
+
+/** The origin a shared link points at: this page's own only when it is https (a http host is local, a LAN or a tunnel nobody else reaches), else the public site. */
+export const shareOrigin = (origin: string, site: string) => (origin.startsWith('https://') ? origin : site)
