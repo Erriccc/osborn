@@ -138,7 +138,7 @@ export class MailDrafts {
     this.#draft = null
     this.#sent.push(t)
     const r = await b.send(d.message)
-    if (!r.ok) { this.#sent.pop(); this.#draft = d; return `Not sent: ${r.error}. The draft is kept; tell the user and try again.` }
+    if (r.ok === false) { this.#sent.pop(); this.#draft = d; return `Not sent: ${r.error}. The draft is kept; tell the user and try again.` }
     return `Sent to ${d.message.to} from ${b.from}. Tell the user in one short sentence.`
   }
 }
