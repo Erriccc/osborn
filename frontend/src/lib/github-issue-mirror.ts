@@ -405,8 +405,9 @@ export async function repoAccess(repo: string): Promise<{ canPush: boolean; isPr
     const res = await fetch(`${GITHUB_API}/repos/${repo}`, { headers: ghJson(tok), ...withTimeout(FOLLOW_UP_FETCH_MS) })
     if (!res.ok) return none
     const data = (await res.json()) as { private?: unknown; permissions?: { push?: unknown } }
-    // An installation token for this repo exists only if the App is installed on it; a personal token must show push.
-    return { canPush: explicitToken() ? data?.permissions?.push === true : true, isPrivate: data?.private === true }
+    // A personal token must show push. An installation token exists only where the App is installed, so a missing
+    // `permissions` is accepted, but a reported push:false (a read-only install) is not.
+    return { canPush: explicitToken() ? data?.permissions?.push === true : data?.permissions?.push !== false, isPrivate: data?.private === true }
   } catch {
     return none
   }
