@@ -67,10 +67,11 @@ A live call is tied to one project's chat page (`/chat?session=...`). To see the
 
 - **Verbatim pass-through after a hop: yes.** "Like I said in the other project" works by passing the last utterance(s) verbatim to the new project's session, never a summary. **Privacy mode (#663) is a hard dependency, and it is off by default:** every project starts incognito, so nothing carries across until both projects are in public mode. The pass-through also obeys the recall-scope setting (#657, `crossProjectRecall`, `recallScope` / `rowInScope`): it runs only when both gates allow it, so #657 stays the one rule for whether text crosses projects and #663 adds the public-mode requirement on top. With an incognito project on either side, nothing carries across, and Osborn says it has nothing from the other project. Not built yet: it is a part of step 3 (hop command), which must read both projects' modes first.
 - **`OSBORN_MAX_BG_SLOTS` stays at 2.** Not dropped to 1.
+- **Handing work out is automatic for a task that qualifies, not a spoken offer first** (owner, 2026-12-07, answered on #100 and #959). The qualifying rule stays bounded, as in #651: a long, file-changing task (writer work likely to run past about 3 to 5 minutes, or one whose files and fix are not already known). A surgical change (known files and places, already debugged, a few lines) and information work with the source in hand stay local. The user can still stop or override a handed-off task (see Rescope).
 
 ## Rescope: background work goes out to the GitHub issue-agent path
 
-Direction: the voice session stays on conversation and hands work down to agents, as the coordinator does in `.github/issue-agent-prompt.md`; an in-session background slot is the exception. Proposal for the owner to confirm or edit (not built):
+Direction: the voice session stays on conversation and hands work down to agents, as the coordinator does in `.github/issue-agent-prompt.md`; an in-session background slot is the exception. Decided by the owner for the hand-off itself: it is automatic for a task that qualifies (Decisions above). The table and rules below are the proposal for what qualifies and what stays (not built):
 
 | Moves out to an issue, a worker run and a draft PR | Stays an in-session slot |
 |---|---|
@@ -80,12 +81,13 @@ Direction: the voice session stays on conversation and hands work down to agents
 | Parallel clusters of related issues (`/agent each`) | Short read-only lookups answered in the same call |
 
 Rules that follow from it:
-- Out is available only for a public-mode project with a linked repo (whether it is automatic or offered first is the open question below); otherwise the slot path is used, and the cap of 2 applies to it alone.
+- Out is automatic for a qualifying task, and only for a public-mode project with a linked repo; otherwise the slot path is used, and the cap of 2 applies to it alone. A task qualifies only by the bounded rule in Decisions (long, file-changing, as in #651); short or surgical work, read-only lookups and anything in the right-hand column never go out by themselves.
+- The user keeps control of a handed-off task: the voice session says so in the same line ("filed #N, say stop to pull it back"), "stop that" or "do it here instead" closes the issue's run or cancels it and runs the task as a slot, and the user can edit or close the issue or draft PR on GitHub at any time. An override is a plain spoken command, not a model judgment, like the phone voice actions.
 - The voice session files the issue, tells the user in one line, and hears the result back as a `[NOTIFICATION]` from the PR or hand-off, not a held seat. Filing needs an immediate flush (`flushSession` otherwise runs only at flush points, and the issue filer may skip or merge an item) or a direct file through the follow-through route. The run starts with an owner `/agent` comment posted through the frontend, the way `founder-queue.ts` posts its answer, because a cloud session posts no GitHub text.
 - Approvals stay the owner's: the worker opens drafts, never merges.
 - A slot is never used to wait on a worker.
 
-What this needs (not built): a voice "hand this to the agents" action that files an issue and starts a run on it, a way for the result to reach the user by extending the founder-queue path (`surfaceFounderQueue`, #885) or the work ledger's `surfaceUndelivered` (not `reportSlotWhenIdle`, which polls a slot's `busyState()` and a worker is not a slot), and a rule for which tasks qualify. Open for the owner: should "out" be automatic for a qualifying task, or always a spoken offer first? Recommended default: offer first, because a run costs money and time the user did not ask for.
+What this needs (not built): a voice "hand this to the agents" action that files an issue and starts a run on it, a way for the result to reach the user by extending the founder-queue path (`surfaceFounderQueue`, #885) or the work ledger's `surfaceUndelivered` (not `reportSlotWhenIdle`, which polls a slot's `busyState()` and a worker is not a slot),, a rule for which tasks qualify (the bounded #651 rule above), and the stop and override commands. Cost: an automatic run spends time and money the user did not ask for in so many words, which is why the rule is bounded, the one-line notice always names the issue, and the override is one phrase.
 
 ## First experiment
 
