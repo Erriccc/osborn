@@ -102,6 +102,11 @@ export function orderForDispatch<T extends { source?: 'explicit' | 'inferred'; a
     .map((x) => x.b)
 }
 
+/** An item the user dismissed or finished, or that is filed as an issue, whatever its state: it is closed for good. */
+export function isSettled(i: Pick<BacklogItem, 'state' | 'issueUrl'>): boolean {
+  return i.state === 'dismissed' || i.state === 'done' || !!i.issueUrl
+}
+
 /**
  * Whether the queued item for `instruction` is still wanted in the project's backlog: closed only by a row found there
  * that is dismissed, done or filed as an issue (at any time, for the same text). No row found (its ledger is outside the
@@ -111,7 +116,7 @@ export function isQueuedOpen(cwd: string, project: string, instruction: string):
   const rec = queuedLoopRecord(instruction, project)
   const key = itemKey({ kind: rec.kind, id: rec.id!, text: rec.text ?? '' })
   const row = readProjectBacklog(cwd).find((i) => i.key === key)
-  return !row || row.state === 'open' || (row.state === 'in_progress' && !row.issueUrl)
+  return !row || !isSettled(row)
 }
 
 /** The newest session ledgers of a project: a long-lived folder is read in bounded time on the HTTP handler. */

@@ -3713,7 +3713,7 @@ async function main() {
       loopSentAt.push(now)
       void dispatchTo(next.project, next.instruction, true).then((r) => {
         console.log(`🔁 [BACKLOG-LOOP] ${next.project}: ${r}`)
-        if (r === LOOP_WAITS) { queuedOfferer.refundLoopTry(next.project, next.instruction); return }
+        if (r === LOOP_WAITS) { queuedOfferer.refundLoopTry(next.project, next.instruction); const at = loopSentAt.indexOf(now); if (at >= 0) loopSentAt.splice(at, 1); return }
         if (r.startsWith('Not sent')) void sendToFrontend({ type: 'system', text: `Backlog loop: ${r}` })
         else void sendToFrontend({ type: 'permission_auto_approved', requestId: `backlog-loop-${now}`, toolName: 'mcp__dispatch__send', input, description: `Backlog loop sent a queued item to ${next.project}`, diff: '', mode: approvalMode, tier: auto.tier })
       }).catch((err) => {
