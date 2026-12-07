@@ -14,7 +14,7 @@ import { acquireLock, releaseLock } from './content/lens-paths.js'
 import { fetchKnownIssues, postFollowThrough, NEEDS_LINK_DETAIL, type FollowThroughItem } from './follow-through-client.js'
 import { addFiledToday, filedToday, filerApiKey, filerDailyCap, runIssueFiler } from './issue-filer.js'
 import {
-  LOOPS_LOCK, LOOPS_LOCK_TTL_MS, appendLoopRecord, fileableLoops, getLoopsPath, loopKey, readLoopRecords, repoFromCwd,
+  FILEABLE_INFERRED_KINDS, LOOPS_LOCK, LOOPS_LOCK_TTL_MS, appendLoopRecord, fileableLoops, getLoopsPath, loopKey, readLoopRecords, repoFromCwd,
   type LoopItem,
 } from './loops-ledger.js'
 import { orderForDispatch } from './project-backlog.js'
@@ -77,6 +77,16 @@ export function suggestedRepo(cwd: string, seams: { repoFor?: (cwd: string) => s
   return linked ? { repo: linked, via: 'link' } : {}
 }
 
+/**
+ * The one-time "file this project's items to <repo>?" offer (#841): the cwd's github.com origin when the project has
+ * no stored link and is not yet public; a linked project is never offered another repo. Served by `filingState` as `offer`.
+ * The yes is a server confirmation (#653), never an automatic link.
+ */
+export function filingOffer(cwd: string, seams: { repoFor?: (cwd: string) => string | undefined; linkedRepo?: (cwd: string) => string | undefined; publicSince?: (cwd: string) => string | undefined } = {}): string | undefined {
+  if ((seams.linkedRepo ?? readProjectLink)(cwd) || (seams.publicSince ?? readPublicSince)(cwd)) return undefined
+  return (seams.repoFor ?? repoFromCwd)(cwd)
+}
+
 type ProjectOutcome = { status: 'done' | 'needs-link' | 'error' | 'capped'; filed: number; repo?: string; detail?: string }
 
 export async function flushSession(sessionId: string, cwd: string, deps: FlushDeps = {}): Promise<FlushResult> {
@@ -109,7 +119,7 @@ export async function flushSession(sessionId: string, cwd: string, deps: FlushDe
     for (const i of orderForDispatch(open)) {
       const pid = projectOf(i)
       const heldHere = heldIn.get(pid)
-      if (heldHere && (heldHere.has(i.id) || (i.source !== 'explicit' && i.kind !== 'tested_change' && i.kind !== 'tangent'))) continue
+      if (heldHere && (heldHere.has(i.id) || (i.source !== 'explicit' && !FILEABLE_INFERRED_KINDS.has(i.kind)))) continue
       if (!byProject.has(pid)) byProject.set(pid, [])
       const batch = byProject.get(pid)!
       if (batch.length < MAX_BATCH) batch.push(i)

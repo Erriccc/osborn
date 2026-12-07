@@ -105,5 +105,7 @@ export function mayFile(item: FollowUpItem, repoPrivate: boolean): boolean {
   if (repoPrivate) return true
   if (item.kind === 'tested_change' && item.detail) return true
   if (item.kind === 'tangent' && item.snapshot) return true
+  // A correction the user repeated across sessions (#845); the route's security screen still applies.
+  if (item.kind === 'correction') return true
   return isUserExplicit(item)
 }

@@ -14,6 +14,8 @@ import {
   isAuthGateTerminal,
   isAuthPromptMessage,
   isAwaitingAgent,
+  joinTransport,
+  MEDIA_BLOCKED_MESSAGE,
   isOAuthInProgress,
   nextAuthRequired,
   AGENT_IDENTITY,
@@ -35,6 +37,15 @@ function t(name: string, fn: () => void) {
   try { fn(); results.push([name, true]) } catch (e: any) { results.push([name, false, String(e.message).slice(0, 400)]) }
 }
 const ok = (c: any, m: string) => { if (!c) throw new Error(m) }
+/** A slice of source from one anchor through another, both included. Throws on
+ *  a missed anchor — a -1 end silently widens the slice, and every .includes()
+ *  in it then passes. */
+const between = (src: string, from: string, to: string) => {
+  const a = src.indexOf(from)
+  const b = src.indexOf(to, a)
+  if (a < 0 || b < 0) throw new Error(`anchor not found: ${a < 0 ? from : to}`)
+  return src.slice(a, b + to.length)
+}
 const eq = (a: any, b: any, m: string) => ok(a === b, `${m}: expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`)
 
 const base: ConnectWaitState = { connecting: false, agentReady: false, hasToken: false, error: false, authRequired: false, authInProgress: false }
@@ -138,6 +149,9 @@ t('shouldAutoOpenAuthModal: opens on a prompt message, never after a dismissal',
 // ── Wiring guards: cheap static checks so a refactor can't silently drop the fix.
 const root = path.resolve(__dirname, '..')
 const provider = fs.readFileSync(path.join(root, 'src/components/ChatSessionProvider.tsx'), 'utf8')
+const rejoinBody = between(provider, 'const rejoin = useCallback', 'void connect()')
+const readyBody = between(provider, 'const markAgentReady = useCallback', '}, [flushQueuedText])')
+const retryBody = between(provider, 'const retry = useCallback', '}, [dropRoom, connect])')
 const voiceRoom = fs.readFileSync(path.join(root, 'src/components/VoiceRoom.tsx'), 'utf8')
 
 t('provider arms the watchdog via isAwaitingAgent', () => {
@@ -247,8 +261,7 @@ t('provider: a failed connect drops the room; Retry starts clean', () => {
   ok(watchdog.includes('dropRoom()'), 'watchdog drops the room (releases the mic)')
   const drop = provider.slice(provider.indexOf('const dropRoom = useCallback'), provider.indexOf('}, [])', provider.indexOf('const dropRoom = useCallback')))
   ok(drop.includes('setToken(null)') && drop.includes('setConnected(false)'), 'dropRoom clears the token and connected')
-  const retry = provider.slice(provider.indexOf('const retry = useCallback'), provider.indexOf('}, [dropRoom, connect])'))
-  ok(/dropRoom\(\)[^]*connect\(\)/.test(retry), 'retry drops the room, then connects')
+  ok(/dropRoom\(\)[^]*connect\(\)/.test(retryBody), 'retry drops the room, then connects')
   ok(provider.includes('reconnect: retry,'), 'Retry/Reconnect use retry')
   ok(provider.includes('connectProgressText('), 'connect() shows progress text')
   ok(provider.includes('livekitErrorCode: h?.livekit?.errorCode ?? null'), 'the probe carries the agent livekit errorCode')
@@ -351,12 +364,10 @@ t('provider: rejoin, queue and foreground are wired', () => {
   ok(provider.includes("checkRoom(chatRef.current?.room ?? liveRoomRef.current, '[foreground]"), 'foreground asks checkRoom')
   // Off /chat (#831) no chat is mounted: the shell's tracker supplies the room, only as the foreground check's fallback.
   ok(!provider.includes('RoomHandle') && (provider.match(/liveRoomRef\.current/g) || []).length === 1, 'the room comes from the chat; the tracker ref is only its fallback')
-  const rejoin = provider.slice(provider.indexOf('const rejoin = useCallback'), provider.indexOf('}, [connect, dropRoom])'))
-  ok(/mode === 'remount'\) dropRoom\(\)/.test(rejoin) && rejoin.includes('setRejoining(true)') && rejoin.includes('connect()'), 'remount drops the room; in place keeps the chat')
-  ok(!rejoin.includes('setConnected(false)'), 'an in-place rejoin keeps the chat (and the draft) mounted')
+  ok(/mode === 'remount'\) dropRoom\(\)/.test(rejoinBody) && rejoinBody.includes('setRejoining(true)') && rejoinBody.includes('connect()'), 'remount drops the room; in place keeps the chat')
+  ok(!rejoinBody.includes('setConnected(false)'), 'an in-place rejoin keeps the chat (and the draft) mounted')
   ok(/rejoin\('disconnected', `Network disconnect/.test(provider), 'the network-drop path rejoins in place')
-  const ready = provider.slice(provider.indexOf('const markAgentReady = useCallback'), provider.indexOf('}, [flushQueuedText])'))
-  ok(ready.includes('setRejoining(false)') && ready.includes('flushQueuedText()'), 'agent_ready ends the rejoin and sends the queue')
+  ok(readyBody.includes('setRejoining(false)') && readyBody.includes('flushQueuedText()'), 'agent_ready ends the rejoin and sends the queue')
   ok((provider.match(/giveUpQueuedText\(\)/g) || []).length >= 3, 'watchdog, idle stop and a spent budget report unsent text')
 })
 
@@ -388,6 +399,50 @@ t('remount: the seed is sent once and the chat mounts into the live session', ()
 t('a sign-in prompt during a rejoin is not hidden by the overlay', () => {
   const auth = provider.slice(provider.indexOf('const markAuthRequired = useCallback'), provider.indexOf('}, [])', provider.indexOf('const markAuthRequired = useCallback')))
   ok(auth.includes('setRejoining(false)'), 'markAuthRequired clears rejoining')
+})
+
+t('a dead media path escalates to relay, then stops', () => {
+  ok(joinTransport(0) === 'default', 'the first join uses LiveKit\'s own ICE')
+  ok(joinTransport(1) === 'relay', 'one dead join forces TURN over TLS/443')
+  ok(joinTransport(2) === 'blocked', 'one relay try settles it: TURN either routes or it does not')
+  ok(joinTransport(3) === 'blocked', 'neither transport worked: stop')
+  ok(joinTransport(9) === 'blocked', 'and stay stopped')
+  ok(/audio connection/i.test(MEDIA_BLOCKED_MESSAGE), 'the message names the layer that failed')
+  ok(!/reaches our server|firewall/i.test(MEDIA_BLOCKED_MESSAGE), 'and claims nothing a JOIN_FAILURE would falsify')
+  ok(/Wi-Fi|VPN/i.test(MEDIA_BLOCKED_MESSAGE), 'and what the user can change')
+  ok(MEDIA_BLOCKED_MESSAGE.includes('Retry'), 'naming the button the error screen actually shows')
+})
+
+t('an ordinary mid-session blip never escalates', () => {
+  // agent_ready proves the path works on the current transport; the tally is
+  // per join (agentReadyRef is cleared by connect()/dropRoom), so a blip on a
+  // working network rejoins the way it always did.
+  ok(readyBody.includes('deadJoinsRef.current = 0'), 'ready clears the dead-join tally')
+  ok(rejoinBody.includes('if (!agentReadyRef.current && !authRequiredRef.current) deadJoinsRef.current += 1'), 'a join is dead only when NO data message arrived')
+  ok(provider.indexOf('const agentReadyRef = useRef(agentReady)') < provider.indexOf('const rejoin = useCallback'), 'and it reads the existing per-join ref')
+  ok((provider.match(/const agentReadyRef = useRef/g) || []).length === 1, 'which is not duplicated')
+})
+
+t('the provider wires the relay transport into the room', () => {
+  ok(/const RELAY_ONLY[^]*iceTransportPolicy: 'relay'/.test(provider), 'relay mode forces TURN')
+  ok(!/RELAY_ONLY[^]*iceServers/.test(provider), 'without iceServers, so the server\'s TURN credentials still merge in')
+  ok(provider.includes("connectOptions={transport === 'relay' ? RELAY_ONLY : undefined}"), 'LiveKitRoom gets it, and the default transport stays untouched')
+  // Flipping transport re-enters room.connect on the mounted room, which would
+  // keep the old token; the remount path is the one that takes a new one.
+  ok(rejoinBody.includes("const mode = next === 'relay' ? 'remount' : rejoinMode(roomState)"), 'escalation remounts')
+})
+
+t('a blocked session ends, and Reconnect starts clean', () => {
+  // The report was "I press reconnect and it comes back to the same screen":
+  // retry() re-ran connect() with a spent budget, so roomVerdict said 'lost'
+  // again on the first room event.
+  ok(retryBody.includes('reconnectAttemptsRef.current = 0'), 'the auto-rejoin budget is fresh')
+  ok(retryBody.includes('deadJoinsRef.current = 0'), 'so is the dead-join tally')
+  ok(retryBody.includes("setTransport('default')"), 'and relay is dropped: the new network may block it instead')
+  ok(!retryBody.includes('setError(null)'), "connect() already clears the error")
+  ok(rejoinBody.includes('if (!onChatRef.current) setEnded(true)'), 'off /chat the dead call bar goes away')
+  ok(rejoinBody.includes('captureSessionLog()'), 'and the agent log is archived like the other give-up paths')
+  ok(rejoinBody.indexOf('cancelConnect()') < rejoinBody.indexOf('dropRoom()'), 'an in-flight connect cannot mint a token into a blocked page')
 })
 
 // ── Report ────────────────────────────────────────────────────────────────

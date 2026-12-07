@@ -11,7 +11,7 @@ process.env.HOME = home // the saved project mode is read from ~/.osborn/config.
 const cwd = join(home, 'proj')
 mkdirSync(cwd, { recursive: true })
 const L = await import('../src/loops-ledger.js')
-const { flushSession, suggestedRepo, sweepDue, sweepable } = await import('../src/loops-flush.js')
+const { flushSession, suggestedRepo, filingOffer, sweepDue, sweepable } = await import('../src/loops-flush.js')
 const { projectIdFor } = await import('../src/project-id.js')
 const { readPublicSince, ignoredModeReason } = await import('../src/config.js')
 const { acquireLock, releaseLock } = await import('../src/content/lens-paths.js')
@@ -166,6 +166,13 @@ await t('suggestedRepo (#653): origin, then link; none is empty, whatever the en
   try {
     assert.deepEqual(suggestedRepo(cwd, { repoFor: () => undefined, linkedRepo: () => undefined }), {})
   } finally { delete process.env.OSBORN_FOLLOW_THROUGH_DEFAULT_REPO }
+})
+
+await t('filingOffer (#841): an origin with no link; never with a link or without an origin', () => {
+  assert.equal(filingOffer(cwd, { repoFor: () => 'o/r', linkedRepo: () => undefined, publicSince: () => undefined }), 'o/r')
+  assert.equal(filingOffer(cwd, { repoFor: () => 'o/r', linkedRepo: () => 'o/l' }), undefined)
+  assert.equal(filingOffer(cwd, { repoFor: () => undefined, linkedRepo: () => undefined }), undefined)
+  assert.equal(filingOffer(cwd, { repoFor: () => 'o/r', linkedRepo: () => undefined, publicSince: () => '2026-01-01T00:00:00Z' }), undefined)
 })
 
 await t('an ask the repo held (security-sounding) is not re-sent to that repo', async () => {

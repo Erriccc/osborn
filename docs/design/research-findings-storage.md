@@ -1,6 +1,6 @@
 # Where session research lives: `docs/research/` markdown by PR (#689)
 
-Status: **design / not built.** Design pass for #621 (with #451, #653, #663, #685).
+Status: **design; the local write is built (#842, `agent/src/research-finding.ts`, no caller yet), the PR path is not.** Design pass for #621 (with #451, #653, #663, #685).
 
 ## Requirement
 
@@ -19,9 +19,9 @@ Two axes are kept apart throughout: **project mode** (#663: incognito or public,
 
 ## Design
 
-1. **Format.** One file per finding: `docs/research/YYYY-MM-DD-<slug>.md`. Frontmatter: `title`, `date`, `session`, `id` (a stable key, so a rewritten finding updates its file), `sources`, and `superseded_by` when replaced. Review state is not stored in the file: an open PR is under review, a merged PR is accepted. The file's repo decides visibility.
-2. **Index.** No committed INDEX.md in v1 (concurrent PRs would conflict on it). Reading back greps the frontmatter; an index can be generated on merge later.
-3. **Public/private split.** Each file has a `Findings` section (sourced facts) and a `Private` section (strategy, margins, legal-risk analysis). A private repo in a public-mode project commits both. A public repo never gets the Private section in the diff (v1 keeps it in a local, git-ignored file), needs explicit approval, and holds security-sounding findings with the same rule as follow-through (`mayFile` plus `securityHeld`, `frontend/src/lib/security-hold.ts`).
+1. **Format.** One file per finding: `docs/research/YYYY-MM-DD-<slug>.md`. Frontmatter: `title`, `date`, `session`, `id` (a stable key, so a rewritten finding updates its file), `visibility`, `status` (local draft marker; PR review state is the PR's), `sources`, and `superseded_by` when replaced. The file's repo decides what is published.
+2. **Index.** The local write (#842) keeps `docs/research/.private/INDEX.md`, one row per file, in a folder with a `*` .gitignore. The PR path (later slice) does not commit it (concurrent PRs would conflict on it); reading back greps the frontmatter.
+3. **Public/private split.** Each file has a `Findings` section (sourced facts) and a `Private` section (strategy, margins, legal-risk analysis). A private repo in a public-mode project commits both. A public repo never gets the Private section in the diff (v1 keeps it in a local, git-ignored file: the local write of #842 puts it in `docs/research/.private/<file>.md`, never in the finding file the PR path commits), needs explicit approval, and holds security-sounding findings with the same rule as follow-through (`mayFile` plus the security screen, `frontend/src/lib/security-hold.ts`).
 4. **Write path.**
    - Public-mode project with a linked repo: branch `osborn/research/<slug>`, then a PR labelled `research`, then at most one link comment on the related issue. The owner merges. Only findings recorded at or after the project's `since` are written; nothing is back-filled.
    - Incognito or no repo: write the same file locally. No commits. The session panel shows the path.
@@ -59,9 +59,12 @@ Two axes are kept apart throughout: **project mode** (#663: incognito or public,
 
 Take one real finding in a repo that is a clone of a connected repo. Write it as a `docs/research/` PR with a fake token planted. Confirm the token is blocked and the Private section is not in the diff. Merge, then ask a new session with recall off about it. Repeat in incognito and confirm the writer sends nothing to GitHub.
 
+## Remote storage (owner decision, #842 comment, 2026-12-03)
+
+No separate store and no separate issue. If findings ever need remote storage (a project with no linked repo, or sharing across machines), extend the existing cloud database (the Supabase Postgres the app already uses, with RLS) rather than adding another service. Not built: it needs a table, a migration and an owner decision on spending and retention.
+
 ## Open questions
 
-- Where the Private section lives locally (a git-ignored `docs/research/.private/` is the proposal).
 - Personal-data scanning beyond `detectSecrets` (emails and paths are scrubbed by the frontend today; names are not).
 
 ## User time
