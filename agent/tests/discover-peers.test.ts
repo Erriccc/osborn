@@ -1,0 +1,41 @@
+// discover-peers skill (#967): read-only, opt-outs never appear, no score or rank, no emails. npx tsx agent/tests/discover-peers.test.ts
+import assert from 'node:assert/strict'
+// @ts-ignore plain ESM script shipped with the skill
+import { discover, ghGet, parseOptOut } from '../plugin/skills/discover-peers/discover.mjs'
+
+const repo = (login: string, name: string, extra: any = {}) => ({
+  full_name: `${login}/${name}`, html_url: `https://github.com/${login}/${name}`, description: 'voice agent', pushed_at: '2026-12-01T00:00:00Z',
+  stargazers_count: 5, forks_count: 1, open_issues_count: 2, license: { spdx_id: 'MIT' }, owner: { login, html_url: `https://github.com/${login}`, email: 'x@y.z' },
+  score: 99, ...extra,
+})
+const pr = (login: string, n: number) => ({ title: `pr ${n}`, html_url: `https://github.com/o/r/pull/${n}`, repository_url: 'https://api.github.com/repos/o/r', pull_request: {}, user: { login, html_url: `https://github.com/${login}` }, updated_at: '2026-12-02T00:00:00Z', comments: 1, state: 'open' })
+
+const calls: string[] = []
+const get = async (path: string) => {
+  calls.push(path)
+  if (path.startsWith('/search/repositories')) return { items: [repo('zed', 'z'), repo('Optout-Person', 'p'), repo('abe', 'a'), repo('dependabot[bot]', 'b'), repo('me', 'osborn')] }
+  return { items: [pr('mid', 1), pr('opt-out-person', 2)] }
+}
+
+const optOut = parseOptOut('# removed on request\n@Optout-Person\n\nopt-out-person # asked by email\n')
+assert.deepEqual([...optOut].sort(), ['opt-out-person', 'optout-person'])
+
+const out = await discover([{ theme: 'voice', queries: ['voice agent'] }], { optOut, self: 'me/osborn', get })
+const people = out.groups[0].matches.map((m: any) => m.person)
+assert.deepEqual(people, ['abe', 'mid', 'zed'], 'opted-out, bots and the candidate itself are gone; order is by name')
+const text = JSON.stringify(out)
+for (const bad of ['email', 'x@y.z', '"score"', 'rank', '99']) assert.ok(!text.includes(bad), `no ${bad} in output`)
+assert.ok(out.groups[0].matches.every((m: any) => m.evidence && m.url && m.personUrl), 'link and evidence on every match')
+
+// At least ten distinct matches from a wider mocked result.
+const many = async (p: string) => ({ items: Array.from({ length: 8 }, (_, i) => (p.startsWith('/search/repositories') ? repo(`u${i}`, `r${i}`) : pr(`v${i}`, i))) })
+const wide = await discover([{ theme: 'a', queries: ['q1'] }, { theme: 'b', queries: ['q2'] }], { get: many })
+assert.ok(wide.groups.flatMap((g: any) => g.matches).length >= 10)
+
+// Nothing is contacted: every request is a GET to api.github.com, and anything else is refused.
+assert.ok(calls.every((c) => c.startsWith('/search/')))
+const seen: any[] = []
+await ghGet('/search/repositories?q=x', (async (u: URL, init: any) => { seen.push([u.origin, init.method]); return { ok: true, json: async () => ({}) } }) as any, '')
+assert.deepEqual(seen, [['https://api.github.com', 'GET']])
+await assert.rejects(ghGet('https://evil.example/x', (async () => ({ ok: true, json: async () => ({}) })) as any, ''), /refused/)
+console.log('discover-peers tests passed')
