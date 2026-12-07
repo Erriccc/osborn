@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { sweep, render, refs, parseClaim, ledger, renderLedger, refsOnly, notDone, findLedger, writeLedger, mergeOrder, isAgentPr, planNotes, writeNotes, ciState, signedOff, MERGE_MARKER, quote, groupComments, openQuestion, continueDecision, ciPending, ownerCommentsToHandle, LEDGER_MARKER, LEDGER_TITLE,
-  linkedByMergedPrs, proofPosted, PROOF_MARKER } from '../../scripts/issue-sweep.js'
+  linkedByMergedPrs, proofPosted, PROOF_MARKER, isNotice, decidedByDocs, mergeNow, closeNow, overlappingPrs } from '../../scripts/issue-sweep.js'
 
 const now = Date.parse('2026-11-24T00:00:00Z')
 const d = (n: number) => new Date(now - n * 864e5).toISOString()
@@ -70,6 +70,35 @@ assert.deepEqual(l.waiting.map((w) => w.number), [22, 20, 24], 'oldest first; an
 assert.equal(l.waiting[1].question, 'ping @​someone &lt;b&gt;now&lt;/b&gt;?')
 assert.deepEqual(l.order.map((p) => [p.number, p.draft]), [[26, false], [24, true]])
 assert.deepEqual(l.leftovers, [{ number: 23, title: 'Has leftovers', prs: [30], items: ['add tests', 'Live check'], openPr: null }], 'newest Not done comment, unticked lines, Refs only')
+// #946: an owner answer on a linked issue or PR retires the question; a "(chosen)" design doc decides; stop notices list apart.
+{
+  const its = [issue(40, 'Asked here', 6), issue(41, 'Answered here', 5), issue(42, 'Unlinked answer', 4), issue(43, 'Asked, doc chose', 5), issue(44, 'Stopped', 3)]
+  const cm = {
+    40: [c('github-actions[bot]', 'Question for owner: which one?', 4)],
+    41: [c('Erriccc', '/agent use the second, answers #40', 2)],
+    42: [c('github-actions[bot]', 'Question for owner: which?', 4)],
+    43: [c('github-actions[bot]', 'Question for owner: format?', 4)],
+    44: [c('github-actions[bot]', 'Question for owner: automatic continuing stopped (x).\n\n<!-- agent-continue:stop -->', 2)],
+    45: [c('Erriccc', 'wrong place', 1)],
+  }
+  const lk = ledger({ items: its, comments: cm, decided: decidedByDocs(['Other options for #99.\n\nDesign pass for #43.\n| (d) Hybrid (chosen) |']) })
+  assert.deepEqual(lk.waiting.map((w) => w.number), [42], 'answered on a linked issue and decided by a doc are retired; an unlinked comment is not an answer')
+  assert.deepEqual([...lk.retired].sort(), [40, 43], 'retired ones stay known so the stale sweep skips them')
+  assert.deepEqual(lk.notices.map((w) => w.number), [44], 'a workflow stop notice is its own list')
+  assert.equal(isNotice(cm[44][0]), true)
+  assert.equal(isNotice(cm[40][0]), false)
+  assert.match(renderLedger({ ...lk, order: [], leftovers: [] }, [], 'https://github.com/o/r', new Date(now)), /## Workflow notices \(1\)/)
+  // The ledger issue, a coordinator comment and a doc block without "(chosen)" retire nothing.
+  const bad = ledger({ items: [issue(40, 'Asked', 6), issue(41, 'Child', 5), issue(50, 'Ledger', 5)], skip: [50], comments: { 40: [cm[40][0]], 50: [c('Erriccc', 'see #40', 1)], 41: [c('github-actions[bot]', 'Children: #40', 2), c('Erriccc', 'ok', 1)] }, decided: decidedByDocs(['Pick for #40.\n\n(d) Hybrid (chosen) for #43']) })
+  assert.deepEqual(bad.waiting.map((w) => w.number), [40], 'ledger issue, bot lists and other doc blocks are not answers')
+  // A child saying "Part of #40" and a bot-written body naming #40 do not answer it; the answering item must name the question's issue.
+  const kids = ledger({ items: [issue(40, 'Asked', 6), { ...issue(41, 'Child', 5), user: { login: 'Erriccc' }, body: 'Part of #40' }, { ...issue(46, 'Bot body', 5), user: { login: 'github-actions[bot]' }, body: 'Answers #40' }], comments: { 40: [cm[40][0]], 41: [c('Erriccc', 'ok', 1)], 46: [c('Erriccc', 'ok', 1)] } })
+  assert.deepEqual(kids.waiting.map((w) => w.number), [40], 'Part of and bot-written bodies are not links')
+  const neg = ledger({ items: [issue(40, 'Asked', 6), issue(41, 'A', 5), issue(42, 'B', 5)], comments: { 40: [cm[40][0]], 41: [c('Erriccc', 'not decided yet on #40', 1)], 42: [c('Erriccc', 'this resolves the crash; #40 is separate', 1)] } })
+  assert.deepEqual(neg.waiting.map((w) => w.number), [40], 'a negated or split sentence is not an answer')
+  const later = ledger({ items: its.slice(0, 2).map((i, k) => (k === 1 ? { ...i, user: { login: 'Erriccc' }, body: 'Answers #40' } : i)), comments: { 40: [c('Erriccc', 'old answer', 5), ...cm[40]], 41: [c('Erriccc', 'before the question', 5)] } })
+  assert.deepEqual(later.waiting.map((w) => w.number), [40], 'an owner comment older than the question answers nothing')
+}
 assert.deepEqual(refsOnly('Refs #5, fixes #6, refs: #7'), [5, 7])
 assert.deepEqual(notDone('- [ ] before\nNot done\n- [ ] a\n* [ ] b\n- [x] c'), ['a', 'b'])
 // Not done ends at the Verify after deploy list, an owner question or the next heading (the hand-off split).
@@ -359,5 +388,35 @@ for (const item of ['wire the API', 'tests', 'agent-review did not run', 'checks
   assert.match(decide('stop this run left no hand-off').note!, /\(this run left no hand-off\)/)
   assert.match(decide('').note!, /unexpected decision output/, 'empty output still posts a reason')
   assert.match(decide(null).note!, /\(the continue decision failed\)/, 'a crashed decision still posts a reason')
+}
+// #783 owner direction: what an answer unlocks, physical asks apart, merge now, close now, overlapping PRs.
+{
+  const its = [issue(70, 'Older, unlocks nothing', 9), issue(60, 'Asked, unlocks work', 5), { ...issue(62, 'Waits on 60', 4), body: 'Depends on #60' }, issue(71, 'Needs a keyboard', 6)]
+  const cm = {
+    70: [c('github-actions[bot]', 'Question for owner: which colour?', 8)],
+    60: [c('github-actions[bot]', 'Question for owner: which model?', 4)],
+    71: [c('github-actions[bot]', 'Question for owner: apply the workflow patch with `/apply-workflows`.', 5)],
+  }
+  const wp = pr(61, { head: { ref: 'auto/60-y', sha: 's61' } })
+  const lu = ledger({ items: its, openPrs: [wp], comments: cm, checks: { s61: green } })
+  assert.deepEqual(lu.waiting.map((w) => w.number), [60, 70, 71], 'the answer that unlocks the most first, then the oldest')
+  assert.deepEqual(lu.waiting[0].unlocks, { prs: [61], issues: [62] })
+  assert.deepEqual(lu.waiting.map((w) => w.kind), ['decision', 'decision', 'physical'])
+  const md = renderLedger(lu, [], 'https://github.com/o/r', new Date(now))
+  assert.match(md, /## Needs you physically \(1\)\n- \[#71\]/)
+  assert.match(md, /## Waiting on you \(2\)\n- \[#60\].*\n.*> which model\?\n {2}Unlocks 2: \[#61\]\(https:\/\/github\.com\/o\/r\/pull\/61\), \[#62\]/)
+  assert.ok(md.indexOf('## Needs you physically') < md.indexOf('Waiting on you'), 'keyboard steps come before decisions')
+  // Merge now: only a ready, non-draft PR with green checks.
+  const mo = mergeOrder({ openPrs: prs3, checks: checks7, closing: new Map([[1, [50]], [2, [51, 52]]]) })
+  assert.deepEqual(mergeNow(mo).map((e) => e.number), [2, 1], 'drafts, running CI and unsigned PRs are not merge now')
+  assert.match(renderLedger({ waiting: [], order: mo, mergeNow: mergeNow(mo), leftovers: [] }, [], 'https://github.com/o/r', new Date(now)), /## Merge now \(2\)\n- \[#2\].*\(unblocks #3\)/)
+  // Close now: a merged PR closes it and nothing is left or open on it.
+  const cl = [{ number: 5, title: 'a', prs: [] }, { number: 6, title: 'b', prs: [] }, { number: 7, title: 'c', prs: [] }]
+  assert.deepEqual(closeNow(cl, [{ number: 5 }], [{ closes: [], worksOn: [7] }]).map((x) => x.number), [6], 'leftovers and an open PR keep it off Close now')
+  assert.match(renderLedger({ waiting: [], leftovers: [], closeNow: [{ number: 6, title: 'b', prs: [{ pr: 9, how: 'closed' }] }] }, [], 'https://github.com/o/r', new Date(now)), /## Close now \(1\)\n- \[#6\].*closed in \[#9\].*no unchecked leftovers/)
+  // Overlapping PRs: the same issue, or titles that share most key terms.
+  const ov = overlappingPrs([pr(82, { head: { ref: 'auto/90-a', sha: 'a' } }), pr(83, { head: { ref: 'auto/90-b', sha: 'b' } }), pr(84, { title: 'Voice fallback speech provider switch' }), pr(85, { title: 'Voice fallback speech provider switch retry' }), pr(86, { title: 'Unrelated thing', head: { ref: 'auto/86-x', sha: 'c' } }), pr(87, { head: { ref: 'auto/90-c', sha: 'd', repo: { full_name: 'fork/x' } }, base: { ref: 'main', repo: { full_name: 'o/r' } } })])
+  assert.deepEqual(ov, [[82, 83], [84, 85]], 'a fork is never grouped')
+  assert.match(renderLedger({ waiting: [], leftovers: [], overlaps: ov }, [], 'https://github.com/o/r', new Date(now)), /## Overlapping PRs \(2\)\n- \[#82\].*\[#83\]/)
 }
 console.log('issue-sweep ok')
