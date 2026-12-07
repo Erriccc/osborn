@@ -65,6 +65,13 @@ export const PLATFORM_ENV_SPEC: EnvKeySpec[] = [
   { key: 'ANTHROPIC_API_KEY', source: 'host-env', scope: 'user', required: false, secret: true, description: 'Anthropic API key — per-user Claude auth (users may bring their own; also settable via OAuth file).' },
   { key: 'OPENROUTER_API_KEY', source: 'host-env', scope: 'user', required: false, secret: true, description: 'OpenRouter key — alternate model routing for the agent.' },
   { key: 'Z_AI_PERSONAL_API_KEY', source: 'host-env', scope: 'platform', required: false, secret: true, description: 'z.ai house demo pass — routes unauthenticated-user model layer to the shared GLM subscription (see claude-auth applyAuthFallback).' },
+  // ── Model routing (OSBORN_FORCE_PROVIDER / OSBORN_FALLBACK_MODEL) is deliberately
+  //    NOT in this spec. Every source:'host-env' entry is auto-enrolled in
+  //    PLATFORM_FORWARD_KEYS below, and updateOsborn/repointAndStartSandbox merge the
+  //    forwarded host env OVER a machine's existing env — so listing them here would
+  //    make the next image roll or pool claim silently overwrite a per-machine admin
+  //    pin. They are written straight to the machine config by setMachineEnv()
+  //    (lib/machines.ts) and listed in ROUTING_KEYS (lib/admin-secrets.ts). ──
   // ── Integrations ──
   { key: 'RECALL_API_KEY', source: 'host-env', scope: 'user', required: false, secret: true, description: 'Recall.ai meeting-bot token.' },
   { key: 'RECALL_REGION', source: 'host-env', scope: 'user', required: false, secret: false, description: 'Recall.ai regional endpoint selector (default us-west-2).' },
