@@ -19,7 +19,7 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'fs'
 import { execSync } from 'child_process'
 import { homedir } from 'os'
 import { join } from 'path'
-import { FALLBACK_MODEL } from './claude-llm.js'
+import { fallbackModel } from './claude-llm.js'
 import { ZAI_CONTEXT_LENGTH, cleanEnvKey, zaiApiKey, zaiModel } from './env-key.js'
 
 /**
@@ -291,15 +291,41 @@ export function inFlightAuthBlocksJoin(env: NodeJS.ProcessEnv, force = false): b
  * once at cold start.
  */
 export function applyAuthFallback(): ActiveProvider {
+  // OSBORN_FORCE_PROVIDER pins the tier instead of taking the first that has a
+  // key. The ladder alone cannot express "use OpenRouter" while a Claude login
+  // or an Anthropic key is still present — the only way to reach a lower tier
+  // would be to delete the credentials above it, which is destructive and not
+  // what an operator flipping providers from the dashboard means.
+  //
+  // A pin that cannot be honoured (no key for that tier) falls through to the
+  // normal ladder rather than leaving the agent with no backend at all: a typo
+  // in a dashboard field must not take voice down. The pinned pass mutates no
+  // env when it fails, because every tier sets its vars only after it matches.
+  const forced = forcedProvider()
+  if (forced !== null) {
+    const pinned = resolveTiers(forced)
+    if (pinned !== 'none') return pinned
+    console.warn(`[auth-fallback] OSBORN_FORCE_PROVIDER=${forced} has no usable key — falling back to the normal ladder`)
+  }
+  return resolveTiers(null)
+}
+
+/**
+ * The tier ladder. `forced` null = first tier with a key wins (original
+ * behaviour); otherwise only that tier may match.
+ */
+function resolveTiers(forced: ActiveProvider | null): ActiveProvider {
+  const allow = (tier: ActiveProvider) => forced === null || forced === tier
+
   // Tier 1: real Claude login (expiry-aware — NOT hasOAuthTokenEnv, which
   // would treat an expired token as active and let the SDK fail downstream).
-  if (isClaudeAuthenticated()) {
+  if (allow('claude') && isClaudeAuthenticated()) {
     return 'claude'
   }
 
   // Tier 2: user's own Anthropic key.
   const anthropicKey = cleanEnvKey(process.env.ANTHROPIC_API_KEY)
-  if (anthropicKey !== '') {
+  if (allow('anthropic') && anthropicKey !== '') {
     process.env.ANTHROPIC_API_KEY = anthropicKey
     return 'anthropic'
   }
@@ -313,7 +339,7 @@ export function applyAuthFallback(): ActiveProvider {
   // GLM-5.3-Flash (docs.z.ai/devpack/overview; glm-4.7 is silently routed to
   // 5.3-Flash). Precedence: Z_AI_PERSONAL_API_KEY, then ZAI_API_KEY.
   const zaiKey = zaiApiKey()
-  if (zaiKey !== '') {
+  if (allow('zai') && zaiKey !== '') {
     snapshotModelEnv()
     // Native Anthropic-Messages endpoint - no local translation proxy needed.
     process.env.ANTHROPIC_BASE_URL = process.env.OSBORN_DEMO_BASE_URL || 'https://api.z.ai/api/anthropic'
@@ -338,7 +364,10 @@ export function applyAuthFallback(): ActiveProvider {
 
   // Tier 4: central OpenRouter key (pay-per-use fallback of the fallback).
   const openRouterKey = cleanEnvKey(process.env.OPENROUTER_API_KEY)
-  if (openRouterKey !== '') {
+  if (allow('openrouter') && openRouterKey !== '') {
+    // Resolved per call, not frozen at import: a dashboard model change lands on
+    // the next re-resolve (see fallbackModel()).
+    const orModel = fallbackModel()
     snapshotModelEnv()
     // Native Anthropic-Messages endpoint — no local translation proxy needed.
     process.env.ANTHROPIC_BASE_URL = 'https://openrouter.ai/api'
@@ -349,9 +378,9 @@ export function applyAuthFallback(): ActiveProvider {
     process.env.ANTHROPIC_API_KEY = ''
     // Point EVERY model slot at the fallback model. An unmapped slot 404s —
     // Claude Code makes separate background/small-fast + sub-agent calls.
-    process.env.ANTHROPIC_MODEL = FALLBACK_MODEL
-    process.env.ANTHROPIC_SMALL_FAST_MODEL = FALLBACK_MODEL
-    process.env.CLAUDE_CODE_SUBAGENT_MODEL = FALLBACK_MODEL
+    process.env.ANTHROPIC_MODEL = orModel
+    process.env.ANTHROPIC_SMALL_FAST_MODEL = orModel
+    process.env.CLAUDE_CODE_SUBAGENT_MODEL = orModel
     // CLAUDE_CODE_SUBAGENT_MODEL only sets the DEFAULT sub-agent slot. Our named
     // sub-agents (researcher/reasoner/writer/tester/planner/reviewer in
     // NAMED_AGENTS) each pin an explicit `model` field (sonnet/opus) which
@@ -360,20 +389,24 @@ export function applyAuthFallback(): ActiveProvider {
     // var that overrides a per-agent model field, pinning EVERY sub-agent to
     // FALLBACK_MODEL. (Evidence: the Claude Code CLI binary logs "Workflow agent
     // model ... ignored: CLAUDE_CODE_SUBAGENT_MODEL_FORCE is set" when set.)
-    process.env.CLAUDE_CODE_SUBAGENT_MODEL_FORCE = FALLBACK_MODEL
+    process.env.CLAUDE_CODE_SUBAGENT_MODEL_FORCE = orModel
     // Silence the unrecognized-model 200k context cap for kimi-k2.
     process.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS = '131072'
     fallbackTierActive = true
-    console.log(`[auth-fallback] using central OpenRouter tier, model=${FALLBACK_MODEL}`)
+    console.log(`[auth-fallback] using central OpenRouter tier, model=${orModel}`)
     return 'openrouter'
   }
 
   // A user's own Anthropic-compatible gateway (ANTHROPIC_AUTH_TOKEN + their own
   // ANTHROPIC_BASE_URL) is left untouched above and still answers — label it as
   // their own (anthropic) rather than a dead end.
-  if (cleanEnvKey(process.env.ANTHROPIC_AUTH_TOKEN) !== '') {
+  if (allow('anthropic') && cleanEnvKey(process.env.ANTHROPIC_AUTH_TOKEN) !== '') {
     return 'anthropic'
   }
+
+  // Under a pin this is "that tier has no key", not "the machine is broken" —
+  // applyAuthFallback() retries the full ladder and warns there.
+  if (forced !== null) return 'none'
 
   // Tier 4 fail: no fallback key at all — do NOT throw.
   console.warn('[auth-fallback] no Claude login, no ANTHROPIC_API_KEY, no Z_AI key, and no OPENROUTER_API_KEY — agent may be unauthenticated')
@@ -457,6 +490,89 @@ export async function probeActiveProviderKey(
   }
 }
 
+/** Tiers OSBORN_FORCE_PROVIDER may pin. 'none' is not selectable. */
+const FORCEABLE_PROVIDERS: ActiveProvider[] = ['claude', 'anthropic', 'zai', 'openrouter']
+
+/**
+ * The tier pinned by OSBORN_FORCE_PROVIDER, or null for the normal ladder.
+ * Unset, blank or unrecognised all mean null — a bad value must never be able
+ * to pin the agent onto a tier that does not exist.
+ */
+export function forcedProvider(env: NodeJS.ProcessEnv = process.env): ActiveProvider | null {
+  const raw = cleanEnvKey(env.OSBORN_FORCE_PROVIDER).toLowerCase()
+  if (raw === '') return null
+  const hit = FORCEABLE_PROVIDERS.find((p) => p === raw)
+  if (!hit) {
+    console.warn(`[auth-fallback] ignoring unrecognised OSBORN_FORCE_PROVIDER=${raw} (expected one of ${FORCEABLE_PROVIDERS.join('|')})`)
+    return null
+  }
+  return hit
+}
+
+/**
+ * Re-resolve the auth backend after a live credential or routing change (a
+ * /secrets write from the admin dashboard).
+ *
+ * Why this exists: applyAuthFallback() ran ONCE at bootstrap, so rotating a key
+ * mid-flight changed the key but not the tier, base URL or model slots — the
+ * agent kept talking to whatever provider it booted on. Writing a new
+ * OPENROUTER_API_KEY looked like it worked and did nothing.
+ *
+ * Any redirect this module installed is undone first so the ladder is evaluated
+ * from the real credentials, NOT from a previous tier's leftovers.
+ *
+ * The caller passes a snapshot taken by captureAuthBackend() BEFORE it wrote the
+ * new values. That ordering is load-bearing: at a tier with no redirect (a plain
+ * ANTHROPIC_API_KEY), the key itself is the only record of the backend, so a
+ * snapshot taken afterwards already contains the NEW key and a rotation would
+ * read as "no change" — leaving the live subprocess on the revoked one.
+ *
+ * Returns the tier before and after; `changed` tells the caller whether live
+ * sessions need requestAuthRestart() to pick the new backend up.
+ */
+export function captureAuthBackend(provider: ActiveProvider): AuthBackendSnapshot {
+  return { provider, signature: backendSignature() }
+}
+
+/** The backend as it stood BEFORE a write. See captureAuthBackend. */
+export interface AuthBackendSnapshot { provider: ActiveProvider; signature: string }
+
+export function reresolveAuthBackend(before: AuthBackendSnapshot): { before: ActiveProvider; after: ActiveProvider; changed: boolean } {
+  // Same unwind as a real Claude sign-in, minus the ANTHROPIC_API_KEY delete:
+  // on this path that key may be the one the operator just set.
+  clearAuthFallbackIfActive({ keepApiKey: true })
+  const after = applyAuthFallback()
+  const changed = after !== before.provider || backendSignature() !== before.signature
+  console.log(`[auth-fallback] re-resolved after a live change: ${before.provider} -> ${after}${changed ? ' (restart needed)' : ' (no change)'}`)
+  return { before: before.provider, after, changed }
+}
+
+/**
+ * Everything a spawned SDK subprocess reads at cold start. Compared before and
+ * after a re-resolve so a same-tier change (e.g. only the OpenRouter model
+ * moved) still counts as changed and triggers the restart.
+ */
+function backendSignature(): string {
+  return [
+    process.env.ANTHROPIC_BASE_URL ?? '',
+    process.env.ANTHROPIC_MODEL ?? '',
+    process.env.ANTHROPIC_SMALL_FAST_MODEL ?? '',
+    process.env.CLAUDE_CODE_SUBAGENT_MODEL_FORCE ?? '',
+    process.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS ?? '',
+    // The credential VALUES, not merely whether one is present. Rotating a key
+    // without changing tier (a new OPENROUTER_API_KEY while still on OpenRouter,
+    // or a replacement ANTHROPIC_API_KEY) leaves presence identical, so a
+    // presence-only signature reports changed=false, skips requestAuthRestart()
+    // and leaves the live subprocess using the REVOKED key — the exact failure
+    // this re-resolve exists to prevent.
+    //
+    // This string is built, compared and dropped inside this function's caller.
+    // It is never logged, returned or serialised; keep it that way.
+    process.env.ANTHROPIC_AUTH_TOKEN ?? '',
+    process.env.ANTHROPIC_API_KEY ?? '',
+  ].join('|')
+}
+
 /**
  * Clear the fallback redirect (z.ai house pass or OpenRouter) — but ONLY if
  * applyAuthFallback() set it. Called from the auth onComplete path so a user who later finishes real
@@ -465,8 +581,13 @@ export async function probeActiveProviderKey(
  *
  * Returns true iff a fallback was active and has now been cleared — callers use
  * this to decide whether a running session needs a (deferred) restart.
+ *
+ * `keepApiKey` is for the live re-resolve path (reresolveAuthBackend), where the
+ * ANTHROPIC_API_KEY currently in process.env may be the one an operator just
+ * wrote rather than the '' this module forced for a redirect. Everywhere else
+ * the default stands: a real Claude sign-in wants it gone.
  */
-export function clearAuthFallbackIfActive(): boolean {
+export function clearAuthFallbackIfActive(opts: { keepApiKey?: boolean } = {}): boolean {
   if (!fallbackTierActive) return false
   delete process.env.ANTHROPIC_BASE_URL
   delete process.env.ANTHROPIC_AUTH_TOKEN
@@ -476,7 +597,7 @@ export function clearAuthFallbackIfActive(): boolean {
   restoreModelEnv()
   // Was forced to '' for the OpenRouter redirect; unset so the real OAuth
   // token path (CLAUDE_CODE_OAUTH_TOKEN) is used cleanly.
-  delete process.env.ANTHROPIC_API_KEY
+  if (!opts.keepApiKey) delete process.env.ANTHROPIC_API_KEY
   // Clear the sub-agent model pins too — otherwise a later real-Claude login
   // leaves every named sub-agent forced onto FALLBACK_MODEL. FORCE especially
   // must be unset so the per-agent sonnet/opus fields take effect again.
@@ -486,7 +607,9 @@ export function clearAuthFallbackIfActive(): boolean {
   // to the house z.ai pass instead of the user's own pay-per-use providers.
   delete process.env.OSBORN_DEMO_PASS
   fallbackTierActive = false
-  console.log('[auth-fallback] real Claude login completed — cleared fallback redirect')
+  console.log(opts.keepApiKey
+    ? '[auth-fallback] cleared fallback redirect for a live re-resolve'
+    : '[auth-fallback] real Claude login completed — cleared fallback redirect')
   return true
 }
 

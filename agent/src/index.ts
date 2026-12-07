@@ -63,7 +63,7 @@ import { isSafeArtifactPath } from './lib/safe-artifact-path.js'
 import { cleanupHousekeeping } from './housekeeping.js'
 import { createSTT, createTTS, voiceProviderFault } from './voice-io.js'
 import { listPackets } from './task-packet.js'
-import { foldCredits, readCredits } from './credit-ledger.js'
+import { appendCredits, foldCredits, planAllocation, readCredits } from './credit-ledger.js'
 import { createClaudeLLM, NAMED_AGENTS, applyTurbo, requestAuthRestart, NO_CREDIT_SETTINGS } from './claude-llm.js'
 import { matchRepos } from './repo-match.js'
 import { SOURCES, loadCatalog, findEntry, installSkill, agentDraft, recommend, skillProvenance, installedIds, findUpdates } from './store-catalog.js'
@@ -71,10 +71,10 @@ import { readProjectBacklog, setBacklogState } from './project-backlog.js'
 import { parseUserAgents, mergeAgents, describeAgents, describeRoles, coreRole, AGENT_LIMITS, storeWriteRefusal, storeWriteOriginAllowed, coreSkillNames, PLUGIN_DIR, OSBORN_PLUGINS, skillForkedFrom, forkSkill, removeUserSkill, addUserSkill, readUserSkill, parseFrontMatter, skillHeading, storeName, type AgentDef, type Role } from './agent-store.js'
 import { clearPipelineFastBrainSession, prewarmBM25Index, probeFastBrain, fastBrainModelStatus } from './pipeline-fastbrain.js'
 import type { FastBrainPanelResult } from './pipeline-direct-llm.js'
-import { ensureClaudeAuth, applyAuthFallback, replayInFlightAuth, startClaudeAuthOnDemand, isOnDemandAuthInFlight, probeActiveProviderKey, type ActiveProvider, type KeyHealthEntry } from './claude-auth.js'
+import { ensureClaudeAuth, applyAuthFallback, replayInFlightAuth, startClaudeAuthOnDemand, isOnDemandAuthInFlight, probeActiveProviderKey, reresolveAuthBackend, captureAuthBackend, FALLBACK_MODEL_KEY_VARS, type ActiveProvider, type AuthBackendSnapshot, type KeyHealthEntry } from './claude-auth.js'
 import { statusManager } from './status-manager.js'
 import { outboundText } from './follow-through-client.js'
-import { loopIds, noticeThrottled, pendingPoints, appendLoopRecord, appendQueuedLoop, markQueuedStarted, pendingDeliveries, staleWork, expiredWork, interruptedWork, readLoopRecords, workLedgerEnabled } from './loops-ledger.js'
+import { loopIds, noticeThrottled, pendingPoints, appendLoopRecord, appendQueuedLoop, markQueuedStarted, pendingDeliveries, staleWork, expiredWork, interruptedWork, readLoopRecords, repoFromCwd, workLedgerEnabled } from './loops-ledger.js'
 import { makeOfferer } from './loops-offer.js'
 import { decideNextSession, planSwitch, resolveSessionCwd, keepNonConversationItems, recoverySessionId as pickRecoverySessionId, warmParkKey, sessionMessagesDir, createSwitchGuard, scanSlugCwd, connectWorkingDir } from './session-switch.js'
 import { confirmGate, dryRunKey, REWIND_PREVIEW_TTL_MS, type RewindPreviewed } from './rewind-confirm.js'
@@ -98,12 +98,12 @@ import { startWatchGateway } from './watch-gateway.js'
 import { noiseGate, isShhCue } from './noise-gate.js'
 import { installDuck, DUCK_LEVEL, duckRestoreMs } from './duck.js'
 import { meetingAddressing, isRoutableTarget } from './meeting-addressing.js'
-import { listSecretStatus, setSecrets, deleteSecret } from './secrets-store.js'
+import { listSecretStatus, setSecrets, deleteSecret, hydrateSecretsIntoEnv } from './secrets-store.js'
 import { AGENT_SELF_IDENTITY, CONNECT_ROOM_MAX_BODY, PHONE_ACTION_TYPES, PHONE_KEYPAD_APPROVALS_ENABLED, PHONE_TOOLS_ENABLED, checkControlSender, handlePhoneKeypad, isPhoneCallLive, isViewerIdentity, MEETING_CANVAS_IDENTITY, roomOccupants, VIEWER_IDENTITY_PREFIX, isPhoneRoomName, phoneAnswerAllowed, phoneRequestRoute, planConnectRoom, readBodyCapped, resolveJoin, userIdFromMetadata } from './data-sender-auth.js'
-import { SlotRegistry, buildSlotEnv, capError, cleanUpSlotOnFailure, type SessionSlot as SlotRecord } from './slot-manager.js'
+import { SlotRegistry, buildSlotEnv, cleanUpSlotOnFailure, type SessionSlot as SlotRecord } from './slot-manager.js'
 import { PHONE_CODE_HANGUP_GRACE_MS, PHONE_CODE_TIMEOUT_MS, addCodeDigit, checkPhoneCode, heldCode, isPhoneLinePlayer as isLinePlayer, offerPhoneCode, phoneCallerAdmission, phoneCodeAction, removePhoneCaller } from './phone-code.js'
 import { alwaysScope, answerPending, answerPendingWithoutId, approvalModeAnnouncement, approvalModeLabel, autoApproval, describePermission, isAlwaysAllowed, isApprovalMode, newSessionAllows, phoneApprovalPrompt, speakablePermission, type ApprovalMode, type PermissionAnswer } from './approval-policy.js'
-import { filingRepo, sweepDue } from './loops-flush.js'
+import { filingOffer, filingRepo, sweepDue } from './loops-flush.js'
 import { filerApiKey, filerDailyCap } from './issue-filer.js'
 import { matchFilingCommand, planFiling, filingAnswer, sayFilingChanged, noRepoNotice, type FilingPending } from './filing-voice.js'
 import { isFilingQuestion, sayFiling, matchVoiceAction, phoneMayChangeMode, promptHeard, sayBlocked, sayModeChanged, sayOutputs, saySessions, sayStatus, saySwitchOutcome, type SessionChoice, type VoiceAction } from './phone-voice-actions.js'
@@ -394,7 +394,10 @@ let canvasKey: string | null = null
 // The live project folder (set in main), for routes that act on the focused project (#685).
 let projectDirHook: (() => string) | null = null
 /** Whether the project files to GitHub and where: the follow-through route's own target (`filingRepo`). */
-const filingState = (cwd: string) => ({ on: projectModeOf(cwd) === 'public', ...filingRepo(cwd), ...(filerDailyCap() && !filerApiKey() ? { blocked: 'no-key' as const } : {}) })
+const filingState = (cwd: string) => {
+  const offer = filingOffer(cwd)
+  return { on: projectModeOf(cwd) === 'public', ...filingRepo(cwd), ...(offer ? { offer } : {}), ...(filerDailyCap() && !filerApiKey() ? { blocked: 'no-key' as const } : {}) }
+}
 /**
  * The one writer of a project's filing setting (Settings route, the Privacy picker, voice): a {repo} links and turns
  * filing on, a {mode} sets it, and public with no repo to file to is refused.
@@ -404,8 +407,10 @@ function applyProjectFiling(dir: string, c: { mode: ProjectMode } | { repo: stri
     if (!isRepoSlug(c.repo)) return { ok: false, status: 400, error: 'repo must look like owner/name' }
     if (!writeProjectMode(dir, 'public', undefined, undefined, c.repo)) return { ok: false, status: 500, error: 'config.yaml could not be written' }
   } else {
-    if (c.mode === 'public' && !filingState(dir).repo) return { ok: false, status: 409, error: 'no repo to file to: confirm one first' }
-    if (!writeProjectMode(dir, c.mode)) return { ok: false, status: 500, error: 'config.yaml could not be written' }
+    // Public with no link: the folder's own origin is the offered repo, and this yes confirms it (saved as the link).
+    const offered = c.mode === 'public' ? filingState(dir) : undefined
+    if (offered && !offered.repo && !offered.offer) return { ok: false, status: 409, error: 'no repo to file to: confirm one first' }
+    if (!writeProjectMode(dir, c.mode, undefined, undefined, offered && !offered.repo ? offered.offer : undefined)) return { ok: false, status: 500, error: 'config.yaml could not be written' }
   }
   console.log(`🕶️ Project filing: ${JSON.stringify(filingState(dir))}`)
   return { ok: true }
@@ -456,6 +461,51 @@ function startKeyHealthProbe(): void {
       console.log(`${entry.status === 'ok' ? '✅' : '⚠️'} [key-health] ${entry.provider} self-test: ${entry.status}`)
     })
     .catch(() => { /* probe is best-effort — never breaks the session */ })
+}
+
+/**
+ * Re-resolve the model backend after a live /secrets write, and make the change
+ * actually reach running sessions.
+ *
+ * Three things have to happen together, which is why they live in one helper:
+ *   1. re-run the tier ladder, because setSecrets() only touched process.env and
+ *      the base URL / model slots were resolved once at bootstrap;
+ *   2. bump the auth generation, because a live SDK subprocess inherited the old
+ *      env at spawn and would keep talking to the previous provider until it is
+ *      cold-started (requestAuthRestart defers that to the next idle turn, so a
+ *      turn that is mid-stream is never cut off);
+ *   3. refresh the /health badge and re-run the key self-test, so the UI names
+ *      the provider that is now answering rather than the one we left.
+ *
+ * `touched` is the set of keys the write actually changed; a write that touches
+ * no routing key (e.g. RECALL_REGION alone) does nothing here.
+ */
+function applyRoutingChange(touched: string[], before: AuthBackendSnapshot): { provider: ActiveProvider | null; restartScheduled: boolean } {
+  // FALLBACK_MODEL_KEY_VARS is the existing registry of keys that decide which
+  // backend answers; a write to any of them needs a re-resolve. (Only the
+  // /secrets-writable subset can ever appear in `touched`.)
+  if (!touched.some((k) => (FALLBACK_MODEL_KEY_VARS as readonly string[]).includes(k))) {
+    return { provider: agentActiveProvider, restartScheduled: false }
+  }
+  // Re-read the keys from the volume store FIRST. A redirect tier forces
+  // ANTHROPIC_API_KEY='' into process.env (a set key bypasses ANTHROPIC_AUTH_TOKEN),
+  // so without this, un-pinning a provider re-runs the ladder against that '' and
+  // strands the user's own Anthropic key until the next reboot. The store is the
+  // authoritative copy and setSecrets has already written any new value into it,
+  // so this restores the real key without clobbering a freshly written one.
+  hydrateSecretsIntoEnv()
+  const { after, changed } = reresolveAuthBackend(before)
+  // 'none' is an internal "no backend resolved" value, not a provider name — the
+  // bootstrap normalises it to null for exactly this reason, and /health +
+  // agent_ready would otherwise render a literal "none" pill.
+  agentActiveProvider = after === 'none' ? null : after
+  if (changed) {
+    requestAuthRestart()
+    startKeyHealthProbe()
+  }
+  // The normalised value, so this can never emit the literal 'none' where the
+  // early-return branch above emits null.
+  return { provider: agentActiveProvider, restartScheduled: changed }
 }
 
 // ── IDE reverse-proxy (module scope — shared between startApiServer + main) ──
@@ -1076,11 +1126,25 @@ function startApiServer(workingDir: string, port: number): void {
     }
 
     if (req.method === 'GET' && url.pathname === '/credits') {
-      // Donation credits (#570): the balance and per-donation ledger folded from the focused project's log (creditsFile, under $OSBORN_HOME). Read-only; nothing writes the log yet (no payment webhook).
+      // Donation credits (#570): the balance and per-donation ledger folded from the focused project's log (creditsFile, under $OSBORN_HOME). GET reads; POST (below) only sets credit aside. Nothing writes `donate` yet (no payment webhook).
       if (unauthorized() || storeRefused(true)) return
       const { entries, refused } = readCredits(projectDirHook?.() ?? workingDir)
       const state = foldCredits(entries)
       return reply(200, refused ? { ...state, errors: [`credit log ${refused}`] } : state)
+    }
+
+    if (req.method === 'POST' && url.pathname === '/credits') {
+      // Set a donation's unallocated credit aside for a route, or split it by percent (#565). Only `allocate` is written here: a `donate` comes from the payment webhook alone.
+      if (unauthorized() || storeRefused()) return
+      let body: any
+      try { body = JSON.parse((await readBodyCapped(req.iterator({ destroyOnReturn: false }), 4096)) ?? '') } catch { return reply(400, { error: 'bad request' }) }
+      const dir = projectDirHook?.() ?? workingDir
+      const { entries, refused } = readCredits(dir)
+      if (refused) return reply(409, { error: `credit log ${refused}` })
+      const plan = planAllocation(entries, body ?? {})
+      if ('error' in plan) return reply(400, { error: plan.error })
+      try { appendCredits(dir, plan.entries) } catch { return reply(500, { error: 'credit log could not be written' }) }
+      return reply(200, foldCredits([...entries, ...plan.entries]))
     }
 
     if (req.method === 'GET' && url.pathname === '/maintainer-runs') {
@@ -2108,10 +2172,16 @@ function startApiServer(workingDir: string, port: number): void {
               res.end(JSON.stringify({ error: 'Body must be a JSON object of { KEY: value }' }))
               return
             }
+            // Snapshot BEFORE the write — see reresolveAuthBackend.
+            const before = captureAuthBackend(agentActiveProvider ?? 'none')
             const result = setSecrets(parsed as Record<string, unknown>)
             console.log(`🔑 /secrets POST — set:[${result.set.join(',')}] deleted:[${result.deleted.join(',')}] rejected:[${result.rejected.join(',')}]`)
+            // setSecrets only mirrored values into process.env. The tier, base
+            // URL and model slots were resolved once at bootstrap, so without
+            // this a newly written provider is stored and never actually used.
+            const routing = applyRoutingChange([...result.set, ...result.deleted], before)
             res.writeHead(200, { 'Content-Type': 'application/json' })
-            res.end(JSON.stringify({ ...result, secrets: listSecretStatus() }))
+            res.end(JSON.stringify({ ...result, ...routing, secrets: listSecretStatus() }))
           } catch {
             res.writeHead(400, { 'Content-Type': 'application/json' })
             res.end(JSON.stringify({ error: 'Invalid JSON body' }))
@@ -2122,10 +2192,18 @@ function startApiServer(workingDir: string, port: number): void {
 
       if (req.method === 'DELETE') {
         const key = url.searchParams.get('key') ?? ''
+        const before = captureAuthBackend(agentActiveProvider ?? 'none')
         const existed = deleteSecret(key)
         console.log(`🔑 /secrets DELETE ${key} — ${existed ? 'removed' : 'not present / not allowed'}`)
+        // Removing a key can demote the tier (e.g. dropping ANTHROPIC_API_KEY
+        // hands the machine to OpenRouter), so it re-resolves exactly like a set.
+        // Keyed on the key, NOT on `existed`: deleteSecret clears process.env for
+        // any allowlisted key but reports only whether the VOLUME STORE held one,
+        // so a key that came from the Fly machine env is deleted from the live env
+        // and still reports existed=false. applyRoutingChange ignores non-routing keys.
+        const routing = applyRoutingChange([key], before)
         res.writeHead(200, { 'Content-Type': 'application/json' })
-        res.end(JSON.stringify({ deleted: existed, key, secrets: listSecretStatus() }))
+        res.end(JSON.stringify({ deleted: existed, key, ...routing, secrets: listSecretStatus() }))
         return
       }
 
@@ -3558,7 +3636,10 @@ async function main() {
   // The hub's `dispatch` tool (dispatch.ts, dispatch-tool.ts): an in-process MCP tool, so a call is structured
   // input that the permission dialog describes as it will run. Not in allowedTools, so canUseTool and the
   // approval mode apply. Handed to the hub's ClaudeLLM as `hubTools` (createDirectSession); a slot gets none.
-  async function dispatchByName(project: string, instruction: string): Promise<string> {
+  const LOOP_WAITS = 'Waiting for a free background seat.'
+  const dispatchByName = (project: string, instruction: string): Promise<string> => dispatchTo(project, instruction, false)
+  // `fromLoop`: at the slot cap the item is not saved again (it is already queued): the loop gets LOOP_WAITS and gives its try back.
+  async function dispatchTo(project: string, instruction: string, fromLoop: boolean): Promise<string> {
     if (!dispatchFieldsOk(project, instruction)) return 'Not sent: project and instruction must be plain text with no control characters.'
     invalidateSessionListCache()  // the cache can be minutes old and the live-elsewhere check compares mtimes
     const pick = resolveDispatchTarget(project.trim(), await listAllClaudeSessions(1000), {
@@ -3567,6 +3648,7 @@ async function main() {
     if (!pick.ok && pick.reason !== 'cap') return `Not sent: ${pick.error}`
     const cwd = await resolveCwdForSession(pick.sessionId, pick.cwd)
     if (!cwd) return `Not sent: the ${pick.project} session's folder is gone.`
+    if (!pick.ok && fromLoop) return LOOP_WAITS
     if (!pick.ok) return `Not sent: ${pick.error}${keepQueued(pick.sessionId, cwd, instruction.trim(), pick.project)}`
     const sent = await dispatchToSlot(pick.sessionId, instruction.trim(), { cwd, report: { project: pick.project } })
     return sent.ok ? `Sent to ${pick.project}. Its result comes back as a notification.` : `Not sent: ${sent.error}`
@@ -3579,7 +3661,7 @@ async function main() {
   const FOUNDER_GAP_MS = 10 * 60_000
   const founderClient = (): ReturnType<typeof frontendFounderClient> | null => {
     const cwd = (currentLLM as any)?.workingDirectory as string | undefined
-    const repo = cwd ? filingRepo(cwd).repo : undefined
+    const repo = cwd ? filingRepo(cwd).repo ?? repoFromCwd(cwd) : undefined
     return repo ? frontendFounderClient(osbornFrontendUrl(), process.env.OSBORN_SYNC_TOKEN, repo, fetch, (d) => console.warn(`⚠️ [founder-queue] ${d}`)) : null
   }
   const founderAnswers = new FounderAnswers(
@@ -3625,16 +3707,13 @@ async function main() {
       // The approval mode decides, as for any tool call (an MCP call is a high tier: only allow-all approves it).
       const auto = autoApproval(approvalMode, 'mcp__dispatch__send', {}, (currentLLM as any)?.workingDirectory)
       if (!auto.approve) return
-      // Items wait because the cap was full: no free seat, no try spent (and no duplicate queued record).
-      // This also holds back an item whose own project already has an idle slot (dispatch would admit it at the cap): it waits for a free seat too.
-      // (A slot can still fill during dispatchByName's awaits: rare; the item then goes back through keepQueued.)
-      if (capError(slots.size, slots.max)) return
       const next = queuedOfferer.takeForLoop()
       if (!next) return
       const input = { project: next.project, instruction: next.instruction }
       loopSentAt.push(now)
-      void dispatchByName(next.project, next.instruction).then((r) => {
+      void dispatchTo(next.project, next.instruction, true).then((r) => {
         console.log(`🔁 [BACKLOG-LOOP] ${next.project}: ${r}`)
+        if (r === LOOP_WAITS) { queuedOfferer.refundLoopTry(next.project, next.instruction); return }
         if (r.startsWith('Not sent')) void sendToFrontend({ type: 'system', text: `Backlog loop: ${r}` })
         else void sendToFrontend({ type: 'permission_auto_approved', requestId: `backlog-loop-${now}`, toolName: 'mcp__dispatch__send', input, description: `Backlog loop sent a queued item to ${next.project}`, diff: '', mode: approvalMode, tier: auto.tier })
       }).catch((err) => {

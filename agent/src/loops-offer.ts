@@ -18,14 +18,19 @@ type Held = { k: string; cwd: string; project: string; instruction: string; offe
 export function makeOfferer(deps: { hubIdle: () => boolean; now?: () => number }) {
   const items = new Map<string, Held>()
   /** False once the user dismissed, closed or filed the item in the backlog: it is then neither offered nor sent. */
-  const open = (i: Held) => !i.cwd || isQueuedOpen(i.cwd, i.project, i.instruction)
+  const open = (i: Held) => isQueuedOpen(i.cwd, i.project, i.instruction)
   const now = deps.now ?? Date.now
   const key = (project: string, instruction: string) => queuedLoopRecord(instruction, project).id!
   return {
-    /** Remember an item this process queued, with its full (already validated) instruction. `typed`: the user's own words. */
-    add(project: string, instruction: string, typed = false, cwd = ''): void {
+    /** Remember an item this process queued in the project folder `cwd`, with its full (already validated) instruction. `typed`: the user's own words. */
+    add(project: string, instruction: string, typed: boolean, cwd: string): void {
       const k = key(project, instruction)
       if (dispatchFieldsOk(project, instruction) && !items.has(k)) items.set(k, { k, cwd, project, instruction: instruction.trim(), offers: 0, last: -Infinity, source: typed ? 'explicit' : 'inferred', at: new Date(now()).toISOString(), tries: 0 })
+    },
+    /** A loop send did not happen (no free seat): give the try back and let the hub offer it again. */
+    refundLoopTry(project: string, instruction: string): void {
+      const i = items.get(key(project, instruction))
+      if (i) { i.tries = Math.max(0, i.tries - 1); i.last = -Infinity }
     },
     /** The hub sent it: stop offering. */
     started(project: string, instruction: string): void { items.delete(key(project, instruction)) },

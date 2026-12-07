@@ -257,3 +257,38 @@ export function unsentNotice(queue: readonly QueuedText<unknown>[]): string | nu
   const n = queue.length
   return `${n === 1 ? 'Your message was' : `${n} messages were`} not sent: the agent could not be reached. The text is back in the composer.`
 }
+
+/**
+ * ICE transport for the next join. 'blocked' = stop trying.
+ */
+export type JoinTransport = 'default' | 'relay' | 'blocked'
+
+/**
+ * Transport escalation for a join whose signalling connects but whose media
+ * path never does: the server sees the participant and reads its metadata, no
+ * track or data message ever arrives, and the join drops at LiveKit's 15s
+ * peerConnectionTimeout. Another identical try cannot clear that, so the first
+ * dead join forces ICE through TURN over TLS/443, the port such networks leave
+ * open. Relay keeps the server's TURN credentials — livekit-client merges them
+ * unless the app set `rtcConfig.iceServers`, which RELAY_ONLY does not
+ * (livekit-client.esm.mjs:22167) — so only a deployment with no TURN at all
+ * pays an attempt for nothing.
+ *
+ * One try settles it: TURN either routes or it does not. Stopping there is also
+ * what lets a session that was live before it moved onto a blocking network
+ * reach the message, instead of spending the rejoin budget and being bounced.
+ */
+export function joinTransport(deadJoins: number): JoinTransport {
+  if (deadJoins <= 0) return 'default'
+  if (deadJoins === 1) return 'relay'
+  return 'blocked'
+}
+
+/**
+ * What to say when neither transport worked. Names the layer that failed and
+ * what the user can change, instead of another Reconnect that cannot land. It
+ * stops at what this code can see: a ready-less join also covers a machine that
+ * never arrived, so the message describes the audio link, not a cause.
+ */
+export const MEDIA_BLOCKED_MESSAGE =
+  'The audio connection could not be opened — on the direct path or the relayed one. Try a different Wi-Fi or mobile network, or a VPN, then press Retry.'
