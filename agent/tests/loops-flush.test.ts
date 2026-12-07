@@ -11,7 +11,7 @@ process.env.HOME = home // the saved project mode is read from ~/.osborn/config.
 const cwd = join(home, 'proj')
 mkdirSync(cwd, { recursive: true })
 const L = await import('../src/loops-ledger.js')
-const { flushSession, filingRepo, sweepDue, sweepable } = await import('../src/loops-flush.js')
+const { flushSession, filingRepo, filingOffer, sweepDue, sweepable } = await import('../src/loops-flush.js')
 const { readPublicSince, ignoredModeReason } = await import('../src/config.js')
 const { acquireLock, releaseLock } = await import('../src/content/lens-paths.js')
 
@@ -32,7 +32,7 @@ const routeStub = (mode: 'ok' | 'fail' = 'ok') => (async (_url: string, init: an
     : { key: i.key, action: 'held' })
   return new Response(JSON.stringify({ results }), { status: 200 })
 }) as unknown as typeof fetch
-const deps = (extra: any = {}) => ({ publicSince: () => '2000-01-01T00:00:00.000Z', syncToken: 'tok-0123456789abcdef', frontendUrl: 'https://f', repoFor: () => 'o/r', fetchFn: routeStub(), filerCap: null, ...extra })
+const deps = (extra: any = {}) => ({ publicSince: () => '2000-01-01T00:00:00.000Z', syncToken: 'tok-0123456789abcdef', frontendUrl: 'https://f', repoFor: () => 'o/r', linkedRepo: () => undefined, fetchFn: routeStub(), filerCap: null, ...extra })
 
 function seed(sid: string) {
   L.appendLoopRecord(sid, cwd, { kind: 'prompt', text: 'remind me to ship', origin: 'user_mic', fg: true })
@@ -165,10 +165,26 @@ await t('no origin: the repo the user confirmed (#685) is used before the defaul
   assert.deepEqual([sent[0].repo, r.via], ['o/linked', 'link'])
 })
 
-await t('filingRepo (#685): origin, then link, then default; none is empty', () => {
-  assert.deepEqual(filingRepo(cwd, { repoFor: () => 'o/r', linkedRepo: () => 'o/l' }), { repo: 'o/r', via: 'origin' })
+await t('filingRepo (#685): link, then origin, then default; none is empty', () => {
+  assert.deepEqual(filingRepo(cwd, { repoFor: () => 'o/r', linkedRepo: () => 'o/l' }), { repo: 'o/l', via: 'link' })
   assert.deepEqual(filingRepo(cwd, { repoFor: () => undefined, linkedRepo: () => 'o/l', defaultRepo: 'o/d' }), { repo: 'o/l', via: 'link' })
   assert.deepEqual(filingRepo(cwd, { repoFor: () => undefined, linkedRepo: () => undefined, defaultRepo: 'o/d' }), { repo: 'o/d', via: 'default' })
+})
+
+await t('filingRepo (#841): an incognito origin with no link files nothing; a link wins; a public one files to the origin', async () => {
+  assert.deepEqual(filingRepo(cwd, { repoFor: () => 'o/r', linkedRepo: () => undefined, publicSince: () => undefined }), {})
+  assert.deepEqual(filingRepo(cwd, { repoFor: () => 'o/r', linkedRepo: () => 'o/r' }), { repo: 'o/r', via: 'link' })
+  assert.deepEqual(filingRepo(cwd, { repoFor: () => 'o/r', linkedRepo: () => undefined, publicSince: () => '2026-01-01T00:00:00Z' }), { repo: 'o/r', via: 'origin' })
+  L.appendLoopRecord('s-nolink', cwd, { kind: 'ask', id: L.loopIds.ask('remind me nolink'), text: 'remind me nolink', source: 'explicit', origin: 'user_mic', fg: true })
+  const r = await flushSession('s-nolink', cwd, deps({ linkedRepo: () => undefined }))
+  assert.equal(r.status, 'done')
+})
+
+await t('filingOffer (#841): an origin with no link; never with a link or without an origin', () => {
+  assert.equal(filingOffer(cwd, { repoFor: () => 'o/r', linkedRepo: () => undefined, publicSince: () => undefined }), 'o/r')
+  assert.equal(filingOffer(cwd, { repoFor: () => 'o/r', linkedRepo: () => 'o/l' }), undefined)
+  assert.equal(filingOffer(cwd, { repoFor: () => undefined, linkedRepo: () => undefined }), undefined)
+  assert.equal(filingOffer(cwd, { repoFor: () => 'o/r', linkedRepo: () => undefined, publicSince: () => '2026-01-01T00:00:00Z' }), undefined)
 })
 
 await t('the env default is used when no seam is given', async () => {
