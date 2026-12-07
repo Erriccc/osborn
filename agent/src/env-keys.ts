@@ -112,7 +112,13 @@ export const USER_SECRET_KEYS: string[] = [
   'OPENROUTER_API_KEY',
   'RECALL_API_KEY',
   'RECALL_REGION',
+  // NOTE: the model-routing keys (OSBORN_FORCE_PROVIDER / OSBORN_FALLBACK_MODEL)
+  // are deliberately NOT here — every key in this list is user-writable, because
+  // /secrets authenticates with the machine's sync token, which the machine's USER
+  // holds. They are set on the Fly machine config instead and read at boot; see
+  // the trust-boundary note on setMachineEnv (frontend/src/lib/machines.ts).
 ]
+
 
 /** An off-by-default feature flag: on only for on, 1 or true (any case). */
 export const envFlagOn = (value: string | undefined): boolean => /^(on|1|true)$/i.test(String(value ?? '').trim())
