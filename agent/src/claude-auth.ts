@@ -147,60 +147,46 @@ export interface ClaudeAuthHandle {
  * Token generated via `claude setup-token` on local machine.
  */
 function hasOAuthTokenEnv(): boolean {
-  const token = process.env.CLAUDE_CODE_OAUTH_TOKEN
+  const token = cleanEnvKey(process.env.CLAUDE_CODE_OAUTH_TOKEN)
   // A token the server has rejected is not a login: report signed out so the
   // fallback tier or the sign-in flow takes over instead of a silent dead end.
   return !!token && token !== revokedOAuthToken
 }
 
-/** The env token the last probe saw rejected (kept in memory only, never logged). */
+/** The env token the last probe saw rejected, and the one it saw answer (memory only, never logged). */
 let revokedOAuthToken: string | null = null
+let verifiedOAuthToken: string | null = null
 
 /**
  * Ask Anthropic whether CLAUDE_CODE_OAUTH_TOKEN really answers. Only a 401 is a
  * verdict of 'revoked'; anything ambiguous (network error, 5xx, 403, 400) returns
  * null and leaves the token trusted, so a blip never signs a user out. A token
- * that works again (re-signed in, same value) clears an earlier verdict.
+ * that works again (re-signed in, same value) clears an earlier verdict. An 'ok'
+ * is remembered per token for the process, so a reconnect does not pay again.
  */
 export async function verifyClaudeOAuthToken(
   env: NodeJS.ProcessEnv = process.env,
-  timeoutMs = 8000,
+  timeoutMs = 3000,
 ): Promise<'ok' | 'revoked' | null> {
   const token = cleanEnvKey(env.CLAUDE_CODE_OAUTH_TOKEN)
   if (!token) return null
-  try {
-    const r = await fetch('https://api.anthropic.com/v1/messages', {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'anthropic-version': '2023-06-01',
-        'anthropic-beta': 'oauth-2025-04-20',
-        authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({
-        model: 'claude-haiku-4-5',
-        max_tokens: 1,
-        messages: [{ role: 'user', content: 'hi' }],
-      }),
-      signal: AbortSignal.timeout(timeoutMs),
-    })
-    if (r.status === 401) {
-      revokedOAuthToken = token
-      return 'revoked'
-    }
-    if (classifyProbeStatus(r.status) === 'ok') {
-      if (revokedOAuthToken === token) revokedOAuthToken = null
-      return 'ok'
-    }
-    return null
-  } catch {
-    return null
+  if (token === verifiedOAuthToken) return 'ok'
+  const verdict = await probeMessages(
+    'https://api.anthropic.com',
+    { authorization: `Bearer ${token}`, 'anthropic-beta': 'oauth-2025-04-20' },
+    'claude-haiku-4-5',
+    timeoutMs,
+  )
+  if (verdict === 'expired') {
+    revokedOAuthToken = token
+    return 'revoked'
   }
-}
-
-/** Test hook: forget a stored revoked-token verdict. */
-export function resetClaudeOAuthVerdict(): void {
-  revokedOAuthToken = null
+  if (verdict === 'ok') {
+    if (revokedOAuthToken === token) revokedOAuthToken = null
+    verifiedOAuthToken = token
+    return 'ok'
+  }
+  return null
 }
 
 /**
@@ -514,29 +500,28 @@ export async function probeActiveProviderKey(
   // Nothing to test — no credential configured for the active endpoint.
   if (!authToken && !apiKey) return null
 
-  const headers: Record<string, string> = {
-    'content-type': 'application/json',
-    'anthropic-version': '2023-06-01',
-  }
   // Fallback redirects (z.ai / OpenRouter) authenticate with a bearer AUTH_TOKEN;
   // a user's own Anthropic key uses x-api-key. applyAuthFallback sets exactly one.
-  if (authToken) headers['authorization'] = `Bearer ${authToken}`
-  else headers['x-api-key'] = apiKey
+  const auth = authToken ? { authorization: `Bearer ${authToken}` } : { 'x-api-key': apiKey }
+  const verdict = await probeMessages(base, auth, cleanEnvKey(env.ANTHROPIC_MODEL), timeoutMs)
+  return verdict ? { provider, status: verdict } : null
+}
 
-  const body = JSON.stringify({
-    model: cleanEnvKey(env.ANTHROPIC_MODEL),
-    max_tokens: 1,
-    messages: [{ role: 'user', content: 'hi' }],
-  })
+/** One 1-token Anthropic Messages request; null on a network error or an ambiguous status. */
+async function probeMessages(
+  base: string,
+  authHeaders: Record<string, string>,
+  model: string,
+  timeoutMs: number,
+): Promise<'ok' | 'failed' | 'expired' | null> {
   try {
     const r = await fetch(`${base}/v1/messages`, {
       method: 'POST',
-      headers,
-      body,
+      headers: { 'content-type': 'application/json', 'anthropic-version': '2023-06-01', ...authHeaders },
+      body: JSON.stringify({ model, max_tokens: 1, messages: [{ role: 'user', content: 'hi' }] }),
       signal: AbortSignal.timeout(timeoutMs),
     })
-    const verdict = classifyProbeStatus(r.status)
-    return verdict ? { provider, status: verdict } : null
+    return classifyProbeStatus(r.status)
   } catch {
     // Network error / timeout — ambiguous, never a fabricated verdict.
     return null
@@ -1080,7 +1065,7 @@ export async function ensureClaudeAuth(
 
   // Check 3: CLI status (handles Keychain on macOS, other storage backends)
   // (A rejected env token would be echoed back by the CLI as logged in, so skip it then.)
-  const cliStatus = revokedOAuthToken && process.env.CLAUDE_CODE_OAUTH_TOKEN === revokedOAuthToken
+  const cliStatus = revokedOAuthToken && cleanEnvKey(process.env.CLAUDE_CODE_OAUTH_TOKEN) === revokedOAuthToken
     ? false
     : await checkClaudeAuthStatus()
   if (cliStatus) {

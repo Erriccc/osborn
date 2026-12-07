@@ -10,7 +10,7 @@ process.env.HOME = fakeHome
 process.env.CLAUDE_CONFIG_DIR = join(fakeHome, '.claude')
 process.env.CLAUDE_CODE_OAUTH_TOKEN = 'sk-ant-oat01-test-token'
 
-const { isClaudeAuthenticated, verifyClaudeOAuthToken, resetClaudeOAuthVerdict } = await import('../src/claude-auth.js')
+const { isClaudeAuthenticated, verifyClaudeOAuthToken } = await import('../src/claude-auth.js')
 
 const realFetch = globalThis.fetch
 const answer = (status: number | Error) => {
@@ -54,8 +54,21 @@ await t('a 200 clears the verdict', async () => {
   assert.equal(await verifyClaudeOAuthToken(), 'ok')
   assert.equal(isClaudeAuthenticated(), true)
 })
+await t('a token with a trailing newline is covered by the verdict', async () => {
+  process.env.CLAUDE_CODE_OAUTH_TOKEN = 'sk-ant-oat01-nl-token'
+  answer(401)
+  assert.equal(await verifyClaudeOAuthToken(), 'revoked')
+  process.env.CLAUDE_CODE_OAUTH_TOKEN = 'sk-ant-oat01-nl-token\n'
+  assert.equal(isClaudeAuthenticated(), false)
+})
+await t('an ok verdict is remembered and not probed again', async () => {
+  process.env.CLAUDE_CODE_OAUTH_TOKEN = 'sk-ant-oat01-memo-token'
+  answer(200)
+  assert.equal(await verifyClaudeOAuthToken(), 'ok')
+  answer(new Error('should not be called'))
+  assert.equal(await verifyClaudeOAuthToken(), 'ok')
+})
 await t('no token means nothing to verify', async () => {
-  resetClaudeOAuthVerdict()
   delete process.env.CLAUDE_CODE_OAUTH_TOKEN
   assert.equal(await verifyClaudeOAuthToken(), null)
 })
