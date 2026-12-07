@@ -430,7 +430,7 @@ for (const item of ['wire the API', 'tests', 'agent-review did not run', 'checks
   assert.equal(epicOf(its[1]), 200)
   assert.equal(epicOf({ body: 'Fixes #5' }), null)
   const r1 = relatedOf(301, { openPrs: ps, items: its, files })
-  assert.deepEqual(r1, { issues: [201], epic: 200, siblings: [302, 303], sameFiles: [{ pr: 302, files: ['a.ts'] }, { pr: 303, files: ['a.ts'] }] })
+  assert.deepEqual(r1, { issues: [201], epic: 200, siblings: [302, 303], sameFiles: [{ pr: 302, files: ['a.ts'] }, { pr: 303, files: ['a.ts'] }], filesUnread: false })
   assert.equal(relatedLine(r1), 'Related: issues #201; epic #200; sibling PRs #302, #303; same files as #302 (`a.ts`), #303 (`a.ts`).')
   assert.equal(relatedLine(relatedOf(304, { openPrs: ps, items: its, files })), 'Related: issues #998.', 'a lockfile or the changelog is not a shared file')
   assert.equal(relatedLine(relatedOf(999, { openPrs: ps })), '', 'an unknown PR is connected to nothing')
@@ -439,6 +439,8 @@ for (const item of ['wire the API', 'tests', 'agent-review did not run', 'checks
   const notes = planNotes(mo, {})
   assert.match(notes.find((n) => n.pr === 301)!.body, /\n\nWhy here: [^\n]*\n\nRelated: issues #201; epic #200; sibling PRs #302, #303; same files as/)
   assert.deepEqual(planNotes(mo, { 301: [{ id: 9, user: { login: 'github-actions[bot]' }, body: notes.find((n) => n.pr === 301)!.body, created_at: d(1) }] }).map((n) => n.pr).includes(301), false, 'same related line: no write')
+  const unread = planNotes(mergeOrder({ openPrs: ps, items: its, files: {}, checks: { s301: green } }), { 301: [{ id: 9, user: { login: 'github-actions[bot]' }, body: notes.find((n) => n.pr === 301)!.body, created_at: d(1) }] })
+  assert.equal(unread.some((n) => n.pr === 301), false, 'unread file lists leave a note that names shared files as it is')
   // Ledger: waiting rows group under their epic with the epic's other open PRs.
   const cm = { 201: [c('github-actions[bot]', 'Question for owner: which?', 3)], 202: [c('github-actions[bot]', 'Question for owner: and this?', 2)] }
   const lw = ledger({ items: its, openPrs: ps, comments: cm, checks: { s301: green }, files })
