@@ -1,10 +1,11 @@
-// /login offers the email-code sign-in (Google only after the code limit, inside EmailOtpLogin: otp-resend.test.ts); the sync skill (v5) has the email-code option.
+// /login offers the email-code sign-in (Google only after the code limit, inside EmailOtpLogin: otp-resend.test.ts) and GitHub (its own component); the sync skill (v5) has the email-code option.
 // npx tsx frontend/tests/login-and-sync-skill.test.ts
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
 const login = readFileSync(new URL('../src/app/login/page.tsx', import.meta.url), 'utf8')
-assert.ok(login.includes('<EmailOtpLogin supabase={supabase} />'), 'login offers EmailOtpLogin')
+assert.ok(login.includes('<EmailOtpLogin supabase={supabase} '), 'login offers EmailOtpLogin')
+assert.ok(login.includes('<OAuthSignInButton '), 'login offers the GitHub button')
 for (const bad of ['Continue with Google', 'Connect without account', 'signInWithOAuth', 'showEmailGate', 'demo-access']) {
   assert.ok(!login.includes(bad), `login no longer has ${bad}`)
 }

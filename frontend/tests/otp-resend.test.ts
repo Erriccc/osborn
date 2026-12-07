@@ -71,6 +71,6 @@ console.log('ok: #721 email check')
 // #519: Google is offered only once the email-code limit is hit
 assert.ok(isCodeLimitError({ status: 429 }) && isCodeLimitError({ code: 'over_email_send_rate_limit' }) && isCodeLimitError({ message: 'email rate limit exceeded' }))
 for (const err of [null, undefined, { message: 'For security purposes, you can only request this after 42 seconds.', status: 429 }, { message: 'Failed to fetch' }, { code: 'email_address_invalid' }]) assert.ok(!isCodeLimitError(err as any))
-assert.ok(/provider: 'google'/.test(src) && /codesUsedUp && \(/.test(src), 'Google button only after the limit')
-assert.ok((src.match(/signInWithOAuth/g) ?? []).length === 1, 'one OAuth call')
+assert.ok(/codesUsedUp && <OAuthSignInButton[^>]*provider="google"/.test(src), 'Google button only after the limit')
+assert.ok(!/signInWithOAuth/.test(src), 'the OAuth call lives in the shared button')
 console.log('ok: #519 Google fallback')
