@@ -149,21 +149,21 @@ function roleBehaviours(role: Role, isCore: boolean): string[] {
 
 export const AGENT_MODELS = ['inherit', 'sonnet', 'opus', 'haiku', 'fable'] as const
 export const isAgentModel = (m: unknown): m is string => typeof m === 'string' && ((AGENT_MODELS as readonly string[]).includes(m) || /^claude-/.test(m))
-/** Roles a cheap model may take over (#703). The reasoner, steward and reviewer are never routed away from Claude. */
-const ROUTABLE_ROLES = ['writer', 'tester'] as const
+/** Key for "every agent" in OSBORN_ROLE_MODELS (#703); a role key overrides it for that role. */
+const ALL_ROLES_KEY = 'all'
 
 /**
  * Parse OSBORN_ROLE_MODELS, e.g. `writer=deepseek/deepseek-v4.1-flash-1017,tester=deepseek/deepseek-v4.1-flash-1017`.
- * Only ROUTABLE_ROLES and plain model ids are kept; anything else is dropped. Empty/unset gives {} (routing off).
+ * `all=<id>` covers every agent, a role key overrides it. Only `all`, role names and plain model ids are kept; anything else is dropped. Empty/unset gives {} (routing off).
  */
-export function parseRoleModels(raw: unknown): Partial<Record<Role, string>> {
-  const out: Partial<Record<Role, string>> = {}
+export function parseRoleModels(raw: unknown): Partial<Record<Role | 'all', string>> {
+  const out: Partial<Record<Role | 'all', string>> = {}
   if (typeof raw !== 'string') return out
   for (const part of raw.split(',')) {
     const i = part.indexOf('=')
     if (i < 0) continue
     const role = part.slice(0, i).trim(), id = part.slice(i + 1).trim()
-    if ((ROUTABLE_ROLES as readonly string[]).includes(role) && /^[A-Za-z0-9][A-Za-z0-9._\/:~-]{0,100}$/.test(id || '')) out[role as Role] = id
+    if ((role === ALL_ROLES_KEY || isRole(role)) && /^[A-Za-z0-9][A-Za-z0-9._\/:~-]{0,100}$/.test(id || '')) out[role as Role | 'all'] = id
   }
   return out
 }
@@ -173,7 +173,7 @@ let roleModelsWarned = ''
  * OSBORN_ROLE_MODELS, only where it can work: ANTHROPIC_BASE_URL must name a non-Anthropic gateway and
  * CLAUDE_CODE_SUBAGENT_MODEL_FORCE must be unset (it overrides each agent's model). Otherwise logs once and returns {}.
  */
-export function roleModelsFromEnv(env: NodeJS.ProcessEnv = process.env): Partial<Record<Role, string>> {
+export function roleModelsFromEnv(env: NodeJS.ProcessEnv = process.env): Partial<Record<Role | 'all', string>> {
   const map = parseRoleModels(env.OSBORN_ROLE_MODELS)
   if (!Object.keys(map).length) return map
   const why = isAnthropicBase(env.ANTHROPIC_BASE_URL)

@@ -4,7 +4,7 @@ import { wakeUserAgent } from '@/lib/connect-agent'
 import { touchLastSeen } from '@/lib/last-seen'
 import { toUsE164 } from '@/lib/phone'
 import { createRateLimiter } from '@/lib/demo-rate-limit'
-import { textMessages, verifyChallenge, verifyMetaSignature } from '@/lib/whatsapp-inbound'
+import { askAgentForReply, sendWhatsAppText, textMessages, verifyChallenge, verifyMetaSignature } from '@/lib/whatsapp-inbound'
 
 /**
  * /api/whatsapp/webhook — Meta WhatsApp Cloud API webhook (#679, messages in).
@@ -15,7 +15,10 @@ import { textMessages, verifyChallenge, verifyMetaSignature } from '@/lib/whatsa
  * account's machine through wakeUserAgent, the path the browser and phone calls
  * use. Any other number is ignored: no reply, nothing woken.
  *
- * Not built yet: handing the text to the agent and sending its reply.
+ * The agent answers each text with one read-only turn (POST /text-turn) and the
+ * reply goes back in the same chat, inside Meta's 24-hour window the text opened.
+ * Caller ID is not proof of who types, so that turn cannot edit or run anything.
+ * Not built yet: approved templates for messages outside the window, links for long results.
  */
 
 export async function GET(request: Request) {
@@ -28,21 +31,30 @@ const waking = new Set<string>()
 // Message ids already handled (Meta redelivers until it gets a fast 200): a limit of one per id, oldest dropped past 1000.
 const seenIds = createRateLimiter({ limit: 1, windowMs: Infinity, maxKeys: 1000 })
 
-async function wakeFor(e164: string): Promise<void> {
+type Inbound = { phoneNumberId: string; from: string; text: string }
+
+async function wakeFor(e164: string, texts: Inbound[]): Promise<void> {
   if (waking.has(e164)) return
   waking.add(e164)
-  try { await wakeOnce(e164) } finally { waking.delete(e164) }
+  try { await wakeOnce(e164, texts) } finally { waking.delete(e164) }
 }
 
-async function wakeOnce(e164: string): Promise<void> {
+async function wakeOnce(e164: string, texts: Inbound[]): Promise<void> {
   const admin = serviceClient()
   if (!admin) return
   const owner = await machineForPhone(admin, e164)
   if (!owner) return
   const { userId, sandboxId, syncToken } = owner
   const r = await wakeUserAgent(userId, sandboxId, async () => syncToken, undefined, false)
-  if (r.ok) touchLastSeen(admin, userId)
-  else console.warn(`[whatsapp] could not wake the machine: ${r.reason}`)
+  if (!r.ok) { console.warn(`[whatsapp] could not wake the machine: ${r.reason}`); return }
+  touchLastSeen(admin, userId)
+  const token = process.env.META_WA_TOKEN
+  if (!token) return
+  for (const m of texts) {
+    const reply = await askAgentForReply(r.agentUrl, syncToken, m.text)
+    if (!reply) continue
+    if (!(await sendWhatsAppText(m.phoneNumberId, token, m.from, reply))) console.warn('[whatsapp] reply was refused by Meta')
+  }
 }
 
 export async function POST(request: Request) {
@@ -57,12 +69,15 @@ export async function POST(request: Request) {
   // Meta's `from` carries the country code: only 1 + 10 digits is a US number (a bare 10-digit foreign number must not read as one).
   // A delivery for another number of the same Meta app, or a message id already handled (a retry), is skipped.
   const ownNumber = process.env.META_WA_PHONE_ID
-  const senders = Array.from(new Set(textMessages(parsed)
-    .filter((m) => !ownNumber || m.phoneNumberId === ownNumber)
-    .filter((m) => !seenIds.limited(m.id))
-    .filter((m) => /^1\d{10}$/.test(m.from)).map((m) => toUsE164(m.from)).filter((n): n is string => !!n)))
-  for (const from of senders) {
-    void wakeFor(from).catch((e) => console.error(`[whatsapp] wake failed: ${(e as Error).message}`))
+  const bySender = new Map<string, Inbound[]>()
+  for (const m of textMessages(parsed)) {
+    if (ownNumber && m.phoneNumberId !== ownNumber) continue
+    if (!/^1\d{10}$/.test(m.from) || seenIds.limited(m.id)) continue
+    const e164 = toUsE164(m.from)
+    if (e164) bySender.set(e164, [...(bySender.get(e164) ?? []), { phoneNumberId: m.phoneNumberId, from: m.from, text: m.text }])
+  }
+  for (const [from, texts] of Array.from(bySender.entries())) {
+    void wakeFor(from, texts).catch((e) => console.error(`[whatsapp] wake failed: ${(e as Error).message}`))
   }
   return NextResponse.json({ ok: true })
 }

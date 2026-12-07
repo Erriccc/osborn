@@ -628,10 +628,9 @@ export function shouldRestartForAuth(
 }
 
 /**
- * Apply the model overrides to an agents roster, returning a deep copy (the input is never mutated; it is
- * returned as is when neither applies). A built-in writer/tester named in `roleModels` (#703, see
- * roleModelsFromEnv) gets that id; else turbo sets FAST_MODEL, except for the built-in steward and
- * reviewer (by core name; a fork of one is moved), which keep their own.
+ * Apply the model overrides to an agents roster, returning a copy (the input is never mutated; it is
+ * returned as is when neither applies). `roleModels` (#703, see roleModelsFromEnv) wins: a built-in
+ * agent's own role id, else `all`; else turbo sets FAST_MODEL on every agent.
  */
 export function applyTurbo(
   agents: Record<string, any>,
@@ -642,9 +641,8 @@ export function applyTurbo(
   const out: Record<string, any> = {}
   for (const [name, agent] of Object.entries(agents)) {
     const role = coreRole(name, NAMED_AGENTS)
-    const id = role ? roleModels[role] : undefined
-    out[name] = id ? { ...agent, model: id }
-      : turbo && role !== 'steward' && role !== 'reviewer' ? { ...agent, model: FAST_MODEL } : agent
+    const id = (role ? roleModels[role] : undefined) ?? roleModels.all
+    out[name] = id ? { ...agent, model: id } : turbo ? { ...agent, model: FAST_MODEL } : agent
   }
   return out
 }
@@ -973,8 +971,8 @@ export class ClaudeLLM extends llm.LLM {
   #storeUpdating: boolean = false
   #storeUpdateAgain: { sessionId: string; workingDir: string; mainOnly: boolean } | null = null
 
-  // Turbo mode — when true, the main agent and every sub-agent except the built-in steward and reviewer
-  // (see applyTurbo) run on FAST_MODEL regardless of individual model config. Default off = no-op.
+  // Turbo mode — when true, every spawned agent (main + sub-agents) runs on
+  // FAST_MODEL regardless of individual model config. Default off = no-op.
   #turbo: boolean = false
 
   // Phone call — when true, the PreToolUse hook denies every tool (talk-only
@@ -1214,8 +1212,8 @@ export class ClaudeLLM extends llm.LLM {
   }
 
   /**
-   * Enable/disable Turbo mode. When on, the main model and the sub-agents
-   * (not the built-in steward and reviewer, see applyTurbo) spawn on FAST_MODEL. Takes effect at the next query cold start.
+   * Enable/disable Turbo mode. When on, the main model and every sub-agent
+   * spawn on FAST_MODEL. Takes effect at the next query cold start.
    */
   setTurbo(on: boolean): void {
     this.#turbo = on
@@ -3431,7 +3429,7 @@ class ClaudeLLMStream extends llm.LLMStream {
         // TURBO BYPASS: when turbo is on and no custom agents were provided,
         // opts.agents is undefined — the ?? NAMED_AGENTS fallback would skip
         // the override entirely. Always go through applyTurbo
-        // so built-in agents (except the steward and reviewer) get FAST_MODEL when turbo is on.
+        // so built-in agents get FAST_MODEL when turbo is on.
         agents: applyGrounding(
           applyTurbo(this.#opts.agents ?? NAMED_AGENTS, this.#llmRef.turbo, roleModelsFromEnv()),
           this.#sessionId,
