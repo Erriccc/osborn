@@ -40,7 +40,7 @@ Decisions and why:
 ## Not built
 
 - **Ruleset on install** (`installation` events, `POST /repos/{r}/rulesets`: PR required, no force push, owner bypass): needs the App to hold `administration: write`, a permission increase only the owner can approve. The read-only guard that refuses is built.
-- Fork-PR refusal for `/agent` on a PR (one API call in the guard), the CI-retry / continue / wrap-up loop for target repos, a prompt variant without osborn-specific steps.
+- Fork-PR refusal is built (the guard compares the PR's head repo with the target); not built: the CI-retry / continue / wrap-up loop for target repos, a prompt variant without osborn-specific steps.
 - A real run on jappa-labs: needs the App webhook, secrets and the applied workflow.
 
 ## To switch on (owner)
