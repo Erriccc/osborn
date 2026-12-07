@@ -54,10 +54,14 @@ export const DST_SUFFIX = '-k'
 
 export type NameMap = Record<string, string>
 
+export function isPoolApp(name: string): boolean {
+  return name.includes('-pool-')
+}
+
 /** src app -> dst app. The namemap wins (pool apps need fresh names); sprites use the idempotent transform. */
 export function resolveDstApp(src: string, namemap: NameMap, suffix = DST_SUFFIX): string | null {
   if (namemap[src]) return namemap[src]
-  if (src.includes('-pool-')) return null
+  if (isPoolApp(src)) return null
   if (src.endsWith(suffix)) return src
   return src.replace(/-n$/, '') + suffix
 }

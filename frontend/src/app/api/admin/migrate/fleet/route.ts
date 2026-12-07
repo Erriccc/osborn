@@ -1,24 +1,26 @@
 import { NextResponse } from 'next/server'
+import { resolveDstApp } from '@/lib/org-migration'
 import { requireAdmin, AdminAuthError } from '@/lib/admin'
 import {
   DEFAULT_OPTS,
   enumerateFleet,
-  isAppName,
   liveDeps,
   parityReport,
-  pullData,
+  pullFinish,
+  pullStart,
   replicateApp,
 } from '@/lib/org-migration-fleet'
 
 /**
- * POST /api/admin/org-migration — one step of the Fly cross-org fleet move (#862, #507).
+ * POST /api/admin/migrate/fleet — one step of the Fly cross-org fleet move (#862, #507).
  *
  * Admin-only (server-side, same allowlist as /api/admin/users). Body:
  * `{ action, srcToken, dstToken, ... }`; the two Fly org tokens live only in the body, are
  * never logged and never echoed.
  *   fleet     { srcOrg }                    list source sprite and pool apps
  *   replicate { app, dstApp?, imageVer? }   app, IPs, volume, machine on the new image
- *   pull      { app, dstApp }               machine-to-machine data pull + Claude login copy
+ *   pull      { app, dstApp }               start the machine-to-machine data pull (returns `running`)
+ *   pullStatus { app, dstApp }              running | failed | ok (then the Claude login copy and parity)
  *   parity    { pairs: [{src, dst}] }       which dest apps exist
  * One app per call, so the admin page can confirm each step.
  */
@@ -56,16 +58,20 @@ export async function POST(req: Request) {
         return NextResponse.json({ apps: await enumerateFleet(deps, body.srcOrg, srcToken) })
       }
       case 'replicate': {
-        if (!isAppName(body.app)) return NextResponse.json({ error: 'app required' }, { status: 400 })
-        if (body.dstApp !== undefined && !isAppName(body.dstApp)) return NextResponse.json({ error: 'bad dstApp' }, { status: 400 })
         const imageVer = typeof body.imageVer === 'string' && /^[\w.-]+$/.test(body.imageVer) ? body.imageVer : DEFAULT_OPTS.imageVer
-        return NextResponse.json(await replicateApp(deps, tokens, body.app, { ...DEFAULT_OPTS, imageVer }, body.dstApp))
+        const dstApp = typeof body.dstApp === 'string' ? body.dstApp : undefined
+        const expected = resolveDstApp(String(body.app), {}, DEFAULT_OPTS.suffix)
+        if (dstApp && expected && dstApp !== expected) return NextResponse.json({ error: 'dstApp does not match app' }, { status: 400 })
+        return NextResponse.json(await replicateApp(deps, tokens, String(body.app), { ...DEFAULT_OPTS, imageVer }, dstApp))
       }
-      case 'pull': {
-        if (!isAppName(body.app) || !isAppName(body.dstApp)) {
-          return NextResponse.json({ error: 'app and dstApp required' }, { status: 400 })
-        }
-        return NextResponse.json(await pullData(deps, tokens, body.app, body.dstApp))
+      case 'pull':
+      case 'pullStatus': {
+        // A sprite's destination is its own name's mapping, so a typo cannot land one user's login on another's machine.
+        const app = String(body.app)
+        const expected = resolveDstApp(app, {}, DEFAULT_OPTS.suffix)
+        if (expected && body.dstApp !== expected) return NextResponse.json({ error: 'dstApp does not match app' }, { status: 400 })
+        const step = body.action === 'pull' ? pullStart : pullFinish
+        return NextResponse.json(await step(deps, tokens, app, String(body.dstApp)))
       }
       case 'parity': {
         const pairs = Array.isArray(body.pairs) ? body.pairs.slice(0, 50) : []
@@ -76,6 +82,7 @@ export async function POST(req: Request) {
     }
   } catch (err) {
     // The message names an app or a step, never a token (none is ever interpolated into one).
-    return NextResponse.json({ error: err instanceof Error ? err.message : 'failed' }, { status: 500 })
+    const message = err instanceof Error ? err.message : 'failed'
+    return NextResponse.json({ error: message }, { status: /^bad (dest )?app name/.test(message) ? 400 : 500 })
   }
 }

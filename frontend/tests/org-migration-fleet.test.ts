@@ -3,7 +3,7 @@
 // dormant machines skipped, Claude login files copied.
 import assert from 'node:assert'
 import {
-  CREDENTIAL_FILES, enumerateFleet, isAppName, newPoolAppName, pullData, replicateApp, type MigrationDeps,
+  CREDENTIAL_FILES, enumerateFleet, isAppName, newPoolAppName, pullData, pullFinish, replicateApp, type MigrationDeps,
 } from '../src/lib/org-migration-fleet'
 import { resolveDstApp } from '../src/lib/org-migration'
 
@@ -62,7 +62,8 @@ async function main() {
   // names
   assert.equal(resolveDstApp('osborn-alice-n', {}), 'osborn-alice-k')
   assert.equal(resolveDstApp('osborn-alice-k', {}), 'osborn-alice-k', 'idempotent')
-  assert.match(newPoolAppName(), /^osborn-pool-[0-9a-f]{12}$/)
+  assert.match(newPoolAppName('osborn-pool-abc123'), /^osborn-pool-[0-9a-f]{12}$/)
+  assert.equal(newPoolAppName('osborn-pool-abc123'), newPoolAppName('osborn-pool-abc123'), 'same source, same name: a rerun finds its app')
 
   // enumerate: sprites and pools, not the image app or foreign apps
   const fleet = await enumerateFleet(deps, 'myorg', SRC)
@@ -108,6 +109,20 @@ async function main() {
   const pool = await replicateApp(deps, { src: SRC, dst: DST }, 'osborn-pool-abc123')
   assert.match(pool.dst, /^osborn-pool-[0-9a-f]{12}$/)
   assert.notEqual(pool.dst, 'osborn-pool-abc123')
+  assert.equal((await replicateApp(deps, { src: SRC, dst: DST }, 'osborn-pool-abc123')).dst, pool.dst, 'rerun targets the same pool app')
+
+  // infrastructure apps and a sprite's wrong destination are refused
+  await assert.rejects(replicateApp(deps, { src: SRC, dst: DST }, 'osborn-sandbox3'), /bad app name/)
+  await assert.rejects(replicateApp(deps, { src: SRC, dst: DST }, 'osborn-alice-n', undefined, 'osborn-pool-ffffff'), /bad dest app name/)
+
+  // a rerun after a failed machine create reuses the unattached volume
+  delete dests['osborn-alice-k']
+  const spareVols: MigrationDeps = { ...deps, fly: async (m, p, t, b) => (m === 'GET' && p === '/apps/osborn-alice-k/volumes' ? { status: 200, data: [{ id: 'vol_spare', name: 'workspace', region: 'iad' }] } : deps.fly(m, p, t, b)) }
+  calls.length = 0; bodies.length = 0
+  const reused = await replicateApp(spareVols, { src: SRC, dst: DST }, 'osborn-alice-n')
+  assert.equal(reused.machines[0].volume, 'vol_spare')
+  assert.ok(!bodies.some((b) => b.path === '/apps/osborn-alice-k/volumes'), 'no second volume')
+  dests['osborn-alice-k'] = keep
 
   // pull: dormant skipped
   execs.length = 0
@@ -129,6 +144,12 @@ async function main() {
   const write = execs.find((e) => e.app === 'osborn-alice-k' && e.cmd.includes('base64 -d'))!
   assert.ok(write.cmd.includes(CREDENTIAL_FILES[0]) && write.cmd.includes('chmod 600'))
   assert.deepEqual(res.parity, { src: 7, dst: 7, equal: true })
+
+  // a failed credential write is not reported as copied
+  extracted = true
+  const noWrite: MigrationDeps = { ...deps, fly: async (m, p, t, b) => (p.endsWith('/exec') && (b as any).command[2].includes('base64 -d') ? { status: 200, data: { stdout: '', exit_code: 1 } } : deps.fly(m, p, t, b)) }
+  const failedCopy = await pullFinish(noWrite, { src: SRC, dst: DST }, 'osborn-alice-n', 'osborn-alice-k')
+  assert.deepEqual(failedCopy.credentialsCopied, [])
 
   assert.ok(isAppName('osborn-alice-n') && !isAppName('other-app') && !isAppName('osborn-x; rm'), 'only osborn fleet apps')
   await assert.rejects(pullData(deps, { src: SRC, dst: DST }, 'other-app', 'osborn-alice-k'), /bad app name/)

@@ -1,13 +1,13 @@
 /**
  * Fly cross-org fleet migration steps (#862, part of #507). Server-only; the admin routes under
- * /api/admin/org-migration/* call these. Reference: .claude/skills/org-migration/scripts/migrate.py.
+ * /api/admin/migrate/fleet call these. Reference: .claude/skills/org-migration/scripts/migrate.py.
  *
  * Every Fly call goes through an injected `FlyApi`, so a test fakes the whole API. The two org
  * tokens only travel in the request body and in Authorization headers: nothing here logs or
  * returns them.
  */
-import { randomBytes } from 'node:crypto'
-import { DST_SUFFIX, resolveDstApp } from './org-migration'
+import { createHash } from 'node:crypto'
+import { DST_SUFFIX, isPoolApp, resolveDstApp } from './org-migration'
 
 export type FlyApi = (
   method: 'GET' | 'POST' | 'DELETE',
@@ -54,13 +54,14 @@ export function isAppName(s: unknown): s is string {
   return typeof s === 'string' && APP_RE.test(s)
 }
 
-export function isPoolApp(name: string): boolean {
-  return /-pool-/.test(name)
+/** A sprite or pool app that enumerateFleet lists: never the image app, the builder or the test apps. */
+export function isFleetApp(s: unknown): s is string {
+  return isAppName(s) && (isPoolApp(s) || !EXCLUDE_APP.test(s))
 }
 
-/** Fresh pool names must match machine-pool.ts POOL_APP_NAME_RE (osborn-pool-<hex>). */
-export function newPoolAppName(): string {
-  return 'osborn-pool-' + randomBytes(6).toString('hex')
+/** Pool apps need a fresh name (machine-pool.ts POOL_APP_NAME_RE, osborn-pool-<hex>); derived from the source, so a rerun finds its own app. */
+export function newPoolAppName(src: string): string {
+  return 'osborn-pool-' + createHash('sha256').update(src).digest('hex').slice(0, 12)
 }
 
 export interface FleetApp {
@@ -79,9 +80,8 @@ export async function enumerateFleet(d: MigrationDeps, srcOrg: string, srcToken:
   const out: FleetApp[] = []
   for (const row of rows) {
     const app = String(row?.name ?? '')
-    if (!app.startsWith('osborn-') || !isAppName(app)) continue
+    if (!isFleetApp(app)) continue
     const pool = isPoolApp(app)
-    if (!pool && EXCLUDE_APP.test(app)) continue
     const ms = await listMachines(d, app, srcToken)
     const image = String(ms[0]?.config?.image ?? '')
     out.push({ app, kind: pool ? 'pool' : 'sprite', machines: ms.length, image, sandboxImage: image.includes('osborn-sandbox') })
@@ -121,9 +121,9 @@ export async function replicateApp(
   opts: MigrationOpts = DEFAULT_OPTS,
   dstOverride?: string,
 ): Promise<ReplicateResult> {
-  if (!isAppName(src)) throw new Error('bad app name')
-  const dst = dstOverride ?? (isPoolApp(src) ? newPoolAppName() : resolveDstApp(src, {}, opts.suffix))
-  if (!isAppName(dst)) throw new Error('bad dest app name')
+  if (!isFleetApp(src)) throw new Error('bad app name')
+  const dst = dstOverride ?? (isPoolApp(src) ? newPoolAppName(src) : resolveDstApp(src, {}, opts.suffix))
+  if (!isAppName(dst) || isPoolApp(dst) !== isPoolApp(src)) throw new Error('bad dest app name')
   const ms = await listMachines(d, src, t.src)
   if (!ms.length) throw new Error(`no source machines for ${src}`)
   if (!String(ms[0].config?.image ?? '').includes('osborn-sandbox')) throw new Error(`${src} runs a non-sandbox image`)
@@ -138,6 +138,10 @@ export async function replicateApp(
   if (existing.length) {
     return { src, dst, machines: existing.map((e: any) => ({ src: '', dst: e.id ?? null, volume: null })) }
   }
+  // A volume left by a rerun whose machine create failed is reused, not orphaned.
+  const dstVols = await d.fly('GET', `/apps/${dst}/volumes`, t.dst)
+  must(dstVols, `list volumes for ${dst}`)
+  const spare: any[] = (Array.isArray(dstVols.data) ? dstVols.data : []).filter((v: any) => !v.attached_machine_id)
 
   const vols = await d.fly('GET', `/apps/${src}/volumes`, t.src)
   must(vols, `list volumes for ${src}`)
@@ -151,11 +155,15 @@ export async function replicateApp(
     let volume: string | null = null
     if (cfg.mounts?.length) {
       const size = byId.get(cfg.mounts[0].volume)?.size_gb ?? 20
-      const v = await d.fly('POST', `/apps/${dst}/volumes`, t.dst, {
-        name: cfg.mounts[0].name ?? 'workspace', size_gb: size, region, encrypted: true,
-      })
-      must(v, `create volume for ${dst}`)
-      volume = v.data?.id ?? null
+      const name = cfg.mounts[0].name ?? 'workspace'
+      const at = spare.findIndex((v) => v.name === name && (!v.region || v.region === region))
+      if (at >= 0) {
+        volume = spare.splice(at, 1)[0].id ?? null
+      } else {
+        const v = await d.fly('POST', `/apps/${dst}/volumes`, t.dst, { name, size_gb: size, region, encrypted: true })
+        must(v, `create volume for ${dst}`)
+        volume = v.data?.id ?? null
+      }
       if (!volume) throw new Error(`volume create failed for ${dst}`)
       for (const mt of cfg.mounts) mt.volume = volume
     }
@@ -189,7 +197,8 @@ async function exec(
   const m = workspaceMachine(await listMachines(d, app, token))
   if (!m) return { stdout: '', exitCode: 1 }
   const r = await d.fly('POST', `/apps/${app}/machines/${m.id}/exec`, token, { command: ['sh', '-c', cmd], timeout })
-  return { stdout: String(r.data?.stdout ?? ''), exitCode: r.data?.exit_code ?? null }
+  if (r.status < 200 || r.status >= 300) return { stdout: '', exitCode: null }
+  return { stdout: String(r.data?.stdout ?? ''), exitCode: r.data?.exit_code ?? 0 }
 }
 
 async function sourceSyncToken(d: MigrationDeps, app: string, srcToken: string): Promise<string | null> {
@@ -206,17 +215,18 @@ const countCmd = "find /workspace/.claude/projects -name '*.jsonl' 2>/dev/null |
 export interface PullResult {
   src: string
   dst: string
-  status: 'ok' | 'failed' | 'skipped'
+  /** running: the transfer is still going, ask again with pullFinish. */
+  status: 'ok' | 'failed' | 'skipped' | 'running'
   reason?: string
   credentialsCopied: string[]
   parity?: { src: number; dst: number; equal: boolean }
 }
 
-/** Machine-to-machine pull: the dest downloads the export to a file, then extracts it. */
-export async function pullData(
+/** Start the machine-to-machine pull: the dest downloads the export to a file, then extracts it, in the background. */
+export async function pullStart(
   d: MigrationDeps, t: MigrationTokens, src: string, dst: string,
 ): Promise<PullResult> {
-  if (!isAppName(src) || !isAppName(dst)) throw new Error('bad app name')
+  if (!isFleetApp(src) || !isAppName(dst) || isPoolApp(dst) !== isPoolApp(src)) throw new Error('bad app name')
   const base: PullResult = { src, dst, status: 'skipped', credentialsCopied: [] }
   if (!(await wake(d, src, t.src))) return { ...base, reason: 'source did not wake' }
   const tok = await sourceSyncToken(d, src, t.src)
@@ -231,29 +241,51 @@ export async function pullData(
     `curl -s -m 1200 -H "Authorization: Bearer $T" https://${src}.fly.dev/sessions/export -o /workspace/_exp.tgz ` +
     `&& tar xzf /workspace/_exp.tgz -C /workspace/.claude && rm -f /workspace/_exp.tgz ` +
     `&& echo OK > /tmp/m2m.done || echo FAIL > /tmp/m2m.done; rm -f /tmp/srctok' >/dev/null 2>&1 & echo LAUNCHED`
-  await exec(d, dst, t.dst, pull, 30)
+  const launched = await exec(d, dst, t.dst, pull, 30)
+  if (launched.exitCode !== 0) return { ...base, status: 'failed', reason: 'could not start the transfer' }
+  return { ...base, status: 'running' }
+}
 
-  let done = ''
-  for (let i = 0; i < (d.pollTries ?? 180); i++) {
-    done = (await exec(d, dst, t.dst, 'cat /tmp/m2m.done 2>/dev/null', 20)).stdout.trim()
-    if (done === 'OK' || done === 'FAIL') break
-    await d.sleep(10000)
+/** One look at a started pull: running, failed, or (done) the Claude login copy and the session parity. */
+export async function pullFinish(
+  d: MigrationDeps, t: MigrationTokens, src: string, dst: string,
+): Promise<PullResult> {
+  if (!isFleetApp(src) || !isAppName(dst) || isPoolApp(dst) !== isPoolApp(src)) throw new Error('bad app name')
+  const base: PullResult = { src, dst, status: 'running', credentialsCopied: [] }
+  const done = (await exec(d, dst, t.dst, 'cat /tmp/m2m.done 2>/dev/null', 20)).stdout.trim()
+  if (done !== 'OK' && done !== 'FAIL') return base
+  if (done === 'FAIL') {
+    await exec(d, dst, t.dst, 'rm -f /tmp/srctok', 30).catch(() => {})
+    return { ...base, status: 'failed', reason: 'download or extract failed' }
   }
-  if (done !== 'OK') await exec(d, dst, t.dst, 'rm -f /tmp/srctok', 30).catch(() => {})
-  if (done !== 'OK') return { ...base, status: 'failed', reason: done === 'FAIL' ? 'download or extract failed' : 'timed out' }
 
   const credentialsCopied: string[] = []
   for (const f of CREDENTIAL_FILES) {
     const b64 = (await exec(d, src, t.src, `base64 -w0 ${f} 2>/dev/null`, 30)).stdout.trim()
     if (!b64 || !/^[A-Za-z0-9+/=]+$/.test(b64)) continue
     const dir = f.slice(0, f.lastIndexOf('/'))
-    await exec(d, dst, t.dst, `mkdir -p ${dir}; printf %s '${b64}' | base64 -d > ${f} && chmod 600 ${f}`, 30)
-    credentialsCopied.push(f.slice(f.lastIndexOf('/') + 1))
+    const w = await exec(d, dst, t.dst, `mkdir -p ${dir}; printf %s '${b64}' | base64 -d > ${f} && chmod 600 ${f}`, 30)
+    if (w.exitCode === 0) credentialsCopied.push(f.slice(f.lastIndexOf('/') + 1))
   }
 
   const n = async (app: string, token: string) => parseInt((await exec(d, app, token, countCmd, 40)).stdout.trim(), 10) || 0
   const [a, b] = [await n(src, t.src), await n(dst, t.dst)]
   return { ...base, status: 'ok', credentialsCopied, parity: { src: a, dst: b, equal: a === b } }
+}
+
+/** Start the pull and wait for it here: for a script or a test; the route starts and polls instead, so no request lasts long. */
+export async function pullData(
+  d: MigrationDeps, t: MigrationTokens, src: string, dst: string,
+): Promise<PullResult> {
+  const started = await pullStart(d, t, src, dst)
+  if (started.status !== 'running') return started
+  for (let i = 0; i < (d.pollTries ?? 180); i++) {
+    const r = await pullFinish(d, t, src, dst)
+    if (r.status !== 'running') return r
+    await d.sleep(10000)
+  }
+  await exec(d, dst, t.dst, 'rm -f /tmp/srctok', 30).catch(() => {})
+  return { src, dst, status: 'failed', reason: 'timed out', credentialsCopied: [] }
 }
 
 /** Per-machine migration state for the fleet view: replicated? data in parity? */
@@ -274,18 +306,7 @@ export async function parityReport(
 /** The real Fly Machines API and HTTP, for the routes. */
 export function liveDeps(): MigrationDeps {
   return {
-    fly: async (method, path, token, body) => {
-      const res = await fetch(`https://api.machines.dev/v1${path}`, {
-        method,
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: body === undefined ? undefined : JSON.stringify(body),
-        signal: AbortSignal.timeout(180_000),
-      })
-      const text = await res.text()
-      let data: any = text
-      try { data = JSON.parse(text) } catch { /* keep text */ }
-      return { status: res.status, data }
-    },
+    fly: async (method, path, token, body) => (await import('./machines')).flyRequest(method, `/v1${path}`, body, token),
     ping: async (url) => { await fetch(url, { signal: AbortSignal.timeout(10_000) }) },
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
   }
