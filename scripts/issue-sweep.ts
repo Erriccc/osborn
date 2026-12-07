@@ -885,7 +885,7 @@ else if (isMain) try {
     // A low installation budget pauses the stale-PR pass (it reads and dispatches the most); the PRs it would have restarted show as waiting on the limit.
     const paused = !!budget && budget.remaining < LOW_BUDGET
     const act = process.argv.includes('--act') && !paused
-    const s = planStale({ prs: staleFacts(openPrs, checks), marker: readStaleMarker(self?.body), comments, waiting: new Set([...l.waiting, ...l.notices].map((w) => w.number).concat(l.retired)), act: act || paused, max: MAX_STALE_DISPATCH })
+    const s = planStale({ prs: staleFacts(openPrs, checks), marker: readStaleMarker(self?.body), comments, waiting: new Set([...l.waiting, ...l.notices].map((w) => w.number).concat(l.retired)), act: process.argv.includes('--act'), max: paused ? Infinity : MAX_STALE_DISPATCH })
     if (paused) { s.actions = []; s.acted = []; s.marker = readStaleMarker(self?.body) }
     l.budget = budgetLine(budget, paused)
     l.rateLimited = paused ? s.acted : s.deferred
