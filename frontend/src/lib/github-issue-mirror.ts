@@ -47,14 +47,14 @@ export type MirrorResult =
 const GITHUB_API = 'https://api.github.com'
 // Default to this repo; overridable so forks/staging can retarget without code edits.
 export const REPO = (process.env.GITHUB_REPO || 'Erriccc/osborn').trim()
-const USER_REPORT_LABEL = 'user-report'
+export const USER_REPORT_LABEL = 'user-report'
 
 function token(): string | null {
   const t = (process.env.GITHUB_TOKEN || process.env.GITHUB_PERSONAL_ACCESS_TOKEN || '').trim()
   return t || null
 }
 
-function ghHeaders(tok: string): Record<string, string> {
+export function ghHeaders(tok: string): Record<string, string> {
   return {
     Authorization: `Bearer ${tok}`,
     Accept: 'application/vnd.github+json',

@@ -26,6 +26,7 @@ export async function POST(request: Request) {
   const owners = (process.env.OSBORN_AGENT_OWNERS || 'Erriccc').split(',').map((s) => s.trim()).filter(Boolean)
   const decision = decideDispatch(event, payload, owners)
   if (!decision.run) return NextResponse.json({ ok: true, skipped: decision.reason })
+  // Recorded only once sent: a redelivery that lands while the first dispatch is still in flight can dispatch twice, and the workflow's concurrency group queues it.
   const delivery = request.headers.get('x-github-delivery')
   if (delivery && seen.atLimit(delivery)) return NextResponse.json({ ok: true, skipped: 'duplicate delivery' })
   const appId = process.env.GITHUB_APP_ID
@@ -33,6 +34,6 @@ export async function POST(request: Request) {
   if (!appId || !key) return NextResponse.json({ error: 'app not configured' }, { status: 503 })
   const r = await dispatchToCentral(decision, appId, key)
   if (!r.ok) console.warn(`[github-webhook] dispatch failed: HTTP ${r.status}`)
-  else if (delivery) seen.limited(delivery) // recorded only once sent, so a redelivery after a failure still runs
+  else if (delivery) seen.limited(delivery)
   return NextResponse.json({ ok: r.ok }, { status: r.ok ? 200 : 502 })
 }

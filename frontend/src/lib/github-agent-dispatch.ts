@@ -7,15 +7,16 @@
  * Server-only. Design and security model: docs/central-agent-workflow.md.
  */
 import { createSign } from 'node:crypto'
+import { ghHeaders, USER_REPORT_LABEL } from './github-issue-mirror'
+import { validRepo } from './follow-through'
 
+// A fixed literal on purpose (not github-issue-mirror's env-driven REPO): a retargeted mirror must not retarget the dispatch.
 export const CENTRAL_REPO = 'Erriccc/osborn'
 export const DISPATCH_EVENT = 'external-agent'
 
 export type Decision =
   | { run: true; repo: string; number: number; isPr: boolean; trigger: 'opened' | 'comment'; commentId: number | null }
   | { run: false; reason: string }
-
-const REPO_SLUG = /^(?!\.+\/)[A-Za-z0-9._-]+\/(?!\.+$)[A-Za-z0-9._-]+$/
 
 interface Payload {
   action?: string
@@ -35,7 +36,7 @@ export function decideDispatch(event: string, p: Payload, owners: string[]): Dec
   const no = (reason: string): Decision => ({ run: false, reason })
   const repo = p.repository?.full_name ?? ''
   const sender = p.sender?.login ?? ''
-  if (!REPO_SLUG.test(repo)) return no('bad repository')
+  if (!validRepo(repo)) return no('bad repository')
   if (repo.toLowerCase() === CENTRAL_REPO.toLowerCase()) return no('central repo runs its own workflow')
   if (!owners.includes(p.repository?.owner?.login ?? '')) return no('repository owner not allowed')
   if (p.sender?.type === 'Bot' || !owners.includes(sender)) return no('sender is not an owner')
@@ -45,7 +46,7 @@ export function decideDispatch(event: string, p: Payload, owners: string[]): Dec
   if (event === 'issues') {
     if (p.action !== 'opened') return no('not an opened issue')
     if (p.issue?.user?.login !== sender) return no('issue not opened by the sender')
-    if (p.issue?.labels?.some((l) => l.name === 'user-report')) return no('user-report label')
+    if (p.issue?.labels?.some((l) => l.name === USER_REPORT_LABEL)) return no('user-report label')
     return { run: true, repo, number: number as number, isPr: false, trigger: 'opened', commentId: null }
   }
   if (event === 'issue_comment') {
@@ -71,7 +72,7 @@ export function appJwt(appId: string, privateKeyPem: string, nowSec = Math.floor
 async function gh(path: string, init: RequestInit, bearer: string): Promise<Response> {
   return fetch(`${API}${path}`, {
     ...init,
-    headers: { Authorization: `Bearer ${bearer}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'Content-Type': 'application/json' },
+    headers: ghHeaders(bearer),
   })
 }
 

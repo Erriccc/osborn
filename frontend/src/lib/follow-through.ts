@@ -7,11 +7,11 @@ import { createRateLimiter } from './demo-rate-limit'
 export const MAX_ITEMS = 20
 export const MAX_TEXT = 200
 const KEY_RE = /^[0-9a-f]{12}$/
-const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
+const REPO_RE = /^(?!\.+\/)[A-Za-z0-9_.-]+\/(?!\.+$)[A-Za-z0-9_.-]+$/
 const SOURCES = new Set<string>(FOLLOW_UP_SOURCES)
 const ORIGINS = new Set<string>(FOLLOW_UP_ORIGINS)
 
-/** `owner/repo` with GitHub's name characters only. */
+/** `owner/repo` with GitHub's name characters only, and no name made of dots alone. */
 export const validRepo = (repo: string): boolean => REPO_RE.test(repo)
 
 /** Items a single account may send to GitHub per rolling 24h. */
