@@ -1,4 +1,4 @@
-// The comment command behind /match and /reach (#624): which command a comment holds, who may call it,
+// The comment command behind /match and /reach (#624): which command a comment holds
 // and the marker that lets a re-run edit its one reply in place.
 export type MatchCommand = 'match' | 'reach'
 export const MARKER = '<!-- agent-match -->'
@@ -15,6 +15,3 @@ export function parseCommand(body: string): MatchCommand | null {
   }
   return null
 }
-
-/** Only people with write-level standing in the repo may call an agent. */
-export const isCollaborator = (assoc: string): boolean => ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(assoc)

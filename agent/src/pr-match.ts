@@ -2,7 +2,7 @@
 // solve, and similar open PRs in other repos with their authors' profile links. Public data only,
 // read-only: it never comments, stars, follows or mentions. Reuses issue-match's topic words, comment
 // renderer and mention stripping, and repo-match's reader and no-outside-contributions check.
-import { clean, noMentions, renderComment, topicWords, type IssueInput, type IssueMatch, type IssueMatchResult, type Sections } from './issue-match.js'
+import { clean, renderComment, topicWords, type IssueInput, type IssueMatch, type IssueMatchResult, type Sections } from './issue-match.js'
 import { MIN_RESULTS, WINDOW_DAYS, makeGh, noOutsideNotice, type GhGet } from './repo-match.js'
 import { terms } from './stopwords.js'
 
@@ -11,7 +11,7 @@ export interface PrInput extends IssueInput { number?: number }
 
 const repoOf = (i: any): string => String(i.repository_url ?? '').split('/repos/')[1] ?? ''
 
-export async function matchPr(pr: PrInput, opts: { gh?: GhGet; now?: number; limit?: number; dir?: string } = {}): Promise<IssueMatchResult> {
+export async function matchPr(pr: PrInput, opts: { gh?: GhGet; now?: number; limit?: number } = {}): Promise<IssueMatchResult> {
   const now = opts.now ?? Date.now()
   const gh = opts.gh ?? makeGh(process.env.GITHUB_TOKEN, fetch, { conditional: true })
   const words = topicWords(pr)
@@ -58,4 +58,4 @@ const PR_SECTIONS: Sections = [
   { kind: 'issue', head: 'Open issues this PR may solve' },
   { kind: 'pr', head: 'Similar open PRs elsewhere' },
 ]
-export const renderPrComment = (res: IssueMatchResult): string => noMentions(renderComment(res, PR_SECTIONS))
+export const renderPrComment = (res: IssueMatchResult): string => renderComment(res, PR_SECTIONS)
