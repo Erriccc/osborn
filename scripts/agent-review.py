@@ -15,7 +15,7 @@ import json, math, os, re, sys
 
 TAG = re.compile(r"\s*\[(BLOCKER|MAJOR|MINOR|NIT|SETTLED)\]", re.I)
 LINE = re.compile(r"^\s*(?:[-*]\s*(?:\[.\]\s*)?)?(Decisions made|SETTLED)\s*:\s*(.+)$", re.I)
-TRUSTED_BOTS = ("github-actions[bot]", "osborn-voice-native[bot]")
+TRUSTED_BOTS = ("github-actions[bot]",)  # only our own review comments carry SETTLED: lines; the issue agent's identity is not trusted
 STOP = set("this that with from have been will would should could there their than then them they when what which while where "
            "into only also does done more most must need such same some used uses using your about after again before being both "
            "each other over under very".split())

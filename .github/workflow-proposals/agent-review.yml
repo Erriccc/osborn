@@ -129,6 +129,7 @@ jobs:
           git worktree add --detach "$RUNNER_TEMP/pr-head" "$SHA"
       # Settled items (#1010): the owner's /agent decisions, `Decisions made:` lines and earlier SETTLED lines go to both agents.
       - id: settled
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}

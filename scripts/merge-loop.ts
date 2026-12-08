@@ -11,7 +11,8 @@ export function fullyGreen(checkRuns: any[] = [], statuses: any[] = []): boolean
   const statusOk = statuses.every((s) => s.state === 'success')
   // agent-review must be there as a review: its pass on a non-agent PR is "not an agent PR".
   const review = statuses.find((s) => s.context === 'agent-review')
-  const reviewed = (review && review.state === 'success' && review.description !== 'not an agent PR') || (named.get('agent-review')?.conclusion === 'success')
+  // A pass that lists non-blocking findings keeps the PR a draft (scripts/agent-review.py, pre-pr-gate.py).
+  const reviewed = (review && review.state === 'success' && review.description !== 'not an agent PR' && !/finding\(s\)$/.test(review.description ?? '')) || (!review && named.get('agent-review')?.conclusion === 'success')
   return named.size + statuses.length > 0 && runsOk && statusOk && !!reviewed
 }
 

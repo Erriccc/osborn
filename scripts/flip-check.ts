@@ -46,8 +46,8 @@ function main() {
   for (const p of prs) {
     if (p.isCrossRepository || Date.parse(p.updatedAt) < since) continue
     const agent = p.headRefName.startsWith('auto/') ||
-      JSON.parse(sh('gh', ['api', `repos/{owner}/{repo}/issues/${p.number}/comments?per_page=100`, '--paginate', '--jq', `[.[] | select(.user.login == "${OWNER}" and (.body | startswith("/agent")))] | length`])
-        .trim().split('\n').pop() || '0') > 0
+      (sh('gh', ['api', `repos/{owner}/{repo}/issues/${p.number}/comments?per_page=100`, '--paginate', '--jq', `select(.user.login == "${OWNER}" and (.body | startswith("/agent"))) | 1`])
+        .trim()) !== ''
     if (!agent) continue
     let oids: string[] = []
     try {
