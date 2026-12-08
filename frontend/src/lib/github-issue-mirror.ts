@@ -52,7 +52,7 @@ const USER_REPORT_LABEL = 'user-report'
 // GITHUB_TOKEN when set, else a GitHub App installation token (#949).
 const token = (repo: string = REPO): Promise<string | null> => githubToken(repo)
 
-export const ghJson = (tok: string): Record<string, string> => ({ ...ghHeaders(tok, 'voice-native-report-mirror'), 'Content-Type': 'application/json' })
+const ghJson = (tok: string): Record<string, string> => ({ ...ghHeaders(tok, 'voice-native-report-mirror'), 'Content-Type': 'application/json' })
 
 // Stable dedup key: same report type + semantically-equal title collapse together.
 // Short hash keeps the body marker compact while staying collision-safe enough for

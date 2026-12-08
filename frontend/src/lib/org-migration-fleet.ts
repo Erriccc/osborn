@@ -8,6 +8,7 @@
  */
 import { createHash } from 'node:crypto'
 import { DST_SUFFIX, isPoolApp, resolveDstApp, type NameMap } from './org-migration'
+import { DORMANT_REASON } from './org-migration-steps'
 
 export type FlyApi = (
   method: 'GET' | 'POST' | 'DELETE',
@@ -66,7 +67,7 @@ export function newPoolAppName(src: string): string {
 
 /** The new-org app a source app is replicated into: the override, else the pool hash name or the suffix rule. */
 export function dstAppFor(src: string, namemap: NameMap = {}, suffix = DST_SUFFIX): string | null {
-  return namemap[src] ?? (isPoolApp(src) ? newPoolAppName(src) : resolveDstApp(src, {}, suffix))
+  return resolveDstApp(src, namemap, suffix) ?? newPoolAppName(src)
 }
 
 export interface FleetApp {
@@ -116,7 +117,7 @@ async function dstMachines(d: MigrationDeps, app: string, token: string): Promis
 }
 
 /** Machine metadata key the confirm run sets on a destination app once its pull is verified; the cutover requires it. */
-export const VERIFIED_KEY = 'migration_verified'
+const VERIFIED_KEY = 'migration_verified'
 
 /** Set (a timestamp) or clear the verified mark on every machine of a destination app. Metadata writes do not restart a machine. */
 export async function setVerified(d: MigrationDeps, app: string, token: string, at: string | null): Promise<void> {
@@ -252,9 +253,6 @@ async function sourceSyncToken(d: MigrationDeps, app: string, srcToken: string):
 }
 
 const countCmd = "find /workspace/.claude/projects -name '*.jsonl' 2>/dev/null | wc -l"
-
-/** The only skip that is fine: a machine with no sync token has nothing to pull and self-heals. */
-export const DORMANT_REASON = 'no reachable sync token (dormant)'
 
 export interface PullResult {
   src: string

@@ -112,7 +112,7 @@ async function main() {
   assert.equal(r.st.rows[0].sandbox_id, 'osborn-alice-k')
   assert.match(r.st.pool[0].app_name, /^osborn-pool-[0-9a-f]{12}$/)
   assert.notEqual(r.st.pool[0].app_name, 'osborn-pool-abc123')
-  if (r.result.status === 'done') assert.equal(r.result.deleteOpensAt, '2026-12-15T00:00:00.000Z')
+  assert.deepEqual(r.result, { status: 'done', deleteOpensAt: '2026-12-15T00:00:00.000Z' })
   assert.equal(r.notices.at(-1)!.kind, 'done')
   assert.ok(!r.w.calls.some((c) => c.startsWith('DELETE')), 'the old org is never deleted')
   assert.ok(!r.w.calls.some((c) => c.startsWith('POST')), 'the cutover dispatch does not replicate or pull again')
@@ -151,6 +151,25 @@ async function main() {
   assert.equal((late as any).at, 'check')
   assert.match((late as any).reason, /verified over 48 h ago/)
   assert.equal(sts.rows[0].sandbox_id, 'osborn-alice-n')
+
+  // An unapproved first dispatch marks nothing: `confirm,cutover` straight after it cannot flip.
+  const wn = world(); const stn = store()
+  await run([], wn, stn)
+  const noMark = await run(['confirm', 'cutover'], wn, stn)
+  assert.equal((noMark.result as any).at, 'check')
+  assert.match((noMark.result as any).reason, /pull not verified/)
+  assert.equal(stn.rows[0].sandbox_id, 'osborn-alice-n')
+
+  // A namemap that renames a sprite app is refused like the stepper's route does, before anything is replicated.
+  const wr = world(); const str = store()
+  const renamed = await runMigration({
+    deps: wr.deps, tokens: { src: SRC, dst: DST }, srcOrg: 'old', approved: new Set<GatedStep>(),
+    notify: async () => {}, cutover: { store: str.s, secret: KEY, deployLive: async () => true, sleep: async () => {}, namemap: { 'osborn-alice-n': 'osborn-other-k' } },
+    now: () => new Date('2026-12-08T00:00:00Z'),
+  })
+  assert.equal((renamed as any).at, 'enumerate')
+  assert.match((renamed as any).reason, /renames a sprite app/)
+  assert.ok(!wr.calls.some((c) => c.startsWith('POST')), 'nothing replicated')
 
   // Deploy not live: cutover refuses, the run fails and rows stay.
   r = await cut(world(), store(), false)

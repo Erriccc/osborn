@@ -12,10 +12,10 @@
  * The cutover dispatch (both gates approved) does not replicate or pull: it flips onto what the
  * confirm dispatch moved, so the flip lands minutes after the new deploy, not hours.
  */
-import { CutoverRefusal, commitCutover, makeBackup, restoreBackup, type CommitResult, type CutoverStore, type NameMap } from './org-migration'
-import { deleteOldGate } from './org-migration-steps'
+import { CutoverRefusal, commitCutover, makeBackup, resolveDstApp, restoreBackup, type CommitResult, type CutoverStore, type NameMap } from './org-migration'
+import { DORMANT_REASON, deleteOldGate } from './org-migration-steps'
 import {
-  DEFAULT_OPTS, DORMANT_REASON, dstAppFor, enumerateFleet, pullData, replicateApp, setVerified, verifiedState, VERIFIED_MAX_AGE_H,
+  DEFAULT_OPTS, dstAppFor, enumerateFleet, pullData, replicateApp, setVerified, verifiedState, VERIFIED_MAX_AGE_H,
   type MigrationDeps, type MigrationOpts, type MigrationTokens, type PullResult,
 } from './org-migration-fleet'
 
@@ -41,7 +41,7 @@ export interface RunnerOptions {
 export type RunnerResult =
   | { status: 'paused'; at: GatedStep }
   | { status: 'failed'; at: string; reason: string }
-  | { status: 'done'; cutover: CommitResult; cutoverAt: string; deleteOpensAt: string | null }
+  | { status: 'done'; deleteOpensAt: string | null }
 
 type Pair = { src: string; dst: string }
 
@@ -68,6 +68,9 @@ export async function runMigration(o: RunnerOptions): Promise<RunnerResult> {
     // After a cutover the rows already name the new machines, and a pull would unpack the old org's export over their
     // newer data: a dispatch that finds a flipped row stops here (restore the backup first to redo the flip).
     const nm = o.cutover.namemap ?? {}
+    // The stepper's route refuses a sprite name other than the rule's; the runner holds to the same (only pool apps take a free name).
+    const odd = fleet.filter((f) => { const rule = resolveDstApp(f.app, {}, opts.suffix); return nm[f.app] && rule && nm[f.app] !== rule }).map((f) => f.app)
+    if (odd.length) return fail('enumerate', `namemap renames a sprite app (${odd.join(', ')}); only pool apps take a free new name`)
     const planned = new Set(fleet.map((f) => dstAppFor(f.app, nm, opts.suffix)).filter((d): d is string => !!d && !fleet.some((f) => f.app === d)))
     // The rows are read before replicating and pulling: the new deploy may clear a row whose machine it cannot find, and the backup must still hold it.
     const [rows0, pool0] = [await o.cutover.store.listInstances(), await o.cutover.store.listPool()]
@@ -86,6 +89,10 @@ export async function runMigration(o: RunnerOptions): Promise<RunnerResult> {
         if (dst && state === 'verified') pairs.push({ src: f.app, dst })
         else notReady.push(`${f.app} (${state === 'missing' ? 'not replicated' : state === 'stale' ? `verified over ${VERIFIED_MAX_AGE_H} h ago` : 'pull not verified'})`)
       }
+      // The rows were read after the new deploy: one a user's dashboard visit cleared in the gap names no app and is neither backed up nor flipped.
+      const rowNames = new Set([...rows0.map((r) => r.sandbox_id), ...pool0.map((r) => r.app_name)])
+      const rowless = pairs.filter((p) => !rowNames.has(p.src) && !rowNames.has(p.dst)).length
+      if (rowless) await say('progress', `${rowless} of ${pairs.length} app(s) have no instance or pool row now (an unused app, or a row cleared since the new deploy). Those are not backed up or flipped: compare with the row count before the deploy.`)
       if (notReady.length) return fail('check', `not ready to flip: ${notReady.join(', ')}; dispatch with approve=confirm first (a mark is good for ${VERIFIED_MAX_AGE_H} h)`)
     } else {
       step = 'replicate'
@@ -116,7 +123,8 @@ export async function runMigration(o: RunnerOptions): Promise<RunnerResult> {
       }
       // Proof for the cutover dispatch: every app of this run pulled (or dormant) and in parity.
       const at = (o.now?.() ?? new Date()).toISOString()
-      for (const p of pairs) await setVerified(o.deps, p.dst, o.tokens.dst, at)
+      // Only an owner-approved confirm run marks: a first dispatch must not make `confirm,cutover` flippable on its own.
+      if (o.approved.has('confirm')) for (const p of pairs) await setVerified(o.deps, p.dst, o.tokens.dst, at)
       const summary = `Parity holds for ${pulls.filter((p) => p.status === 'ok').length} machine(s).`
 
       if (!o.approved.has('confirm')) return await gate('confirm', `${summary} Confirm every migrated user is fine before the flip.`)
@@ -151,7 +159,7 @@ export async function runMigration(o: RunnerOptions): Promise<RunnerResult> {
     const cutoverAt = (o.now?.() ?? new Date()).toISOString()
     const gateInfo = deleteOldGate(cutoverAt, 0)
     await say('done', `Cutover done: ${result.applied.length} row(s) flipped, ${result.repaired.length} repaired, ${result.pool} pool. The old org stays as the rollback; "Delete old org" opens ${gateInfo.opensAt} and is not run by this runner.`)
-    return { status: 'done', cutover: result, cutoverAt, deleteOpensAt: gateInfo.opensAt }
+    return { status: 'done', deleteOpensAt: gateInfo.opensAt }
   } catch (err) {
     return fail(step, err instanceof Error ? err.message : String(err))
   }

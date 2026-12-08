@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { MIGRATION_STEPS, deleteOldGate, type StepId } from '@/lib/org-migration-steps'
+import { DORMANT_REASON, MIGRATION_STEPS, deleteOldGate, type StepId } from '@/lib/org-migration-steps'
 import type { Backup, NameMap } from '@/lib/org-migration'
 
 /**
@@ -152,7 +152,8 @@ export default function MigrateOrg() {
             }
             if (!r.ok || r.data.status === 'failed' || r.data.status === 'running') problems.push(`${app}: ${r.data?.reason || r.data?.error || 'not finished'}`)
             else if (r.data.status === 'ok' && !r.data.parity?.equal) problems.push(`${app}: ${r.data.parity?.src} sessions there, ${r.data.parity?.dst} here`)
-            else ok++ // skipped (dormant) has nothing to pull
+            else if (r.data.status === 'skipped' && r.data.reason !== DORMANT_REASON) problems.push(`${app}: ${r.data.reason || 'not pulled'}`) // only a dormant machine has nothing to pull
+            else ok++
           } else {
             const dstApp = dstOf(app)
             if (!dstApp) { problems.push(`${app}: no new name`); continue }
