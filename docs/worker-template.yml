@@ -66,6 +66,8 @@ jobs:
           fi
           echo "$BRANCH is protected: $(echo $types)"
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       # Tag names and shas only; nothing from the issue text reaches this step.
       - name: Pick the Osborn version
         id: pin
@@ -113,7 +115,8 @@ jobs:
           permission-pull-requests: write
       # Branch heads before the worker runs, so the attribution check below looks only at what this run added (#1038).
       - name: Record branch heads
-        run: git for-each-ref --format='%(objectname) %(refname:short)' refs/heads > "$RUNNER_TEMP/heads-before.txt"
+        id: heads
+        run: git for-each-ref --format='%(objectname)' refs/heads refs/remotes > "$RUNNER_TEMP/heads-before.txt"
       - uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -146,28 +149,30 @@ jobs:
         # App key, and the job's own GITHUB_TOKEN. Never Osborn's Railway/Fly/
         # Supabase tokens, LiveKit keys or OSBORN_ENGINE_TOKEN.
       # Fails the run when a commit this run added, or the body of an open PR from a branch it moved, carries an AI credit
-      # line (#1038). Same line rules as .githooks/commit-msg and strip-pr-footer.yml. No text from commits or bodies
-      # reaches a command.
+      # line (#1038). Commits use .githooks/commit-msg's rule, bodies strip-pr-footer.yml's (agent/tests/worker-sync.test.ts
+      # checks the two patterns below). No text from commits or bodies reaches a command.
       - name: Fail on AI attribution in commits and PR bodies
-        if: always()
+        if: always() && steps.heads.outcome == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           BASE: ${{ github.event.repository.default_branch }}
         run: |
-          pat='^[[:space:]]*(co-authored-by[[:space:]]*:.*(claude|anthropic)|claude-session[[:space:]]*:|_?(🤖[[:space:]]*)?generated (with|by) \[?claude)|claude\.ai/code/session_'
+          line='^[[:space:]]*(co-authored-by[[:space:]]*:.*(claude|anthropic)|claude-session[[:space:]]*:)|claude\.ai/code/session_'
+          pat_commit="$line|generated (with|by) \[?claude"
+          pat_body="$line|^[[:space:]]*_?(🤖[[:space:]]*)?generated (with|by) \[?claude"
           git fetch --quiet origin "$BASE" || true
-          old=()
-          while read -r sha _; do git cat-file -e "$sha^{commit}" 2>/dev/null && old+=("$sha"); done < "$RUNNER_TEMP/heads-before.txt"
           bad=0
-          if git log --branches --not "origin/$BASE" "${old[@]}" --format='%B' | grep -Eiq "$pat"; then
+          log=$(sed 's/^/^/' "$RUNNER_TEMP/heads-before.txt" | git log --branches --not "origin/$BASE" --stdin --format='%B')
+          if grep -Ei "$pat_commit" <<< "$log" > /dev/null; then
             echo "::error::A commit added during this run carries an AI attribution line."
             bad=1
           fi
           while read -r sha b; do
             [ "$b" = "$BASE" ] && continue
-            grep -qxF "$sha $b" "$RUNNER_TEMP/heads-before.txt" && continue
-            if gh pr list --head "$b" --state open --json body --jq '.[].body // ""' | grep -Eiq "$pat"; then
+            grep -qxF "$sha" "$RUNNER_TEMP/heads-before.txt" && continue
+            body=$(gh pr list --head "$b" --state open --json body --jq '.[].body // ""')
+            if grep -Ei "$pat_body" <<< "$body" > /dev/null; then
               echo "::error::The PR for branch $b has an AI attribution line in its body."
               bad=1
             fi
