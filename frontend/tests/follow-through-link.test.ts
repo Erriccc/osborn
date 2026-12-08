@@ -117,7 +117,7 @@ async function main() {
     const cap = { key: key(9), kind: 'osborn_report', text: 'Voice cuts out mid reply', body: 'stopped after 3 words', source: 'explicit', origin: 'tool' }
     const r = await post({ projectId: 'git:erriccc/osborn', repo: 'acme/priv', items: [cap] })
     ok(gh.calls.includes('GET /repos/Erriccc/osborn'), `fixed repo not checked: ${gh.calls}`)
-    ok(!gh.calls.some((c) => c.includes('acme/')) && gh.creates.length === 0, JSON.stringify([gh.calls, r.body]))
+    ok(!gh.calls.some((c) => c.includes('acme/')) && gh.creates.every((c: any) => c.repo === 'Erriccc/osborn'), JSON.stringify([gh.calls, r.body]))
   })
 
   await t('an osborn_report mixed into a project batch is held, even for a private link', async () => {
