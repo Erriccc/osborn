@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { createSupabaseServer } from '@/lib/supabase-server'
+import { STORAGE_BUCKET, safeSegment, serviceStorageClient, signPath } from '@/lib/storage-url'
 
 /**
  * POST /api/upload — server-side Supabase Storage upload for agent workspace files.
@@ -21,11 +22,10 @@ import { createSupabaseServer } from '@/lib/supabase-server'
  * content directly from Supabase on demand.
  *
  * Accepts multipart/form-data with a `file` field and optional `folder` field
- * (defaults to "artifacts"). Returns `{ success, url, fileName, size }`.
+ * (defaults to "artifacts"). Returns `{ success, url, fileName, size, storagePath }`.
  *
- * Uses the same `NEXT_PUBLIC_SUPABASE_*` keys the frontend browser uses. The
- * anon key is safe to run server-side — the bucket's RLS policies are what
- * actually gate writes, and they already permit anon uploads.
+ * The bucket is private: the returned `url` is a signed link that lapses after a
+ * week (`storagePath` stays valid; /api/session-files signs it again).
  */
 export async function POST(req: Request) {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
@@ -35,7 +35,6 @@ export async function POST(req: Request) {
 
   let file: File
   let folder: string
-  let userId: string
   let sessionId: string
   try {
     const form = await req.formData()
@@ -51,7 +50,6 @@ export async function POST(req: Request) {
     }
     file = fileField as File
     folder = (form.get('folder') as string) || 'artifacts'
-    userId = (form.get('userId') as string) || ''
     sessionId = (form.get('sessionId') as string) || ''
   } catch (err) {
     return NextResponse.json(
@@ -60,51 +58,34 @@ export async function POST(req: Request) {
     )
   }
 
-  // USER-TOKEN upload (founder 10-26): the anon key was being rejected by the
-  // storage bucket's RLS (403 "new row violates row-level security policy") —
-  // uploads now ride the signed-in user's session cookie, same as every other
-  // user-scoped write (notes, library, instances).
+  // The bucket is private with per-user policies (migration 030): a signed-in
+  // caller writes under their own id, taken from the session and never from the
+  // form. A caller with no session (the agent, curl) writes through the service
+  // role under `guest/`, or is refused when this host has no service key.
   const supabase = await createSupabaseServer()
-  if (!supabase) {
+  const { data: auth } = await supabase.auth.getUser()
+  const user = auth.user
+  const client = user ? supabase : serviceStorageClient()
+  if (!client) {
     return NextResponse.json({ success: false, error: 'Not signed in' }, { status: 401 })
   }
 
-  // Build an ownership-scoped storage path.
-  //
-  //   {userId}/{sessionId}/{folder}/{fileName}
-  //
-  // Note the filename is the ORIGINAL name — no timestamp, no random suffix.
-  // Combined with `upsert: true` below, every request for the same
-  // (userId, sessionId, fileName) tuple produces the SAME storage key and
-  // overwrites in place. The public URL is therefore stable across all
-  // subsequent session resumes — the frontend sees one URL per file per
-  // session, not a new one every time get_research_artifact fires.
-  //
-  // Before this change, every upload generated a `{timestamp}-{random}.ext`
-  // filename, so reconnecting to a career-ops session created ~40 duplicate
-  // copies of cv.md across two resume cycles, each at a different URL.
-  // All orphaned, all still sitting in the bucket forever.
-  //
-  // RLS scoping: first path segment is userId, which makes
-  // `auth.uid()::text = (storage.foldername(name))[1]` policies trivial.
-  //
-  // userId/sessionId are optional — unauthenticated guests still get a
-  // writable path, just without the ownership prefix. Sanitize aggressively:
-  // only allow characters that are safe in storage keys (letters, digits,
-  // dash, underscore, dot) so a bad client can't inject `../` escapes.
-  const safe = (s: string) => s.replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 128)
-  const safeUserId = safe(userId).replace(/\./g, '') // dots not allowed in id segments
-  const safeSessionId = safe(sessionId).replace(/\./g, '')
+  // Path: {owner}/{sessionId}/{folder}/{fileName}, owner = user id or `guest`.
+  // The original file name is kept and upsert is on, so the same file keeps one
+  // key (and one object) across session resumes.
+  const safe = safeSegment
+  const noDots = (s: string) => safe(s).replace(/\./g, '') // dots not allowed in id segments
+  const safeSessionId = noDots(sessionId)
+  const safeFolder = folder.split('/').map(safe).filter((p) => p && p !== '..').join('/') || 'artifacts'
   const safeFileName = safe(file.name) || `unnamed-${Date.now()}.bin`
 
-  const pathParts: string[] = []
-  if (safeUserId) pathParts.push(safeUserId)
+  const pathParts: string[] = [user ? user.id : 'guest']
   if (safeSessionId) pathParts.push(safeSessionId)
-  pathParts.push(folder, safeFileName)
+  pathParts.push(safeFolder, safeFileName)
   const storagePath = pathParts.join('/')
 
-  const { error: uploadError } = await supabase.storage
-    .from('osborn-storage')
+  const { error: uploadError } = await client.storage
+    .from(STORAGE_BUCKET)
     .upload(storagePath, file, {
       cacheControl: '3600',
       // upsert: true — overwrite the same storage key on repeat uploads of
@@ -122,13 +103,14 @@ export async function POST(req: Request) {
     )
   }
 
-  const { data: urlData } = supabase.storage
-    .from('osborn-storage')
-    .getPublicUrl(storagePath)
+  const url = await signPath(client, storagePath)
+  if (!url) {
+    return NextResponse.json({ success: false, error: 'Could not sign the uploaded file' }, { status: 500 })
+  }
 
   return NextResponse.json({
     success: true,
-    url: urlData.publicUrl,
+    url,
     fileName: file.name,
     fileType: file.type,
     size: file.size,
