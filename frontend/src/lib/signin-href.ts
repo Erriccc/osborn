@@ -9,9 +9,24 @@ export function sameSitePath(next: string | null | undefined, origin: string, fa
   } catch { return fallback }
 }
 
-/** Where /login sends a signed-in user (email code or Google): this page's same-site ?next, else the dashboard. Client-only. */
+/** Where /login sends a signed-in user (email code, GitHub or Google): this page's same-site ?next, else the dashboard. Client-only. */
 export function nextAfterSignIn(): string {
   return sameSitePath(new URLSearchParams(window.location.search).get('next'), window.location.origin)
+}
+
+/** OAuth `redirectTo`: /auth/callback exchanges the code and applies `next` (always sent: the callback's own default is `/`). */
+export function oauthRedirectTo(origin: string, next: string): string {
+  const url = new URL('/auth/callback', origin)
+  url.searchParams.set('next', next)
+  return url.toString()
+}
+
+/** The /login URL /auth/callback sends a failed sign-in to, keeping `next`. */
+export function loginErrorPath(error: string, description: string | null, next: string | null): string {
+  const q = new URLSearchParams({ error })
+  if (description) q.set('error_description', description.slice(0, 200))
+  if (next) q.set('next', next)
+  return `/login?${q.toString()}`
 }
 
 /** Sign-in link that returns to `path` afterwards; /login applies `sameSitePath`. */
