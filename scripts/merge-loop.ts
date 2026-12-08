@@ -82,7 +82,8 @@ export function planRenumber({ clashes, heads, marker }: { clashes: { pr: number
 }
 
 // ---- Ordering: a PR that shares a file with an older open PR merges after it. ----
-const NOISE = /(^|\/)(package-lock\.json|package\.json|CHANGELOG\.md)$/
+/** Files nearly every PR touches: sharing them says nothing. */
+export const NOISE = /(^|\/)(package-lock\.json|package\.json|CHANGELOG\.md)$/
 /** `after[n]`: open PRs that should merge before n because they touch the same file (older first) or an earlier migration number. */
 export function orderAfter(files: Record<number, string[]>, created: Record<number, string>): Record<number, number[]> {
   const older = (a: number, b: number) => Date.parse(created[a]) - Date.parse(created[b]) || a - b

@@ -8,7 +8,7 @@ import { CLAIMED_LABEL, claimState, refs, branchIssue, labelNames, openPrRefs, l
 import { FOLLOW_THROUGH_LABEL, REPO } from '../frontend/src/lib/github-issue-mirror.js'
 import { planReads, readSeen, seenMarker, recordSeen, countCall, callsSpent, overCap, batchLine } from './batch-window.js'
 import { fromNode, readPrFacts, etagGet, fileStore, ghExec, jsonMarker, readJsonMarker } from './gh-batch.js'
-import { planReady, planMergeMain, readMergeMainMarker, mergeMainMarker, migrationClashes, planRenumber, orderAfter, MIGRATION_DIR } from './merge-loop.js'
+import { planReady, planMergeMain, readMergeMainMarker, mergeMainMarker, migrationClashes, planRenumber, orderAfter, MIGRATION_DIR, NOISE } from './merge-loop.js'
 import { RateLimitError, isLimitError, withBackoff, readBudget, budgetLine, lowBudget, floorBudget, MAX_STALE_DISPATCH } from './gh-limit.js'
 
 export const DAY = 864e5
@@ -340,8 +340,6 @@ export const epicOf = (x: { body?: string } | undefined): number | null => targe
 const prsOnEpic = (e: number, openPrs: any[], items: any[], skip = -1) => openPrs.filter((q) => q.number !== skip && sameRepo(q) && prEpic(q, items) === e)
 /** A PR's epic: its own body, else its issue's. */
 const prEpic = (p: any, items: any[]) => { const i = linkedIssue(p); return epicOf(p) ?? (i ? epicOf(items.find((x) => x.number === i)) : null) }
-/** Lockfiles and the changelog change in nearly every PR: sharing them says nothing. */
-const SHARED_NOISE = /(^|\/)(package-lock\.json|CHANGELOG\.md)$/
 /** What a PR is connected to: issues it names or closes, its epic, open sibling PRs on the same epic or issue, open PRs changing the same files. `files`: {[pr]: changed paths}. */
 export function relatedOf(n: number, { openPrs = [] as any[], items = [] as any[], files = {} as Record<number, string[]>, closes = [] as number[], mergedPrs = [] as any[] }) {
   const p = openPrs.find((x) => x.number === n)
@@ -352,7 +350,7 @@ export function relatedOf(n: number, { openPrs = [] as any[], items = [] as any[
   const others = openPrs.filter((q) => q.number !== n && sameRepo(q))
   const onEpic = new Set(epic ? prsOnEpic(epic, openPrs, items, n).map((q) => q.number) : [])
   const siblings = others.filter((q) => onEpic.has(q.number) || (!!issue && linkedIssue(q) === issue)).map((q) => q.number).sort((a, b) => a - b)
-  const mine = new Set((files[n] ?? []).filter((f) => !SHARED_NOISE.test(f)))
+  const mine = new Set((files[n] ?? []).filter((f) => !NOISE.test(f)))
   const sameFiles = others.map((q) => ({ pr: q.number, files: (files[q.number] ?? []).filter((f) => mine.has(f)).sort() })).filter((x) => x.files.length).sort((a, b) => a.pr - b.pr)
   // PRs whose shared files are unknown: every other PR when this one's list is unread, else only those whose own list is.
   const unread = others.filter((q) => !files[n] || !files[q.number]).map((q) => q.number).sort((a, b) => a - b)
@@ -427,7 +425,7 @@ export function ledger({ items, openPrs = [] as any[], mergedPrs = [] as any[], 
   }
   waiting.sort(byUnlock)
   // Two-way (#783): the PR's note carries the open questions on its related issues (built from the rows above, no extra reads); the issue's row carries each PR's status (renderLedger).
-  const askOn = new Map<number, string>(waiting.filter((w) => !w.pr).map((w) => [w.number, (w.question ?? '').replace(/"/g, "'").slice(0, 120).replace(/\\$/, '')]))
+  const askOn = new Map<number, string>(waiting.filter((w) => !w.pr).map((w) => [w.number, (w.question ?? '').replace(/"/g, "'").slice(0, 120).replace(/\\$|&(?:lt|gt|l|g)?$/, '')]))
   for (const e of order) e.asks = [...new Set([...e.related.issues, ...(e.related.epic ? [e.related.epic] : [])])].filter((x) => askOn.has(x)).map((x) => ({ number: x, text: askOn.get(x)! }))
   const inPr = new Map<number, number>()
   for (const p of openPrs) { const n = linkedIssue(p); if (n && !inPr.has(n)) inPr.set(n, p.number) }
@@ -1016,15 +1014,18 @@ else if (isMain) try {
     }
     const docs = (() => { try { return readdirSync(new URL('../docs/design/', import.meta.url)).filter((f) => f.endsWith('.md')) } catch { return [] } })().map((f) => readFileSync(new URL(`../docs/design/${f}`, import.meta.url), 'utf8'))
     // Changed paths of each open PR, for "same files" in the merge-order note: from the GraphQL batch above; a PR it missed is read over REST unless the budget is low. An unread list is left out (the note keeps its old entry for that PR).
-    const paused = (!!budget && lowBudget(budget)) || overCap()
+    const paused = !!budget && lowBudget(budget)
+    const allFiles: Record<number, string[]> = {}
     const files: Record<number, string[]> = {}
     for (const p of openPrs) if (sameRepo(p)) {
       const g = facts?.get(p.number)?.files
-      const fs = g ?? (facts?.has(p.number) || paused || !facts ? null : tryGh(() => gh(`repos/${REPO}/pulls/${p.number}/files?per_page=100`), null)?.map((f) => f.filename))
-      const ok = fs && fs.length < 100 ? fs : null
-      if (ok) files[p.number] = ok
+      const fs = g ?? (facts?.has(p.number) || paused || overCap() ? null : tryGh(() => gh(`repos/${REPO}/pulls/${p.number}/files?per_page=100`), null)?.map((f) => f.filename))
+      if (!fs) continue
+      allFiles[p.number] = fs
+      // A full page of 100 may be cut short: it still orders merges and finds migration clashes, but says nothing in the Related line.
+      if (fs.length < 100) files[p.number] = fs
     }
-    const l: any = ledger({ items, openPrs, mergedPrs: prs, comments, checks, closing: closingRefs('OPEN'), skip, decided: decidedByDocs(docs), files, after: orderAfter(files, Object.fromEntries(openPrs.map((p) => [p.number, p.created_at]))) })
+    const l: any = ledger({ items, openPrs, mergedPrs: prs, comments, checks, closing: closingRefs('OPEN'), skip, decided: decidedByDocs(docs), files, after: orderAfter(allFiles,Object.fromEntries(openPrs.map((p) => [p.number, p.created_at]))) })
     const closing = closingRefs()
     l.close = linkedByMergedPrs(items.filter((i) => !skip.includes(i.number)), prs.map((p) => ({ number: p.number, body: p.body, closing: closing.get(p.number) ?? [] })), comments)
     l.mergeNow = mergeNow(l.order)
@@ -1050,7 +1051,7 @@ else if (isMain) try {
     const mergeMain = planMergeMain({ prs: openPrs.filter((p) => isBot(p.user?.login) && isAgentPr(p)).map((p) => ({ number: p.number, agent: true, headSha: p.head?.sha, conflict: byPr.get(p.number)?.conflict ?? null, busy: false })),
       order: l.order.map((e) => e.number), mainSha, marker: mm, skip: new Set(s.actions.map((a) => a.pr)), act })
     const mainNumbers = tryGh(() => ghOne(`repos/${REPO}/contents/${MIGRATION_DIR}`), [] as any[]).map((f: any) => +String(f.name).split('_')[0]).filter(Number.isInteger)
-    const added = Object.fromEntries(Object.entries(files).map(([n, fs]) => [n, fs.filter((f) => f.startsWith(MIGRATION_DIR))]).filter(([, fs]) => (fs as string[]).length))
+    const added = Object.fromEntries(Object.entries(allFiles).map(([n, fs]) => [n, fs.filter((f) => f.startsWith(MIGRATION_DIR))]).filter(([, fs]) => (fs as string[]).length))
     // A migration already on main is not a clash with itself: only files a PR adds count, and main's own are the taken set.
     const clashes = migrationClashes({ files: added as Record<number, string[]>, mainNumbers, order: l.order.map((e) => e.number) })
     const renumber = planRenumber({ clashes: act ? clashes : [], heads: Object.fromEntries(openPrs.map((p) => [p.number, p.head?.sha])), marker: mergeMain.marker })
