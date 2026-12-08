@@ -152,7 +152,7 @@ jobs:
           echo "issue=$issue" >> "$GITHUB_OUTPUT"
           echo "pr=$pr" >> "$GITHUB_OUTPUT"
           # An owner /agent on an issue (or a start, above): a coordinator comment this run posts starts its buildable issues.
-          [ "$EVENT" = issue_comment ] && [ "$IS_PR" != true ] && echo "coordinate=true" >> "$GITHUB_OUTPUT"
+          { [ "$EVENT" = issue_comment ] || [ "$EVENT" = issues ]; } && [ "$IS_PR" != true ] && echo "coordinate=true" >> "$GITHUB_OUTPUT"
           exit 0
 
   agent:

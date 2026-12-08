@@ -29,7 +29,7 @@ Rules for every role, issue-driven or not:
 Proposed rules for sharing it across repos (#372):
 
 1. **The ticket is the contract.** A role takes a ticket as: the issue (or PR) number, its "Done when", and the hand-off comment. Nothing else is passed between roles, so any repo with `.claude/agents/` and the same prompt file can run the chain.
-2. **No label dispatch.** Keep today's rule: an issue filed inert does nothing; the owner's `/agent` (or `/agent each`) is the go-ahead. Labels stay state markers (`needs:founder`), never triggers. This keeps #619's "approve before dispatch" without a second trigger path, and a stranger's issue text cannot steer an agent that holds secrets.
+2. **Label dispatch is owner-only.** An issue filed inert does nothing; the owner's `/agent` (or `/agent each`) or the owner applying `agent:go` (#668) is the go-ahead. Other labels stay state markers (`needs:founder`), never triggers. This keeps #619's "approve before dispatch" without a second trigger path, and a stranger's issue text cannot steer an agent that holds secrets.
 3. **A subscribed repo carries its own copy of the roles**, from a template (`.claude/agents/*`, the prompt file, `agent-review.yml`). The repo's own steward therefore knows that repo's code. Shared prompt text lives in Osborn and is copied, not fetched at run time, so a change to a shared prompt is a reviewed PR in each repo.
 4. **Per-repo secrets and environment.** Each repo runs in its own Actions environment with a least-privilege token; nothing is shared between repos (#372's "nothing leaks").
 5. **Surfacing.** Open questions and PRs awaiting the owner already collect in the Backlog ledger issue ("Waiting on you"). Reading them back in the voice conversation is #461, not part of this proposal.
@@ -79,6 +79,6 @@ Proposed, in order of value:
 
 ## Open questions for the owner
 
-1. Accept proposed rule 2 (no label dispatch, `/agent` stays the only go-ahead)? Default: yes.
+1. Rule 2 is settled by #668: `/agent` and the owner's `agent:go` label are the go-ahead.
 2. Post the cluster plan before runs start (batching proposal 1)? Default: yes, as one comment, with the runs started by the owner's next `/agent each`.
 3. Add the 3-fix-run cap? Default: no, keep no-progress only.
