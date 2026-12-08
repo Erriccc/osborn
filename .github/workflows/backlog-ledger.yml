@@ -5,7 +5,7 @@ name: backlog-ledger
 # duplicates. Replaces #710's unapplied waiting-on-owner.yml. On a merged agent PR
 # it also posts one "Prove on live" checklist, and after a website deploy it runs
 # merged PRs' `Live check:` lines on the hosted browser engine
-# (scripts/post-merge-check.ts). No model call; it never labels issues, and
+# (scripts/post-merge-check.ts). The live check calls a model (Haiku, ANTHROPIC_API_KEY) to judge each page; it never labels issues, and
 # closes an issue only when every Live check of a PR saying "Closes on proof: #N"
 # passed. The hourly run also lists Close? candidates and handles agent PRs idle
 # for 24h (planStale in scripts/issue-sweep.ts): the stale-act job restarts or
@@ -179,6 +179,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPO: ${{ github.repository }}
           OSBORN_ENGINE_TOKEN: ${{ secrets.OSBORN_ENGINE_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           SHA: ${{ github.event.deployment.sha }}
         run: |
           if [ -n "$OSBORN_ENGINE_TOKEN" ]; then echo "::add-mask::$OSBORN_ENGINE_TOKEN"; fi

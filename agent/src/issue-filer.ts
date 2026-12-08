@@ -15,8 +15,9 @@ import { cleanEnvKey, isAnthropicBase } from './env-key.js'
 import { envWholeNumber } from './env-keys.js'
 import { outboundText, type FollowThroughItem, type KnownIssue } from './follow-through-client.js'
 import { getIssueFilerPrompt } from './prompts.js'
+import { anthropicMessage } from './anthropic-message.js'
 
-export const MODEL = 'claude-haiku-5-5'
+export { HAIKU_MODEL as MODEL } from './anthropic-message.js'
 const FILER_TIMEOUT_MS = 20_000
 const MAX_TOKENS = 1500
 
@@ -103,15 +104,9 @@ export async function runIssueFiler(
   if (!items.length) return null
   if (!apiKey) return null
   try {
-    const r = await (opts.fetchFn ?? fetch)('https://api.anthropic.com/v1/messages', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
-      body: JSON.stringify({ model: MODEL, max_tokens: MAX_TOKENS, system: getIssueFilerPrompt(), messages: [{ role: 'user', content: buildFilerInput(items, known) }] }),
-      signal: AbortSignal.timeout(FILER_TIMEOUT_MS),
-    })
+    const r = await anthropicMessage({ apiKey, system: getIssueFilerPrompt(), user: buildFilerInput(items, known), maxTokens: MAX_TOKENS, timeoutMs: FILER_TIMEOUT_MS, fetchFn: opts.fetchFn })
     if (r.status !== 200) { console.warn(`[issue-filer] Anthropic answered HTTP ${r.status}; nothing filed this flush`); return null }
-    const body: any = await r.json().catch(() => null)
-    const text = Array.isArray(body?.content) ? body.content.filter((b: any) => b?.type === 'text').map((b: any) => b.text).join('') : ''
+    const text = r.text
     return parseFilerReply(text, items, known)
   } catch { return null }
 }

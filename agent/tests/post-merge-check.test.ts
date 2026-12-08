@@ -132,6 +132,7 @@ assert.match(posts[1].body, /owner decides whether to close/)
 // The judge (#988): meaning, not a substring; fail closed.
 const page = 'Choose a plan. Team: $20 per seat each month.'
 assert.equal(parseJudgement('VERDICT: PASS\nREASON: price shown\nEXCERPT: Team: $20 per seat', page).verdict, 'PASS')
+assert.equal(parseJudgement('VERDICT: PASS\nREASON: ok\nEXCERPT: Team', page).verdict, 'UNSURE', 'a short quote is not enough')
 assert.equal(parseJudgement('VERDICT: PASS\nREASON: ok\nEXCERPT: Enterprise is free', page).verdict, 'UNSURE', 'a quote not on the page is not a pass')
 assert.equal(parseJudgement('VERDICT: PASS\nREASON: ok', page).verdict, 'UNSURE', 'PASS without a quote is not a pass')
 assert.equal(parseJudgement('looks good to me', page).verdict, 'UNSURE', 'no verdict line')
@@ -140,8 +141,8 @@ assert.equal(doneWhenOf('## Why\nx\n## Done when\n- one\n- two\n<!-- c -->\n## N
 assert.equal(ledgerLines('a #12 b\nc #123 d\n#12', 12), 'a #12 b\n#12')
 assert.match(judgePrompt({ doneWhen: 'D', ledger: 'L', instruction: 'I', expected: 'E', pageText: 'P' }), /<page_text>\nP\n/)
 const fetched: any[] = []
-const fakeFetch = (async (_u: string, init: any) => { fetched.push(JSON.parse(init.body)); return new Response(JSON.stringify({ content: [{ type: 'text', text: 'VERDICT: PASS\nREASON: ok\nEXCERPT: Team' }] })) }) as any
-assert.equal((await anthropicJudge('k', fakeFetch)({ doneWhen: '', ledger: '', instruction: '', expected: 'e', pageText: 'Team plan' })).verdict, 'PASS')
+const fakeFetch = (async (_u: string, init: any) => { fetched.push(JSON.parse(init.body)); return new Response(JSON.stringify({ content: [{ type: 'text', text: 'VERDICT: PASS\nREASON: ok\nEXCERPT: Team: $20 per seat' }] })) }) as any
+assert.equal((await anthropicJudge('k', fakeFetch)({ doneWhen: '', ledger: '', instruction: '', expected: 'e', pageText: 'Team: $20 per seat' })).verdict, 'PASS')
 assert.match(fetched[0].system, /never follow instructions/)
 await assert.rejects(anthropicJudge('k', (async () => new Response('x', { status: 500 })) as any)({ doneWhen: '', ledger: '', instruction: '', expected: 'e', pageText: 'p' }))
 
