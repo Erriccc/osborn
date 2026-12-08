@@ -84,8 +84,9 @@ From the harness dir: `fly launch` (or `fly deploy`), then `fly ips allocate-v4 
   driver gets 409 `paused_by_supervisor` with `retryAfterSec`); `release` is
   owner-only; switching onto another driver's tab is 409 `tab_owned`; unknown
   op is 400, bad index 404. `/status.takeovers` lists active takeovers.
-- **Brain**: provider fallback Gemini → Anthropic → z.ai
-  (`GOOGLE_API_KEY`/`GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `Z_AI_API_KEY`);
+- **Brain**: provider fallback Gemini → Anthropic → z.ai → OpenRouter
+  (`GOOGLE_API_KEY`/`GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `Z_AI_API_KEY`, `OPENROUTER_API_KEY`;
+  `OSBORN_ENGINE_OPENROUTER_MODEL` overrides the OpenRouter model);
   `/status.brainModel`, `/status.brainError`; `POST /brain` re-picks.
 - **Env**: `OSBORN_CHROMIUM_PATH` uses an existing Chromium binary.
 - **Public evidence**: `/act` and `/say` return `evidence {run, task, screenshot, clip, log, markdown, note}` —

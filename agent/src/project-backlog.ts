@@ -10,7 +10,7 @@
  * prompts are never backlog items.
  */
 import { statSync } from 'node:fs'
-import { appendLoopRecord, foldLoops, isParkedId, itemKey, projectLedgers, readLoopRecordsAt, type BacklogHandler, type LoopItem, type LoopKind, type LoopRecord } from './loops-ledger.js'
+import { appendLoopRecord, foldLoops, isParkedId, itemKey, LOCAL_UNTIL_FILED_KINDS, projectLedgers, queuedLoopRecord, readLoopRecordsAt, type BacklogHandler, type LoopItem, type LoopKind, type LoopRecord } from './loops-ledger.js'
 
 type BacklogState = 'open' | 'in_progress' | 'done' | 'dismissed'
 const BACKLOG_STATES: BacklogState[] = ['open', 'in_progress', 'done', 'dismissed']
@@ -33,7 +33,7 @@ export interface BacklogItem {
 const NOT_ITEMS = new Set<string>(['session', 'prompt', 'recapped', 'filed', 'judged', 'held', 'backlog_state', 'dispatch_started', 'dispatch_stopped', 'dispatch_severed'])
 
 /** One session ledger's rows: its item state, from the item fold plus the last `backlog_state` / `started` record per id. */
-function rowsOf(records: LoopRecord[]): Array<{ item: LoopItem; state: BacklogState; handler?: BacklogHandler }> {
+function rowsOf(records: LoopRecord[], includeLocal = false): Array<{ item: LoopItem; state: BacklogState; handler?: BacklogHandler }> {
   const last = new Map<string, LoopRecord>()
   const moved = new Map<string, LoopRecord>()
   for (const r of records) {
@@ -45,7 +45,7 @@ function rowsOf(records: LoopRecord[]): Array<{ item: LoopItem; state: BacklogSt
   for (const item of foldLoops(records).values()) {
     // Delegated work is tracked for delivery (work ledger), not a backlog entry; a sub-agent run is its own record.
     // An unfiled plan file is not pending work (as in the recap): incognito never files it.
-    if ((item.kind === 'plan_file' || item.kind === 'tangent') && !item.filedUrl) continue
+    if (!includeLocal && LOCAL_UNTIL_FILED_KINDS.has(item.kind) && !item.filedUrl) continue
     if (!item.fg || !item.text || item.kind.startsWith('work_') || item.kind.startsWith('dispatch_') || isParkedId(item.id)) continue
     const m = moved.get(item.id)
     let state: BacklogState = item.open ? 'open' : 'done'
@@ -67,10 +67,10 @@ const RANK: Record<BacklogState, number> = { in_progress: 0, open: 1, done: 2, d
 const LIST_ORDER: Record<BacklogState, number> = { open: 0, in_progress: 1, done: 2, dismissed: 3 }
 
 /** Merge the rows of several ledgers: one row per key; the most advanced state wins among open and in_progress, a finished one only if every copy is finished. */
-export function mergeBacklog(ledgers: LoopRecord[][]): BacklogItem[] {
+export function mergeBacklog(ledgers: LoopRecord[][], includeLocal = false): BacklogItem[] {
   const byKey = new Map<string, BacklogItem>()
   for (const records of ledgers) {
-    for (const { item, state, handler } of rowsOf(records)) {
+    for (const { item, state, handler } of rowsOf(records, includeLocal)) {
       const key = itemKey(item)
       const prev = byKey.get(key)
       if (!prev) {
@@ -102,6 +102,23 @@ export function orderForDispatch<T extends { source?: 'explicit' | 'inferred'; a
     .map((x) => x.b)
 }
 
+/** An item the user dismissed or finished, or that is filed as an issue, whatever its state: it is closed for good. */
+export function isSettled(i: Pick<BacklogItem, 'state' | 'issueUrl'>): boolean {
+  return i.state === 'dismissed' || i.state === 'done' || !!i.issueUrl
+}
+
+/**
+ * Whether the queued item for `instruction` is still wanted in the project's backlog: closed only by a row found there
+ * that is dismissed, done or filed as an issue (at any time, for the same text). No row found (its ledger is outside the
+ * newest-ledgers window) counts as open. An older session's `started` record (in progress) does not close a re-queued identical item.
+ */
+export function isQueuedOpen(cwd: string, project: string, instruction: string): boolean {
+  const rec = queuedLoopRecord(instruction, project)
+  const key = itemKey({ kind: rec.kind, id: rec.id!, text: rec.text ?? '' })
+  const row = readProjectBacklog(cwd).find((i) => i.key === key)
+  return !row || !isSettled(row)
+}
+
 /** The newest session ledgers of a project: a long-lived folder is read in bounded time on the HTTP handler. */
 const MAX_LEDGERS = 40
 function recentLedgers(cwd: string) {
@@ -110,8 +127,8 @@ function recentLedgers(cwd: string) {
 }
 
 /** The backlog of the project folder `cwd`: its newest session ledgers, merged. A folder with no ledgers has an empty backlog. */
-export function readProjectBacklog(cwd: string): BacklogItem[] {
-  return mergeBacklog(recentLedgers(cwd).map((l) => readLoopRecordsAt(l.path)))
+export function readProjectBacklog(cwd: string, includeLocal = false): BacklogItem[] {
+  return mergeBacklog(recentLedgers(cwd).map((l) => readLoopRecordsAt(l.path)), includeLocal)
 }
 
 /** Move an item (by backlog `key`) to a state, recorded in every session ledger that holds it. Returns how many were written; 0 when the key is unknown or the move is refused. */

@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { readFileSync } from 'node:fs'
 import { parse as parseYaml } from 'yaml'
-import { parseLiveChecks, liveCheckRefusal, liveEligible, claimedItems, proofComment, actEvidenceVerdict, runLive, proofIssues, PROOF_MARKER, LIVE_MARKER, SITE, checkRefusal, destructiveRefusal, DESTRUCTIVE, serve, serveRefusal, SIGNED_IN_EMAIL } from '../../scripts/post-merge-check.js'
-import { linkedIssue } from '../../scripts/issue-sweep.js'
+import { parseLiveChecks, liveCheckRefusal, liveEligible, proofComment, actEvidenceVerdict, runLive, proofIssues, PROOF_MARKER, LIVE_MARKER, SITE, checkRefusal, destructiveRefusal, DESTRUCTIVE, serve, serveRefusal, SIGNED_IN_EMAIL } from '../../scripts/post-merge-check.js'
+import { claimedItems, linkedIssue } from '../../scripts/issue-sweep.js'
 
 const body = [
   '## What changed',

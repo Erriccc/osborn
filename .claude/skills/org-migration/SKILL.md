@@ -71,7 +71,7 @@ the full contract. Reuse for a new org pair = just set the two tokens.
    replica + its secrets (from `.env` + Railway `OSBORN_ENGINE_TOKEN`/`GOOGLE_API_KEY`).
 5. **Pointer audit** — the only live org pointers are Supabase
    `instances.{sandbox_id,server_url,sandbox_url}` + `machine_pool.app_name`; Railway
-   `FLY_API_TOKEN` / `FLY_SANDBOX_APP` / `FLY_SANDBOX_IMAGE` / `FLY_HARNESS_APP` /
+   `FLY_API_TOKEN` / `FLY_ORG_SLUG` (the app's cutover check compares it to the new org) / `FLY_SANDBOX_APP` / `FLY_SANDBOX_IMAGE` / `FLY_HARNESS_APP` /
    `BROWSER_ENGINE_HOST`; local `voice-native-sync` `CLOUD_URL`. (`bug_reports.sandbox_id`
    is a machine id, `shared_sessions.snapshot_url` is Supabase storage — not org pointers.)
 6. **CUTOVER (gated)** — ⚠️ a token/DB-org mismatch WIPES rows (`GET /api/sandbox` 404 →

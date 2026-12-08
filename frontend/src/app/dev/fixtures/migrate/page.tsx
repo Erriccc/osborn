@@ -5,7 +5,7 @@ import MigrateOrg from '@/components/MigrateOrg'
 export default function MigrateFixturePage() {
   if (process.env.NODE_ENV === 'production') notFound()
   return (
-    <main className="min-h-screen bg-[var(--bg)] text-[var(--text)] px-4 py-8">
+    <main className="min-h-screen bg-[var(--background)] text-[var(--text-primary)] px-4 py-8">
       <div className="max-w-3xl mx-auto"><MigrateOrg /></div>
     </main>
   )
