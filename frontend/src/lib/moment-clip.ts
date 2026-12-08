@@ -1,13 +1,13 @@
 // A short clip of a conversation's key moments, carried whole in a link's #fragment:
 // the fragment never reaches a server, so there is no storage, no account and nothing
 // to take down; whoever has the link sees exactly what the sender copied. Pure.
-import { momentLabel, MOMENT_KINDS, type KeyMoment, type MomentKind } from './key-moments'
+import { momentLabel, MOMENT_KINDS, type KeyMoment } from './key-moments'
 
 export const MAX_CLIP_MOMENTS = 30
 // Whole milliseconds a Date can hold.
 const MAX_AT = 8.64e15
 
-export interface ClipMoment { kind: MomentKind; label: string; at: number }
+export type ClipMoment = Pick<KeyMoment, 'kind' | 'label' | 'at'>
 
 // Control, zero-width and bidi-override characters can hide or reorder text on a page anyone can write to.
 const HIDDEN = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g

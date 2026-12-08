@@ -83,6 +83,7 @@ for (const bad of ['', '%%%', 'not-base64!!', b64({ a: 1 }), b64('x'), b64([['no
 assert.deepEqual(decodeClip(b64([['file', 'ok', 'NaN'], ['bogus', 'x', 0]])), [{ kind: 'file', label: 'ok', at: 0 }])
 assert.equal(decodeClip(b64([['result', 'x', 9e15]]))[0].at, 0)
 assert.equal(decodeClip(b64([['result', 'pay\u202e now\u0000\u200bhere', 0]]))[0].label, 'pay now here')
+assert.equal(decodeClip(b64([['result', 'a\u{E0041}b\u061cc\u00add', 0]]))[0].label, 'a b c d')
 for (const o of ['http://localhost:3000', 'http://0.0.0.0:3000', 'http://mac.local:3000', 'http://100.64.1.2:3000', 'http://[fd00::1]:3000', 'http://192.168.1.5']) assert.equal(shareOrigin(o, 'https://site.test'), 'https://site.test', o)
 assert.equal(shareOrigin('https://www.voice-native.com', 'https://site.test'), 'https://www.voice-native.com')
 console.log('key-moments clip: ok')
