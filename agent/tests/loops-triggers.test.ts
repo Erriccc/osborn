@@ -92,7 +92,7 @@ await t('the spoken dispatch and the panel dispatch keep a capped instruction in
   assert.doesNotMatch(spawn, /queued/i, 'the spawn refusal never writes the hub ledger with the instruction')
   const keep = slice(idx, 'const keepQueued = ', 'const DISPATCH_REPORT_CAP_MS')
   assert.match(keep, /appendQueuedLoop\(sessionId, cwd, instruction, project, \{ typed \}\)/)
-  const byName = slice(idx, 'async function dispatchByName(', 'const hubTools')
+  const byName = slice(idx, 'async function dispatchTo(', '// needs:founder queue (#885)')
   assert.match(byName, /pick\.reason !== 'cap'[\s\S]*resolveCwdForSession\(pick\.sessionId, pick\.cwd\)[\s\S]*keepQueued\(pick\.sessionId, cwd,/)
   assert.doesNotMatch(byName, /recordLoop/)
   const slot = slice(idx, 'async function dispatchToSlot(', 'const slot = slots.get(targetSessionId)')

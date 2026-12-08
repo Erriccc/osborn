@@ -61,7 +61,7 @@ Take one real finding in a repo that is a clone of a connected repo. Write it as
 
 ## Remote storage (owner decision, #842 comment, 2026-12-03)
 
-No separate store and no separate issue. If findings ever need remote storage (a project with no linked repo, or sharing across machines), extend the existing cloud database (the Supabase Postgres the app already uses, with RLS) rather than adding another service. Not built: it needs a table, a migration and an owner decision on spending and retention.
+No separate store and no separate issue. If findings ever need remote storage (sharing across machines; the table keys on the repo slug, so a project with no linked repo stays local), extend the existing cloud database (the Supabase Postgres the app already uses, with RLS) rather than adding another service. Table: `029_project_memory.sql` (not applied); the writer is not built, and spending and retention still need an owner decision.
 
 ## Open questions
 

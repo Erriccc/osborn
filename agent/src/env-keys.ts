@@ -32,6 +32,7 @@ export const AGENT_ENV_KEYS: AgentEnvKey[] = [
   // STT / inference (plugin-consumed unless noted)
   { key: 'SONIOX_API_KEY', required: true, explicit: false, description: 'Soniox STT and TTS, the default voice pipeline (config.ts DEFAULT_CONFIG; LiveKit plugin) and meeting TTS.' },
   { key: 'DEEPGRAM_API_KEY', required: false, explicit: false, description: 'Deepgram STT/TTS (LiveKit plugin); needed only when OSBORN_STT_PROVIDER or OSBORN_TTS_PROVIDER selects deepgram.' },
+  { key: 'OSBORN_TTS_FALLBACK', required: false, explicit: false, description: "Set to 'off' to stop a voice call whose Soniox TTS fails from falling back to OpenAI TTS (on by default when OPENAI_API_KEY is set)." },
   { key: 'GROQ_API_KEY', required: false, explicit: true, description: 'Groq fast-brain inference.' },
   { key: 'FIREWORKS_API_KEY', required: false, explicit: true, description: 'Fireworks AI — fast-brain inference + embeddings (preferred over OpenRouter when set).' },
   { key: 'OPENAI_API_KEY', required: true, explicit: true, description: 'OpenAI realtime + pipeline.' },

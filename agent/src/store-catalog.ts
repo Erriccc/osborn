@@ -73,7 +73,8 @@ type Reader = (path: string) => Promise<string | null>
 // ── Parsing ──────────────────────────────────────────────────────────────────
 
 const str = (v: unknown) => (Array.isArray(v) ? v.join(', ') : String(v ?? '')).trim()
-const list = (v: unknown): string[] =>
+/** Items of an array or a comma string, trimmed, empties dropped. */
+export const list = (v: unknown): string[] =>
   (Array.isArray(v) ? v : String(v ?? '').split(',')).map((t) => String(t).trim()).filter(Boolean)
 /** A skill's or agent's tools, from its front matter. */
 const toolsOf = (meta: Record<string, unknown>) => list(meta.tools ?? meta['allowed-tools'])

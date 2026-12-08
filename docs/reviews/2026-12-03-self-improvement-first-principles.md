@@ -28,7 +28,7 @@ Written from the issue set, CLAUDE.md and the merged PRs as of 2026-12-03. Nothi
 
 - Dispatch hub to per-project sessions (`mcp__dispatch__send`, #376): the carrier for a hand-off.
 - Follow-through filing and the project privacy mode (#663): files only in public mode, to the repo the user confirmed for the project on the server (#653; no shared default repo). An inert issue with evidence is what this already does.
-- Issue agent in Actions (`issue-agent.yml`, #626 part 1 and 2): runs on the owner's opened issue and `/agent`; the team loads from `agent/src/prompts/*.md` (#803, #804). This is the existing "self-improvement layer": it has its own session, its own agents and the Osborn repo checkout.
+- Issue agent in Actions (`issue-agent.yml`, #626 part 1 and 2): runs on the owner's opened issue and `/agent`; the team loads from `agent/src/prompts/*.md` (#803, #804). This is the existing "self-improvement layer", started by an owner `/agent` on a captured issue: it has its own session, its own agents and the Osborn repo checkout.
 - `/report-bug` (Osborn's own repo) and the work ledger, open loops (#612), backlog (#462).
 
 So the self-improvement layer **exists** as the issue agent in CI. What is missing is the one-move capture and the rule that the project session stops there.

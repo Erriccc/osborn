@@ -81,7 +81,7 @@ const run = async () => {
   const kw = src.indexOf('keepWorkingAfterLeave()', warm)
   assert.ok(warm > 0 && leave > warm && kw > leave && kw < src.indexOf('} else {', warm), 'keep-working starts after the keep-warm teardown is armed')
   // Background slots and the host anchor are released at hang-up, so the empty room tears down.
-  assert.ok(/parkWarm\('participant_disconnected'\)[\s\S]{0,200}releaseAgents\(\)\n\s+armMeetingLeaveGrace/.test(src), 'the hang-up releases slots and the host anchor')
+  assert.ok(/parkWarm\('participant_disconnected'\)[\s\S]{0,200}releaseAgents\([^)]*\)[^\n]*\n\s+armMeetingLeaveGrace/.test(src), 'the hang-up releases slots and the host anchor')
   console.log('keep-working: all assertions passed')
 }
 run().catch((e) => { console.error(e); process.exit(1) })
