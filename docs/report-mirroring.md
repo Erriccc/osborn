@@ -64,6 +64,11 @@ un-configured deploys.
   (and `repo` read) on this repository. A fine-grained PAT or a GitHub App
   installation token both work. The issues are authored by whatever identity owns
   the token — not the reporter.
+- Without `GITHUB_TOKEN` (or `GITHUB_PERSONAL_ACCESS_TOKEN`), set **`LOOP_APP_CLIENT_ID`** and
+  **`LOOP_APP_PRIVATE_KEY`** (the osborn-voice-native App; `\n` escapes accepted) and the
+  site mints a short-lived installation token per repo (#949). Those issues are authored
+  by the bot, so the issue agent does not start on them, and posting a founder answer
+  (`/agent ...`) still needs `GITHUB_TOKEN`: the agent runs only for the owner's comment.
 - Optional **`GITHUB_REPO`** (default `Erriccc/osborn`) to retarget a fork/staging
   repo.
 - The `user-report` label is created automatically on first use (best-effort).

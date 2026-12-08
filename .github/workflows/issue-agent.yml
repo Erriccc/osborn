@@ -474,8 +474,12 @@ jobs:
   continue:
     needs: [target, agent, ci-dispatch]
     if: always() && needs.ci-dispatch.outputs.pr != '' && needs.agent.result != 'cancelled' && needs.agent.result != 'skipped'
+    # One decision pass per PR per 5-minute window (#980): a burst of pushes keeps the newest waiting decision (it carries the newest head sha).
+    concurrency:
+      group: agent-continue-pr-${{ needs.ci-dispatch.outputs.pr }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 50
     permissions:
       actions: read
       contents: read
@@ -487,6 +491,10 @@ jobs:
       attempt: ${{ steps.decide.outputs.attempt }}
       mode: ${{ steps.decide.outputs.mode }}
     steps:
+      # Batching (#980): wait for the next 5-minute boundary, so triggers inside one window make at most two passes. The group
+      # (cancel-in-progress: false) holds this run and one newer pending run; the rest are cancelled before they read anything.
+      - name: Wait for the next 5-minute window
+        run: sleep $((300 - $(date +%s) % 300))
       # The decision code comes from the default branch, not the agent's tree.
       - uses: actions/checkout@v4
         with:
@@ -508,8 +516,14 @@ jobs:
           TRIGGER: ${{ github.event_name == 'workflow_dispatch' && inputs.mode != 'start' && inputs.mode || 'owner' }}
           RUN_ID: ${{ github.run_id }}
         run: |
-          out=$(npx --yes tsx@4.23.15 scripts/issue-sweep.ts --continue --pr "$PR" --issue "$ISSUE" \
-            --moved "$MOVED" --sha "$SHA" --run-id "$RUN_ID" --trigger "$TRIGGER") || out='stop the continue decision failed'
+          # A GitHub API rate limit is transient (#980): the decision waits for the reset itself and prints "limited <time>"; a try or two more
+          # here, then no stop notice and no spent try (the hourly ledger sweep picks the PR up again).
+          for try in 1 2 3; do
+            out=$(npx --yes tsx@4.23.15 scripts/issue-sweep.ts --continue --pr "$PR" --issue "$ISSUE" \
+              --moved "$MOVED" --sha "$SHA" --run-id "$RUN_ID" --trigger "$TRIGGER") || out='stop the continue decision failed'
+            case "$(tail -n 1 <<< "$out")" in limited*) [ "$try" = 3 ] || sleep $((30 * try)) ;; *) break ;; esac
+          done
+          case "$(tail -n 1 <<< "$out")" in limited*) out="skip GitHub API rate limit: no try spent ($(tail -n 1 <<< "$out"))"; echo "::warning::$out" ;; esac
           echo "$out"
           read -r action rest <<< "$(tail -n 1 <<< "$out")"
           case "$action" in
@@ -579,7 +593,7 @@ jobs:
       (needs.target.outputs.coordinate == 'true' && needs.target.outputs.issue != '' &&
        (needs.agent.result == 'success' || needs.agent.result == 'failure')))
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       actions: read
       contents: read

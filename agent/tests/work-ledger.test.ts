@@ -107,10 +107,10 @@ t('recap: the work:<id> line is dropped while its dispatch:<id> row is open; a s
   assert.deepEqual(lines.sort(), ['Sent to p: go', 'Unfinished reviewer run', 'Unfinished writer run: fix login'])
 })
 
-t('flag: default off, only on/1/true turn it on', () => {
-  assert.equal(L.workLedgerEnabled({}), false)
-  for (const v of ['off', '0', 'false', 'NO', '', 'yes']) assert.equal(L.workLedgerEnabled({ OSBORN_WORK_LEDGER: v } as any), false)
-  for (const v of ['on', '1', 'TRUE']) assert.equal(L.workLedgerEnabled({ OSBORN_WORK_LEDGER: v } as any), true)
+t('flag: default on (#686), only off/0/false/no turn it off', () => {
+  assert.equal(L.workLedgerEnabled({}), true)
+  for (const v of ['off', '0', 'false', 'NO', ' Off ']) assert.equal(L.workLedgerEnabled({ OSBORN_WORK_LEDGER: v } as any), false)
+  for (const v of ['on', '1', 'TRUE', '', 'yes']) assert.equal(L.workLedgerEnabled({ OSBORN_WORK_LEDGER: v } as any), true)
 })
 
 t('ClaudeLLM: foreground records work, result once, a shown card delivers; background and flag-off record nothing', () => {
@@ -127,7 +127,7 @@ t('ClaudeLLM: foreground records work, result once, a shown card delivers; backg
   const bg: any = createClaudeLLM({ workingDirectory: cwd })
   bg.recordWork({ kind: 'work_opened', id, text: 'x' }, 's-bg2')
   assert.deepEqual(L.readLoopRecords('s-bg2', cwd), [])
-  delete process.env.OSBORN_WORK_LEDGER
+  process.env.OSBORN_WORK_LEDGER = 'off'
   llm.recordWork({ kind: 'work_opened', id: 'work:z', text: 'x' }, 's-off')
   process.env.OSBORN_WORK_LEDGER = 'on'
   assert.deepEqual(L.readLoopRecords('s-off', cwd), [])
@@ -233,7 +233,7 @@ t('redundant: a reply that began before the result never counts as telling it', 
   llm.deliverTurnResults('s-pre', ['The login suite passed, all twelve tests.'])  // a later reply (seam default: now)
   assert.equal(L.staleWork(rs, Date.now() + 1, { spoken: llm.recentSpoken() })[0]?.reason, 'redundant')
   const off: any = createClaudeLLM({ workingDirectory: cwd, followThrough: true })
-  delete process.env.OSBORN_WORK_LEDGER
+  process.env.OSBORN_WORK_LEDGER = 'off'
   off.deliverTurnResults('s-pre', ['anything said'])
   process.env.OSBORN_WORK_LEDGER = 'on'
   assert.deepEqual(off.recentSpoken(), [])  // flag off: nothing kept
