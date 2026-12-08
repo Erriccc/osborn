@@ -21,7 +21,7 @@ const OPENER = /^(?:hey|hi|hello|so|alright|okay|ok|well|right)\b/i
 const CHIT_CHAT = /^(?:(?:okay|ok|so|yeah|yes|no|right|alright|anyway|hmm+|um+|uh+|well|cool|great|thanks|thank you|sounds good|you know|i mean|got it|sure|please|and)\b[\s,.!?-]*)+$/i
 
 /** The speech terms of `text` with a possessive or trailing plural s folded. */
-function contentWords(text: string): Set<string> {
+export function contentWords(text: string): Set<string> {
   const out = new Set<string>()
   for (const w of terms(String(text || ''))) {
     const s = w.replace(/'s$/, '').replace(/(?<=[a-z]{3})s$/, '')

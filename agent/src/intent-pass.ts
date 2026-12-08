@@ -1,9 +1,8 @@
 /**
  * intent-pass.ts — the model pass that reads asks and agreements from context (#853, part of #461).
  *
- * Pure: the model call is injected (`complete(prompt)`), nothing is read or written, and it is not wired into
- * filing yet. It replaces the phrase matcher (`ASK_RE` in loops-ledger.ts) as the source of candidate items
- * once the read-back issue wires it in. Bad or oversized model output gives no items, never a throw.
+ * Pure: the model call is injected (`complete(prompt)`), nothing is read or written. Its items are only
+ * candidates: `readback.ts` (#854) reads them back, and only a confirmed one is recorded as `explicit`. Bad or oversized model output gives no items, never a throw.
  *
  * Item text is always quoted from a turn (the user's words; for an agreement, the agent's one proposal), never
  * a model rewrite: a reply whose text is not found in the turns is dropped.
