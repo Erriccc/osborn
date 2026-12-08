@@ -1,15 +1,18 @@
-// Post-merge proof (docs/issue-flow.md "After merge"). No model call; never labels or triggers, and closes an issue only on
-// passing Live checks (--live).
+// Post-merge proof (docs/issue-flow.md "After merge"). Never labels or triggers, and closes an issue only on
+// passing Live checks (--live). A check is judged by a model (PASS / FAIL / UNSURE, fail closed) when ANTHROPIC_API_KEY is
+// set, else by the literal expected text.
 //   --proof <pr>   merged agent PR (auto/* branch): one "Prove on live" checklist comment on the PR.
 //   --live <sha>   after a website deploy of <sha>: run each merged PR's `Live check:` lines on the
 //                  hosted browser engine and post the evidence on the PR and its issue. When every line
-//                  passed, it closes each open issue the PR names as `Closes on proof: #N` (proof, not a model).
+//                  passed, it closes each open issue the PR names as `Closes on proof: #N` (a judge model, when ANTHROPIC_API_KEY is set, only decides each line).
 //   --serve <port> --driver <issue or PR>   loopback helper for an issue-agent run: the engine token and test account email on stdin,
 //                  one route, POST /check {path, instruction, expected}, answered {kind, reason, evidence}.
+import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { fileURLToPath } from 'node:url'
+import { anthropicMessage } from '../agent/src/anthropic-message.js'
 import { REPO } from '../frontend/src/lib/github-issue-mirror.js'
-import { isBot, claimedItems, gh, ghOne, ghSend, quote, linkedIssue, stripComments } from './issue-sweep.js'
+import { isBot, claimedItems, gh, ghOne, ghSend, quote, linkedIssue, stripComments, findLedger, bodySection } from './issue-sweep.js'
 
 export const SITE = 'https://www.voice-native.com'
 export const ENGINE = (process.env.OSBORN_ENGINE_URL || 'https://osborn-voice-e2e-k.fly.dev/control').replace(/\/+$/, '')
@@ -79,6 +82,60 @@ function proof(n: number) {
   const files = gh(`repos/${REPO}/pulls/${n}/files?per_page=100`).map((f) => f.filename)
   comment(n, proofComment(pr, files))
   console.log(`Posted the proof checklist on #${n}.`)
+}
+
+/** What the judge is shown besides the page: the issue's Done when and the Backlog ledger lines naming it. */
+type JudgeContext = { doneWhen: string; ledger: string }
+type JudgeInput = JudgeContext & { instruction: string; expected: string; pageText: string }
+const NO_CONTEXT: JudgeContext = { doneWhen: '', ledger: '' }
+type Judgement = { verdict: 'PASS' | 'FAIL' | 'UNSURE'; reason: string; excerpt: string }
+type Judge = (i: JudgeInput) => Promise<Judgement>
+
+/** The ledger lines that name issue #n (at most 5). */
+export const ledgerLines = (ledgerBody: string, n: number) =>
+  stripComments(ledgerBody).split('\n').filter((l) => new RegExp(`#${n}\\b`).test(l)).slice(0, 5).map((l) => l.trim()).join('\n')
+
+const squash = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase()
+
+/**
+ * Fail closed: anything but a well-formed `VERDICT:` line is UNSURE, and a PASS counts only with an `EXCERPT:` that is
+ * really on the page (the model's quote, checked against the text it was shown).
+ */
+export function parseJudgement(answer: string, pageText: string): Judgement {
+  const field = (k: string) => new RegExp(`^[ \\t]*${k}:[ \\t]*(.*)$`, 'im').exec(answer)?.[1].trim() ?? ''
+  const v = field('VERDICT').toUpperCase()
+  const reason = field('REASON') || 'no reason given'
+  const excerpt = field('EXCERPT').replace(/^["'`]+|["'`]+$/g, '')
+  if (v === 'FAIL') return { verdict: 'FAIL', reason, excerpt: '' }
+  if (v === 'PASS') {
+    if (excerpt.length >= MIN_EXCERPT && squash(pageText.slice(0, JUDGE_PAGE_CHARS)).includes(squash(excerpt))) return { verdict: 'PASS', reason, excerpt }
+    return { verdict: 'UNSURE', reason: 'the judge said PASS without quoting text that is on the page', excerpt: '' }
+  }
+  return { verdict: 'UNSURE', reason: v === 'UNSURE' ? reason : 'the judge gave no usable verdict', excerpt: '' }
+}
+
+const JUDGE_SYSTEM = readFileSync(fileURLToPath(new URL('./prompts/live-check-judge.md', import.meta.url)), 'utf-8').trim()
+
+/** The judge sees this much of the page, and a PASS quote is checked against the same text. */
+const JUDGE_PAGE_CHARS = 12_000
+const MIN_EXCERPT = 15
+
+export const judgePrompt = (i: JudgeInput) => [
+  `<done_when>\n${i.doneWhen || '(none found)'}\n</done_when>`,
+  `<ledger>\n${i.ledger || '(none)'}\n</ledger>`,
+  `<action>${i.instruction || '(none)'}</action>`,
+  `<expected_wording>${i.expected}</expected_wording>`,
+  `<page_text>\n${i.pageText.slice(0, JUDGE_PAGE_CHARS)}\n</page_text>`,
+].join('\n\n')
+
+/** A judge that asks the Anthropic Messages API; throws on any HTTP or shape failure (runCheck then falls back to the literal expected text). */
+export function anthropicJudge(apiKey: string, fetchFn: typeof fetch = fetch): Judge {
+  return async (i) => {
+    const r = await anthropicMessage({ apiKey, system: JUDGE_SYSTEM, user: judgePrompt(i), maxTokens: 300, timeoutMs: 60_000, fetchFn })
+    if (r.status !== 200) throw new Error(`judge HTTP ${r.status}`)
+    if (!r.text) throw new Error('judge answer had no text')
+    return parseJudgement(r.text, i.pageText)
+  }
 }
 
 type Check = { path: string; instruction: string; expected: string }
@@ -183,7 +240,7 @@ export const SIGNED_IN_EMAIL = `(() => {
   return found.size === 1 ? [...found][0] : '';
 })()`
 
-async function runCheck(base: string, token: string, deadline: number, c: Check, driver = 'post-merge-check', account?: string): Promise<Result> {
+async function runCheck(base: string, token: string, deadline: number, c: Check, driver = 'post-merge-check', account?: string, judge?: Judge, ctx: JudgeContext = NO_CONTEXT): Promise<Result> {
   const call = (path: string, body?: object, ms?: number) => engine(base, token, deadline, path, body, ms, driver)
   const infra = (reason: string): Result => ({ kind: 'infra', reason, evidence: '' })
   const open = await call('/tab', { op: 'open', url: `${SITE}${c.path}`, owner: driver })
@@ -224,11 +281,25 @@ async function runCheck(base: string, token: string, deadline: number, c: Check,
     }
     const after = await away()
     if (after) return { ...after, evidence: actEvidence.startsWith('video withheld') ? actEvidence : '' }
-    const ev = await call('/eval', { expression: `document.body.innerText.includes(${JSON.stringify(c.expected)})` }, 30_000)
-    if (ev.status !== 200 || ev.j?.ok !== true) return infra(`could not read the page text (${httpWhy(ev)})`)
+    // The literal check runs on the whole page; the judge is shown only the first JUDGE_PAGE_CHARS of it.
+    const ev = await call('/eval', { expression: `JSON.stringify({hit: document.body.innerText.includes(${JSON.stringify(c.expected)}), text: document.body.innerText.slice(0, ${judge ? JUDGE_PAGE_CHARS : 0})})` }, 30_000)
+    let read: { hit: boolean; text: string } | null = null
+    try { read = ev.status === 200 && ev.j?.ok === true ? JSON.parse(String(ev.j.value)) : null } catch { /* reported below */ }
+    if (!read) return infra(`could not read the page text (${httpWhy(ev)})`)
     const shot = await call('/shot', {}, 60_000).catch(() => null)
     const evidence = [actEvidence, shot?.status === 200 ? evidenceMd(shot.j?.evidence, base, 'page', false) : ''].filter(Boolean).join('\n')
-    return ev.j.value === 'true' ? { kind: 'pass', reason: 'expected text found', evidence } : { kind: 'mismatch', reason: 'expected text not found', evidence }
+    if (!judge) return read.hit ? { kind: 'pass', reason: 'expected text found', evidence } : { kind: 'mismatch', reason: 'expected text not found', evidence }
+    const pageText = read.text
+    let j: Judgement
+    try { j = await judge({ ...ctx, instruction: c.instruction, expected: c.expected, pageText }) } catch (e) {
+      // A judge that cannot answer (a revoked key, an outage) falls back to the literal expected text, as with no key.
+      const found = read.hit
+      return { kind: found ? 'pass' : 'mismatch', reason: `${found ? 'expected text found' : 'expected text not found'} (the judge failed: ${quote((e as Error).message, 80)})`, evidence }
+    }
+    const literal = read.hit ? 'expected wording present' : 'expected wording differs'
+    const note = `${quote(j.reason, 300)} (${literal})${j.excerpt ? `; page says: "${quote(j.excerpt, 200)}"` : ''}`
+    if (j.verdict === 'PASS') return { kind: 'pass', reason: `judge PASS: ${note}`, evidence }
+    return { kind: 'mismatch', reason: `judge ${j.verdict}${j.verdict === 'UNSURE' ? ' (counts as FAIL)' : ''}: ${note}`, evidence }
   } finally {
     await call('/tab', { op: 'close' }, 30_000).catch(() => {})
   }
@@ -252,14 +323,18 @@ async function waitHealthy(base: string, until: number, sleep: (ms: number) => P
   return healthy
 }
 
+/** A failed context read (a deleted issue, no network) only costs the judge its extra context. */
+const safeContext = (f: (p: any) => JudgeContext, p: any): JudgeContext => { try { return f(p) } catch { return NO_CONTEXT } }
+
 /**
  * Runs the due PRs' Live check lines and posts the results. No marker, and no comment at all, when the engine
  * never came up or every check failed on the engine, so the next deploy retries. The issue hears "did not match"
  * only for real mismatches.
  */
-export async function runLive({ due, sha, token, post, issueClosed, close = () => {}, base = ENGINE, deadline, healthUntil, sleep = (ms: number) => new Promise((r) => setTimeout(r, ms)) }: {
+export async function runLive({ due, sha, token, post, issueClosed, close = () => {}, judge, contextFor = () => NO_CONTEXT, base = ENGINE, deadline, healthUntil, sleep = (ms: number) => new Promise((r) => setTimeout(r, ms)) }: {
   due: any[]; sha: string; token: string; post: (n: number, body: string) => unknown; issueClosed: (n: number) => boolean
   close?: (n: number, body: string) => void
+  judge?: Judge; contextFor?: (p: any) => JudgeContext
   base?: string; deadline: number; healthUntil: number; sleep?: (ms: number) => Promise<unknown>
 }) {
   if (!await waitHealthy(base, healthUntil, sleep)) return console.log(`The engine did not come up; nothing posted, ${due.length} PR(s) retry on the next deploy.`)
@@ -267,11 +342,12 @@ export async function runLive({ due, sha, token, post, issueClosed, close = () =
     if (deadline - Date.now() < CHECK_RESERVE_MS) { console.log(`Time budget spent; PR #${p.number} and later retry on the next deploy.`); break }
     const issue = linkedIssue(p)
     const results: { c: Check; r: Result }[] = []
+    const context = safeContext(contextFor, p)
     for (const [i, c] of parseLiveChecks(p.body).entries()) {
       const refused = checkRefusal(c)
       const r: Result = refused ? { kind: 'refused', reason: `not run: ${refused}`, evidence: '' }
         : deadline - Date.now() < CHECK_RESERVE_MS ? { kind: 'infra', reason: 'not run: the time budget ran out', evidence: '' }
-        : await runCheck(base, token, deadline, c).catch((e) => ({ kind: 'infra' as const, reason: `engine call failed (${(e as Error).name})`, evidence: '' }))
+        : await runCheck(base, token, deadline, c, 'post-merge-check', undefined, judge, context).catch((e) => ({ kind: 'infra' as const, reason: `engine call failed (${(e as Error).name})`, evidence: '' }))
       console.log(`PR #${p.number} check ${i + 1}: ${r.kind}`)
       results.push({ c, r })
     }
@@ -323,8 +399,20 @@ async function live(sha: string) {
   if (!due.length) return console.log('No merged PR in this deploy has an unrun Live check line.')
   const token = process.env.OSBORN_ENGINE_TOKEN ?? ''
   if (!token) return console.log(`Skipped: OSBORN_ENGINE_TOKEN is not set, so ${due.length} PR(s) with Live check lines were not run.`)
+  const key = process.env.ANTHROPIC_API_KEY ?? ''
+  let ledgerBody = ''
+  if (key) try { ledgerBody = String(findLedger(gh(`repos/${REPO}/issues?state=open&per_page=100`).filter((i) => !i.pull_request))?.body ?? '') } catch { /* the judge then runs without ledger lines */ }
+  const doneWhenOf = (body: string) => bodySection(body, 'Done when') || bodySection(body, 'Done when', '###') || bodySection(body, 'Expected vs actual', '###') 
+  const contextFor = (p: any): JudgeContext => {
+    const ns = [...new Set([linkedIssue(p), ...proofIssues(p.body)].filter((n): n is number => !!n && n !== p.number))]
+    return {
+      doneWhen: ns.map((n) => doneWhenOf(String(ghOne(`repos/${REPO}/issues/${n}`).body ?? ''))).filter(Boolean).join('\n\n').slice(0, 3000),
+      ledger: ns.map((n) => ledgerLines(ledgerBody, n)).filter(Boolean).join('\n').slice(0, 1500),
+    }
+  }
+  console.log(key ? 'Judging each check with a model.' : 'No ANTHROPIC_API_KEY: checks fall back to the literal expected text.')
   await runLive({
-    due, sha, token, post: comment, deadline: start + RUN_BUDGET_MS, healthUntil: Date.now() + 300_000,
+    due, sha, token, post: comment, contextFor: key ? contextFor : undefined, judge: key ? anthropicJudge(key) : undefined, deadline: start + RUN_BUDGET_MS, healthUntil: Date.now() + 300_000,
     close: (n, body) => { comment(n, body); ghSend('PATCH', `repos/${REPO}/issues/${n}`, { state: 'closed', state_reason: 'completed' }) },
     issueClosed: (n) => ghOne(`repos/${REPO}/issues/${n}`).state === 'closed',
   })
