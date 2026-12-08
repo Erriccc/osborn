@@ -453,6 +453,13 @@ for (const item of ['wire the API', 'tests', 'agent-review did not run', 'checks
   assert.deepEqual(p.actions, [{ action: 'wrapup', pr: 40, sha: HEAD, attempt: 1 }])
   assert.deepEqual(p.posts, [], 'a wrap-up posts nothing')
   assert.deepEqual(planCi({ ...base, dispatched: () => [{ display_title: `Wrap-up pr-40 ${HEAD}` }], openPrs: [pr()], checks: { [HEAD]: green }, comments: {}, failedOn: failed([]) }).actions, [], 'one wrap-up per head')
+  // The dispatch list is one page: a wrap-up older than it is found by wrappedBefore, asked only when a wrap-up is about to start.
+  let asked = 0
+  p = planCi({ ...base, wrappedBefore: () => { asked++; return true }, openPrs: [pr()], checks: { [HEAD]: green }, comments: {}, failedOn: failed([]) })
+  assert.deepEqual([p.actions, asked], [[], 1], 'a wrap-up older than the page is not repeated')
+  asked = 0
+  planCi({ ...base, wrappedBefore: () => { asked++; return false }, openPrs: [pr()], checks: { [HEAD]: red }, comments: {}, failedOn: failed(['typecheck']) })
+  assert.equal(asked, 0, 'a red head never asks')
   assert.equal(planCi({ ...base, openPrs: [pr({ draft: false })], checks: { [HEAD]: green }, comments: {}, failedOn: failed([]) }).actions.length, 1, 'a ready PR is wrapped up too')
   // A repeat failure: the check that failed on the last retry's head fails again on the fix's head -> the stop question, no dispatch.
   const prior = bot(`<!-- agent-ci-retry:retry sha=${OLD} n=1 wf=typecheck -->`)
