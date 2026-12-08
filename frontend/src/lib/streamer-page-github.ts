@@ -39,12 +39,13 @@ export async function loadItemViews(items: PageItem[]): Promise<ItemView[]> {
       if (!d) return { ...base, title: null, kind: 'issue', status: 'unavailable' }
       const isPr = !!d.pull_request
       const pr = isPr ? null : (prsByRepo.get(it.repo) ?? []).find((p) => prNamesIssue({ head: p.head?.ref ?? '', body: p.body }, it.number))
-      const claimer: string | undefined = pr?.user?.login ?? d.assignee?.login
+      const claimed = isClaimed((d.labels ?? []).map((l: any) => l?.name))
+      const claimer: string | undefined = pr?.user?.login ?? (claimed ? d.assignee?.login : undefined)
       const facts: GhFacts = {
         isPr,
         state: d.state === 'closed' ? 'closed' : 'open',
         merged: !!d.pull_request?.merged_at,
-        claimed: isClaimed((d.labels ?? []).map((l: any) => l?.name)),
+        claimed,
         claimer,
         openPr: pr ? { number: pr.number, author: pr.user?.login } : undefined,
       }
