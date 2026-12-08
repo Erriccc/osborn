@@ -4845,7 +4845,6 @@ async function main() {
     }
   }
 
-  // Quiet for 1.2s with no new turn: speak the buffered text (#539 A).
   let attentionLapse: ReturnType<typeof setTimeout> | null = null
   // Held text ages as if the hold had not happened (its age is shifted by the hold time), so a long video never cuts the reply short and never revives old text (#549).
   const releaseHeldText = (): void => {
@@ -4856,6 +4855,7 @@ async function main() {
     for (const b of lastInterruption?.suppressedBlocks ?? []) b.at = Math.min(now, b.at + heldMs)
     replayTimer.arm()
   }
+  // Quiet for 1.2s with no new turn: speak the buffered text (#539 A).
   const replayTimer = new ReplayScheduler({
     current: () => lastInterruption,
     userListening: () => userState === 'listening',
@@ -4915,8 +4915,8 @@ async function main() {
     if (!lastInterruption) return null
     // Expire per block from its first-buffered time (#549); the heard context expires from its own time.
     // Every live block is folded in, retired or stale turns too: the agent should know the user never heard them (they are never spoken, see speakBuffered).
-    // While a video holds speech the held text does not age out: time counts from the oldest block (#836).
-    const now = attention.holding() ? Math.min(Date.now(), ...lastInterruption.suppressedBlocks.map((b) => b.at)) : Date.now()
+    // While a video holds speech, time stands still by the hold length, as releaseHeldText ages the blocks (#836, #549).
+    const now = Date.now() - (attention.holding() ? attention.heldMs() : 0)
     const live = liveBlocks(lastInterruption.suppressedBlocks, now)
     const heard = !isHeardExpired(lastInterruption.timestamp, now)
     if (!heard && !live.length) {
@@ -8424,7 +8424,7 @@ async function main() {
         await sendToFrontend({ type: STORE_REPLY_TYPES.get_agent_prompt, name, prompt: coreRole(name, NAMED_AGENTS) ? (NAMED_AGENTS as Record<string, { prompt: string }>)[name].prompt : null })
       }
       // What the user is watching (#836): hold spoken replies while media plays; the held text replays when it stops.
-      else if (data.type === 'user_attention') {
+      else if (data.type === 'user_attention' && speechTimelineHold()) {  // kill switch off: behaviour unchanged
         if (attention.set(parseAttention(data))) releaseHeldText()
         else if (attention.holding()) {
           // A report that stops coming (dropped connection) lapses after the TTL: replay then.

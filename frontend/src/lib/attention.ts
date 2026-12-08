@@ -3,7 +3,8 @@ import { useEffect } from 'react'
 // What the user is watching (#836). A video calls reportAttention; the
 // room forwards it to the agent as `user_attention`, re-sent every 15 s while it plays (the
 // agent drops a report after 45 s, so a closed tab never mutes it for good).
-export type AttentionDetail = { kind: 'video'; state: 'playing' | 'paused' | 'closed' }
+type AttentionDetail = { kind: 'video'; state: 'playing' | 'paused' | 'closed' }
+const audible = (v: HTMLMediaElement) => !v.muted && v.volume > 0
 const ATTENTION_EVENT = 'osborn-attention'
 const ATTENTION_HEARTBEAT_MS = 15_000
 
@@ -14,14 +15,14 @@ function reportAttention(detail: AttentionDetail): void {
 /** Props for a media element: reports play, pause and end (a removed video is caught by the relay's heartbeat check). */
 export function attentionHandlers(kind: AttentionDetail['kind']) {
   return {
-    onPlay: (e: { currentTarget: HTMLMediaElement }) => reportAttention({ kind, state: e.currentTarget.muted || e.currentTarget.volume === 0 ? 'paused' : 'playing' }),
-    onVolumeChange: (e: { currentTarget: HTMLMediaElement }) => { const v = e.currentTarget; if (!v.paused && !v.ended) reportAttention({ kind, state: v.muted || v.volume === 0 ? 'paused' : 'playing' }) },
+    onPlay: (e: { currentTarget: HTMLMediaElement }) => reportAttention({ kind, state: audible(e.currentTarget) ? 'playing' : 'paused' }),
+    onVolumeChange: (e: { currentTarget: HTMLMediaElement }) => { const v = e.currentTarget; if (!v.paused && !v.ended) reportAttention({ kind, state: audible(v) ? 'playing' : 'paused' }) },
     onPause: () => reportAttention({ kind, state: 'paused' }),
     onEnded: () => reportAttention({ kind, state: 'closed' }),
   }
 }
 
-const anyVideoPlaying = () => typeof document !== 'undefined' && Array.from(document.querySelectorAll('video')).some(v => !v.paused && !v.ended && !v.muted && v.volume > 0)
+const anyVideoPlaying = () => typeof document !== 'undefined' && Array.from(document.querySelectorAll('video')).some(v => !v.paused && !v.ended && audible(v))
 
 /** Forward viewer reports to the agent as `user_attention`, repeating while media plays. A heartbeat
  *  that finds no playing video (it was removed, e.g. a session switch) sends `closed` and stops, and
@@ -33,7 +34,7 @@ export function useAttentionRelay(send: (m: Record<string, unknown>) => void): v
     const stop = () => { if (beat) { clearInterval(beat); beat = null } }
     const push = () => { if (last) send({ type: 'user_attention', ...last }) }
     const tick = () => {
-      if (anyVideoPlaying() || last?.kind !== 'video') return push()
+      if (anyVideoPlaying()) return push()
       last = { kind: 'video', state: 'closed' }
       push(); stop()
     }

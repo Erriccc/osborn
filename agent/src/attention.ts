@@ -7,6 +7,7 @@
  */
 import { speechTimelineHold } from './speech-timeline.js'
 
+/** `paused` and `closed` mean the same to the agent: the hold ends. */
 type AttentionPlayState = 'playing' | 'paused' | 'closed'
 type AttentionReport = { kind: 'video'; state: AttentionPlayState }
 
@@ -46,9 +47,14 @@ export class AttentionState {
 
   /** How long the current hold has lasted; clears it. Held text is aged by this so a video never revives old text (#549). */
   takeHeldMs(now = Date.now()): number {
-    const ms = this.#holdSince === null ? 0 : Math.max(0, now - this.#holdSince)
+    const ms = this.heldMs(now)
     this.#holdSince = null
     return ms
+  }
+
+  /** The same length without clearing the hold. */
+  heldMs(now = Date.now()): number {
+    return this.#holdSince === null ? 0 : Math.max(0, now - this.#holdSince)
   }
 
   reset(): void { this.#report = null; this.#at = 0; this.#holdSince = null }
