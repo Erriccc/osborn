@@ -22,7 +22,7 @@
 
 import { createHash } from 'crypto'
 import { redactSecrets } from './redactSecrets'
-import { GITHUB_API, explicitToken, ghHeaders, githubToken, githubTokenConfigured } from './github-app-token'
+import { GITHUB_API, appTokenPermissions, explicitToken, ghHeaders, githubToken, githubTokenConfigured } from './github-app-token'
 
 export type MirrorReportType = 'bug' | 'feature'
 export type MirrorReportSeverity = 'low' | 'medium' | 'high' | 'critical'
@@ -405,9 +405,9 @@ export async function repoAccess(repo: string): Promise<{ canPush: boolean; isPr
     const res = await fetch(`${GITHUB_API}/repos/${repo}`, { headers: ghJson(tok), ...withTimeout(FOLLOW_UP_FETCH_MS) })
     if (!res.ok) return none
     const data = (await res.json()) as { private?: unknown; permissions?: { push?: unknown } }
-    // A personal token must show push. An installation token exists only where the App is installed, so a missing
-    // `permissions` is accepted, but a reported push:false (a read-only install) is not.
-    return { canPush: explicitToken() ? data?.permissions?.push === true : data?.permissions?.push !== false, isPrivate: data?.private === true }
+    // A personal token must show push. An installation token is minted for issues:write only and GitHub's reply to
+    // that mint says what was granted, so the App path trusts that, never the repo response's `permissions`.
+    return { canPush: explicitToken() ? data?.permissions?.push === true : appTokenPermissions(repo).issues === 'write', isPrivate: data?.private === true }
   } catch {
     return none
   }

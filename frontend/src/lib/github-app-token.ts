@@ -45,8 +45,14 @@ export function signAppJwt(clientId: string, privateKey: string, nowMs: number =
 }
 
 // One installation token per repo (each repo has its own installation).
-const cached = new Map<string, { token: string; expiresAtMs: number }>()
+const cached = new Map<string, { token: string; expiresAtMs: number; permissions: Record<string, string> }>()
 const inflight = new Map<string, Promise<string | null>>()
+
+/** `owner/repo` with GitHub's name characters and no `.`/`..` segment (the name goes into a request path). */
+const safeRepo = (repo: string): boolean => /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) && !repo.split('/').some((p) => /^\.+$/.test(p))
+
+/** What GitHub granted the cached installation token for `repo` (empty when none is cached). */
+export const appTokenPermissions = (repo: string): Record<string, string> => cached.get(repo)?.permissions ?? {}
 
 /** Test hook: forget the cached installation token. */
 export function resetAppTokenCache(): void { cached.clear(); inflight.clear() }
@@ -58,12 +64,13 @@ async function mint(creds: { clientId: string; privateKey: string }, repo: strin
     if (!inst.ok) return null
     const id = ((await inst.json()) as { id?: unknown })?.id
     if (typeof id !== 'number') return null
-    const res = await f(`${GITHUB_API}/app/installations/${id}/access_tokens`, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ repositories: [repo.split('/')[1]] }), signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) })
+    const res = await f(`${GITHUB_API}/app/installations/${id}/access_tokens`, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ repositories: [repo.split('/')[1]], permissions: { issues: 'write' } }), signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) })
     if (!res.ok) return null
-    const data = (await res.json()) as { token?: unknown; expires_at?: unknown }
+    const data = (await res.json()) as { token?: unknown; expires_at?: unknown; permissions?: unknown }
     if (typeof data?.token !== 'string' || !data.token) return null
     const exp = typeof data.expires_at === 'string' ? Date.parse(data.expires_at) : NaN
-    cached.set(repo, { token: data.token, expiresAtMs: Number.isFinite(exp) ? exp : nowMs + 55 * 60 * 1000 })
+    const permissions = data.permissions && typeof data.permissions === 'object' ? (data.permissions as Record<string, string>) : {}
+    cached.set(repo, { token: data.token, expiresAtMs: Number.isFinite(exp) ? exp : nowMs + 55 * 60 * 1000, permissions })
     return data.token
   } catch {
     return null
@@ -78,7 +85,7 @@ export async function githubToken(repo: string, env: Env = process.env, f: Fetch
   const explicit = explicitToken(env)
   if (explicit) return explicit
   const creds = appCredentials(env)
-  if (!creds) return null
+  if (!creds || !safeRepo(repo)) return null
   const hit = cached.get(repo)
   if (hit && hit.expiresAtMs - REFRESH_MARGIN_MS > nowMs) return hit.token
   let p = inflight.get(repo)

@@ -2,7 +2,7 @@
 // Spec (#949): the website mints GitHub App installation tokens; GITHUB_TOKEN overrides; tokens are cached.
 import assert from 'node:assert/strict'
 import { generateKeyPairSync, createVerify } from 'node:crypto'
-import { appCredentials, githubToken, githubTokenConfigured, resetAppTokenCache, signAppJwt } from '../src/lib/github-app-token'
+import { appCredentials, appTokenPermissions, githubToken, githubTokenConfigured, resetAppTokenCache, signAppJwt } from '../src/lib/github-app-token'
 
 const { privateKey, publicKey } = generateKeyPairSync('rsa', {
   modulusLength: 2048,
@@ -14,12 +14,14 @@ const env = { LOOP_APP_CLIENT_ID: 'Iv1.abc', LOOP_APP_PRIVATE_KEY: privateKey }
 
 function fakeFetch(expiresAt: string) {
   const calls: { url: string; method: string; auth: string }[] = []
+  const bodies: any[] = []
   const f = (async (url: string, init: any) => {
     calls.push({ url, method: init?.method ?? 'GET', auth: init?.headers?.Authorization })
     if (url.endsWith('/installation')) return new Response(JSON.stringify({ id: 42 }), { status: 200 })
-    return new Response(JSON.stringify({ token: `ghs_${calls.length}`, expires_at: expiresAt }), { status: 201 })
+    bodies.push(init?.body)
+    return new Response(JSON.stringify({ token: `ghs_${calls.length}`, expires_at: expiresAt, permissions: { issues: 'write', metadata: 'read' } }), { status: 201 })
   }) as unknown as typeof fetch
-  return { f, calls }
+  return { f, calls, bodies }
 }
 
 // JWT claims and signature
@@ -65,6 +67,13 @@ assert.equal(githubTokenConfigured({ LOOP_APP_CLIENT_ID: 'only' }), false)
   assert.equal(a.calls[1].url, 'https://api.github.com/app/installations/42/access_tokens')
   assert.equal(a.calls[1].method, 'POST')
   assert.ok(a.calls[0].auth.startsWith('Bearer ') && a.calls[0].auth.split('.').length === 3)
+  // the mint is scoped to one repo and issues:write; the grant GitHub reports is kept
+  assert.deepEqual(JSON.parse(a.bodies[0]), { repositories: ['osborn'], permissions: { issues: 'write' } })
+  assert.equal(appTokenPermissions('Erriccc/osborn').issues, 'write')
+  // a path-like repo never reaches the network
+  const n0 = a.calls.length
+  assert.equal(await githubToken('../..', env, a.f, NOW), null)
+  assert.equal(a.calls.length, n0)
   assert.equal(await githubToken('Erriccc/osborn', env, a.f, NOW + 30 * 60_000), 'ghs_2')
   assert.equal(a.calls.length, 2)
 
