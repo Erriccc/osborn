@@ -3598,7 +3598,9 @@ async function main() {
           const ctx = new llm.ChatContext()
           // The offer rides in the same notification turn, and only when the freed seat left the hub idle beforehand.
           const offer = !gone && !timedOut && spawned ? queuedOfferer.onSlotFree() : null
-          ctx.addMessage({ role: 'user', content: getSpokeReport({ project, sessionId: slot.id, status, summary: last, offer }) })
+          // The thread the dispatch opened under (#612): recordWork stamped it on the work_opened row.
+          const thread = workId && hub && workLedgerEnabled() ? readLoopRecords(hub.sid, hub.cwd).find((r) => r.kind === 'work_opened' && r.id === workId)?.thread : undefined
+          ctx.addMessage({ role: 'user', content: getSpokeReport({ project, sessionId: slot.id, status, summary: last, thread, offer }) })
           currentLLM!.chat({ chatCtx: ctx })
           if (workId) workSpoken.set(workId, Date.now())
         } catch (err) { console.warn(`⚠️ Spoke report failed: ${(err as Error).message}`) }
