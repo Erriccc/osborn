@@ -5,7 +5,8 @@
 //   GITHUB_TOKEN, GITHUB_REPO, ISSUE             where notices go
 //   APPROVE (confirm,cutover)  ONLY (comma list of source apps)  NAMEMAP (JSON object of strings)
 import { runMigration, publicText, type GatedStep } from '../src/lib/org-migration-runner'
-import { GITHUB_API, ghHeaders } from '../src/lib/github-app-token'
+import { GITHUB_API } from '../src/lib/github-app-token'
+import { ghJson } from '../src/lib/github-issue-mirror'
 import { liveDeps } from '../src/lib/org-migration-fleet'
 import { supabaseCutoverStore } from '../src/lib/org-migration-store'
 import { serviceClient } from '../src/lib/sandbox-claims'
@@ -17,7 +18,7 @@ const need = (k: string) => env(k) || (() => { throw new Error(`${k} is not set`
 async function comment(text: string) {
   const res = await fetch(`${GITHUB_API}/repos/${need('GITHUB_REPO')}/issues/${need('ISSUE')}/comments`, {
     method: 'POST',
-    headers: { ...ghHeaders(need('GITHUB_TOKEN')), 'Content-Type': 'application/json' },
+    headers: ghJson(need('GITHUB_TOKEN')),
     signal: AbortSignal.timeout(15_000),
     body: JSON.stringify({ body: `Org migration runner: ${text}` }),
   })
@@ -45,7 +46,7 @@ async function main() {
     notify: (n) => { console.log(`[${n.kind}] ${n.text}`); return comment(n.text) },
     cutover: {
       store: supabaseCutoverStore(sb), secret: key, namemap,
-      // The runner cannot see the Railway deploy; it can see that the machines the rows will name exist in the new org. The cutover approval covers the deploy (the gate text names its env).
+      // The runner cannot see the Railway deploy: this only checks that the machines the rows will name still exist in the new org. The cutover approval covers the deploy (the gate text names its env).
       deployLive: async (items) => items.length === 0 || (await Promise.all(items.slice(0, 3).map((it) => deps.fly('GET', `/apps/${it.to}/machines`, tokens.dst)))).every((r) => r.status === 200 && Array.isArray(r.data) && r.data.length > 0),
     },
   })

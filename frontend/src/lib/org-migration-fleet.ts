@@ -7,7 +7,7 @@
  * returns them.
  */
 import { createHash } from 'node:crypto'
-import { DST_SUFFIX, isPoolApp, resolveDstApp } from './org-migration'
+import { DST_SUFFIX, isPoolApp, resolveDstApp, type NameMap } from './org-migration'
 
 export type FlyApi = (
   method: 'GET' | 'POST' | 'DELETE',
@@ -62,6 +62,11 @@ export function isFleetApp(s: unknown): s is string {
 /** Pool apps need a fresh name (machine-pool.ts POOL_APP_NAME_RE, osborn-pool-<hex>); derived from the source, so a rerun finds its own app. */
 export function newPoolAppName(src: string): string {
   return 'osborn-pool-' + createHash('sha256').update(src).digest('hex').slice(0, 12)
+}
+
+/** The new-org app a source app is replicated into: the override, else the pool hash name or the suffix rule. */
+export function dstAppFor(src: string, namemap: NameMap = {}, suffix = DST_SUFFIX): string | null {
+  return namemap[src] ?? (isPoolApp(src) ? newPoolAppName(src) : resolveDstApp(src, {}, suffix))
 }
 
 export interface FleetApp {
@@ -122,7 +127,7 @@ export async function replicateApp(
   dstOverride?: string,
 ): Promise<ReplicateResult> {
   if (!isFleetApp(src)) throw new Error('bad app name')
-  const dst = dstOverride ?? (isPoolApp(src) ? newPoolAppName(src) : resolveDstApp(src, {}, opts.suffix))
+  const dst = dstOverride ?? dstAppFor(src, {}, opts.suffix)
   if (!isAppName(dst) || isPoolApp(dst) !== isPoolApp(src)) throw new Error('bad dest app name')
   const ms = await listMachines(d, src, t.src)
   if (!ms.length) throw new Error(`no source machines for ${src}`)
@@ -207,6 +212,8 @@ async function sourceSyncToken(d: MigrationDeps, app: string, srcToken: string):
     if (t) return t
   }
   const out = await exec(d, app, srcToken, 'printenv OSBORN_SYNC_TOKEN', 30)
+  // A failed exec is not a dormant machine: say so instead of letting its data be skipped.
+  if (out.exitCode === null) throw new Error(`could not read the sync token of ${app}`)
   return out.stdout.trim() || null
 }
 

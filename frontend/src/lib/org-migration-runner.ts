@@ -10,10 +10,10 @@
  * Every step is the stepper's own function and is safe to repeat (replicateApp reuses what a
  * failed run left, a pull starts over), so a paused or failed run is resumed by dispatching again.
  */
-import { CutoverRefusal, commitCutover, makeBackup, resolveDstApp, restoreBackup, type CommitResult, type CutoverStore, type NameMap } from './org-migration'
+import { CutoverRefusal, commitCutover, makeBackup, restoreBackup, type CommitResult, type CutoverStore, type NameMap } from './org-migration'
 import { deleteOldGate } from './org-migration-steps'
 import {
-  DEFAULT_OPTS, DORMANT_REASON, enumerateFleet, pullData, replicateApp,
+  DEFAULT_OPTS, DORMANT_REASON, dstAppFor, enumerateFleet, pullData, replicateApp,
   type MigrationDeps, type MigrationOpts, type MigrationTokens, type PullResult,
 } from './org-migration-fleet'
 
@@ -28,7 +28,7 @@ export interface RunnerOptions {
   /** Gates the owner has approved for this run. */
   approved: ReadonlySet<GatedStep>
   notify: (n: RunnerNotice) => Promise<void>
-  /** Cutover: only used once both gates are approved. deployLive is required: the cutover refuses to flip rows before the new deploy serves. */
+  /** Cutover: only used once both gates are approved. deployLive is required: the cutover refuses to flip rows unless it answers true. */
   cutover: { store: CutoverStore; secret: string; deployLive: Parameters<typeof commitCutover>[0]['deployLive']; namemap?: NameMap; sleep?: (ms: number) => Promise<void> }
   opts?: MigrationOpts
   /** Only these source apps (default: the whole fleet). */
@@ -64,7 +64,7 @@ export async function runMigration(o: RunnerOptions): Promise<RunnerResult> {
     // After a cutover the rows already name the new machines, and a pull would unpack the old org's export over their
     // newer data: a dispatch that finds a flipped row stops here (restore the backup first to redo the flip).
     const nm = o.cutover.namemap ?? {}
-    const planned = new Set(fleet.map((f) => resolveDstApp(f.app, nm, opts.suffix)).filter((d): d is string => !!d && !fleet.some((f) => f.app === d)))
+    const planned = new Set(fleet.map((f) => dstAppFor(f.app, nm, opts.suffix)).filter((d): d is string => !!d && !fleet.some((f) => f.app === d)))
     // The rows are read before replicating and pulling: the new deploy may clear a row whose machine it cannot find, and the backup must still hold it.
     const [rows0, pool0] = [await o.cutover.store.listInstances(), await o.cutover.store.listPool()]
     const flipped = rows0.filter((r) => r.sandbox_id && planned.has(r.sandbox_id)).length + pool0.filter((r) => planned.has(r.app_name)).length
@@ -87,8 +87,7 @@ export async function runMigration(o: RunnerOptions): Promise<RunnerResult> {
     // A source or destination that did not wake, or a bad sync token, is not dormant: its data would be left behind.
     const unpulled = skipped.filter((p) => p.reason !== DORMANT_REASON)
     if (unpulled.length) return fail('pull', `not pulled: ${unpulled.map((p) => `${p.src} (${p.reason})`).join(', ')}`)
-    const dormant = skipped
-    await say('progress', `Pulled ${pulls.length - dormant.length}; skipped ${dormant.length} dormant (they self-heal).`)
+    await say('progress', `Pulled ${pulls.length - skipped.length}; skipped ${skipped.length} dormant (they self-heal).`)
 
     step = 'verify'
     const bad = pulls.filter((p) => p.status === 'ok' && p.parity && !p.parity.equal)
@@ -99,15 +98,18 @@ export async function runMigration(o: RunnerOptions): Promise<RunnerResult> {
 
     if (!o.approved.has('confirm')) return gate('confirm', `${summary} Confirm every migrated user is fine before the flip.`)
     if (!o.approved.has('cutover')) {
-      return gate('cutover', 'Cutover backs up the instances and machine_pool rows, then flips the pointers. Approve only once the new Railway env (FLY_API_TOKEN, FLY_SANDBOX_APP, FLY_SANDBOX_IMAGE, FLY_HARNESS_APP, BROWSER_ENGINE_HOST) is deployed and serving.')
+      return gate('cutover', 'Cutover backs up the instances and machine_pool rows, then flips the pointers. Approving re-runs replicate and pull first, which can take hours for a large fleet, so deploy the new Railway env (FLY_API_TOKEN, FLY_SANDBOX_APP, FLY_SANDBOX_IMAGE, FLY_HARNESS_APP, BROWSER_ENGINE_HOST) only once that run is close to the flip; the runner cannot see the deploy.')
     }
 
     step = 'cutover'
     const { secret, sleep } = o.cutover
     // Only rows of apps this run replicated are flipped: a row for any other app would point at a name that does not exist.
     const mine = new Set(pairs.flatMap((p) => [p.src, p.dst])) // a flipped row shows the new name
+    let wrote = false
     const store: CutoverStore = {
       ...o.cutover.store,
+      updateInstance: async (...a) => { wrote = true; return o.cutover.store.updateInstance(...a) },
+      updatePool: async (...a) => { wrote = true; return o.cutover.store.updatePool(...a) },
       listInstances: async () => (await o.cutover.store.listInstances()).filter((r) => r.sandbox_id && mine.has(r.sandbox_id)),
       listPool: async () => (await o.cutover.store.listPool()).filter((r) => mine.has(r.app_name)),
     }
@@ -119,9 +121,8 @@ export async function runMigration(o: RunnerOptions): Promise<RunnerResult> {
     try {
       result = await commitCutover({ backup, secret, namemap, store, deployLive: o.cutover.deployLive, sleep })
     } catch (err) {
-      // A refusal before any write needs no rollback; anything later may have left rows half flipped.
-      const early = err instanceof CutoverRefusal && err.code !== 'unstable'
-      if (early) throw err
+      // Nothing written, nothing to roll back; a restore would also overwrite rows that changed since the backup.
+      if (!wrote) throw err
       const n = await restoreBackup(backup, secret, store).then((k) => `Restored ${k} row(s) from the backup.`, () => 'Restoring the backup also failed: check the rows by hand.')
       throw new Error(`${err instanceof Error ? err.message : String(err)} ${n}`)
     }

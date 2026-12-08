@@ -3,14 +3,14 @@
 // completes, stops at each gate until approved, flips rows only after both, leaks no token.
 import assert from 'node:assert'
 import { runMigration, type GatedStep, type RunnerNotice } from '../src/lib/org-migration-runner'
-import type { MigrationDeps } from '../src/lib/org-migration-fleet'
+import { newPoolAppName, type MigrationDeps } from '../src/lib/org-migration-fleet'
 import type { CutoverStore, InstanceRow, PoolRow } from '../src/lib/org-migration'
 
 const SRC = 'src-token-SECRET'
 const DST = 'dst-token-SECRET'
 const KEY = 'service-role-SECRET'
 
-function world(opts: { parityBreak?: boolean; failCreate?: boolean } = {}) {
+function world(opts: { parityBreak?: boolean; failCreate?: boolean; tokenExecFail?: boolean } = {}) {
   const calls: string[] = []
   const created = new Set<string>()
   const done = new Set<string>()
@@ -18,6 +18,7 @@ function world(opts: { parityBreak?: boolean; failCreate?: boolean } = {}) {
     'osborn-alice-n': [{ id: 'm1', region: 'iad', config: { image: 'registry.fly.io/osborn-sandbox3:1', env: { FLY_API_TOKEN: SRC, OSBORN_SYNC_TOKEN: 'sync1' }, mounts: [{ name: 'workspace', path: '/workspace', volume: 'v1' }] } }],
     'osborn-pool-abc123': [{ id: 'm2', region: 'iad', config: { image: 'registry.fly.io/osborn-sandbox3:1', env: { FLY_API_TOKEN: SRC, OSBORN_SYNC_TOKEN: 'sync2' }, mounts: [{ name: 'workspace', path: '/workspace', volume: 'v2' }] } }],
   }
+  if (opts.tokenExecFail) for (const ms of Object.values(src)) delete ms[0].config.env.OSBORN_SYNC_TOKEN
   const deps: MigrationDeps = {
     pollTries: 3,
     sleep: async () => {},
@@ -41,6 +42,7 @@ function world(opts: { parityBreak?: boolean; failCreate?: boolean } = {}) {
       if (method === 'GET' && /\/machines\/\w+$/.test(path)) return { status: 200, data: { state: 'started' } }
       if (/\/exec$/.test(path)) {
         const cmd: string = (body as any).command[2]
+        if (opts.tokenExecFail && cmd.startsWith('printenv')) return { status: 500, data: 'exec failed' }
         if (cmd.includes('.jsonl')) return { status: 200, data: { stdout: opts.parityBreak && token === DST ? '3' : '5' } }
         if (cmd.startsWith('cat /tmp/m2m.done')) return { status: 200, data: { stdout: 'OK' } }
         return { status: 200, data: { stdout: '' } }
@@ -151,6 +153,29 @@ async function main() {
   assert.match((r4.result as any).reason, /already point at the new org/)
   assert.ok(!w4.calls.some((c) => c.startsWith('POST')), 'nothing replicated or pulled over the new machines')
   assert.equal(st4.rows[0].sandbox_id, 'osborn-alice-k')
+
+  // A pool row already on its new app name also counts as a flipped cutover.
+  const st5 = store()
+  st5.pool[0].app_name = newPoolAppName('osborn-pool-abc123')
+  const r5 = await run(['confirm', 'cutover'], world(), st5)
+  assert.match((r5.result as any).reason, /already point at the new org/)
+
+  // A machine whose token lookup failed is not dormant: the run fails instead of skipping its data.
+  const r6 = await run(['confirm', 'cutover'], world({ tokenExecFail: true }))
+  assert.equal(r6.result.status, 'failed')
+  assert.equal((r6.result as any).at, 'pull')
+
+  // A failure before any row is written (deploy check throws) restores nothing.
+  const st7 = store()
+  st7.rows[0].server_url = 'changed-after-backup'
+  const w7 = world()
+  const r7 = await runMigration({
+    deps: w7.deps, tokens: { src: SRC, dst: DST }, srcOrg: 'old', approved: new Set<GatedStep>(['confirm', 'cutover']),
+    notify: async () => {},
+    cutover: { store: st7.s, secret: KEY, deployLive: async () => { throw new Error('network') }, sleep: async () => {} },
+  })
+  assert.equal(r7.status, 'failed')
+  assert.equal(st7.rows[0].server_url, 'changed-after-backup', 'no restore when nothing was written')
 
   console.log('org-migration-runner: unattended run, both gates, cutover flip, failures, no secret in notices OK')
 }
