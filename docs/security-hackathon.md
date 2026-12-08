@@ -9,8 +9,8 @@ First public hackathon of the weekly series (#569, #562). Developers and testers
 | Scope and rules published | this file and [SECURITY.md](../SECURITY.md) |
 | Secrets and permissions pass | repo scan done (below); token scope and test environment are owner actions |
 | Written disclosure policy | [SECURITY.md](../SECURITY.md); private reporting must be switched on in repo settings (owner action) |
-| Prize pool and payout form | owner decision, not made: see Decisions |
-| Five claimed items, summary and payouts in the ledger | after the event |
+| Prize pool and payout form | decided: credits, 100 US dollars (see Decisions); funding the pool is an owner action |
+| Five claimed items, summary and payout list | after the event |
 
 ## Scope
 
@@ -33,7 +33,7 @@ Use the claim format in [issue-flow.md](issue-flow.md). Open security-labelled i
 - One fixed pool for the event, split only among accepted work. Nothing is paid for rejected, duplicate or out-of-scope work.
 - Each accepted item gets points: **fix PR merged** 2, **verified finding with a working reproduction** 3 (5 when it is a gate bypass or cross-user access, judged privately), **fix PR for a finding someone else reported** 2, **test that fails before and passes after** 1 on top of a fix. A person's share is their points over all accepted points; no one takes more than 40% of the pool.
 - The owner decides acceptance. The decision and its reason are written on the issue or advisory.
-- Payouts are recorded in the credits ledger (`donate` for the pool, `spend` per payout: [donation-credits.md](donation-credits.md)), with the event, issue and person in the entry.
+- Payouts are listed in this file after the event (person, issue, points, credits), written by hand: the credits ledger ([donation-credits.md](donation-credits.md)) has no recipient field and nothing writes it yet (#570).
 
 ## Testers and automated testers
 
@@ -55,4 +55,4 @@ Not possible from the repo, owner actions:
 
 ## Decisions
 
-**Cash or credits.** Cash prizes need payment handling and tax forms; credits use the built-in ledger, which has no payment path yet. Recommended default: credits for the first run (a funded pool paid as project credits, with cash only through a merchant-of-record provider once the webhook exists), pool of 100 US dollars as in the issue. This spends money, so it is the owner's call: reply `/agent <answer>` on #574.
+**Credits, 100 US dollars** (the owner's `/agent` answer on #574). Credits buy agent runs on the project. Payout mechanism: not built; the ledger has no recipient field and no write path until #570. Cash would need a merchant-of-record provider and is not part of this run. The owner funds the pool before the event.
