@@ -30,3 +30,12 @@ Frontend host setting:
 - `NEXT_PUBLIC_OSBORN_WHATSAPP_NUMBER` — the WhatsApp business number in US form. A call to it passes the same checks as one to `NEXT_PUBLIC_OSBORN_PHONE_NUMBER`; set but not a US number refuses every call.
 
 Not verified: what Meta puts in the SIP From and To headers (the code reads the dialled number from `sipTrunkPhoneNumber` and the caller from `sipPhoneNumber`, as for a phone call). Needs one live call.
+
+## Osborn texts you on WhatsApp (#679)
+
+The agent's `send_whatsapp_message` tool posts to `/api/whatsapp/send` (sync token). It texts only the account's own verified US number, 20 an hour. A free-form text is tried first; when Meta answers error 131047 (the 24-hour window is closed) the approved template is sent instead.
+
+1. In WhatsApp Manager create a utility template with one body variable, for example `Osborn: {{1}}`, and get it approved.
+2. Frontend host settings: `META_WA_NOTIFY_TEMPLATE` (the template's name), `META_WA_TEMPLATE_LANG` (default `en_US`). `META_WA_TOKEN` and `META_WA_PHONE_ID` are the ones the verify hook already uses. Without the template, a message past the window is refused (`window`) and the agent says so.
+
+Not verified: a live send, and that Meta's answer for a closed window is code 131047 on this number.
