@@ -7,7 +7,7 @@
 import { runMigration, publicText, type GatedStep } from '../src/lib/org-migration-runner'
 import { GITHUB_API } from '../src/lib/github-app-token'
 import { ghJson } from '../src/lib/github-issue-mirror'
-import { liveDeps } from '../src/lib/org-migration-fleet'
+import { listMachines, liveDeps } from '../src/lib/org-migration-fleet'
 import { supabaseCutoverStore } from '../src/lib/org-migration-store'
 import { serviceClient } from '../src/lib/sandbox-claims'
 import type { NameMap } from '../src/lib/org-migration'
@@ -47,7 +47,7 @@ async function main() {
     cutover: {
       store: supabaseCutoverStore(sb), secret: key, namemap,
       // The runner cannot see the Railway deploy: this only checks that the machines the rows will name still exist in the new org. The cutover approval covers the deploy (the gate text names its env).
-      deployLive: async (items) => items.length === 0 || (await Promise.all(items.slice(0, 3).map((it) => deps.fly('GET', `/apps/${it.to}/machines`, tokens.dst)))).every((r) => r.status === 200 && Array.isArray(r.data) && r.data.length > 0),
+      deployLive: async (items) => (await Promise.all(items.slice(0, 3).map((it) => listMachines(deps, it.to, tokens.dst)))).every((ms) => ms.length > 0),
     },
   })
   // The public log gets the status and counts only: a result carries user ids (rows) and app names.

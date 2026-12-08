@@ -3,9 +3,10 @@ name: org-migration
 # Runs the org-migration stepper unattended (#864, #507; owner decision: a workflow_dispatch from the
 # button, like the issue agents). scripts/org-migration-runner.ts replicates, pulls and verifies the
 # whole Fly fleet, then stops at each gated step and posts the prompt as a comment on the issue. The
-# owner answers by dispatching again with approve=confirm, then approve=confirm,cutover; every step is
-# safe to repeat (each dispatch redoes replicate and pull, so the approve runs take as long as the first;
-# the 340-minute cap fits a large fleet only when `only` splits it). A failed cutover restores the rows from
+# owner answers by dispatching again with approve=confirm, then approve=confirm,cutover; every step before
+# the cutover is safe to repeat (the confirm run redoes replicate and pull; the 340-minute cap fits a large
+# fleet only when `only` splits it). The cutover run does not replicate or pull: it checks the new apps exist
+# and flips, so deploy the new Railway env just before it. A failed cutover restores the rows from
 # its in-memory backup. "Delete old org" is never run here. Secrets: MIGRATION_FLY_SRC_TOKEN,
 # MIGRATION_FLY_DST_TOKEN, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY.
 on:

@@ -9,11 +9,13 @@
  *
  * Every step is the stepper's own function and is safe to repeat (replicateApp reuses what a
  * failed run left, a pull starts over), so a paused or failed run is resumed by dispatching again.
+ * The cutover dispatch (both gates approved) does not replicate or pull: it flips onto what the
+ * confirm dispatch moved, so the flip lands minutes after the new deploy, not hours.
  */
 import { CutoverRefusal, commitCutover, makeBackup, restoreBackup, type CommitResult, type CutoverStore, type NameMap } from './org-migration'
 import { deleteOldGate } from './org-migration-steps'
 import {
-  DEFAULT_OPTS, DORMANT_REASON, dstAppFor, enumerateFleet, pullData, replicateApp,
+  DEFAULT_OPTS, DORMANT_REASON, dstAppFor, enumerateFleet, listMachines, pullData, replicateApp,
   type MigrationDeps, type MigrationOpts, type MigrationTokens, type PullResult,
 } from './org-migration-fleet'
 
@@ -70,40 +72,51 @@ export async function runMigration(o: RunnerOptions): Promise<RunnerResult> {
     const flipped = rows0.filter((r) => r.sandbox_id && planned.has(r.sandbox_id)).length + pool0.filter((r) => planned.has(r.app_name)).length
     if (flipped) return fail('enumerate', `${flipped} row(s) already point at the new org, so the cutover has run; not replicating or pulling again, which would overwrite the new machines' data`)
 
-    step = 'replicate'
     const pairs: Pair[] = []
-    for (const f of fleet) {
-      const r = await replicateApp(o.deps, o.tokens, f.app, opts, o.cutover.namemap?.[f.app])
-      pairs.push({ src: f.app, dst: r.dst })
-    }
-    await say('progress', `Replicated ${pairs.length} app(s) into the new org. Pulling data.`)
+    if (o.approved.has('confirm') && o.approved.has('cutover')) {
+      // The cutover dispatch flips only: the confirm dispatch replicated, pulled and verified, and redoing that here
+      // would take hours while the new deploy already serves. It checks the new apps exist, then flips.
+      step = 'check'
+      const missing: string[] = []
+      for (const f of fleet) {
+        const dst = dstAppFor(f.app, nm, opts.suffix)
+        if (!dst || !(await listMachines(o.deps, dst, o.tokens.dst)).length) missing.push(f.app)
+        else pairs.push({ src: f.app, dst })
+      }
+      if (missing.length) return fail('check', `not replicated in the new org: ${missing.join(', ')}; dispatch with approve=confirm first`)
+    } else {
+      step = 'replicate'
+      for (const f of fleet) {
+        const r = await replicateApp(o.deps, o.tokens, f.app, opts, nm[f.app])
+        pairs.push({ src: f.app, dst: r.dst })
+      }
+      await say('progress', `Replicated ${pairs.length} app(s) into the new org. Pulling data.`)
 
-    step = 'pull'
-    const pulls: PullResult[] = []
-    for (const p of pairs) pulls.push(await pullData(o.deps, o.tokens, p.src, p.dst))
-    const failed = pulls.filter((p) => p.status === 'failed')
-    if (failed.length) return fail('pull', `pull failed for ${failed.map((p) => `${p.src} (${p.reason})`).join(', ')}`)
-    const skipped = pulls.filter((p) => p.status === 'skipped')
-    // A source or destination that did not wake, or a bad sync token, is not dormant: its data would be left behind.
-    const unpulled = skipped.filter((p) => p.reason !== DORMANT_REASON)
-    if (unpulled.length) return fail('pull', `not pulled: ${unpulled.map((p) => `${p.src} (${p.reason})`).join(', ')}`)
-    await say('progress', `Pulled ${pulls.length - skipped.length}; skipped ${skipped.length} dormant (they self-heal).`)
+      step = 'pull'
+      const pulls: PullResult[] = []
+      for (const p of pairs) pulls.push(await pullData(o.deps, o.tokens, p.src, p.dst))
+      const failed = pulls.filter((p) => p.status === 'failed')
+      if (failed.length) return fail('pull', `pull failed for ${failed.map((p) => `${p.src} (${p.reason})`).join(', ')}`)
+      const skipped = pulls.filter((p) => p.status === 'skipped')
+      // A source or destination that did not wake, or a bad sync token, is not dormant: its data would be left behind.
+      const unpulled = skipped.filter((p) => p.reason !== DORMANT_REASON)
+      if (unpulled.length) return fail('pull', `not pulled: ${unpulled.map((p) => `${p.src} (${p.reason})`).join(', ')}`)
+      await say('progress', `Pulled ${pulls.length - skipped.length}; skipped ${skipped.length} dormant (they self-heal).`)
 
-    step = 'verify'
-    const bad = pulls.filter((p) => p.status === 'ok' && p.parity && !p.parity.equal)
-    if (bad.length) {
-      return fail('verify', `session counts differ: ${bad.map((p) => `${p.src} ${p.parity!.src} vs ${p.parity!.dst}`).join(', ')}`)
-    }
-    const summary = `Parity holds for ${pulls.filter((p) => p.status === 'ok').length} machine(s).`
+      step = 'verify'
+      const bad = pulls.filter((p) => p.status === 'ok' && p.parity && !p.parity.equal)
+      if (bad.length) {
+        return fail('verify', `session counts differ: ${bad.map((p) => `${p.src} ${p.parity!.src} vs ${p.parity!.dst}`).join(', ')}`)
+      }
+      const summary = `Parity holds for ${pulls.filter((p) => p.status === 'ok').length} machine(s).`
 
-    if (!o.approved.has('confirm')) return gate('confirm', `${summary} Confirm every migrated user is fine before the flip.`)
-    if (!o.approved.has('cutover')) {
-      return gate('cutover', 'Cutover backs up the instances and machine_pool rows, then flips the pointers. Approving re-runs replicate and pull first, which can take hours for a large fleet, so deploy the new Railway env (FLY_API_TOKEN, FLY_SANDBOX_APP, FLY_SANDBOX_IMAGE, FLY_HARNESS_APP, BROWSER_ENGINE_HOST) only once that run is close to the flip; the runner cannot see the deploy.')
+      if (!o.approved.has('confirm')) return gate('confirm', `${summary} Confirm every migrated user is fine before the flip.`)
+      return gate('cutover', `${summary} Cutover backs up the instances and machine_pool rows, then flips the pointers. It does not replicate or pull again: deploy the new Railway env (FLY_API_TOKEN, FLY_ORG_SLUG, FLY_SANDBOX_APP, FLY_SANDBOX_IMAGE, FLY_HARNESS_APP, BROWSER_ENGINE_HOST), then dispatch at once; the runner cannot see the deploy.`)
     }
 
     step = 'cutover'
     const { secret, sleep } = o.cutover
-    // Only rows of apps this run replicated are flipped: a row for any other app would point at a name that does not exist.
+    // Only rows of apps the check found in the new org are flipped: a row for any other app would point at a name that does not exist.
     const mine = new Set(pairs.flatMap((p) => [p.src, p.dst])) // a flipped row shows the new name
     let wrote = false
     const store: CutoverStore = {
@@ -116,7 +129,7 @@ export async function runMigration(o: RunnerOptions): Promise<RunnerResult> {
     // From the rows read before the pull, so a row cleared since is still backed up; commitCutover refuses if the table has moved on.
     const backup = makeBackup(rows0.filter((r) => r.sandbox_id && mine.has(r.sandbox_id)), pool0.filter((r) => mine.has(r.app_name)), secret, o.now?.())
     const namemap: NameMap = {}
-    for (const p of pairs) { namemap[p.src] = p.dst; namemap[p.dst] = p.dst } // the names replicate really created; a row already flipped to one maps to itself
+    for (const p of pairs) { namemap[p.src] = p.dst; namemap[p.dst] = p.dst } // the names the check found; a row already flipped to one maps to itself
     let result: CommitResult
     try {
       result = await commitCutover({ backup, secret, namemap, store, deployLive: o.cutover.deployLive, sleep })

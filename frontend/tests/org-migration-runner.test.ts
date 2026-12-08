@@ -77,6 +77,13 @@ async function run(approve: GatedStep[], w = world(), st = store(), live = true)
   return { result, notices, w, st }
 }
 
+/** The cutover dispatch, after the confirm dispatch replicated and pulled into the same world. */
+async function cut(w = world(), st = store(), live = true) {
+  await run(['confirm'], w, st)
+  w.calls.length = 0
+  return run(['confirm', 'cutover'], w, st, live)
+}
+
 async function main() {
   // No approval: everything up to the confirm gate runs unattended, nothing is flipped.
   let r = await run([])
@@ -92,7 +99,7 @@ async function main() {
   assert.equal(r.st.rows[0].sandbox_id, 'osborn-alice-n')
 
   // Both approved: completes, rows flipped, pool app renamed to the fresh name, delete step only reported.
-  r = await run(['confirm', 'cutover'])
+  r = await cut()
   assert.equal(r.result.status, 'done')
   assert.equal(r.st.rows[0].sandbox_id, 'osborn-alice-k')
   assert.match(r.st.pool[0].app_name, /^osborn-pool-[0-9a-f]{12}$/)
@@ -100,21 +107,30 @@ async function main() {
   if (r.result.status === 'done') assert.equal(r.result.deleteOpensAt, '2026-12-15T00:00:00.000Z')
   assert.equal(r.notices.at(-1)!.kind, 'done')
   assert.ok(!r.w.calls.some((c) => c.startsWith('DELETE')), 'the old org is never deleted')
+  assert.ok(!r.w.calls.some((c) => c.startsWith('POST')), 'the cutover dispatch does not replicate or pull again')
+
+  // A cutover dispatch with nothing replicated in the new org fails before any row is touched.
+  r = await run(['confirm', 'cutover'])
+  assert.equal(r.result.status, 'failed')
+  assert.equal((r.result as any).at, 'check')
+  assert.match((r.result as any).reason, /approve=confirm first/)
+  assert.equal(r.st.rows[0].sandbox_id, 'osborn-alice-n')
+  assert.ok(!r.w.calls.some((c) => c.startsWith('POST')), 'nothing replicated or pulled')
 
   // Deploy not live: cutover refuses, the run fails and rows stay.
-  r = await run(['confirm', 'cutover'], world(), store(), false)
+  r = await cut(world(), store(), false)
   assert.equal(r.result.status, 'failed')
   assert.equal((r.result as any).at, 'cutover')
   assert.equal(r.st.rows[0].sandbox_id, 'osborn-alice-n')
 
   // Parity mismatch stops before any gate.
-  r = await run(['confirm', 'cutover'], world({ parityBreak: true }))
+  r = await run(['confirm'], world({ parityBreak: true }))
   assert.equal(r.result.status, 'failed')
   assert.equal((r.result as any).at, 'verify')
   assert.equal(r.st.rows[0].sandbox_id, 'osborn-alice-n')
 
   // A Fly failure is reported, and no notice or result carries a token.
-  r = await run(['confirm', 'cutover'], world({ failCreate: true }))
+  r = await run(['confirm'], world({ failCreate: true }))
   assert.equal(r.result.status, 'failed')
   assert.equal(r.notices.at(-1)!.kind, 'failed')
   const all = JSON.stringify([r.notices, r.result])
@@ -123,11 +139,13 @@ async function main() {
   // A namemap entry names the app replicate creates, and the flip uses it.
   const nm = world(); const st2 = store()
   const out: RunnerNotice[] = []
-  const r2 = await runMigration({
-    deps: nm.deps, tokens: { src: SRC, dst: DST }, srcOrg: 'old', approved: new Set<GatedStep>(['confirm', 'cutover']),
+  const nmRun = (approve: GatedStep[]) => runMigration({
+    deps: nm.deps, tokens: { src: SRC, dst: DST }, srcOrg: 'old', approved: new Set<GatedStep>(approve),
     notify: async (n) => { out.push(n) }, only: ['osborn-alice-n'],
     cutover: { store: st2.s, secret: KEY, namemap: { 'osborn-alice-n': 'osborn-alice-z' }, deployLive: async () => true, sleep: async () => {} },
   })
+  await nmRun(['confirm'])
+  const r2 = await nmRun(['confirm', 'cutover'])
   assert.equal(r2.status, 'done')
   assert.ok(nm.calls.includes('POST /apps/osborn-alice-z/machines'), 'replicated under the mapped name')
   assert.equal(st2.rows[0].sandbox_id, 'osborn-alice-z')
@@ -138,7 +156,9 @@ async function main() {
   const st3 = store()
   let broke = false
   const flaky: typeof st3.s = { ...st3.s, updateInstance: async (id, patch) => { await st3.s.updateInstance(id, patch); if (!broke) { broke = true; throw new Error('write broke') } } }
-  const r3 = await run(['confirm', 'cutover'], world(), { ...st3, s: flaky })
+  const w3 = world()
+  await run(['confirm'], w3, st3)
+  const r3 = await run(['confirm', 'cutover'], w3, { ...st3, s: flaky })
   assert.equal(r3.result.status, 'failed')
   assert.equal(st3.rows[0].sandbox_id, 'osborn-alice-n', 'rolled back')
   assert.match(r3.notices.at(-1)!.text, /Restored \d+ row/)
@@ -161,7 +181,7 @@ async function main() {
   assert.match((r5.result as any).reason, /already point at the new org/)
 
   // A machine whose token lookup failed is not dormant: the run fails instead of skipping its data.
-  const r6 = await run(['confirm', 'cutover'], world({ tokenExecFail: true }))
+  const r6 = await run(['confirm'], world({ tokenExecFail: true }))
   assert.equal(r6.result.status, 'failed')
   assert.equal((r6.result as any).at, 'pull')
 
@@ -169,6 +189,7 @@ async function main() {
   const st7 = store()
   st7.rows[0].server_url = 'changed-after-backup'
   const w7 = world()
+  await run(['confirm'], w7)
   const r7 = await runMigration({
     deps: w7.deps, tokens: { src: SRC, dst: DST }, srcOrg: 'old', approved: new Set<GatedStep>(['confirm', 'cutover']),
     notify: async () => {},
