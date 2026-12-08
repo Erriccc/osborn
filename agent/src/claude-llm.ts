@@ -2329,7 +2329,7 @@ export class ClaudeLLM extends llm.LLM {
           const turnChunks = [...this.#currentTurnChunks]
           this.#closeTurnPoints((msg as any).session_id, [...turnChunks, typeof msg.result === 'string' ? msg.result : ''].join('\n'))
           this.deliverTurnResults((msg as any).session_id, turnChunks, this.#turnTextAt)
-          if (msg.result) {
+          if (msg.result && !isSilencePlaceholder(msg.result)) {
             callbacks.eventEmitter.emit('assistant_result', { text: msg.result, messageId: turnMessageId })
           }
           if (turnMessageId && turnChunks.length > 0) {
@@ -3620,7 +3620,7 @@ class ClaudeLLMStream extends llm.LLMStream {
           const rawResult = (message as any).result
 
           // Emit RAW result to frontend
-          this.#eventEmitter.emit('assistant_result', { text: rawResult, messageId: streamTurnMessageId })
+          if (!isSilencePlaceholder(rawResult)) this.#eventEmitter.emit('assistant_result', { text: rawResult, messageId: streamTurnMessageId })
 
           // Emit ordered chunk list for frontend read-along
           if (streamTurnMessageId && streamTurnChunks.length > 0) {
