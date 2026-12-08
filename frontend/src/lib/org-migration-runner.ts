@@ -127,12 +127,13 @@ export async function runMigration(o: RunnerOptions): Promise<RunnerResult> {
     const { secret, sleep } = o.cutover
     // Only rows of apps the check found in the new org are flipped: a row for any other app would point at a name that does not exist.
     const mine = new Set(pairs.map((p) => p.src)) // no row names a new app yet: the flipped check above returned
+    const newNames = new Set(pairs.map((p) => p.dst)) // the verify rounds re-read rows already flipped to the new names
     const store: CutoverStore = {
       ...o.cutover.store,
       updateInstance: async (...a) => { wrote = true; return o.cutover.store.updateInstance(...a) },
       updatePool: async (...a) => { wrote = true; return o.cutover.store.updatePool(...a) },
-      listInstances: async () => (await o.cutover.store.listInstances()).filter((r) => r.sandbox_id && mine.has(r.sandbox_id)),
-      listPool: async () => (await o.cutover.store.listPool()).filter((r) => mine.has(r.app_name)),
+      listInstances: async () => (await o.cutover.store.listInstances()).filter((r) => r.sandbox_id && (mine.has(r.sandbox_id) || newNames.has(r.sandbox_id))),
+      listPool: async () => (await o.cutover.store.listPool()).filter((r) => mine.has(r.app_name) || newNames.has(r.app_name)),
     }
     // From the rows read before the pull, so a row cleared since is still backed up; commitCutover refuses if the table has moved on.
     const backup = makeBackup(rows0.filter((r) => r.sandbox_id && mine.has(r.sandbox_id)), pool0.filter((r) => mine.has(r.app_name)), secret, o.now?.())
