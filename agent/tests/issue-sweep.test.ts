@@ -443,6 +443,9 @@ for (const item of ['wire the API', 'tests', 'agent-review did not run', 'checks
   const pc = { 30: [c(BOT, 'Not done:\n- [ ] early', 5), c(BOT, 'Hand-off\nNot done:\n- [ ] late item\n- [ ] docs', 3),
     c(BOT, '<!-- agent-review -->\nNot done:\n- [ ] review noise', 2), c(BOT, `${MERGE_MARKER}\nStatus: not ready: open findings in Not done\n- [ ] merge noise`, 1)] }
   assert.deepEqual(left({ mergedPrs: [merged(30, 'Refs #23')], comments: { ...pc, 23: [c(BOT, 'Not done:\n- [ ] docs', 1)] } })[0].items, ['docs', 'late item'])
+  // An old merged PR adds no items of its own, but its issue keeps the row for the issue's own unticked list.
+  assert.deepEqual(left({ mergedPrs: [merged(30, 'Refs #23\n## Not done\n- [ ] from body', { merged_at: d(20) })], comments: { 23: [c(BOT, 'Not done:\n- [ ] docs', 1)] }, orphanSince: d(14) }),
+    [{ number: 23, title: 'Has leftovers', prs: [30], items: ['docs'], openPr: null }], 'a PR merged before the window is not read, the issue still gets its row')
   // The owner's carried list counts (and dedupes); a stranger's look-alike does not.
   const carried = (who: string) => c(who, '## Not done (carried from merged PR #30)\n- [ ] carried item\n- [ ] DOCS', 1)
   assert.deepEqual(left({ mergedPrs: [merged(30, 'Refs #23')], comments: { 23: [c(BOT, 'Not done:\n- [ ] docs', 2), carried('Erriccc')] } })[0].items, ['docs', 'carried item'])

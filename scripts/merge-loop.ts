@@ -4,7 +4,7 @@
 import { jsonMarker, readJsonMarker, type PrFile } from './gh-batch.js'
 
 /** Place of PR `n` in a merge order (PR numbers); one not in it goes last, by number. */
-export const rank = (order: number[]) => (n: number) => { const i = order.indexOf(n); return i < 0 ? 1e9 + n : i }
+const rank = (order: number[]) => (n: number) => { const i = order.indexOf(n); return i < 0 ? 1e9 + n : i }
 
 // ---- Merge main into a conflicting agent PR: one dispatch per PR head, one PR at a time, in merge order. ----
 /** `sent` and `renumbered`: the PR head each PR was last dispatched at; a new head may be sent again. */
@@ -79,7 +79,7 @@ export function planRenumber({ clashes, prs, marker, skip = new Set<number>() }:
 
 // ---- Ordering: a PR that shares a file with an older open PR merges after it. ----
 /** Files nearly every PR touches (lockfiles, changelog, CLAUDE.md, README, docs): sharing one orders nothing. */
-export const NOISE = /(^|\/)(package-lock\.json|package\.json|CHANGELOG\.md|CLAUDE\.md|README\.md)$|^docs\//
+const NOISE = /(^|\/)(package-lock\.json|package\.json|CHANGELOG\.md|CLAUDE\.md|README\.md)$|^docs\//
 /** `after[n]`: open PRs created before n that touch one of the same files (noise aside); they merge first. */
 export function orderAfter(files: Record<number, string[]>, created: Record<number, string>): Record<number, number[]> {
   const older = (a: number, b: number) => Date.parse(created[a]) - Date.parse(created[b]) || a - b

@@ -3,25 +3,25 @@ import { planMergeMain, orderAfter } from '../../scripts/merge-loop.js'
 import { mergeOrder } from '../../scripts/issue-sweep.js'
 
 const sha = (c: string) => c.repeat(40)
-const empty = { main: '', sent: {}, renumbered: {} }
+const empty = { sent: {}, renumbered: {} }
 const pr = (number: number, over: any = {}) => ({ number, agent: true, headSha: sha('a'), conflict: true, busy: false, ...over })
 
 // One merge-main per conflicting agent PR; none for clean, non-agent, busy.
-const m1 = planMergeMain({ prs: [pr(1), pr(2, { conflict: false }), pr(3, { agent: false })], order: [1, 2, 3], mainSha: sha('m'), marker: empty })
+const m1 = planMergeMain({ prs: [pr(1), pr(2, { conflict: false }), pr(3, { agent: false })], order: [1, 2, 3], marker: empty })
 assert.deepEqual(m1.actions.map((x) => x.pr), [1])
-assert.deepEqual(planMergeMain({ prs: [pr(1, { busy: true })], order: [1], mainSha: sha('m'), marker: empty }).actions, [], 'never when its run is in flight')
+assert.deepEqual(planMergeMain({ prs: [pr(1, { busy: true })], order: [1], marker: empty }).actions, [], 'never when its run is in flight')
 
 // Same head, later main window: no second dispatch.
-const m2 = planMergeMain({ prs: [pr(1)], order: [1], mainSha: sha('n'), marker: m1.marker })
+const m2 = planMergeMain({ prs: [pr(1)], order: [1], marker: m1.marker })
 assert.deepEqual(m2.actions, [], 'same head SHA is not dispatched again in a later main window')
 // Same window repeated: still none.
-assert.deepEqual(planMergeMain({ prs: [pr(1)], order: [1], mainSha: sha('m'), marker: m1.marker }).actions, [])
+assert.deepEqual(planMergeMain({ prs: [pr(1)], order: [1], marker: m1.marker }).actions, [])
 // A new head (the agent pushed, still conflicts) may be dispatched again.
-const m3 = planMergeMain({ prs: [pr(1, { headSha: sha('b') })], order: [1], mainSha: sha('n'), marker: m1.marker })
+const m3 = planMergeMain({ prs: [pr(1, { headSha: sha('b') })], order: [1], marker: m1.marker })
 assert.deepEqual(m3.actions.map((x) => x.pr), [1])
 
 // Each sweep gives exactly one action even with several conflicting PRs.
-const two = planMergeMain({ prs: [pr(5), pr(4)], order: [4, 5], mainSha: sha('m'), marker: empty })
+const two = planMergeMain({ prs: [pr(5), pr(4)], order: [4, 5], marker: empty })
 assert.equal(two.actions.length, 1)
 assert.equal(two.actions[0].pr, 4)
 

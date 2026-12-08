@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { planMergeMain, readMergeMainMarker, mergeMainMarker, migrationClashes, planRenumber, orderAfter, addedMigrations, rank, NOISE } from '../../scripts/merge-loop.js'
+import { planMergeMain, readMergeMainMarker, mergeMainMarker, migrationClashes, planRenumber, orderAfter, addedMigrations } from '../../scripts/merge-loop.js'
 import { mergeOrder, renderLedger, staleActionLines } from '../../scripts/issue-sweep.js'
 import { fromNode, prFactsQuery, restFiles } from '../../scripts/gh-batch.js'
 
@@ -55,7 +55,6 @@ assert.deepEqual(planRenumber({ clashes: cl, prs: [rp(940, { busy: true }), rp(9
 assert.deepEqual(planRenumber({ clashes: cl, prs: [rp(940), rp(960)], marker: empty, skip: new Set([960]) }).actions.map((a) => a.pr), [940], 'one dispatch per PR per pass')
 assert.deepEqual(rn.marker.sent, {}, 'renumbers keep merge-main sends apart')
 assert.equal(staleActionLines([...p1.actions, ...rn.actions]), `merge-main 3 ${sha('b')} 1\nrenumber 940 ${sha('0')} 31\nrenumber 960 ${sha('0')} 32`)
-assert.deepEqual([3, 9, 5].sort((a, b) => rank([5, 3])(a) - rank([5, 3])(b)), [5, 3, 9], 'rank: merge order, then the rest by number')
 
 // Files from the one GraphQL read: REST status words; a node listing fewer files than changedFiles is unread (null).
 assert.ok(prFactsQuery([7]).includes('files(first:100){nodes{path changeType}}'))
@@ -70,7 +69,8 @@ assert.deepEqual(restFiles([{ filename: mig('031'), status: 'renamed', previous_
 const created = { 7: '2026-12-01T00:00:00Z', 8: '2026-12-02T00:00:00Z', 9: '2026-12-03T00:00:00Z' }
 const after = orderAfter({ 7: ['a.ts', 'package-lock.json', 'CLAUDE.md'], 8: ['a.ts', 'CLAUDE.md'], 9: ['package-lock.json', 'z.ts', 'CLAUDE.md', 'docs/issue-flow.md'] }, created)
 assert.deepEqual(after, { 8: [7] }, 'lockfiles, CLAUDE.md and docs are noise; the older PR goes first')
-assert.ok(NOISE.test('docs/x.md') && NOISE.test('agent/package.json') && !NOISE.test('agent/src/docs.ts'))
+assert.deepEqual(orderAfter({ 1: ['agent/package.json', 'docs/x.md'], 2: ['agent/package.json', 'docs/x.md'] }, { 1: created[7], 2: created[8] }), {}, 'package.json and docs are noise')
+assert.deepEqual(orderAfter({ 1: ['agent/src/docs.ts'], 2: ['agent/src/docs.ts'] }, { 1: created[7], 2: created[8] }), { 2: [1] }, 'a source file named docs is not noise')
 const pr = (number: number, createdAt: string, o: any = {}) => ({ number, title: `t${number}`, body: '', draft: false, created_at: createdAt, head: { ref: `auto/${number}-x`, sha: `s${number}`, repo: { full_name: 'o/r' } }, base: { ref: 'main', repo: { full_name: 'o/r' } }, user: { login: 'osborn-voice-native[bot]' }, ...o })
 const ok = { 's7': { x: 'pass', 'agent-review': 'pass' }, 's8': { x: 'pass', 'agent-review': 'pass' }, 's9': { x: 'pass', 'agent-review': 'pass' } }
 const order = mergeOrder({ openPrs: [pr(8, created[8]), pr(7, created[7])], checks: ok as any, after })

@@ -289,24 +289,22 @@ const mergeNote = (e: { position: number; total: number; mark: string; why: stri
   'Edited in place by the backlog-ledger workflow; the full list is in the Backlog ledger issue.',
 ].join('\n\n')
 
-/** One create or edit per PR: edits the bot's first comment holding `marker`, never adds a second; nothing when unchanged. */
-function planMarkerNotes(notes: { pr: number; body: string }[], comments: Record<number, any[]>, marker: string) {
+/** The merge-order note of every agent PR: one create or edit per PR (the bot's first comment holding the marker), nothing when unchanged. */
+export function planNotes(order: any[], comments: Record<number, any[]>) {
   const plan = [] as { pr: number; action: 'create' | 'update'; id?: number; body: string }[]
-  for (const { pr, body } of notes) {
-    const prior = (comments[pr] ?? []).filter((c) => isBot(c.user?.login) && String(c.body ?? '').includes(marker))
+  for (const e of order.filter((x) => x.agent)) {
+    const body = mergeNote(e)
+    const prior = (comments[e.number] ?? []).filter((c) => isBot(c.user?.login) && String(c.body ?? '').includes(MERGE_MARKER))
       .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))[0]
-    if (!prior) plan.push({ pr, action: 'create', body })
-    else if (prior.body !== body) plan.push({ pr, action: 'update', id: prior.id, body })
+    if (!prior) plan.push({ pr: e.number, action: 'create', body })
+    else if (prior.body !== body) plan.push({ pr: e.number, action: 'update', id: prior.id, body })
   }
   return plan
 }
-/** The merge-order note of every agent PR (planMarkerNotes). */
-export const planNotes = (order: any[], comments: Record<number, any[]>) =>
-  planMarkerNotes(order.filter((x) => x.agent).map((e) => ({ pr: e.number, body: mergeNote(e) })), comments, MERGE_MARKER)
 
-export function writeNotes(plan: ReturnType<typeof planMarkerNotes>, send = ghSend, what = 'Merge-order notes') {
+export function writeNotes(plan: ReturnType<typeof planNotes>, send = ghSend) {
   for (const n of plan) n.action === 'update' ? send('PATCH', `repos/${REPO}/issues/comments/${n.id}`, { body: n.body }) : send('POST', `repos/${REPO}/issues/${n.pr}/comments`, { body: n.body })
-  return `${what}: ${plan.filter((n) => n.action === 'create').length} created, ${plan.filter((n) => n.action === 'update').length} updated`
+  return `Merge-order notes: ${plan.filter((n) => n.action === 'create').length} created, ${plan.filter((n) => n.action === 'update').length} updated`
 }
 /** A workflow stop notice (automatic continuing stopped, a CI fix that failed again): a status for the owner, not a question to decide. */
 export const isNotice = (c: any) => isBot(c?.user?.login) && /<!-- agent-(?:continue|ci-retry):stop/.test(String(c?.body ?? ''))
@@ -389,17 +387,18 @@ export function ledger({ items, openPrs = [] as any[], mergedPrs = [] as any[], 
   const openIssues = new Map<number, any>(live.filter((i) => !i.pull_request).map((i) => [i.number, i]))
   const byIssue = new Map<number, number[]>()
   for (const p of [...mergedPrs].sort((a, b) => Date.parse(a.merged_at) - Date.parse(b.merged_at)))
-    for (const n of new Set(refsOnly(p.body))) if (openIssues.has(n) && !(orphanSince && Date.parse(p.merged_at) < Date.parse(orphanSince))) byIssue.set(n, [...(byIssue.get(n) ?? []), p.number])
+    for (const n of new Set(refsOnly(p.body))) if (openIssues.has(n)) byIssue.set(n, [...(byIssue.get(n) ?? []), p.number])
   const leftovers = []
   const byNum = new Map<number, any>(mergedPrs.map((p) => [p.number, p]))
   const fromComment = (c: any) => (c ? notDone(c.body) : [])
+  const inWindow = (p: any) => !orphanSince || Date.parse(p.merged_at) >= Date.parse(orphanSince)
   for (const [n, prNums] of byIssue) {
-    const lines = mergeItems(fromComment(newestNotDone(comments[n])), fromComment(newestCarried(comments[n], owner)), ...prNums.map((m) => prLeftovers(byNum.get(m), comments)))
+    const lines = mergeItems(fromComment(newestNotDone(comments[n])), fromComment(newestCarried(comments[n], owner)), ...prNums.filter((m) => inWindow(byNum.get(m))).map((m) => prLeftovers(byNum.get(m), comments)))
       .map((t) => quote(t, 500))
     if (lines.length) leftovers.push({ number: n, title: openIssues.get(n).title, prs: prNums, items: lines, openPr: inPr.get(n) ?? null })
   }
   for (const p of mergedPrs) {
-    if (linkedIssue(p) != null || (orphanSince && !(Date.parse(p.merged_at) >= Date.parse(orphanSince)))) continue
+    if (linkedIssue(p) != null || !inWindow(p)) continue
     const lines = prLeftovers(p, comments).map((t) => quote(t, 500))
     if (lines.length) leftovers.push({ number: p.number, title: p.title ?? `PR #${p.number}`, prs: [p.number], items: lines, openPr: null, pr: true })
   }
@@ -462,7 +461,7 @@ export const findLedger = (issues: any[], owner = OWNER) =>
     .sort((a, b) => a.number - b.number)[0]
 
 /** Edits the found ledger, else creates it: never a second one. */
-const noStamp = (b: string) => String(b ?? '').replace(/^Refreshed \S+ by the backlog-ledger.*$/m, '')
+const noStamp = (b: string) => String(b ?? '').replace(/^(?:Refreshed \S+ by the backlog-ledger|GitHub API budget:|Batch \(5-minute window\):).*$/gm, '')
 export function writeLedger(self: { number: number; body?: string } | undefined, body: string, send = ghSend) {
   // The 5-minute cron rewrites nothing when only the Refreshed timestamp moved.
   if (self?.body != null && noStamp(self.body) === noStamp(body)) return `Unchanged #${self.number}`
@@ -979,7 +978,8 @@ else if (isMain) try {
       checks[p.head?.sha] = g && g.headSha === p.head?.sha ? checkStates(g.checkRuns, g.statuses) : headStates(p.head?.sha)
     }
     const docs = (() => { try { return readdirSync(new URL('../docs/design/', import.meta.url)).filter((f) => f.endsWith('.md')) } catch { return [] } })().map((f) => readFileSync(new URL(`../docs/design/${f}`, import.meta.url), 'utf8'))
-    // The files each open PR changes: shared files order PRs, added migrations are checked for number clashes,     // From the GraphQL read; REST (one call of up to 100 files, skipped past the call cap) when it missed the PR, listed
+    // The files each open PR changes: shared files order PRs, added migrations are checked for number clashes.
+    // From the GraphQL read; REST (one call of up to 100 files, skipped past the call cap) when it missed the PR, listed
     // more than 100 files (the first 100 only), or a migration was renamed (only REST names the old path). Unread: absent, never empty.
     const files: Record<number, PrFile[]> = {}
     for (const p of openPrs) if (sameRepo(p)) {
