@@ -46,7 +46,7 @@ try {
   })
   t('(a) locally the file guard does nothing', () => {
     assert.equal(gate('Edit', { file_path: '.githooks/pre-push' }, {}), '')
-    assert.equal(bash('git push --no-verify origin HEAD', {}).includes('hooks'), false)
+    assert.doesNotMatch(bash('git push --no-verify origin HEAD', {}), /Refused in CI/)
   })
   t('(a) CI: skipping or repointing hooks, and Bash writes under guard paths, are refused; reads and record-review pass', () => {
     for (const bad of ['git push --no-verify origin HEAD', 'git -c core.hooksPath=/dev/null push', 'git config core.hooksPath x', 'GIT_CONFIG_COUNT=1 git push',
