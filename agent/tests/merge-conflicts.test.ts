@@ -11,11 +11,9 @@ const m1 = planMergeMain({ prs: [pr(1), pr(2, { conflict: false }), pr(3, { agen
 assert.deepEqual(m1.actions.map((x) => x.pr), [1])
 assert.deepEqual(planMergeMain({ prs: [pr(1, { busy: true })], order: [1], marker: empty }).actions, [], 'never when its run is in flight')
 
-// Same head, later main window: no second dispatch.
+// Same head on a later sweep: no second dispatch.
 const m2 = planMergeMain({ prs: [pr(1)], order: [1], marker: m1.marker })
-assert.deepEqual(m2.actions, [], 'same head SHA is not dispatched again in a later main window')
-// Same window repeated: still none.
-assert.deepEqual(planMergeMain({ prs: [pr(1)], order: [1], marker: m1.marker }).actions, [])
+assert.deepEqual(m2.actions, [], 'same head SHA is not dispatched again')
 // A new head (the agent pushed, still conflicts) may be dispatched again.
 const m3 = planMergeMain({ prs: [pr(1, { headSha: sha('b') })], order: [1], marker: m1.marker })
 assert.deepEqual(m3.actions.map((x) => x.pr), [1])

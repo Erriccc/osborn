@@ -188,9 +188,9 @@ jobs:
                 if [ "$code" = 202 ]; then echo "PR #$pr: updated from $DEFAULT_BRANCH."
                 else echo "PR #$pr: update-branch answered ${code:-nothing}, so it is reworked."; stagger; dispatch rework "$pr" "$sha" "$n" "Could not update from main (HTTP ${code:-none}): redo on fresh main"; fi ;;
               # #999: this PR conflicts with main: the agent merges main in (a merge, never a rebase or force push) and keeps both sides' intent.
-              merge-main) stagger; dispatch merge-main "$pr" "$sha" "$n" "this PR conflicts with main. Merge origin/main into the PR branch (a merge commit; no rebase, no force push), resolve every conflict keeping both sides' intent, renumber any migration that clashes with main to the next free number, and push. No other change." ;;
+              merge-main) stagger; dispatch merge-main "$pr" "$sha" "$n" "Merge main: this PR conflicts with main" ;;
               # #999: the PR adds a migration whose number is already on main or in an earlier PR in the merge order.
-              renumber) stagger; dispatch merge-main "$pr" "$sha" "$n" "this PR adds a migration whose number is already taken on main or by an earlier PR in the merge order. Renumber that migration to $n (the next free number; update every reference to the file name), merge origin/main in if needed (a merge commit; no rebase, no force push), and push. No other change." ;;
+              renumber) stagger; dispatch merge-main "$pr" "$sha" "$n" "Merge main: renumber the migration to $n" ;;
               *) echo "Unknown action: $action"; failed=1 ;;
             esac
           done <<< "$STALE"

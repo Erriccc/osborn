@@ -154,19 +154,18 @@ export const isAgentPr = (p: { head?: { ref?: string; repo?: any }; base?: { rep
 /** A bot comment with a Not done list; the merge-order note and agent-review's comment say "Not done" themselves and are not one. */
 const botNotDone = (c: any) => isBot(c.user?.login) && String(c.body ?? '').includes('Not done') && !String(c.body).includes(MERGE_MARKER) && !String(c.body).includes('<!-- agent-review -->')
 /** The newest such comment: where the agent keeps its Not done list. */
-const newestNotDone = (cs: any[] = []) => [...cs]
-  .filter(botNotDone)
+const newest = (cs: any[] = [], pred: (c: any) => boolean) => [...cs]
+  .filter(pred)
   .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at)).pop()
+const newestNotDone = (cs: any[] = []) => newest(cs, botNotDone)
 /** The owner's own carry-over of a merged PR's leftovers onto the issue, headed "Not done (carried from merged PR #N)": the newest one. */
 const CARRIED = /^\s*(?:[#*_]+\s*)?Not done \(carried from merged PR #\d+\)/m
-const newestCarried = (cs: any[] = [], owner = OWNER) => [...cs]
-  .filter((c) => c.user?.login === owner && CARRIED.test(String(c.body ?? '')))
-  .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at)).pop()
+const newestCarried = (cs: any[] = [], owner = OWNER) => newest(cs, (c) => c.user?.login === owner && CARRIED.test(String(c.body ?? '')))
 /** Lists of Not done items as one, first wording kept: case, whitespace and backticks do not make an item new. */
 export const mergeItems = (...lists: string[][]): string[] => {
   const key = (s: string) => String(s).replace(/`/g, '').replace(/\s+/g, ' ').trim().toLowerCase()
   const seen = new Set<string>()
-  return lists.flat().filter((s) => { const k = key(s); if (!k || seen.has(k)) return false; seen.add(k); return true })
+  return lists.flat().filter((s) => { const k = key(s); if (!k || seen.has(k) || ciPending(s)) return false; seen.add(k); return true })
 }
 /** What a merged PR left undone: unticked Not done items in its body and in its newest hand-off comment (botNotDone). */
 export const prLeftovers = (p: { number: number; body?: string }, comments: Record<number, any[]> = {}): string[] => {
@@ -461,7 +460,7 @@ export const findLedger = (issues: any[], owner = OWNER) =>
     .sort((a, b) => a.number - b.number)[0]
 
 /** Edits the found ledger, else creates it: never a second one. */
-const noStamp = (b: string) => String(b ?? '').replace(/^(?:Refreshed \S+ by the backlog-ledger|GitHub API budget:|Batch \(5-minute window\):).*$/gm, '')
+const noStamp = (b: string) => String(b ?? '').replace(/^(GitHub API budget:) \d+ of \d+ left, resets \d\d:\d\dZ/gm, '$1').replace(/^(?:Refreshed \S+ by the backlog-ledger|Batch \(5-minute window\):).*$/gm, '')
 export function writeLedger(self: { number: number; body?: string } | undefined, body: string, send = ghSend) {
   // The 5-minute cron rewrites nothing when only the Refreshed timestamp moved.
   if (self?.body != null && noStamp(self.body) === noStamp(body)) return `Unchanged #${self.number}`
