@@ -1,6 +1,6 @@
 // scripts/issue-images.ts: image links in issue text (#962).
 import assert from 'node:assert/strict'
-import { extractImageLinks, fetchImage, isImageUrl } from '../../scripts/issue-images.js'
+import { extractImageLinks, fetchImage, isImageUrl, redactUrl } from '../../scripts/issue-images.js'
 
 const A = 'https://github.com/user-attachments/assets/1b2c3d4e-0000-1111-2222-333344445555'
 const B = 'https://user-images.githubusercontent.com/1/2-shot.png'
@@ -39,4 +39,7 @@ assert.deepEqual(extractImageLinks(['![s](https://github.com/o/r/blob/main/s.png
 // a redirect off the GitHub hosts is refused
 const off = await fetchImage(A, 't', (async () => new Response(null, { status: 302, headers: { location: 'https://internal.example/x.png' } })) as unknown as typeof fetch)
 assert.equal(off.ok, false)
+// a body_html attachment (signed private-user-images src) is found; the signed query is never printed
+assert.deepEqual(extractImageLinks(['<p><a href="https://github.com/user-attachments/assets/x"><img src="https://private-user-images.githubusercontent.com/1/2.png?jwt=SECRET&amp;x=1" alt="s"></a></p>']), ['https://private-user-images.githubusercontent.com/1/2.png?jwt=SECRET&x=1'])
+assert.equal(redactUrl('https://private-user-images.githubusercontent.com/1/2.png?jwt=SECRET'), 'https://private-user-images.githubusercontent.com/1/2.png?…')
 console.log('issue-images ok')
