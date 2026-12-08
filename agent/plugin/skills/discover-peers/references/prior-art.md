@@ -4,7 +4,8 @@ Checked 2026-12-07 with the GitHub API (license = repo license, last push). "Fit
 
 | Tool | License / last push | Interface | Fit |
 |---|---|---|---|
-| GitHub REST search (`/search/repositories`, `/search/issues`) | GitHub API terms | HTTPS GET, token optional, 30 req/min authenticated search | **Wrapped** by `discover.mjs`. |
+| GitHub REST search (`/search/repositories`, `/search/issues`) | GitHub API terms | HTTPS GET, token optional, 30 req/min authenticated search | **Wrapped** by `agent/src/discover-peers.ts` (through `makeGh` of `repo-match.ts`). |
+| Own code: `repo-match.ts`, `issue-match.ts`, `dep-talent.ts`, `digest-scan.ts` | this repo | `matchRepos`, `matchIssue`, deps.dev reads, `scripts/digest-scan.mjs` | Reused: `makeGh` and `RateLimited`. They rank repos, issues or dependents for other jobs; this skill groups people and projects by theme without a score. |
 | GitHub MCP server (`github/github-mcp-server`) | MIT, 2026-12-07 | MCP, search tools | Same data as the REST search; use it instead when a session already has it connected. Not required. |
 | All Contributors (`all-contributors/all-contributors`, bot `app`) | MIT, 2026-12-07 | Bot and `.all-contributorsrc` file in a repo | Evidence only: a repo's own list of who contributed what. Not scraped for people elsewhere. |
 | CHAOSS GrimoireLab | GPL-3.0, 2026-11-18 | Python services, Elasticsearch | Heavy and copyleft. Metric definitions (CHAOSS) are borrowed as vocabulary; no code is linked. Augur is archived. |

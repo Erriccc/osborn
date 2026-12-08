@@ -1,7 +1,7 @@
 // discover-peers skill (#967): read-only, opt-outs never appear, no score or rank, no emails. npx tsx agent/tests/discover-peers.test.ts
 import assert from 'node:assert/strict'
-// @ts-ignore plain ESM script shipped with the skill
-import { discover, ghGet, parseOptOut } from '../plugin/skills/discover-peers/discover.mjs'
+import { discoverPeers as discover, parseOptOut, readPeerOptOut } from '../src/discover-peers.js'
+import { makeGh } from '../src/repo-match.js'
 
 const repo = (login: string, name: string, extra: any = {}) => ({
   full_name: `${login}/${name}`, html_url: `https://github.com/${login}/${name}`, description: 'voice agent', pushed_at: '2026-12-01T00:00:00Z',
@@ -20,7 +20,7 @@ const get = async (path: string) => {
 const optOut = parseOptOut('# removed on request\n@Optout-Person\n\nopt-out-person # asked by email\n')
 assert.deepEqual([...optOut].sort(), ['opt-out-person', 'optout-person'])
 
-const out = await discover([{ theme: 'voice', queries: ['voice agent'] }], { optOut, self: 'me/osborn', get })
+const out = await discover([{ theme: 'voice', queries: ['voice agent'] }], { optOut, self: 'me/osborn', gh: get, sleep: async () => {} })
 const people = out.groups[0].matches.map((m: any) => m.person)
 assert.deepEqual(people, ['abe', 'mid', 'zed'], 'opted-out, bots and the candidate itself are gone; order is by name')
 const text = JSON.stringify(out)
@@ -29,13 +29,22 @@ assert.ok(out.groups[0].matches.every((m: any) => m.evidence && m.url && m.perso
 
 // At least ten distinct matches from a wider mocked result.
 const many = async (p: string) => ({ items: Array.from({ length: 8 }, (_, i) => (p.startsWith('/search/repositories') ? repo(`u${i}`, `r${i}`) : pr(`v${i}`, i))) })
-const wide = await discover([{ theme: 'a', queries: ['q1'] }, { theme: 'b', queries: ['q2'] }], { get: many })
+const wide = await discover([{ theme: 'a', queries: ['q1'] }, { theme: 'b', queries: ['q2'] }], { gh: many, sleep: async () => {} })
 assert.ok(wide.groups.flatMap((g: any) => g.matches).length >= 10)
 
-// Nothing is contacted: every request is a GET to api.github.com, and anything else is refused.
+// Nothing is contacted: every search is a GET to api.github.com (makeGh).
 assert.ok(calls.every((c) => c.startsWith('/search/')))
+assert.ok(calls.some((c) => c.includes('is%3Aissue')) && calls.some((c) => c.includes('is%3Apr')))
 const seen: any[] = []
-await ghGet('/search/repositories?q=x', (async (u: URL, init: any) => { seen.push([u.origin, init.method]); return { ok: true, json: async () => ({}) } }) as any, '')
-assert.deepEqual(seen, [['https://api.github.com', 'GET']])
-await assert.rejects(ghGet('https://evil.example/x', (async () => ({ ok: true, json: async () => ({}) })) as any, ''), /refused/)
+await makeGh('', (async (u: string, init: any) => { seen.push([new URL(u).origin, init.method ?? 'GET', init.body]); return { ok: true, status: 200, headers: new Headers(), json: async () => ({}) } }) as any)('/search/repositories?q=x')
+assert.deepEqual(seen, [['https://api.github.com', 'GET', undefined]])
+
+// A rate limit keeps what was found and notes the rest; a missing opt-out file is empty.
+const { RateLimited } = await import('../src/repo-match.js')
+let n = 0
+const limited = async (p: string) => { if (++n > 3) throw new RateLimited(); return p.startsWith('/search/repositories') ? { items: [repo('abe', 'a')] } : { items: [] } }
+const part = await discover([{ theme: 'a', queries: ['q1', 'q2'] }, { theme: 'b', queries: ['q3'] }], { gh: limited, sleep: async () => {} })
+assert.equal(part.groups[0].matches.length, 1)
+assert.equal(part.notes.length, 1)
+assert.equal(readPeerOptOut('/nonexistent/optout.txt').size, 0)
 console.log('discover-peers tests passed')
