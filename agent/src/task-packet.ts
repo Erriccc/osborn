@@ -1,10 +1,10 @@
 /**
  * Task packet (#571): one reviewable JSON manifest (`.osborn/packets/*.json`) holding what a donor's agent needs for
- * one piece of work. It is data, never run by itself. `packetHash` is the content hash `GET /packets` lists and `GET /packets/brief?hash=` checks.
+ * one piece of work. It is data, never run by itself. `packetHash` is the hash a donor's approval will bind to (nothing enforces it yet: no approval path or runner exists).
  * Agents are stored-agent rows (`parseUserAgents`), so a packet cannot override a built-in agent.
  */
 import { createHash } from 'node:crypto'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { readRefusal } from './jsonl-sidecar.js'
 import { join } from 'node:path'
 import { isRepoSlug } from './config.js'
@@ -65,39 +65,19 @@ export const packetHash = (p: unknown): string => createHash('sha256').update(st
 
 interface PacketListing { file: string; hash?: string; summary?: string; repo?: string; issues?: number[]; errors: string[] }
 
-/** A packet that passed `validatePacket`: only `readPacket` hands one out. */
-export interface ValidPacket {
-  version: 1
-  task: { repo: string; commit: string; issues: number[]; acceptance: string; output: 'pr' | 'report' | 'review' }
-  skills?: { name: string; sha256: string }[]
-  agents: unknown[]
-  workflow: { chain: string[] }
-  budget: { maxTurns: number; maxUsd: number }
-  provenance: { sender: string; project: string; repo: string; summary: string }
-}
-
-/** One packet file under `<dir>/.osborn/packets`: the packet when valid, else every reason it is refused. `file` is a plain name, never a path. */
-export function readPacket(dir: string, file: string, core: CoreAgents): { packet?: ValidPacket; errors: string[] } {
-  if (!/^[\w.-]+\.json$/.test(file) || file.includes('..')) return { errors: ['not a packet file name'] }
-  return readPacketAt(join(dir, '.osborn', 'packets', file), core)
-}
-
-function readPacketAt(path: string, core: CoreAgents): { packet?: ValidPacket; errors: string[] } {
-  if (!existsSync(path)) return { errors: ['not found'] }
-  const refused = readRefusal(path, MAX_BYTES)
-  if (refused) return { errors: [refused === 'too large' ? `larger than ${MAX_BYTES / 1000} KB` : refused] }
-  let p: any
-  try { p = JSON.parse(readFileSync(path, 'utf8')) } catch (e: any) { return { errors: [e instanceof SyntaxError ? 'not valid JSON' : 'unreadable'] } }
-  const errors = validatePacket(p, core)
-  return errors.length ? { errors } : { packet: p as ValidPacket, errors }
-}
-
-/** The packets under `<dir>/.osborn/packets`, each validated, with its content hash. */
+/** The packets under `<dir>/.osborn/packets`, each validated, with the hash an approval would be bound to. */
 export function listPackets(dir: string, core: CoreAgents): PacketListing[] {
+  const root = join(dir, '.osborn', 'packets')
   let names: string[]
-  try { names = readdirSync(join(dir, '.osborn', 'packets')) } catch { return [] }  // missing, unreadable or not a folder
+  try { names = readdirSync(root) } catch { return [] }  // missing, unreadable or not a folder
   return names.filter((f) => f.endsWith('.json')).sort().map((file) => {
-    const { packet: p, errors } = readPacketAt(join(dir, '.osborn', 'packets', file), core)
-    return p ? { file, hash: packetHash(p), summary: p.provenance.summary, repo: p.task.repo, issues: p.task.issues, errors } : { file, errors }
+    const path = join(root, file)
+    let p: any, raw: string
+    const refused = readRefusal(path, MAX_BYTES)
+    if (refused) return { file, errors: [refused === 'too large' ? `larger than ${MAX_BYTES / 1000} KB` : refused] }
+    try { raw = readFileSync(path, 'utf8') } catch { return { file, errors: ['unreadable'] } }
+    try { p = JSON.parse(raw) } catch { return { file, errors: ['not valid JSON'] } }
+    const errors = validatePacket(p, core)
+    return errors.length ? { file, errors } : { file, hash: packetHash(p), summary: p.provenance.summary, repo: p.task.repo, issues: p.task.issues, errors }
   })
 }

@@ -67,8 +67,7 @@ import { loadConfig, getMcpServers, getEnabledMcpServerNames, getVoiceMode, getD
 import { isSafeArtifactPath } from './lib/safe-artifact-path.js'
 import { cleanupHousekeeping } from './housekeeping.js'
 import { createSTT, createTTS, voiceProviderFault } from './voice-io.js'
-import { listPackets, readPacket, approvePacket, approvalRefusals, packetHash } from './task-packet.js'
-import { getPacketBrief } from './prompts.js'
+import { listPackets } from './task-packet.js'
 import { appendCredits, foldCredits, planAllocation, readCredits } from './credit-ledger.js'
 import { createClaudeLLM, NAMED_AGENTS, applyTurbo, requestAuthRestart, NO_CREDIT_SETTINGS } from './claude-llm.js'
 import { matchRepos, makeGh } from './repo-match.js'
@@ -196,7 +195,7 @@ const STORE_REPLY_TYPES: Record<string, string> = {
 // core prompts, the user's skills and the catalog. Neither answers every site's CORS. The
 // room view's token route (#383) is guarded the same way: its token hears every broadcast.
 const STORE_WRITE_PATHS = new Set(['/skills/fork', '/skills/remove', '/store/install'])
-const STORE_PATHS = new Set([...STORE_WRITE_PATHS, '/packets', '/packets/brief', '/credits', '/maintainer-runs', '/skills', '/skills/content', '/store/catalog', '/store/entry', '/match/repos', '/feed', '/agents', '/view-token', '/project-filing', '/recall-scope', '/backlog', '/slides'])
+const STORE_PATHS = new Set([...STORE_WRITE_PATHS, '/packets', '/credits', '/maintainer-runs', '/skills', '/skills/content', '/store/catalog', '/store/entry', '/match/repos', '/feed', '/agents', '/view-token', '/project-filing', '/recall-scope', '/backlog', '/slides'])
 
 // Skills shipped with the package (core: maintained by Voice Native).
 const PKG_SKILLS_DIR = join(PLUGIN_DIR, 'skills')
@@ -1141,18 +1140,9 @@ function startApiServer(workingDir: string, port: number): void {
     }
 
     if (req.method === 'GET' && url.pathname === '/packets') {
-      // Task packets (#571) in the focused project's .osborn/packets: each with its refusals, a valid one with its content hash (`GET /packets/brief` below checks it).
+      // Task packets (#571) in the focused project's .osborn/packets: each with its refusals, a valid one with the hash an approval will bind to (not enforced yet; no client reads this).
       if (unauthorized() || storeRefused(true)) return
       return reply(200, { packets: listPackets(projectDirHook?.() ?? workingDir, NAMED_AGENTS) })
-    }
-
-    if (req.method === 'GET' && url.pathname === '/packets/brief') {
-      // The donor's agent fetches the task: only for a packet that is valid now and whose content still hashes to `hash` (from /packets), so a packet edited after the donor looked is refused.
-      if (unauthorized() || storeRefused(true)) return
-      const { packet, errors } = readPacket(projectDirHook?.() ?? workingDir, url.searchParams.get('file') ?? '', NAMED_AGENTS)
-      if (!packet) return reply(400, { errors })
-      const hash = packetHash(packet)
-      return url.searchParams.get('hash') === hash ? reply(200, { brief: getPacketBrief(packet, hash) }) : reply(409, { errors: ['hash does not match the packet content'] })
     }
 
     if (req.method === 'GET' && url.pathname === '/credits') {
