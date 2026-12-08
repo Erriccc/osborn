@@ -41,8 +41,8 @@ function Group({ title, items }: { title: string; items: AttentionMatch[] }) {
   )
 }
 
-export function SuggestIssues({ onAsk, cards, busy }: { onAsk: (topic: string) => void; cards: AttentionCards | null; busy: boolean }) {
-  const [open, setOpen] = useState(false)
+export function SuggestIssues({ onAsk, cards, busy, defaultOpen = false }: { onAsk: (topic: string) => void; cards: AttentionCards | null; busy: boolean; defaultOpen?: boolean }) {
+  const [open, setOpen] = useState(defaultOpen)
   const [topic, setTopic] = useState('')
   const empty = !!cards && cards.ok && !cards.author.length && !cards.review.length
   return (
