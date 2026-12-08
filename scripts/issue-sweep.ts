@@ -6,6 +6,9 @@ import { fileURLToPath } from 'node:url'
 import { terms } from '../agent/src/stopwords.js'
 import { CLAIMED_LABEL, claimState, refs, branchIssue, labelNames, openPrRefs, liveBranchIssues, mentionedBy } from '../agent/src/claim.js'
 import { FOLLOW_THROUGH_LABEL, REPO } from '../frontend/src/lib/github-issue-mirror.js'
+import { planReads, readSeen, seenMarker, recordSeen, countCall, callsSpent, overCap, batchLine } from './batch-window.js'
+import { fromNode, readPrFacts, etagGet, fileStore, ghExec, jsonMarker, readJsonMarker } from './gh-batch.js'
+import { RateLimitError, isLimitError, withBackoff, readBudget, budgetLine, lowBudget, floorBudget, MAX_STALE_DISPATCH } from './gh-limit.js'
 
 export const DAY = 864e5
 /** docs/issue-sweep-config.json, and the issues it parks or leaves for a founder decision (no sweep entry, no fan-out run). */
@@ -173,7 +176,7 @@ const dependsOn = (body: string) => targets(body, 'depends on|blocked by|based o
 /** The verdict text in the PR body's "## Steward" section (the author's word, not read from the head commit). `agent` is an `auto/<n>-*` PR (`isAgentPr`); a same-repo PR on another branch, such as an owner `/agent` one, needs the verdict in its body. For an agent PR a passing agent-review check on the head counts too: it is the steward and reviewer run fresh in CI, and the issue agent need not copy its verdict into the body. */
 export const signedOff = (body: string, st?: Record<string, string> | null, agent = false): boolean =>
   /\b(CLEAN|REFACTORED|BLOCK-resolved)\b/.test(bodySection(body, 'Steward')) || (agent && st?.['agent-review'] === 'pass')
-/** The backlog-ledger workflow's own jobs: its `backlog-ledger` concurrency group has cancel-in-progress, so a newer run cancels an older one's jobs on the same head; a cancelled one of these is not a failure. */
+/** The backlog-ledger workflow's own jobs: its `backlog-ledger` concurrency group does not cancel a running pass but replaces a waiting one (cancel-in-progress: false), so a replaced run's jobs on the same head end cancelled; a cancelled one of these is not a failure. */
 const LEDGER_JOBS = ['proof', 'ledger', 'stale-act', 'live-check']
 /** red | pending | green | none, from a head's check states (checkStates: runs and commit statuses, agent-review included). Unreadable (null) is pending, never green; a cancelled check, other than a superseded ledger job, is red. */
 export const ciState = (st: Record<string, string> | null | undefined): 'red' | 'pending' | 'green' | 'none' => {
@@ -382,6 +385,8 @@ export function renderLedger(l, duplicates: number[][], url = `https://github.co
   const close = (l.close ?? []).map((c) => `- ${link(c.number)} ${t(c.title)}: ${[...c.prs.map((p) => `${p.how} in ${link(p.pr, true)}`), ...(c.proof ? ['proof posted'] : [])].join(', ')}`)
   const verb = { restart: 'restarted', rework: 'sent to redo on fresh main', update: 'updated from main', supersede: 'closed' }
   const acted = (l.acted ?? []).map((a) => `- ${link(a.number, true)} ${t(a.title)}: ${verb[a.action] ?? a.action} (${quote(a.sig)})`)
+  // A PR the sweep would restart but did not, because the installation's API budget is low or this run's dispatch cap was used: its own state, not stalled.
+  const limited = (l.rateLimited ?? []).map((a) => `- ${link(a.number, true)} ${t(a.title)}: **deferred** (this run's cap of ${MAX_STALE_DISPATCH} restarts was used; ${verb[a.action] ?? a.action} next run, ${quote(a.sig)})`)
   const left = l.leftovers.map((x) => `### ${link(x.number)} ${t(x.title)}\n${x.openPr ? `**blocked by ${link(x.openPr, true)}** (open PR)` : '**no open PR**: comment `/agent` on the issue to continue'}. Merged with Refs: ${x.prs.map((n) => link(n, true)).join(', ')}\n${x.items.map((s) => `- [ ] ${s}`).join('\n')}`)
   const dupes = duplicates.map((g) => `- ${g.map((n) => link(n)).join(' ')}`)
   // A long section folds so the issue reads on a phone; the count stays in its header.
@@ -389,7 +394,9 @@ export function renderLedger(l, duplicates: number[][], url = `https://github.co
     ? `<details>\n<summary><b>${h} (${a.length})</b></summary>\n\n${a.join('\n')}\n\n</details>`
     : `## ${h} (${a.length})\n${a.length ? a.join('\n') : 'none'}`
   return [
-    l.staleMarker ? `${LEDGER_MARKER}\n${l.staleMarker}` : LEDGER_MARKER,
+    l.staleMarker ? `${LEDGER_MARKER}\n${l.staleMarker}${l.seenMarker ? `\n${l.seenMarker}` : ''}` : LEDGER_MARKER,
+    ...(l.budget ? [l.budget] : []),
+    ...(l.batch ? [l.batch] : []),
     sec('Merge now', now_),
     `## Merge next (${merge.length})`,
     ...(merge.length ? ['In the order to merge them (ready ones first, then those that unblock the most):', merge.join('\n')] : ['none']),
@@ -400,6 +407,7 @@ export function renderLedger(l, duplicates: number[][], url = `https://github.co
     sec('Close?', close),
     sec('Overlapping PRs', overlaps),
     sec('Stale PRs acted on this run', acted),
+    ...(limited.length ? [sec('Deferred to the next sweep', limited)] : []),
     sec('Leftovers after merge', left),
     sec('Likely duplicates', dupes),
     `Refreshed ${now.toISOString().slice(0, 16)}Z by the backlog-ledger workflow (\`scripts/issue-sweep.ts --ledger --write\`); do not edit by hand. It never closes issues or labels; Close? is for you to check, and each agent PR carries one merge-order comment it edits in place. Each hourly run restarts, redoes or updates agent PRs idle for 24h (planStale), closes one its redo superseded, and stops when the last try made no progress.`,
@@ -592,7 +600,6 @@ export function linkedByMergedPrs(openIssues: any[], merged: { number: number; c
     .map((n) => ({ number: n, title: open.get(n).title, prs: by.get(n) ?? [], ...(proof.has(n) ? { proof: true } : {}) }))
 }
 
-const STALE_MARK = /<!-- stale-sweep (.*?) -->/
 const SHA = /^[0-9a-f]{40}$/
 /**
  * Per-PR record of the sweep's last dispatch, kept in the ledger body: head sha, failure signature, time, action;
@@ -601,9 +608,8 @@ const SHA = /^[0-9a-f]{40}$/
  */
 export type StaleEntry = { sha: string; sig: string; at: string; action: string; ran?: boolean; notStarted?: number }
 export function readStaleMarker(body: string): Record<string, StaleEntry> {
-  const m = STALE_MARK.exec(String(body ?? ''))
-  let o: any
-  try { o = JSON.parse(m?.[1] ?? '{}') } catch { return {} }
+  const o = readJsonMarker('stale-sweep', body)
+  if (o == null) return {}
   const out: Record<string, StaleEntry> = {}
   if (o && typeof o === 'object') for (const [k, e] of Object.entries<any>(o))
     if (/^\d+$/.test(k) && SHA.test(String(e?.sha)) && typeof e?.sig === 'string' && Date.parse(e?.at)) {
@@ -614,8 +620,7 @@ export function readStaleMarker(body: string): Record<string, StaleEntry> {
   return out
 }
 /** One line, no `<` or `>`, so a check name cannot end the comment. */
-export const staleMarker = (entries: Record<string, StaleEntry>) =>
-  `<!-- stale-sweep ${JSON.stringify(entries).replace(/</g, '\\u003c').replace(/>/g, '\\u003e')} -->`
+export const staleMarker = (entries: Record<string, StaleEntry>) => jsonMarker('stale-sweep', entries)
 
 const PASS = new Set(['success', 'neutral', 'skipped'])
 /** Newest check run per name, then commit statuses: name -> pass, fail or pending. */
@@ -669,7 +674,7 @@ const threadComments = (p, comments: Record<number, any[]>) => {
 }
 /** A dispatched issue-agent run for PR n: its run-name is "<kind> pr-<n> try <attempt>" (issue-agent.yml). */
 const runFor = (title: any, n: number, kinds = ['Continue', 'CI retry', 'Rework']) => kinds.some((k) => String(title ?? '').startsWith(`${k} pr-${n} `))
-/** An issue-agent run of `kind` created after `since` and not cancelled (the dispatch reached the agent). */
+/** An issue-agent run of `kind` created after `since` and not cancelled (the dispatch reached the agent). A run whose waiting continue job was replaced by a newer decision (the 5-minute window group, #980) also ends cancelled: the sweep then retries that dispatch once, and lists it as not started if it is cancelled again. */
 const ranSince = (p, kind: string, since: string) =>
   (p.runs ?? []).some((r) => runFor(r.title, p.number, [kind]) && ms(r.created_at) > ms(since) && r.conclusion !== 'cancelled')
 /** The run kind a dispatch starts: a restart continues; a rework, or an update that fell back to one, reworks. */
@@ -696,12 +701,14 @@ export const staleActionLines = (actions: { action: string; pr: number; sha: str
  * touched M.
  * act=false plans nothing new.
  */
-export function planStale({ prs, marker = {} as Record<string, StaleEntry>, comments = {} as Record<number, any[]>, waiting = new Set<number>(), now = Date.now(), owner = OWNER, act = true }) {
+export function planStale({ prs, marker = {} as Record<string, StaleEntry>, comments = {} as Record<number, any[]>, waiting = new Set<number>(), now = Date.now(), owner = OWNER, act = true, max = Infinity }) {
   const live = prs.filter((p) => /^open$/i.test(String(p.state ?? 'open')))
   const queueHead = [...live].filter((p) => !p.draft && p.green).sort((a, b) => ms(a.created_at) - ms(b.created_at))[0]?.number
   const pred = predecessors(live, comments)
   const actions: { action: 'restart' | 'rework' | 'update' | 'supersede'; pr: number; sha: string; attempt: number }[] = []
   const acted: { number: number; title: string; action: string; sig: string }[] = []
+  /** Restarts past `max`: left for the next sweep so a bulk restart cannot drain the API budget (#980). */
+  const deferred: { number: number; title: string; action: string; sig: string }[] = []
   const waits: { number: number; title: string; pr: true; since: string; question: null; needsFounder: false; note: string }[] = []
   const open = new Set(live.map((p) => String(p.number)))
   const next: Record<string, StaleEntry> = Object.fromEntries(Object.entries(marker).filter(([k, e]) => open.has(k) || now - ms(e.at) < 30 * DAY))
@@ -715,7 +722,7 @@ export function planStale({ prs, marker = {} as Record<string, StaleEntry>, comm
   for (const p of live) {
     // Only the body line, never a "Superseded by" comment: the rework run must have opened p for o's own issue.
     const o = byNum.get(supersedes(p)), m = o && marker[String(o.number)]
-    if (!p.agent || !o?.agent || o.number === p.number || !m || !/^(rework|update)$/.test(m.action)) continue
+    if (!p.agent || !o?.agent || o.unread || o.number === p.number || !m || !/^(rework|update)$/.test(m.action)) continue
     if (!(next[String(o.number)]?.ran || ranSince(o, 'Rework', m.at)) || ms(p.created_at) <= ms(m.at)) continue
     const issue = linkedIssue({ head: { ref: o.headRef }, body: o.body })
     if (!issue || linkedIssue({ head: { ref: p.headRef }, body: p.body }) !== issue) continue
@@ -730,13 +737,14 @@ export function planStale({ prs, marker = {} as Record<string, StaleEntry>, comm
     const d = staleOne(p, { queueHead, pred, marker, own: next[String(p.number)], comments, waiting, now, owner })
     if (!d) continue
     if ('note' in d) { waits.push({ number: p.number, title: p.title, pr: true, since: d.since, question: null, needsFounder: false, note: d.note }); continue }
-    if (!act) continue
+    if (!act || p.unread) continue
+    if (actions.filter((a) => a.action !== 'supersede').length >= max) { deferred.push({ number: p.number, title: p.title, action: d.action, sig: d.sig }); continue }
     // An update's attempt is the rework it falls back to when update-branch fails.
     actions.push({ action: d.action, pr: p.number, sha: p.headSha, attempt: Math.min(99, (d.action === 'restart' ? p.continues ?? 0 : p.reworks ?? 0) + 1) })
     acted.push({ number: p.number, title: p.title, action: d.action, sig: d.sig })
     next[String(p.number)] = { sha: p.headSha, sig: d.sig, at: new Date(now).toISOString(), action: d.action, ...(d.notStarted ? { notStarted: d.notStarted } : {}) }
   }
-  return { actions, acted, waiting: waits, marker: act ? next : marker }
+  return { actions, acted, deferred, waiting: waits, marker: act ? next : marker }
 }
 
 /** One open PR: null (leave it), a note for Waiting on you, or the action with its failure signature. */
@@ -744,6 +752,8 @@ function staleOne(p, { queueHead, pred, marker, own, comments, waiting, now, own
   if (!p.agent || waiting.has(p.number)) return null
   const issue = linkedIssue({ head: { ref: p.headRef }, body: p.body })
   if (issue && waiting.has(issue)) return null
+  // No runs were read for it this sweep (batch window), so its idle time, "no progress" and "dispatch did not start" cannot be judged.
+  if (p.unread) return null
   const cs = threadComments(p, comments)
   const runs = p.runs ?? []
   if (runs.some((r) => r.status && r.status !== 'completed')) return null
@@ -770,7 +780,7 @@ function staleOne(p, { queueHead, pred, marker, own, comments, waiting, now, own
   return { action: p.conflict ? 'rework' : behindHead ? 'update' : 'restart', sig, notStarted: same ? (own.notStarted ?? 0) + 1 : 0 }
 }
 
-const tryGh = <T,>(f: () => T, fallback: T): T => { try { return f() } catch (e) { console.error(`gh: ${String((e as Error)?.message).split('\n')[0]}`); return fallback } }
+const tryGh = <T,>(f: () => T, fallback: T): T => { try { return f() } catch (e) { if (isLimitError(e)) throw e; console.error(`gh: ${String((e as Error)?.message).split('\n')[0]}`); return fallback } }
 /** A commit's check runs and commit statuses, or null when GitHub could not be read. */
 const headChecks = (sha: string): { checkRuns: any[]; statuses: any[] } | null => tryGh(() => ({
   checkRuns: gh(`repos/${REPO}/commits/${sha}/check-runs?per_page=100`).flatMap((x) => x.check_runs ?? []),
@@ -782,11 +792,13 @@ export const liveAgentRuns = () => ['queued', 'in_progress', 'waiting', 'pending
   gh(`repos/${REPO}/actions/workflows/issue-agent.yml/runs?status=${st}&per_page=100`).flatMap((p) => p.workflow_runs ?? []))
 
 /** Facts planStale needs for every open PR; full detail (commits, runs, mergeability) only for agent PRs. */
-function staleFacts(openPrs: any[], states: Record<string, Record<string, string> | null>) {
-  const required = tryGh(() => gh(`repos/${REPO}/rules/branches/main`), [])
+export function staleFacts(openPrs: any[], states: Record<string, Record<string, string> | null>, toRead: Set<number> = new Set(openPrs.map((p) => p.number)), readDone: number[] = [], prFactsByNumber: Map<number, ReturnType<typeof fromNode>> | null = null,
+  /** The two lists read from GitHub when absent: the required check names and the issue-agent runs of the last 3 days (a test passes them in). */
+  lists: { required?: string[]; agentRuns?: any[] } = {}) {
+  const required = lists.required ?? tryGh(() => gh(`repos/${REPO}/rules/branches/main`), [])
     .filter((r) => r.type === 'required_status_checks').flatMap((r) => (r.parameters?.required_status_checks ?? []).map((c) => c.context))
   const day3 = new Date(Date.now() - 3 * DAY).toISOString().slice(0, 10)
-  const agentRuns = tryGh(() => gh(`repos/${REPO}/actions/workflows/issue-agent.yml/runs?created=${encodeURIComponent(`>=${day3}`)}&per_page=100`), [])
+  const agentRuns = lists.agentRuns ?? tryGh(() => gh(`repos/${REPO}/actions/workflows/issue-agent.yml/runs?created=${encodeURIComponent(`>=${day3}`)}&per_page=100`), [])
     .flatMap((p) => p.workflow_runs ?? [])
   const run = (r) => ({ event: r.event, actor: r.actor?.login, status: r.status, conclusion: r.conclusion, title: r.display_title, created_at: r.created_at, updated_at: r.updated_at })
   return openPrs.map((p) => {
@@ -794,46 +806,81 @@ function staleFacts(openPrs: any[], states: Record<string, Record<string, string
     const base = { number: p.number, title: p.title, body: p.body, created_at: p.created_at, draft: !!p.draft, state: p.state, agent, headSha: p.head?.sha, headRef: p.head?.ref }
     if (p.draft && !agent) return base
     const st = states[p.head.sha]
-    const facts = { ...base, green: st ? checksGreen(withoutLedgerJobs(st), required) : null, failing: st ? failingChecks(withoutLedgerJobs(st)) : [] }
-    if (!agent) return facts
-    const full = tryGh(() => ghOne(`repos/${REPO}/pulls/${p.number}`), {} as any)
+    const row = { ...base, green: st ? checksGreen(withoutLedgerJobs(st), required) : null, failing: st ? failingChecks(withoutLedgerJobs(st)) : [] }
+    if (!agent) return row
+    const g = prFactsByNumber?.get(p.number)
+    // A PR the batch left out (unchanged since the last read, over the per-sweep read cap, or past the call cap) keeps its checks and, from the one GraphQL read, its commits and mergeability, so its notes stay and a supersede check never sees an empty list; planStale plans no action for it (`unread`: no runs were read).
+    if (!toRead.has(p.number) || overCap()) return { ...row, unread: true, ...(g ? { commits: g.commits, conflict: typeof g.mergeable === 'boolean' ? !g.mergeable : null, behindBy: 0 } : {}) }
+    readDone.push(p.number)
+    const full = g ? { merged: g.merged, state: g.state, mergeable: g.mergeable } : tryGh(() => ghOne(`repos/${REPO}/pulls/${p.number}`), {} as any)
     const titled = (kind: string) => agentRuns.filter((r) => runFor(r.display_title, p.number, [kind]))
     const runs = [...tryGh(() => gh(`repos/${REPO}/actions/runs?branch=${encodeURIComponent(p.head.ref)}&per_page=100`), []).flatMap((x) => x.workflow_runs ?? []),
       ...agentRuns.filter((r) => runFor(r.display_title, p.number))].map(run)
     return {
-      ...facts,
+      ...row,
       state: full.merged ? 'merged' : full.state ?? p.state,
       conflict: typeof full.mergeable === 'boolean' ? !full.mergeable : null,
       behindBy: tryGh(() => ghOne(`repos/${REPO}/compare/${encodeURIComponent(p.base?.ref ?? 'main')}...${p.head.sha}`).behind_by ?? 0, 0),
-      commits: tryGh(() => gh(`repos/${REPO}/pulls/${p.number}/commits?per_page=100`), []),
+      commits: g ? g.commits : tryGh(() => gh(`repos/${REPO}/pulls/${p.number}/commits?per_page=100`), []),
       runs, continues: titled('Continue').length, reworks: titled('Rework').length,
     }
   })
 }
 
+const graphql = (query: string) => withBackoff(() => {
+  countCall()
+  const [owner, name] = REPO.split('/')
+  return JSON.parse(ghExec(['api', 'graphql', '-f', `query=${query}`, '-F', `o=${owner}`, '-F', `n=${name}`]))
+})
+/** Head, mergeability, commits and every check of all open PRs in one call per 25 PRs; null when it could not be read (callers fall back to REST). */
+const prFacts = (numbers: number[]) => tryGh(() => readPrFacts(numbers, graphql), null)
+
 /** closingIssuesReferences of the 100 most recently updated merged (or open) PRs (GraphQL only): GitHub's own reading of the closing keywords. */
 function closingRefs(states: 'MERGED' | 'OPEN' = 'MERGED'): Map<number, number[]> {
-  const [owner, name] = REPO.split('/')
   const q = `query($o:String!,$n:String!){repository(owner:$o,name:$n){pullRequests(states:${states},first:100,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number closingIssuesReferences(first:25){nodes{number}}}}}}`
-  const out = tryGh(() => JSON.parse(execFileSync('gh', ['api', 'graphql', '-f', `query=${q}`, '-F', `o=${owner}`, '-F', `n=${name}`], { encoding: 'utf8', maxBuffer: 1 << 26 })), null)
+  const out = tryGh(() => graphql(q), null)
   const nodes = out?.data?.repository?.pullRequests?.nodes ?? []
   return new Map<number, number[]>(nodes.map((p) => [p.number, (p.closingIssuesReferences?.nodes ?? []).map((i) => i.number)]))
 }
 
+/** Conditional reads (#980): with OSBORN_ETAG_DIR set, an unchanged list or object answers 304 and costs no rate limit. */
+const etags = fileStore(process.env.OSBORN_ETAG_DIR)
+let notModified = 0
+const notModifiedCount = () => notModified
+const conditional = (path: string) => withBackoff(() => {
+  const r = etagGet(path, etags, ghExec)
+  if (r.cached) notModified++; else countCall()
+  return JSON.parse(r.body)
+})
+/** Whether a first page may be cut: a bare list of a full page, or a wrapped list (`{workflow_runs}`, `{check_runs}`) that is a full page or shorter than its `total_count`. */
+const hasMorePages = (first: any) => Array.isArray(first) ? first.length >= 100
+  : Object.values(first ?? {}).some((v) => Array.isArray(v) && (v.length >= 100 || (typeof first.total_count === 'number' && v.length < first.total_count)))
+/** A list: one conditional page when the list fits in it (a longer one is paginated, uncached: its later pages are not covered by the first page's etag). */
 export const gh = (path) => {
-  const out = execFileSync('gh', ['api', '--paginate', '--slurp', path], { encoding: 'utf8', maxBuffer: 1 << 28 })
-  return JSON.parse(out).flat()
+  if (etags) { const first = conditional(path); if (!hasMorePages(first)) return Array.isArray(first) ? first : [first] }
+  return withBackoff(() => {
+    countCall()
+    const out = ghExec(['api', '--paginate', '--slurp', path])
+    const pages = JSON.parse(out)
+    countCall(Math.max(0, pages.length - 1))
+    return pages.flat()
+  })
 }
 /** One page, for single-object endpoints that paginate a list inside (compare, a pull). */
-export const ghOne = (path) => JSON.parse(execFileSync('gh', ['api', path], { encoding: 'utf8', maxBuffer: 1 << 28 }))
+export const ghOne = (path) => etags ? conditional(path) : withBackoff(() => (countCall(), JSON.parse(ghExec(['api', path]))))
 /** One POST/PATCH; the JSON body goes on stdin, never on the command line. */
-export const ghSend = (method: string, path: string, body: object) =>
-  JSON.parse(execFileSync('gh', ['api', '-X', method, path, '--input', '-'], { input: JSON.stringify(body), encoding: 'utf8', maxBuffer: 1 << 26 }))
+export const ghSend = (method: string, path: string, body: object) => withBackoff(() => (countCall(),
+  JSON.parse(execFileSync('gh', ['api', '-X', method, path, '--input', '-'], { input: JSON.stringify(body), encoding: 'utf8', maxBuffer: 1 << 26 }))))
 
 const isMain = process.argv[1] === fileURLToPath(import.meta.url)
-if (isMain && process.argv.includes('--continue')) console.log(continueCli(process.argv))
-else if (isMain && process.argv.includes('--wrapup')) console.log(wrapupCli(process.argv))
-else if (isMain) {
+/** A decision that hit a rate limit (after waiting for the reset) answers "limited <reset time>": never "stop", so no stop notice is posted and no try is spent. */
+const decide = (f: (argv: string[]) => string, argv: string[]) => { try { return f(argv) } catch (e) { if (isLimitError(e)) return `limited ${e instanceof RateLimitError ? new Date(e.resetAt).toISOString() : 'at an unknown time'}`; throw e } }
+if (isMain && process.argv.includes('--continue')) console.log(decide(continueCli, process.argv))
+else if (isMain && process.argv.includes('--wrapup')) console.log(decide(wrapupCli, process.argv))
+else if (isMain) try {
+  const budget = readBudget()
+  // Almost no budget left: skip the whole pass (a read now would only fail and burn what the running workers need).
+  if (budget && floorBudget(budget) && process.argv.includes('--ledger')) { console.log(`${budgetLine(budget, true)}; the ledger pass is skipped until then.`); process.exit(0) }
   const config = readConfig()
   const items = gh(`repos/${REPO}/issues?state=open&per_page=100`)
   const issues = items.filter((i) => !i.pull_request)
@@ -861,7 +908,12 @@ else if (isMain) {
     const r = sweep({ issues: issues.filter((i) => !skip.includes(i.number)), prs, openPrs, branches, closedRefs, comments, config })
     // One read of each head's checks feeds the merge order and the stale sweep; unreadable (null) is not green.
     const checks: Record<string, Record<string, string> | null> = {}
-    for (const p of openPrs) checks[p.head?.sha] = headStates(p.head?.sha)
+    // One GraphQL call per 25 open PRs gives every head's checks, plus the mergeability and commits the stale pass reads; a PR it missed falls back to REST.
+    const facts = prFacts(openPrs.map((p) => p.number))
+    for (const p of openPrs) {
+      const g = facts?.get(p.number)
+      checks[p.head?.sha] = g && g.headSha === p.head?.sha ? checkStates(g.checkRuns, g.statuses) : headStates(p.head?.sha)
+    }
     const docs = (() => { try { return readdirSync(new URL('../docs/design/', import.meta.url)).filter((f) => f.endsWith('.md')) } catch { return [] } })().map((f) => readFileSync(new URL(`../docs/design/${f}`, import.meta.url), 'utf8'))
     const l: any = ledger({ items, openPrs, mergedPrs: prs, comments, checks, closing: closingRefs('OPEN'), skip, decided: decidedByDocs(docs) })
     const closing = closingRefs()
@@ -869,8 +921,20 @@ else if (isMain) {
     l.mergeNow = mergeNow(l.order)
     l.closeNow = closeNow(l.close, l.leftovers, l.order)
     // --act only on the hourly or manual run; a merge-triggered run keeps the marker and dispatches nothing.
-    const act = process.argv.includes('--act')
-    const s = planStale({ prs: staleFacts(openPrs, checks), marker: readStaleMarker(self?.body), comments, waiting: new Set([...l.waiting, ...l.notices].map((w) => w.number).concat(l.retired)), act })
+    // A low installation budget pauses the stale-PR pass: no facts are read (about 4 calls per PR) and nothing is dispatched; the marker is kept.
+    const paused = !!budget && lowBudget(budget)
+    const seen = readSeen(self?.body)
+    const agentPrs = openPrs.filter((p) => isBot(p.user?.login) && isAgentPr(p))
+    const plan = planReads({ prs: agentPrs.map((p) => ({ number: p.number, headSha: p.head?.sha, updated_at: p.updated_at })), seen })
+    const readDone: number[] = []
+    const s = paused
+      ? { actions: [], acted: [], deferred: [], waiting: [], marker: readStaleMarker(self?.body) }
+      : planStale({ prs: staleFacts(openPrs, checks, new Set(plan.read), readDone, facts), marker: readStaleMarker(self?.body), comments, waiting: new Set([...l.waiting, ...l.notices].map((w) => w.number).concat(l.retired)), act: process.argv.includes('--act'), max: MAX_STALE_DISPATCH })
+    const act = process.argv.includes('--act') && !paused
+    l.budget = budgetLine(budget, paused)
+    l.batch = batchLine({ read: readDone.length, skipped: plan.skipped.length, deferred: plan.deferred.length + plan.read.length - readDone.length, calls: callsSpent(), notModified: notModifiedCount() })
+    l.seenMarker = seenMarker(paused ? seen : recordSeen({ prs: agentPrs.map((p) => ({ number: p.number, headSha: p.head?.sha, updated_at: p.updated_at })), read: readDone, seen }))
+    l.rateLimited = s.deferred
     l.waiting = [...l.waiting, ...s.waiting].sort(byUnlock)
     l.acted = s.acted
     l.staleMarker = staleMarker(s.marker)
@@ -885,4 +949,8 @@ else if (isMain) {
       for (const n of planNotes(l.order, comments)) try { console.log(writeNotes([n])) } catch (e) { console.log(`PR #${n.pr}: merge-order note not written (${(e as Error).message.split('\n')[0].slice(0, 120)})`) }
     }
   }
+} catch (e) {
+  // A limit that outlasted the backoff is not a failed run: nothing was half-written, the next run looks again.
+  if (!isLimitError(e)) throw e
+  console.log(`${(e as Error).message}; this pass is skipped, the next window looks again.`)
 }

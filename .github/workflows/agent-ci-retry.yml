@@ -50,7 +50,7 @@ jobs:
       group: agent-ci-retry-${{ github.event.workflow_run.conclusion == 'success' && 'wrapup-' || '' }}${{ github.event.workflow_run.name == 'agent-review' && github.event.workflow_run.display_title || github.event.workflow_run.head_branch }}
       cancel-in-progress: false
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 30
     permissions:
       contents: read
       pull-requests: write
@@ -63,7 +63,13 @@ jobs:
       attempt: ${{ steps.decide.outputs.attempt || steps.wrapup.outputs.attempt }}
       sha: ${{ steps.head.outputs.sha }}
       mode: ${{ steps.wrapup.outputs.mode }}
+      limited: ${{ steps.decide.outputs.limited }}
+      limited_runs: ${{ steps.decide.outputs.limited_runs }}
     steps:
+      # Batching (#980): wait for the next 5-minute boundary, so triggers inside one window make at most two passes. The group
+      # (cancel-in-progress: false) holds this run and one newer pending run; the rest are cancelled before they read anything.
+      - name: Wait for the next 5-minute window
+        run: sleep $((300 - $(date +%s) % 300))
       - id: head
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -117,6 +123,13 @@ jobs:
           out=$(npx --yes tsx@4.23.15 scripts/issue-sweep.ts --wrapup --pr "$PR" --issue "$ISSUE" --branch "$BRANCH" --sha "$SHA") \
             || out='skip the wrap-up decision failed'
           echo "$out"
+          # A limited wrap-up (#980) is tried again, never dropped: the decision already waited for the reset once.
+          for try in 1 2; do
+            case "$(tail -n 1 <<< "$out")" in limited*) sleep $((30 * try)) ;; *) break ;; esac
+            out=$(npx --yes tsx@4.23.15 scripts/issue-sweep.ts --wrapup --pr "$PR" --issue "$ISSUE" --branch "$BRANCH" --sha "$SHA") \
+              || out='skip the wrap-up decision failed'
+            echo "$out"
+          done
           if [ "$(tail -n 1 <<< "$out")" = wrapup ]; then
             printf 'pr=%s\nattempt=1\nmode=wrapup\n' "$PR" >> "$GITHUB_OUTPUT"
           fi
@@ -142,8 +155,31 @@ jobs:
           HEAD_SHA: ${{ steps.head.outputs.sha }}
           WORKFLOW: ${{ github.event.workflow_run.name }}
           RUN_URL: ${{ github.event.workflow_run.html_url }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
           OWNER: Erriccc
         run: |
+          # A check that failed only on a GitHub API rate limit (#980) is not a failed try: no fix run, no comment; the rerun job
+          # starts the failed jobs again once the budget resets.
+          # Every failed run on this head is probed, not only the one that triggered this decide: a newer pending decide replaces an
+          # older one in the group (the 5-minute window), so its failure's event may never get a decide of its own.
+          limited_runs=""
+          # A failure that is not a rate limit (any non-watched trigger such as agent-review, or a watched run whose log has no limit
+          # text) is a real failure: it is decided below even when another check on the head was limited.
+          real=0
+          case "$WORKFLOW" in typecheck|agent-tests|frontend-lint) ;; *) real=1 ;; esac
+          # agent-review's own log quotes findings (maybe about rate limits), so only the three watched checks are probed.
+          for id in $(gh api "repos/$GH_REPO/actions/runs?head_sha=$HEAD_SHA&per_page=100" \
+              --jq '.workflow_runs[] | select(.conclusion == "failure" and .run_attempt < 3 and (.name == "typecheck" or .name == "agent-tests" or .name == "frontend-lint")) | .id' 2>/dev/null || true); do
+            case " $limited_runs " in *" $id "*) continue ;; esac
+            gh run view "$id" --log-failed > "$RUNNER_TEMP/limit-probe.log" 2>&1 || true
+            if grep -qiE 'API rate limit (already )?exceeded|secondary rate limit|abuse detection|rate limit exceeded for installation|HTTP 429|GitHub API rate limit, resets' "$RUNNER_TEMP/limit-probe.log"; then limited_runs="$limited_runs $id"; else real=1; fi
+          done
+          if [ -n "$limited_runs" ] && [ "$real" = 0 ]; then
+            echo "$WORKFLOW failed on a GitHub API rate limit (runs:$limited_runs): not a failed try."
+            echo "limited=true" >> "$GITHUB_OUTPUT"
+            echo "limited_runs=${limited_runs# }" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           comments="$RUNNER_TEMP/comments.ndjson"
           gh api "repos/$GH_REPO/issues/$PR/comments?per_page=100" --paginate \
             --jq '.[] | {user: .user.login, body, created_at, on: "pr"}' > "$comments"
@@ -237,6 +273,25 @@ jobs:
           if [ -s "$RUNNER_TEMP/retry-comment.md" ]; then
             gh pr comment "$PR" --body-file "$RUNNER_TEMP/retry-comment.md"
           fi
+
+  # A rate-limit failure: wait for the reset (with jitter), then rerun only the failed jobs, at most twice per run.
+  rerun:
+    needs: decide
+    if: needs.decide.outputs.limited == 'true' && github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RUN_IDS: ${{ needs.decide.outputs.limited_runs }}
+        run: |
+          reset=$(gh api rate_limit --jq .resources.core.reset 2>/dev/null || echo 0)
+          wait=$(( reset - $(date +%s) )); { [ "$wait" -ge 5 ] && [ "$wait" -le 900 ]; } || wait=120
+          sleep $((wait + RANDOM % 30))
+          for id in $RUN_IDS; do gh run rerun "$id" --failed || true; done
 
   # Its own job so only this token has actions: write. issue-agent.yml runs
   # only if the PR's head is still the failed (or, for a wrap-up, green) commit.
