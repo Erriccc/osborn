@@ -3464,7 +3464,10 @@ function VoiceRoomInner({
     setAttentionBusy(true)
     if (attentionTimerRef.current) clearTimeout(attentionTimerRef.current)
     sendToAgent(new TextEncoder().encode(JSON.stringify({ type: 'attention_suggest', topic, text: recentTalk(messagesRef.current) })), { reliable: true })
-    attentionTimerRef.current = setTimeout(() => setAttentionBusy(false), 20000)  // an older agent never answers
+    attentionTimerRef.current = setTimeout(() => {  // an older agent never answers
+      setAttentionBusy(false)
+      setAttentionCards({ ok: false, author: [], review: [], notes: ['No answer from the agent.'] })
+    }, 20000)
   }, [sendToAgent])
 
   const handlePermissionResponse = useCallback((response: 'allow' | 'deny' | 'always_allow') => {

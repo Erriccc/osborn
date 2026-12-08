@@ -7769,6 +7769,9 @@ async function main() {
         if (data.type === 'set_approval_mode' && participant?.identity) {
           await sendToFrontend({ type: 'approval_mode', mode: approvalMode, error: 'Another device controls this session' }, participant.identity)
         }
+        if (data.type === 'attention_suggest' && participant?.identity) {
+          await sendToFrontend({ type: 'attention_cards', ok: false, author: [], review: [], notes: ['Another device controls this session'] }, participant.identity)
+        }
         return
       }
       await dispatchAction(data, { sender: participant?.identity })

@@ -1,12 +1,13 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { HEADER_TAP_TARGET } from '../LogsDrawer'
 
 // "Suggest issues" (#575): the streamer picks the moment; the agent matches the recent talk to open
 // issues and PRs that need help. Modelled on the Activity row's mode chips (ApprovalPicker) with a small
 // popover under it; nothing runs on a timer and nothing is spoken.
 
+// Mirrors AttentionMatch / AttentionResult in agent/src/attention-match.ts (the frontend cannot import the agent).
 export interface AttentionMatch { repo: string; number: number; title: string; evidence: string; topic: string }
 export interface AttentionCards { ok: boolean; author: AttentionMatch[]; review: AttentionMatch[]; notes: string[] }
 
@@ -44,6 +45,12 @@ function Group({ title, items }: { title: string; items: AttentionMatch[] }) {
 export function SuggestIssues({ onAsk, cards, busy, defaultOpen = false }: { onAsk: (topic: string) => void; cards: AttentionCards | null; busy: boolean; defaultOpen?: boolean }) {
   const [open, setOpen] = useState(defaultOpen)
   const [topic, setTopic] = useState('')
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open])
   const empty = !!cards && cards.ok && !cards.author.length && !cards.review.length
   return (
     <div className="relative shrink-0 flex items-center">
