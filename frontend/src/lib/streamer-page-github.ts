@@ -1,6 +1,7 @@
 // SERVER ONLY. Reads live status for a streamer page's items from GitHub
-// (public data; GITHUB_TOKEN only raises the rate limit). Cached 30 s by Next's
+// (public data; GITHUB_TOKEN only raises the rate limit; the App token is never used here, since it can read private repos a public page must not show). Cached 30 s by Next's
 // fetch cache, so a closed issue or a removed item shows within a minute.
+import { GITHUB_API, explicitToken, ghHeaders } from './github-app-token'
 import { prNamesIssue, statusOf, type GhFacts, type ItemStatus, type PageItem } from './streamer-page'
 
 export interface ItemView extends PageItem {
@@ -13,14 +14,10 @@ export interface ItemView extends PageItem {
 
 const REVALIDATE = 30
 
-function headers(): HeadersInit {
-  const t = (process.env.GITHUB_TOKEN || '').trim()
-  return { Accept: 'application/vnd.github+json', ...(t ? { Authorization: `Bearer ${t}` } : {}) }
-}
-
 async function gh(path: string): Promise<any | null> {
   try {
-    const r = await fetch(`https://api.github.com${path}`, { headers: headers(), next: { revalidate: REVALIDATE } })
+    const t = explicitToken()
+    const r = await fetch(`${GITHUB_API}${path}`, { headers: t ? ghHeaders(t) : { Accept: 'application/vnd.github+json' }, next: { revalidate: REVALIDATE } })
     return r.ok ? await r.json() : null
   } catch {
     return null

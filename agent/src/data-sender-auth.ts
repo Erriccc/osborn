@@ -195,12 +195,14 @@ export function canBecomeController(
  * room with this prefix, and only behind the sync-token check.
  */
 const PHONE_ROOM_PREFIX = 'call-'
+/** Rooms of calls Osborn places to a user (#369): the frontend dials, then asks the agent to join. */
+const OUTBOUND_PHONE_ROOM_PREFIX = 'ocall-'
 
 /** A room name POST /connect-room may join for a phone call. */
 export function isPhoneRoomName(name: unknown): name is string {
   return typeof name === 'string'
     && name.length <= 128
-    && name.startsWith(PHONE_ROOM_PREFIX)
+    && (name.startsWith(PHONE_ROOM_PREFIX) || name.startsWith(OUTBOUND_PHONE_ROOM_PREFIX))
     && /^[A-Za-z0-9_+\-]+$/.test(name)
 }
 

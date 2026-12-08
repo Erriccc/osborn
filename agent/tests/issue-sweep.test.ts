@@ -197,6 +197,11 @@ assert.deepEqual(continueDecision({ ...base, trigger: 'rework' }), { action: 'di
 assert.equal(continueDecision({ ...base, trigger: 'rework', comments: [base.comments[0], prevHand] }).action, 'stop', 'a rework with no hand-off is a posted stop')
 assert.equal(continueDecision({ ...base, trigger: 'ci-retry' }).action, 'skip', 'a CI fix run never continues')
 assert.equal(continueDecision({ ...base, comments: [...base.comments, cc(BOTL, 'Issue agent result (run x):\nNot done:\n- [ ] other\nLeft off at: y', 0.5)] }).action, 'dispatch', 'the result comment is not the hand-off')
+// #987: a result repeating the hand-off's list does not become `prev` (moved:false still dispatches against the older hand-off).
+assert.equal(continueDecision({ ...base, moved: false, comments: [...base.comments, cc(BOTL, 'Issue agent result (run x):\nNot done:\n- [ ] tests\nLeft off at: y', 0.5)] }).action, 'dispatch', 'a repeating result is not prev')
+// #987: no fresh hand-off comment: a fresh result comment with Not done is the hand-off.
+assert.deepEqual(continueDecision({ ...base, comments: [cc('Erriccc', '/agent go', 6), cc(BOTL, 'Issue agent result\nNot done:\n- [ ] tests', 2, 1)] }), { action: 'dispatch', attempt: 1 }, 'result-only hand-off')
+assert.equal(continueDecision({ ...base, comments: [cc('Erriccc', '/agent go', 6)] }).reason, 'this run left no hand-off')
 // Stop on an owner question (bot question with no later owner comment, or needs:founder).
 assert.equal(continueDecision({ ...base, comments: [...base.comments.slice(0, 2), curHand('Question for owner: which plan?\nNot done:\n- [ ] tests\nLeft off at: x')] }).action, 'stop', 'an open question stops with a posted reason')
 assert.equal(continueDecision({ ...base, comments: [...base.comments, cc(BOTL, 'Question for owner: automatic continuing stopped (no progress: Not done is unchanged).\n<!-- agent-continue:stop -->', 0.5)] }).reason, 'a question for the owner is open', 'the stop comment is a question, never a hand-off')
@@ -423,3 +428,4 @@ for (const item of ['wire the API', 'tests', 'agent-review did not run', 'checks
   assert.match(renderLedger({ waiting: [], leftovers: [], overlaps: ov }, [], 'https://github.com/o/r', new Date(now)), /## Overlapping PRs \(2\)\n- \[#82\].*\[#83\]/)
 }
 console.log('issue-sweep ok')
+
