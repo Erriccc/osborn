@@ -874,7 +874,7 @@ export default function SettingsPage() {
 
   const FeedSection = user && (
     <SettingsSection title="Feed" description="Open issues and PRs that match what you follow.">
-      <FeedList request={storeRequest} ready={!awaitingMachine} sub={feedSub.sub} save={feedSub.save} />
+      <FeedList request={storeRequest} ready={!awaitingMachine} sub={feedSub.sub} save={feedSub.save} loadError={feedSub.error} />
     </SettingsSection>
   )
 
