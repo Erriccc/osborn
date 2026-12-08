@@ -71,13 +71,13 @@ jobs:
       issues: write
       contents: read
       pull-requests: read
-      actions: read
+      actions: write
       checks: read
       statuses: read
     outputs:
       stale: ${{ steps.ledger.outputs.stale }}
     steps:
-      # Batching (#980): wait for the next 5-minute boundary, so triggers inside one window make one pass. The group
+      # Batching (#980): wait for the next 5-minute boundary, so triggers inside one window make at most two passes. The group
       # (cancel-in-progress: false) holds this run and one newer pending run; the rest are cancelled before they read anything.
       - name: Wait for the next 5-minute window
         run: sleep $((300 - $(date +%s) % 300))
@@ -89,7 +89,8 @@ jobs:
         with:
           node-version: 24
       # Conditional requests (#980): the etags of the lists and objects the sweep reads. An unchanged one answers 304, which costs no rate limit.
-      - uses: actions/cache@v4
+      - id: etags
+        uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/etags
           key: ledger-etags-${{ github.run_id }}
@@ -110,6 +111,15 @@ jobs:
           if [ -s "$STALE_ACTIONS" ]; then
             { echo 'stale<<STALE_EOF'; cat "$STALE_ACTIONS"; echo; echo 'STALE_EOF'; } >> "$GITHUB_OUTPUT"
           fi
+      # The cache saves a new entry per run (its key has the run id), so the one this run restored is deleted: the folder
+      # would otherwise fill the repository's 10 GB cache and evict the npm caches. The post step saves this run's entry.
+      - name: Delete the restored etag cache entry
+        if: always() && steps.etags.outputs.cache-matched-key != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          KEY: ${{ steps.etags.outputs.cache-matched-key }}
+        run: gh cache delete "$KEY" || true
 
   # Its own job so only the App token acts and no npm code runs with it (as in
   # issue-agent.yml's continue-dispatch). Lines are "<action> <pr> <sha> <n>":

@@ -95,13 +95,26 @@ r1 = gb.etagGet('repos/o/r/pulls', store, () => resp('200 OK', '"v2"', '[3]'))
 assert.deepEqual([r1.body, r1.cached, mem.get('repos/o/r/pulls')?.etag], ['[3]', false, '"v2"'])
 assert.throws(() => gb.etagGet('repos/o/r/pulls', store, () => { const e: any = new Error('HTTP 403'); e.stdout = 'HTTP/2.0 403 Forbidden\r\n\r\n{}'; throw e }), /403/)
 assert.match(batchLine({ read: 1, skipped: 0, deferred: 0, calls: 10, notModified: 4 }), /4 more answered 304/)
+{
+  const { mkdtempSync, utimesSync, existsSync } = await import('node:fs')
+  const { createHash } = await import('node:crypto')
+  const { tmpdir } = await import('node:os')
+  const dir = mkdtempSync(`${tmpdir()}/etag-`)
+  const fs1 = gb.fileStore(dir)!
+  fs1.set('old', { etag: '"o"', body: '1' }); fs1.set('new', { etag: '"n"', body: '2' })
+  const oldFile = `${dir}/${createHash('sha256').update('old').digest('hex').slice(0, 40)}.json`
+  utimesSync(oldFile, new Date(Date.now() - 4 * 864e5), new Date(Date.now() - 4 * 864e5))
+  const fs2 = gb.fileStore(dir)!
+  assert.equal(fs2.get('old'), undefined, 'a file older than 3 days is pruned'); assert.equal(fs2.get('new')?.body, '2')
+  assert.ok(!existsSync(oldFile))
+}
 console.log('gh-batch: ok')
 
 // An unread agent PR keeps its GraphQL commits and no runs (no action planned); a read one does not throw on the facts map.
 {
   const open = [{ number: 5, title: 't', body: 'Refs #1', created_at: iso(now - 5 * 864e5), draft: true, state: 'open', user: { login: 'github-actions[bot]' }, head: { ref: 'auto/1-x', sha: sha('a') }, base: { ref: 'main' } }]
   const facts = new Map([[5, { headSha: sha('a'), merged: false, state: 'open', mergeable: true, commits: [{ sha: 'c' }], checkRuns: [], statuses: [] } as any]])
-  const [u] = staleFacts(open, { [sha('a')]: {} }, new Set(), [], facts)
+  const [u] = staleFacts(open, { [sha('a')]: {} }, new Set(), [], facts, { required: [], agentRuns: [] })
   assert.equal(u.unread, true)
   assert.deepEqual(u.commits, [{ sha: 'c' }])
   assert.equal(u.runs, undefined)

@@ -5,7 +5,7 @@
 // The same 304 rule as agent/src/repo-match.ts `makeGh`, over the `gh` CLI (its transport is `fetch`, so the code is not shared).
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 
 export const PR_CHUNK = 25
 
@@ -64,9 +64,12 @@ export function parseResponse(raw: string): { status: number; etag: string | nul
 }
 
 export type EtagStore = { get(key: string): { etag: string; body: string } | undefined; set(key: string, v: { etag: string; body: string }): void }
+/** An etag file older than this is deleted when the store opens (a key such as `issues/comments?since=` is new every run, so the folder would only grow); an unchanged entry that old is just read once more. */
+export const ETAG_MAX_AGE_MS = 3 * 864e5
 /** A file-backed store under `dir` (the workflow restores and saves it with actions/cache); no dir, no store. */
-export function fileStore(dir: string | undefined): EtagStore | null {
+export function fileStore(dir: string | undefined, now = Date.now()): EtagStore | null {
   if (!dir) return null
+  try { for (const f of readdirSync(dir)) { const p = `${dir}/${f}`; if (now - statSync(p).mtimeMs > ETAG_MAX_AGE_MS) unlinkSync(p) } } catch { /* no folder yet, or a file already gone */ }
   const file = (k: string) => `${dir}/${createHash('sha256').update(k).digest('hex').slice(0, 40)}.json`
   return {
     get(k) { try { return JSON.parse(readFileSync(file(k), 'utf8')) } catch { return undefined } },

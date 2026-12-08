@@ -2,6 +2,7 @@
 // so a limit is never "no progress": callers wait for the reset (with jitter) and retry, and a decision that still cannot
 // read GitHub says "limited", never "stop". Pure helpers here; scripts/issue-sweep.ts wires them around `gh`.
 import { execFileSync } from 'node:child_process'
+import { isLimitStatus } from '../agent/src/rate-limit.js'
 
 export class RateLimitError extends Error {
   constructor(message: string, readonly resetAt: number) { super(message); this.name = 'RateLimitError' }
@@ -14,8 +15,7 @@ const LIMIT_TEXT = new RegExp(LIMIT_ERE, 'i')
 /** A failed call is a rate limit: the message says so, or a 403/429 came with no budget left (`x-ratelimit-remaining: 0`), or any 429. */
 export function isRateLimited({ status, text = '', headers = {} as Record<string, string | number | undefined> }: { status?: number; text?: string; headers?: Record<string, string | number | undefined> }): boolean {
   const h = Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]))
-  if (status === 429 || LIMIT_TEXT.test(String(text))) return true
-  return status === 403 && String(h['x-ratelimit-remaining']) === '0'
+  return LIMIT_TEXT.test(String(text)) || isLimitStatus(status, h['x-ratelimit-remaining'])
 }
 
 /** `HTTP 403` / `(HTTP 429)` out of a gh error text. */

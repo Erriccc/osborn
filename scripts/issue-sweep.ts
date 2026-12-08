@@ -176,7 +176,7 @@ const dependsOn = (body: string) => targets(body, 'depends on|blocked by|based o
 /** The verdict text in the PR body's "## Steward" section (the author's word, not read from the head commit). `agent` is an `auto/<n>-*` PR (`isAgentPr`); a same-repo PR on another branch, such as an owner `/agent` one, needs the verdict in its body. For an agent PR a passing agent-review check on the head counts too: it is the steward and reviewer run fresh in CI, and the issue agent need not copy its verdict into the body. */
 export const signedOff = (body: string, st?: Record<string, string> | null, agent = false): boolean =>
   /\b(CLEAN|REFACTORED|BLOCK-resolved)\b/.test(bodySection(body, 'Steward')) || (agent && st?.['agent-review'] === 'pass')
-/** The backlog-ledger workflow's own jobs: its `backlog-ledger` concurrency group has cancel-in-progress, so a newer run cancels an older one's jobs on the same head; a cancelled one of these is not a failure. */
+/** The backlog-ledger workflow's own jobs: its `backlog-ledger` concurrency group does not cancel a running pass but replaces a waiting one (cancel-in-progress: false), so a replaced run's jobs on the same head end cancelled; a cancelled one of these is not a failure. */
 const LEDGER_JOBS = ['proof', 'ledger', 'stale-act', 'live-check']
 /** red | pending | green | none, from a head's check states (checkStates: runs and commit statuses, agent-review included). Unreadable (null) is pending, never green; a cancelled check, other than a superseded ledger job, is red. */
 export const ciState = (st: Record<string, string> | null | undefined): 'red' | 'pending' | 'green' | 'none' => {
@@ -674,7 +674,7 @@ const threadComments = (p, comments: Record<number, any[]>) => {
 }
 /** A dispatched issue-agent run for PR n: its run-name is "<kind> pr-<n> try <attempt>" (issue-agent.yml). */
 const runFor = (title: any, n: number, kinds = ['Continue', 'CI retry', 'Rework']) => kinds.some((k) => String(title ?? '').startsWith(`${k} pr-${n} `))
-/** An issue-agent run of `kind` created after `since` and not cancelled (the dispatch reached the agent). */
+/** An issue-agent run of `kind` created after `since` and not cancelled (the dispatch reached the agent). A run whose waiting continue job was replaced by a newer decision (the 5-minute window group, #980) also ends cancelled: the sweep then retries that dispatch once, and lists it as not started if it is cancelled again. */
 const ranSince = (p, kind: string, since: string) =>
   (p.runs ?? []).some((r) => runFor(r.title, p.number, [kind]) && ms(r.created_at) > ms(since) && r.conclusion !== 'cancelled')
 /** The run kind a dispatch starts: a restart continues; a rework, or an update that fell back to one, reworks. */
@@ -752,6 +752,8 @@ function staleOne(p, { queueHead, pred, marker, own, comments, waiting, now, own
   if (!p.agent || waiting.has(p.number)) return null
   const issue = linkedIssue({ head: { ref: p.headRef }, body: p.body })
   if (issue && waiting.has(issue)) return null
+  // No runs were read for it this sweep (batch window), so its idle time, "no progress" and "dispatch did not start" cannot be judged.
+  if (p.unread) return null
   const cs = threadComments(p, comments)
   const runs = p.runs ?? []
   if (runs.some((r) => r.status && r.status !== 'completed')) return null
@@ -761,8 +763,6 @@ function staleOne(p, { queueHead, pred, marker, own, comments, waiting, now, own
   const since = new Date(last).toISOString()
   const human = humanTouch({ commits: p.commits, runs, owner })
   if (human) return { note: `stale, left alone: ${human}`, since }
-  // No runs were read for it this sweep, so "no progress" and "dispatch did not start" cannot be judged.
-  if (p.unread) return null
   if (typeof p.conflict !== 'boolean' || p.green == null) return null
   const behindHead = !p.conflict && p.behindBy > 0 && p.number === queueHead
   const sig = p.conflict ? 'conflict' : behindHead ? 'behind main' : p.failing?.length ? `failing: ${p.failing.join(', ')}` : 'no failure, no activity'
@@ -792,11 +792,13 @@ export const liveAgentRuns = () => ['queued', 'in_progress', 'waiting', 'pending
   gh(`repos/${REPO}/actions/workflows/issue-agent.yml/runs?status=${st}&per_page=100`).flatMap((p) => p.workflow_runs ?? []))
 
 /** Facts planStale needs for every open PR; full detail (commits, runs, mergeability) only for agent PRs. */
-export function staleFacts(openPrs: any[], states: Record<string, Record<string, string> | null>, toRead: Set<number> = new Set(openPrs.map((p) => p.number)), readDone: number[] = [], prFactsByNumber: Map<number, ReturnType<typeof fromNode>> | null = null) {
-  const required = tryGh(() => gh(`repos/${REPO}/rules/branches/main`), [])
+export function staleFacts(openPrs: any[], states: Record<string, Record<string, string> | null>, toRead: Set<number> = new Set(openPrs.map((p) => p.number)), readDone: number[] = [], prFactsByNumber: Map<number, ReturnType<typeof fromNode>> | null = null,
+  /** The two lists read from GitHub when absent: the required check names and the issue-agent runs of the last 3 days (a test passes them in). */
+  lists: { required?: string[]; agentRuns?: any[] } = {}) {
+  const required = lists.required ?? tryGh(() => gh(`repos/${REPO}/rules/branches/main`), [])
     .filter((r) => r.type === 'required_status_checks').flatMap((r) => (r.parameters?.required_status_checks ?? []).map((c) => c.context))
   const day3 = new Date(Date.now() - 3 * DAY).toISOString().slice(0, 10)
-  const agentRuns = tryGh(() => gh(`repos/${REPO}/actions/workflows/issue-agent.yml/runs?created=${encodeURIComponent(`>=${day3}`)}&per_page=100`), [])
+  const agentRuns = lists.agentRuns ?? tryGh(() => gh(`repos/${REPO}/actions/workflows/issue-agent.yml/runs?created=${encodeURIComponent(`>=${day3}`)}&per_page=100`), [])
     .flatMap((p) => p.workflow_runs ?? [])
   const run = (r) => ({ event: r.event, actor: r.actor?.login, status: r.status, conclusion: r.conclusion, title: r.display_title, created_at: r.created_at, updated_at: r.updated_at })
   return openPrs.map((p) => {
@@ -859,7 +861,9 @@ export const gh = (path) => {
   return withBackoff(() => {
     countCall()
     const out = ghExec(['api', '--paginate', '--slurp', path])
-    return JSON.parse(out).flat()
+    const pages = JSON.parse(out)
+    countCall(Math.max(0, pages.length - 1))
+    return pages.flat()
   })
 }
 /** One page, for single-object endpoints that paginate a list inside (compare, a pull). */
@@ -948,5 +952,5 @@ else if (isMain) try {
 } catch (e) {
   // A limit that outlasted the backoff is not a failed run: nothing was half-written, the next run looks again.
   if (!isLimitError(e)) throw e
-  console.log(`${(e as Error).message}; the ledger pass is skipped, the next run looks again.`)
+  console.log(`${(e as Error).message}; this pass is skipped, the next window looks again.`)
 }

@@ -66,7 +66,7 @@ jobs:
       limited: ${{ steps.decide.outputs.limited }}
       limited_runs: ${{ steps.decide.outputs.limited_runs }}
     steps:
-      # Batching (#980): wait for the next 5-minute boundary, so triggers inside one window make one pass. The group
+      # Batching (#980): wait for the next 5-minute boundary, so triggers inside one window make at most two passes. The group
       # (cancel-in-progress: false) holds this run and one newer pending run; the rest are cancelled before they read anything.
       - name: Wait for the next 5-minute window
         run: sleep $((300 - $(date +%s) % 300))
@@ -163,14 +163,18 @@ jobs:
           # Every failed run on this head is probed, not only the one that triggered this decide: a newer pending decide replaces an
           # older one in the group (the 5-minute window), so its failure's event may never get a decide of its own.
           limited_runs=""
+          # A failure that is not a rate limit (any non-watched trigger such as agent-review, or a watched run whose log has no limit
+          # text) is a real failure: it is decided below even when another check on the head was limited.
+          real=0
+          case "$WORKFLOW" in typecheck|agent-tests|frontend-lint) ;; *) real=1 ;; esac
           # agent-review's own log quotes findings (maybe about rate limits), so only the three watched checks are probed.
           for id in $(gh api "repos/$GH_REPO/actions/runs?head_sha=$HEAD_SHA&per_page=100" \
               --jq '.workflow_runs[] | select(.conclusion == "failure" and .run_attempt < 3 and (.name == "typecheck" or .name == "agent-tests" or .name == "frontend-lint")) | .id' 2>/dev/null || true); do
             case " $limited_runs " in *" $id "*) continue ;; esac
             gh run view "$id" --log-failed > "$RUNNER_TEMP/limit-probe.log" 2>&1 || true
-            if grep -qiE 'API rate limit (already )?exceeded|secondary rate limit|abuse detection|rate limit exceeded for installation|HTTP 429|GitHub API rate limit, resets' "$RUNNER_TEMP/limit-probe.log"; then limited_runs="$limited_runs $id"; fi
+            if grep -qiE 'API rate limit (already )?exceeded|secondary rate limit|abuse detection|rate limit exceeded for installation|HTTP 429|GitHub API rate limit, resets' "$RUNNER_TEMP/limit-probe.log"; then limited_runs="$limited_runs $id"; else real=1; fi
           done
-          if [ -n "$limited_runs" ]; then
+          if [ -n "$limited_runs" ] && [ "$real" = 0 ]; then
             echo "$WORKFLOW failed on a GitHub API rate limit (runs:$limited_runs): not a failed try."
             echo "limited=true" >> "$GITHUB_OUTPUT"
             echo "limited_runs=${limited_runs# }" >> "$GITHUB_OUTPUT"

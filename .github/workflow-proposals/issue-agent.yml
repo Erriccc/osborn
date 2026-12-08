@@ -480,7 +480,7 @@ jobs:
       attempt: ${{ steps.decide.outputs.attempt }}
       mode: ${{ steps.decide.outputs.mode }}
     steps:
-      # Batching (#980): wait for the next 5-minute boundary, so triggers inside one window make one pass. The group
+      # Batching (#980): wait for the next 5-minute boundary, so triggers inside one window make at most two passes. The group
       # (cancel-in-progress: false) holds this run and one newer pending run; the rest are cancelled before they read anything.
       - name: Wait for the next 5-minute window
         run: sleep $((300 - $(date +%s) % 300))

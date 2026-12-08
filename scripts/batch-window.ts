@@ -2,7 +2,7 @@ import { jsonMarker, readJsonMarker } from './gh-batch.js'
 // Batching of the repo's automation (#980). Every agent push used to start its own ledger sweep and decision pass, all
 // drawing on one hourly API budget. Now triggers collapse into 5-minute windows: a run waits for the next window
 // boundary (`sleep $((300 - $(date +%s) % 300))` in the workflows: 300 is the 5-minute window), its concurrency group keeps one run and one
-// pending run (cancel-in-progress: false), so a burst makes one pass; and the sweep reads only PRs that changed.
+// pending run (cancel-in-progress: false), so a burst makes at most two passes; and the sweep reads only PRs that changed.
 /** One full read of an open PR (compare and branch runs; pulls and commits come from the GraphQL read): what skipping a quiet PR saves. */
 export const CALLS_PER_PR_READ = 2
 /** Most PRs read in full per sweep, and the most API calls one sweep may spend (15% of GITHUB_TOKEN's 1,000/hour per repository, 3% of a 5,000/hour user token). */
@@ -43,7 +43,8 @@ export function planReads({ prs, seen = {} as Record<string, Seen>, now = Date.n
 
 /** Calls counted since the process began; the sweep stops its optional reads past CALL_CAP. */
 let spent = 0
-export const countCall = () => { spent++ }
+/** One request, or `n` (a paginated list counts every page it fetched). */
+export const countCall = (n = 1) => { spent += n }
 export const callsSpent = () => spent
 export const overCap = (cap = CALL_CAP) => spent >= cap
 

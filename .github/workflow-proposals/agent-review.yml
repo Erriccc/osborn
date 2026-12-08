@@ -72,7 +72,10 @@ jobs:
           }
           # ghr returns 2 when the limit outlasted its retries, 1 for any other failure: only a limit leaves the status pending.
           fail() { [ "$1" -ne 2 ] || pending; exit "$1"; }
+          # Only for an auto/* branch (its ref is read first): a PR whose kind is not yet known may be a plain one, which nothing
+          # would ever reply to a pending agent-review on.
           pending() {
+            [[ "${ref:-}" == auto/* ]] || { echo "Rate limited before the PR's kind was known: no status posted; re-run the workflow."; exit 0; }
             gh api -X POST "repos/$GH_REPO/statuses/$SHA" -f state=pending -f context=agent-review -f description="waiting on the GitHub API rate limit; re-run the workflow or push when it resets (nothing re-runs it by itself)" --silent || true
             echo "Rate limited: left agent-review pending."; exit 0
           }
