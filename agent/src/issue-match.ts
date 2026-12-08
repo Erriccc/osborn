@@ -12,7 +12,7 @@ const DAY = 86_400_000
 
 export interface IssueInput { title: string; body?: string; labels?: string[]; /** owner/name of the issue's own repo: never matched. */ repo?: string }
 export interface IssueMatch {
-  kind: 'issue' | 'repo' | 'maintainer'
+  kind: 'issue' | 'repo' | 'maintainer' | 'pr'
   title: string
   url: string
   /** Why it matches, from what was read. */
@@ -31,7 +31,7 @@ export function topicWords(issue: IssueInput, max = 4): string[] {
 
 /** No mention can come out of a comment: an @ before a name is dropped. */
 export const noMentions = (s: string): string => s.replace(/@(?=[\w-])/g, '')
-const clean = (s: string, n = 120): string => noMentions(s.replace(/\s+/g, ' ').trim()).slice(0, n)
+export const clean = (s: string, n = 120): string => noMentions(s.replace(/\s+/g, ' ').trim()).slice(0, n)
 
 const repoReason = (m: Match): string => {
   const top = m.parts.filter((p) => p.signal !== 'Topic fit' && p.points > 0).sort((a, b) => b.points / b.max - a.points / a.max)[0]
@@ -82,16 +82,17 @@ export async function matchIssue(issue: IssueInput, opts: { gh?: GhGet; dir?: st
   return { matches, notes }
 }
 
-const SECTIONS: { kind: IssueMatch['kind']; head: string }[] = [
+export type Sections = { kind: IssueMatch['kind']; head: string }[]
+const SECTIONS: Sections = [
   { kind: 'issue', head: 'Similar open issues' },
   { kind: 'repo', head: 'Repos in the same niche' },
   { kind: 'maintainer', head: 'Active maintainers' },
 ]
 
 /** One markdown comment: links and reasons, profiles as URLs, no @mention. */
-export function renderComment(res: IssueMatchResult): string {
+export function renderComment(res: IssueMatchResult, sections: Sections = SECTIONS): string {
   const lines = ['### Matches', '']
-  for (const s of SECTIONS) {
+  for (const s of sections) {
     const ms = res.matches.filter((m) => m.kind === s.kind)
     if (!ms.length) continue
     lines.push(`**${s.head}**`, '', ...ms.map((m) => `- [${clean(m.title).replace(/[[\]]/g, '')}](${m.url}): ${clean(m.reason, 240)}`), '')

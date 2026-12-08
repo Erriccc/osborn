@@ -2,7 +2,7 @@
 // (public data; GITHUB_TOKEN only raises the rate limit; the App token is never used here, since it can read private repos a public page must not show). Cached 30 s by Next's
 // fetch cache, so a closed issue or a removed item shows within a minute.
 import { GITHUB_API, explicitToken, ghHeaders } from './github-app-token'
-import { prNamesIssue, statusOf, type GhFacts, type ItemStatus, type PageItem } from './streamer-page'
+import { isClaimed, prNamesIssue, statusOf, type GhFacts, type ItemStatus, type PageItem } from './streamer-page'
 
 export interface ItemView extends PageItem {
   title: string | null
@@ -39,12 +39,13 @@ export async function loadItemViews(items: PageItem[]): Promise<ItemView[]> {
       if (!d) return { ...base, title: null, kind: 'issue', status: 'unavailable' }
       const isPr = !!d.pull_request
       const pr = isPr ? null : (prsByRepo.get(it.repo) ?? []).find((p) => prNamesIssue({ head: p.head?.ref ?? '', body: p.body }, it.number))
-      const claimer: string | undefined = pr?.user?.login ?? d.assignee?.login
+      const claimed = isClaimed((d.labels ?? []).map((l: any) => l?.name))
+      const claimer: string | undefined = pr?.user?.login ?? (claimed ? d.assignee?.login : undefined)
       const facts: GhFacts = {
         isPr,
         state: d.state === 'closed' ? 'closed' : 'open',
         merged: !!d.pull_request?.merged_at,
-        claimed: (d.labels ?? []).some((l: any) => l?.name === 'q:claimed') || !!d.assignee,
+        claimed,
         claimer,
         openPr: pr ? { number: pr.number, author: pr.user?.login } : undefined,
       }
