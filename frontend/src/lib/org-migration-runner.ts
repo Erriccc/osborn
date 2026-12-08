@@ -15,7 +15,7 @@
 import { CutoverRefusal, commitCutover, makeBackup, restoreBackup, type CommitResult, type CutoverStore, type NameMap } from './org-migration'
 import { deleteOldGate } from './org-migration-steps'
 import {
-  DEFAULT_OPTS, DORMANT_REASON, dstAppFor, enumerateFleet, pullData, replicateApp, setVerified, verifiedState,
+  DEFAULT_OPTS, DORMANT_REASON, dstAppFor, enumerateFleet, pullData, replicateApp, setVerified, verifiedState, VERIFIED_MAX_AGE_H,
   type MigrationDeps, type MigrationOpts, type MigrationTokens, type PullResult,
 } from './org-migration-fleet'
 
@@ -82,11 +82,11 @@ export async function runMigration(o: RunnerOptions): Promise<RunnerResult> {
       const notReady: string[] = []
       for (const f of fleet) {
         const dst = dstAppFor(f.app, nm, opts.suffix)
-        const state = dst ? await verifiedState(o.deps, dst, o.tokens.dst) : 'missing'
+        const state = dst ? await verifiedState(o.deps, dst, o.tokens.dst, (o.now?.() ?? new Date()).getTime()) : 'missing'
         if (dst && state === 'verified') pairs.push({ src: f.app, dst })
-        else notReady.push(`${f.app} (${state === 'missing' ? 'not replicated' : 'pull not verified'})`)
+        else notReady.push(`${f.app} (${state === 'missing' ? 'not replicated' : state === 'stale' ? `verified over ${VERIFIED_MAX_AGE_H} h ago` : 'pull not verified'})`)
       }
-      if (notReady.length) return fail('check', `not ready to flip: ${notReady.join(', ')}; dispatch with approve=confirm first`)
+      if (notReady.length) return fail('check', `not ready to flip: ${notReady.join(', ')}; dispatch with approve=confirm first (a mark is good for ${VERIFIED_MAX_AGE_H} h)`)
     } else {
       step = 'replicate'
       for (const f of fleet) {
@@ -119,14 +119,14 @@ export async function runMigration(o: RunnerOptions): Promise<RunnerResult> {
       for (const p of pairs) await setVerified(o.deps, p.dst, o.tokens.dst, at)
       const summary = `Parity holds for ${pulls.filter((p) => p.status === 'ok').length} machine(s).`
 
-      if (!o.approved.has('confirm')) return gate('confirm', `${summary} Confirm every migrated user is fine before the flip.`)
-      return gate('cutover', `${summary} Cutover backs up the instances and machine_pool rows, then flips the pointers. It does not replicate or pull again: deploy the new Railway env (FLY_API_TOKEN, FLY_ORG_SLUG, FLY_SANDBOX_APP, FLY_SANDBOX_IMAGE, FLY_HARNESS_APP, BROWSER_ENGINE_HOST), then dispatch at once; the runner cannot see the deploy.`)
+      if (!o.approved.has('confirm')) return await gate('confirm', `${summary} Confirm every migrated user is fine before the flip.`)
+      return await gate('cutover', `${summary} Cutover backs up the instances and machine_pool rows, then flips the pointers. It does not replicate or pull again: deploy the new Railway env (FLY_API_TOKEN, FLY_ORG_SLUG, FLY_SANDBOX_APP, FLY_SANDBOX_IMAGE, FLY_HARNESS_APP, BROWSER_ENGINE_HOST), then dispatch at once; the runner cannot see the deploy.`)
     }
 
     step = 'cutover'
     const { secret, sleep } = o.cutover
     // Only rows of apps the check found in the new org are flipped: a row for any other app would point at a name that does not exist.
-    const mine = new Set(pairs.flatMap((p) => [p.src, p.dst])) // a flipped row shows the new name
+    const mine = new Set(pairs.map((p) => p.src)) // no row names a new app yet: the flipped check above returned
     const store: CutoverStore = {
       ...o.cutover.store,
       updateInstance: async (...a) => { wrote = true; return o.cutover.store.updateInstance(...a) },
@@ -137,7 +137,7 @@ export async function runMigration(o: RunnerOptions): Promise<RunnerResult> {
     // From the rows read before the pull, so a row cleared since is still backed up; commitCutover refuses if the table has moved on.
     const backup = makeBackup(rows0.filter((r) => r.sandbox_id && mine.has(r.sandbox_id)), pool0.filter((r) => mine.has(r.app_name)), secret, o.now?.())
     const namemap: NameMap = {}
-    for (const p of pairs) { namemap[p.src] = p.dst; namemap[p.dst] = p.dst } // the names the check found; a row already flipped to one maps to itself
+    for (const p of pairs) namemap[p.src] = p.dst // the names the check found
     let result: CommitResult
     try {
       result = await commitCutover({ backup, secret, namemap, store, deployLive: o.cutover.deployLive, sleep })

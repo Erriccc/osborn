@@ -7,7 +7,7 @@
 import { runMigration, publicText, type GatedStep } from '../src/lib/org-migration-runner'
 import { GITHUB_API } from '../src/lib/github-app-token'
 import { ghJson } from '../src/lib/github-issue-mirror'
-import { listMachines, liveDeps } from '../src/lib/org-migration-fleet'
+import { isAppName, liveDeps } from '../src/lib/org-migration-fleet'
 import { supabaseCutoverStore } from '../src/lib/org-migration-store'
 import { serviceClient } from '../src/lib/sandbox-claims'
 import type { NameMap } from '../src/lib/org-migration'
@@ -31,7 +31,7 @@ async function main() {
   const approved = new Set(env('APPROVE').split(',').map((s) => s.trim()).filter((s): s is GatedStep => s === 'confirm' || s === 'cutover'))
   const only = env('ONLY') ? env('ONLY').split(',').map((s) => s.trim()).filter(Boolean) : undefined
   const namemap: NameMap = env('NAMEMAP') ? JSON.parse(env('NAMEMAP')) : {}
-  if (!namemap || typeof namemap !== 'object' || Array.isArray(namemap) || Object.values(namemap).some((v) => typeof v !== 'string')) throw new Error('NAMEMAP must be a JSON object of app names')
+  if (!namemap || typeof namemap !== 'object' || Array.isArray(namemap) || Object.values(namemap).some((v) => typeof v !== 'string' || !isAppName(v) || !v.startsWith('osborn-'))) throw new Error('NAMEMAP must be a JSON object of osborn-* app names')
   const key = need('SUPABASE_SERVICE_ROLE_KEY')
   const sb = serviceClient()
   if (!sb) throw new Error('NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY must be set')
@@ -46,8 +46,8 @@ async function main() {
     notify: (n) => { console.log(`[${n.kind}] ${n.text}`); return comment(n.text) },
     cutover: {
       store: supabaseCutoverStore(sb), secret: key, namemap,
-      // The runner cannot see the Railway deploy: this only checks that the machines the rows will name still exist in the new org. The cutover approval covers the deploy (the gate text names its env).
-      deployLive: async (items) => (await Promise.all(items.slice(0, 3).map((it) => listMachines(deps, it.to, tokens.dst)))).every((ms) => ms.length > 0),
+      // The runner cannot see the Railway deploy, and the check step already proved the new machines exist and are verified. The owner's approve=cutover is the attestation that the deploy is live (the gate text names its env).
+      deployLive: async () => true,
     },
   })
   // The public log gets the status and counts only: a result carries user ids (rows) and app names.

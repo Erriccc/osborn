@@ -102,9 +102,9 @@ function must(r: { status: number; data: any }, what: string, tolerate?: RegExp)
 }
 
 export async function listMachines(d: MigrationDeps, app: string, token: string): Promise<any[]> {
-  const r = await d.fly('GET', `/apps/${app}/machines`, token)
-  must(r, `list machines for ${app}`)
-  return Array.isArray(r.data) ? r.data : []
+  const ms = await dstMachines(d, app, token)
+  if (!ms) throw new Error(`list machines for ${app} failed (HTTP 404)`)
+  return ms
 }
 
 /** A destination app's machines, or null when the app does not exist (404). Any other failure throws. */
@@ -127,11 +127,17 @@ export async function setVerified(d: MigrationDeps, app: string, token: string, 
   }
 }
 
-/** Whether a destination app is ready to flip onto: missing (no app or no machine), unverified, or verified on every machine. */
-export async function verifiedState(d: MigrationDeps, app: string, token: string): Promise<'missing' | 'unverified' | 'verified'> {
+/** How long a verified mark lets the cutover flip: writes users make on the old machines after the pull are lost. */
+export const VERIFIED_MAX_AGE_H = 48
+
+/** Whether a destination app is ready to flip onto: missing (no app or no machine), unverified, stale (marked too long ago), or verified on every machine. */
+export async function verifiedState(d: MigrationDeps, app: string, token: string, nowMs = Date.now()): Promise<'missing' | 'unverified' | 'stale' | 'verified'> {
   const ms = await dstMachines(d, app, token)
   if (!ms?.length) return 'missing'
-  return ms.every((m) => m?.config?.metadata?.[VERIFIED_KEY]) ? 'verified' : 'unverified'
+  const marks = ms.map((m) => m?.config?.metadata?.[VERIFIED_KEY])
+  if (!marks.every(Boolean)) return 'unverified'
+  const fresh = marks.every((t) => { const at = Date.parse(String(t)); return Number.isFinite(at) && nowMs - at <= VERIFIED_MAX_AGE_H * 3600_000 && at <= nowMs + 60_000 })
+  return fresh ? 'verified' : 'stale'
 }
 
 /** Prefer the /workspace-mounted machine. */

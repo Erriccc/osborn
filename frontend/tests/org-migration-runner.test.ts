@@ -140,6 +140,18 @@ async function main() {
   assert.equal(stp.rows[0].sandbox_id, 'osborn-alice-n')
   assert.equal(stp.pool[0].app_name, 'osborn-pool-abc123')
 
+  // A verified mark older than the allowed age is stale: the cutover dispatch refuses at check, rows unchanged.
+  const ws = world(); const sts = store()
+  await run(['confirm'], ws, sts)
+  const late = await runMigration({
+    deps: ws.deps, tokens: { src: SRC, dst: DST }, srcOrg: 'old', approved: new Set<GatedStep>(['confirm', 'cutover']),
+    notify: async () => {}, cutover: { store: sts.s, secret: KEY, deployLive: async () => true, sleep: async () => {} },
+    now: () => new Date('2026-12-11T00:00:00Z'),
+  })
+  assert.equal((late as any).at, 'check')
+  assert.match((late as any).reason, /verified over 48 h ago/)
+  assert.equal(sts.rows[0].sandbox_id, 'osborn-alice-n')
+
   // Deploy not live: cutover refuses, the run fails and rows stay.
   r = await cut(world(), store(), false)
   assert.equal(r.result.status, 'failed')
