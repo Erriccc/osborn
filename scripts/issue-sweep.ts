@@ -465,7 +465,10 @@ export function continueDecision({ comments, trigger, moved, runStartedAt, conti
   if (since && !(Date.parse(since) < Date.parse(runStartedAt))) return { action: 'skip', reason: 'a newer owner /agent started its own run' }
   if (trigger === 'ci-retry') return { action: 'stop', reason: 'the CI fix run pushed no new commit' }
   const hand = cs.filter(isHandoff)
-  const cur = hand.at(-1)
+  // #987: a run that wrote no hand-off comment but whose result comment lists Not done hands off through the result.
+  const fresh = (c) => c && Date.parse(c.updated_at ?? c.created_at) >= Date.parse(runStartedAt)
+  const result = cs.filter((c) => botNotDone(c) && String(c.body).startsWith('Issue agent result')).at(-1)
+  const cur = fresh(hand.at(-1)) ? hand.at(-1) : fresh(result) ? result : hand.at(-1)
   if (!cur || !(Date.parse(cur.updated_at ?? cur.created_at) >= Date.parse(runStartedAt))) return { action: 'stop', reason: 'this run left no hand-off' }
   const left = notDone(cur.body)
   if (!left.length) return { action: 'skip', reason: 'Not done is empty' }
@@ -475,7 +478,7 @@ export function continueDecision({ comments, trigger, moved, runStartedAt, conti
   if (openQuestion(cs, owner)) return { action: 'stop', reason: 'a question for the owner is open' }
   if (left.every(ciPending)) return ciGreen && !wrapupRan ? { action: 'wrapup' }
     : { action: 'skip', reason: 'only checks are pending: agent-ci-retry.yml starts the wrap-up or a fix run when they finish' }
-  const prev = hand.at(-2)
+  const prev = hand.at(cur === hand.at(-1) ? -2 : -1)
   // An owner comment posted mid-run is new work for the next run, so the same Not done set is not "no progress".
   const midRun = ownerCommentsToHandle(cs, owner, runStartedAt).length > 0
   if (!moved && !midRun && prev && sameSet(notDone(prev.body), left)) return { action: 'stop', reason: 'no progress: the branch did not move and Not done is unchanged' }
