@@ -500,13 +500,15 @@ export async function listFounderQueue(repo: string, since: string | null): Prom
   }
 }
 
-export type FounderAnswerResult = { ok: true; url: string; labelRemoved: boolean } | { ok: false; error: string }
+export type FounderAnswerResult = { ok: true; url: string; labelRemoved: boolean; asBot: boolean } | { ok: false; error: string }
 
 /** Posts the owner's answer as a comment (which re-triggers the worker's issue_comment run), then removes needs:founder. */
 export async function postFounderAnswer(repo: string, number: number, text: string): Promise<FounderAnswerResult> {
-  // The issue agent starts only for the owner's own /agent comment (issue-agent.yml), so a bot-authored one would start nothing.
-  const tok = explicitToken()
-  if (!tok) return { ok: false, error: 'posting an answer needs GITHUB_TOKEN (the App token posts as a bot, which starts no run)' }
+  // An explicit token posts as the owner, whose /agent comment starts the worker (issue-agent.yml); the App token (#1003)
+  // posts the same comment and removes the label, but as a bot, which starts no run.
+  const explicit = explicitToken()
+  const tok = explicit ?? (await githubToken(repo))
+  if (!tok) return { ok: false, error: 'no GitHub token (set GITHUB_TOKEN, or LOOP_APP_CLIENT_ID and LOOP_APP_PRIVATE_KEY)' }
   try {
     const res = await fetch(`${GITHUB_API}/repos/${repo}/issues/${number}/comments`, {
       method: 'POST', headers: ghJson(tok), body: JSON.stringify({ body: `/agent ${text}` }), ...withTimeout(FOLLOW_UP_FETCH_MS),
@@ -518,7 +520,7 @@ export async function postFounderAnswer(repo: string, number: number, text: stri
       const del = await fetch(`${GITHUB_API}/repos/${repo}/issues/${number}/labels/${encodeURIComponent(FOUNDER_LABEL)}`, { method: 'DELETE', headers: ghJson(tok), ...withTimeout(FOLLOW_UP_FETCH_MS) })
       labelRemoved = del.ok
     } catch {}
-    return { ok: true, url: posted.html_url || `https://github.com/${repo}/issues/${number}`, labelRemoved }
+    return { ok: true, url: posted.html_url || `https://github.com/${repo}/issues/${number}`, labelRemoved, asBot: !explicit }
   } catch {
     return { ok: false, error: 'github unavailable' }
   }
