@@ -38,7 +38,7 @@ const mocks: Record<string, any> = {
   '@/lib/admin': { isAdminEmail: (e?: string | null) => !!e && (process.env.ADMIN_EMAILS ?? '').split(',').includes(e) },
 }
 
-const privacy: Record<string, boolean> = { 'acme/priv': true, 'acme/pub': false, 'acme/priv2': true }
+const privacy: Record<string, boolean> = { 'Erriccc/osborn': false, 'acme/priv': true, 'acme/pub': false, 'acme/priv2': true }
 const gh = { calls: [] as string[], creates: [] as { repo: string; payload: any }[] }
 const json = (o: any, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json' } })
 ;(globalThis as any).fetch = async (url: string, init: any = {}) => {
@@ -110,6 +110,22 @@ async function main() {
     reset(); links.push({ user_id: 'someone-else', project_id: PA, github_repo: 'acme/priv' })
     const r = await post({ projectId: PA, items: [item(1)] })
     ok(r.status === 409 && gh.creates.length === 0, JSON.stringify(r))
+  })
+
+  await t('an Osborn capture (#583) is checked against Osborn\'s fixed repo, never a project link or a body repo', async () => {
+    reset(); link(PA, 'acme/priv')
+    const cap = { key: key(9), kind: 'osborn_report', text: 'Voice cuts out mid reply', body: 'stopped after 3 words', source: 'explicit', origin: 'tool' }
+    const r = await post({ projectId: 'git:erriccc/osborn', repo: 'acme/priv', items: [cap] })
+    ok(gh.calls.includes('GET /repos/Erriccc/osborn'), `fixed repo not checked: ${gh.calls}`)
+    ok(!gh.calls.some((c) => c.includes('acme/')) && gh.creates.length === 0, JSON.stringify([gh.calls, r.body]))
+  })
+
+  await t('an osborn_report mixed into a project batch is held, even for a private link', async () => {
+    reset(); link(PA, 'acme/priv')
+    const cap = { key: key(9), kind: 'osborn_report', text: 'Voice cuts out mid reply', source: 'explicit', origin: 'tool' }
+    const r = await post({ projectId: PA, items: [cap, item(1)] })
+    ok(r.body.results.find((x: any) => x.key === key(9)).action === 'held', JSON.stringify(r.body.results))
+    ok(gh.creates.length === 1 && gh.creates[0].repo === 'acme/priv' && !gh.creates[0].payload.body.includes(key(9)), 'only the ask filed')
   })
 
   await t('400 for a bad projectId; 401 without a token; nothing sent to GitHub', async () => {

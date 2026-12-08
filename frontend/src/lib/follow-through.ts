@@ -1,7 +1,7 @@
 // Follow-through (#378): the pure rules behind POST /api/follow-through.
 // Which repos may receive issues, what an item may say, and what may go public.
 import { redactSecrets } from './redactSecrets'
-import { FOLLOW_UP_ORIGINS, FOLLOW_UP_SOURCES, isUserExplicit, type FollowUpItem } from './github-issue-mirror'
+import { FOLLOW_UP_ORIGINS, FOLLOW_UP_SOURCES, REPO, isUserExplicit, type FollowUpItem } from './github-issue-mirror'
 import { createRateLimiter } from './demo-rate-limit'
 
 export const MAX_ITEMS = 20
@@ -28,7 +28,7 @@ function scrubPaths(text: string): string {
     .replace(/(^|[\s([{'"`])(?:\.{1,2}\/)?(?:[\w.-]+\/)+[\w.-]+\.[A-Za-z0-9]{1,8}\b/g, '$1<path>')
 }
 
-/** A plan excerpt: the same scrub per line, line breaks kept, capped. Only a private repo's issue ever carries it. */
+/** A plan excerpt or a capture's evidence: the same scrub per line, line breaks kept, capped. */
 const MAX_BODY_TEXT = 1200 // keep equal to MAX_PLAN_BODY in agent/src/loops-ledger.ts
 function scrubBody(text: string): string {
   return redactSecrets(text ?? '').split('\n').map((l) => scrubText(l).slice(0, 300)).join('\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, MAX_BODY_TEXT)
@@ -60,7 +60,7 @@ export function cleanItem(raw: unknown): FollowUpItem | null {
   if (o.kind === 'tested_change' && !detail) return null
   const snapshot = o.kind === 'tangent' ? cleanSnapshot(o.snapshot) : undefined
   if (o.kind === 'tangent' && !snapshot) return null
-  const body = o.kind === 'plan_file' && typeof o.body === 'string' ? scrubBody(o.body) : ''
+  const body = (o.kind === 'plan_file' || o.kind === 'osborn_report') && typeof o.body === 'string' ? scrubBody(o.body) : ''
   return {
     key: o.key,
     kind: o.kind,
@@ -110,8 +110,10 @@ export const looksSecurityRelated = (text: string): boolean => SECURITY_RE.test(
  * Which items a public (or unknown-visibility) repo may receive: the user's own explicit asks from the mic, a tested
  * change (#373) and a parked tangent (#884). Security is not judged here: the route also holds whatever
  * `securityScreen` (security-hold.ts) holds or leaves unjudged. A private repo takes every item.
+ * An Osborn capture (#583) files only into Osborn's own repo (`repo`), whatever its visibility, and never a security one.
  */
-export function mayFile(item: FollowUpItem, repoPrivate: boolean): boolean {
+export function mayFile(item: FollowUpItem, repoPrivate: boolean, repo?: string): boolean {
+  if (item.kind === 'osborn_report') return repo?.toLowerCase() === REPO.toLowerCase() && !looksSecurityRelated(`${item.text}\n${item.body ?? ''}`)
   if (repoPrivate) return true
   // A plan-file update edits an issue's body: private repos only (#451); nothing about a plan reaches a public repo without the owner's say.
   if (item.update) return false

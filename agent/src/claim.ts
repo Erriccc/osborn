@@ -1,4 +1,4 @@
-// Claim parser and rule (docs/issue-flow.md) shared by the issue sweep and the feed. The streamer page (frontend/src/lib/streamer-page*.ts) keeps its own rule for now.
+// Claim parser and rule (docs/issue-flow.md) shared by the issue sweep and the feed. The streamer page's `isClaimed` (frontend/src/lib/streamer-page.ts) mirrors `claimed`; agent/tests/claim-parity.test.ts keeps them equal.
 export const CLAIMED_LABEL = 'q:claimed'
 const CLAIM = /^claim:\s+(\S+)\s+(\S+)\s+(\S+?)[.,;]*[ \t]*$/m
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/

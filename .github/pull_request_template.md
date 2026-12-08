@@ -18,8 +18,9 @@
 <!-- Saves / costs the user time because … (waiting, clicks, questions, repeats). -->
 
 ## Tested
-<!-- Optional, for a website fix: one line per check, re-run on www.voice-native.com after deploy (not /settings, /admin or pages that show keys):
-Live check: <path> | <instruction> | <expected text> -->
+<!-- Optional, for a website fix: one line per check, re-run on www.voice-native.com after deploy (not /settings, /admin or pages that show keys). Write the lines below this comment, not inside it (a line inside a comment is never run); the expected text should be a real substring of the page:
+Live check: <path> | <instruction> | <expected text>
+Closes on proof: #<issue> -->
 
 ## Steward
 <!-- The steward's verdict for the head commit: CLEAN | REFACTORED | BLOCK-resolved — one line (root cause or reuse note). -->

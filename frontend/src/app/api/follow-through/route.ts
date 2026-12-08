@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { fileFollowUp, type FollowUpItem } from '@/lib/github-issue-mirror'
+import { REPO, fileFollowUp, type FollowUpItem } from '@/lib/github-issue-mirror'
 import { MAX_ITEMS, accountLimiter, cleanItem, mayFile } from '@/lib/follow-through'
 import { authorizeAccount, authorizeRepo } from '@/lib/follow-through-auth'
 import { bearerToken } from '@/lib/sync-token-auth'
@@ -52,7 +52,9 @@ export async function POST(request: Request) {
   const { userId } = account
   const admin = serviceClient()
   if (!admin) return NextResponse.json({ error: 'not configured' }, { status: 503 })
-  const repo = await linkedRepo(admin, userId, projectId)
+  // An Osborn capture (#583) goes to Osborn's own fixed repo, never a project's link and never a repo the caller names.
+  const captureOnly = items.every((it) => (it as { kind?: unknown } | null)?.kind === 'osborn_report')
+  const repo = captureOnly ? REPO : await linkedRepo(admin, userId, projectId)
   if (repo === null) return NextResponse.json({ error: 'unavailable' }, { status: 503 })
   if (!repo) return NextResponse.json({ error: 'needs link' }, { status: 409 })
   const access = await authorizeRepo(repo)
@@ -60,18 +62,20 @@ export async function POST(request: Request) {
   const { repoPrivate } = access
 
   // A plan excerpt goes only into a private repo's issue (#451).
+  // A capture's evidence (#583) goes with it to Osborn's repo.
   const cleaned = items
     .map(cleanItem)
     .filter((it): it is FollowUpItem => it !== null)
-    .map(({ body: planBody, ...bare }) => (repoPrivate || !planBody ? { ...bare, ...(planBody ? { body: planBody } : {}) } : bare))
+    .map(({ body: planBody, ...bare }) => (repoPrivate || !planBody || bare.kind === 'osborn_report' ? { ...bare, ...(planBody ? { body: planBody } : {}) } : bare))
   const why = new Map<string, 'security' | 'public'>()
   const unjudged = new Set<string>() // the model gave no verdict: nothing posts, the next flush asks again
+  // An osborn_report is never filed into a project's repo, private or not (mayFile).
+  const eligible: FollowUpItem[] = []
+  for (const item of cleaned) {
+    if (mayFile(item, repoPrivate, repo)) eligible.push(item)
+    else why.set(item.key, 'public')
+  }
   if (!repoPrivate) {
-    const eligible: FollowUpItem[] = []
-    for (const item of cleaned) {
-      if (mayFile(item, false)) eligible.push(item)
-      else why.set(item.key, 'public')
-    }
     const screened = await securityScreen(eligible)
     for (const key of screened.held) why.set(key, 'security')
     for (const key of screened.unjudged) unjudged.add(key)
