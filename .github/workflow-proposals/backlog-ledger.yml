@@ -19,7 +19,7 @@ on:
   issue_comment:
     types: [created]
   schedule:
-    # #1009: every 5 minutes, so the sweep also makes the CI retry, stop and wrap-up decisions agent-ci-retry.yml made per check event (the ledger's own 5-minute window and concurrency group keep it one pass at a time).
+    # #1009: every 5 minutes, so the sweep also makes the CI retry, stop and rate-limit rerun decisions agent-ci-retry.yml made per failed check (the wrap-up of a green head stays there; the ledger's own 5-minute window and concurrency group keep it one pass at a time).
     - cron: '*/5 * * * *'
   workflow_dispatch:
   deployment_status:
@@ -186,11 +186,10 @@ jobs:
             [ -n "$action" ] || continue
             [[ "$pr" =~ ^[0-9]+$ && "$sha" =~ ^[0-9a-f]{40}$ && "$n" =~ ^[1-9][0-9]*$ ]] || { echo "Bad line: $action $pr"; failed=1; continue; }
             case "$action" in
-              # #1009: the CI decisions the sweep made (retry: attempt n, the failed run and its workflow; wrapup; rerun the failed jobs of a rate-limited run).
+              # #1009: the CI decisions the sweep made (retry: attempt n, the failed run and its workflow; rerun the failed jobs of a rate-limited run).
               retry)
                 [[ "$run" =~ ^[0-9]+$ && "$wf" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "Bad retry line: $pr"; failed=1; continue; }
                 stagger; dispatch ci-retry "$pr" "$sha" "$n" "$(ci_reason "$run" "$wf")" ;;
-              wrapup) stagger; dispatch wrapup "$pr" "$sha" 1 "Checks green on ${sha:0:7}" ;;
               rerun)
                 [[ "$run" =~ ^[0-9]+$ ]] || { echo "Bad rerun line: $pr"; failed=1; continue; }
                 gh run rerun "$run" --failed || failed=1 ;;
@@ -247,6 +246,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPO: ${{ github.repository }}
           OSBORN_ENGINE_TOKEN: ${{ secrets.OSBORN_ENGINE_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           SHA: ${{ github.event.deployment.sha }}
         run: |
           if [ -n "$OSBORN_ENGINE_TOKEN" ]; then echo "::add-mask::$OSBORN_ENGINE_TOKEN"; fi

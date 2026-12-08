@@ -429,7 +429,7 @@ for (const item of ['wire the API', 'tests', 'agent-review did not run', 'checks
 }
 
 
-// #1009: the sweep decides the CI retry, the stop and the wrap-up per open PR (no per-event decide job).
+// #1009: the sweep decides the CI retry, the stop and the rate-limit rerun per open PR (no per-event decide job for a failed check).
 {
   const { planCi } = await import('../../scripts/issue-sweep.js')
   const HEAD = 'a'.repeat(40), OLD = 'b'.repeat(40)
@@ -438,7 +438,7 @@ for (const item of ['wire the API', 'tests', 'agent-review did not run', 'checks
   const red = { checkRuns: [run('typecheck (agent)', 'failure')], statuses: [] }
   const green = { checkRuns: [run('typecheck (agent)', 'success')], statuses: [{ context: 'agent-review', state: 'success', description: 'steward and pre-PR review passed' }] }
   const failed = (names: string[]) => (sha: string) => ({ names: sha === HEAD ? names : ['typecheck'], runs: Object.fromEntries(names.map((n) => [n, { id: 7, url: 'u', attempt: 1, at: 0 }])) })
-  const base = { dispatched: () => [] as any[], live: () => [] as any[], limited: () => false, owner: 'Erriccc' }
+  const base = { dispatched: () => [] as any[], limited: () => false, owner: 'Erriccc' }
   const bot = (body: string, i = 0) => ({ user: { login: 'github-actions[bot]' }, body, created_at: new Date(now - (60 - i) * 6e4).toISOString() })
   // A failed PR: one retry dispatched, the retry marker comment written.
   let p = planCi({ ...base, openPrs: [pr()], checks: { [HEAD]: red }, comments: {}, failedOn: failed(['typecheck']) })
@@ -448,20 +448,9 @@ for (const item of ['wire the API', 'tests', 'agent-review did not run', 'checks
   // Once the marker is in the PR's comments the head is handled: one retry per head.
   p = planCi({ ...base, openPrs: [pr()], checks: { [HEAD]: red }, comments: { 40: [bot(p.posts[0].body)] }, failedOn: failed(['typecheck']) })
   assert.deepEqual(p.actions, []); assert.deepEqual(p.posts, [])
-  // A green PR: a wrap-up (no marker), no retry.
+  // A green PR gets nothing here: its wrap-up stays with agent-ci-retry.yml (#1009 scope).
   p = planCi({ ...base, openPrs: [pr()], checks: { [HEAD]: green }, comments: {}, failedOn: failed([]) })
-  assert.deepEqual(p.actions, [{ action: 'wrapup', pr: 40, sha: HEAD, attempt: 1 }])
-  assert.deepEqual(p.posts, [{ pr: 40, body: `<!-- agent-ci-retry:wrapup sha=${HEAD} -->` }], 'a wrap-up records its marker')
-  assert.deepEqual(planCi({ ...base, openPrs: [pr()], checks: { [HEAD]: green }, comments: { 40: [{ user: { login: 'github-actions[bot]' }, body: `<!-- agent-ci-retry:wrapup sha=${HEAD} -->` }] }, failedOn: failed([]) }).actions, [], 'a marked head is not wrapped up again')
-  assert.deepEqual(planCi({ ...base, dispatched: () => [{ display_title: `Wrap-up pr-40 ${HEAD}` }], openPrs: [pr()], checks: { [HEAD]: green }, comments: {}, failedOn: failed([]) }).actions, [], 'one wrap-up per head')
-  // The dispatch list is one page: a wrap-up older than it is found by wrappedBefore, asked only when a wrap-up is about to start.
-  let asked = 0
-  p = planCi({ ...base, wrappedBefore: () => { asked++; return true }, openPrs: [pr()], checks: { [HEAD]: green }, comments: {}, failedOn: failed([]) })
-  assert.deepEqual([p.actions, asked], [[], 1], 'a wrap-up older than the page is not repeated')
-  asked = 0
-  planCi({ ...base, wrappedBefore: () => { asked++; return false }, openPrs: [pr()], checks: { [HEAD]: red }, comments: {}, failedOn: failed(['typecheck']) })
-  assert.equal(asked, 0, 'a red head never asks')
-  assert.equal(planCi({ ...base, openPrs: [pr({ draft: false })], checks: { [HEAD]: green }, comments: {}, failedOn: failed([]) }).actions.length, 1, 'a ready PR is wrapped up too')
+  assert.deepEqual([p.actions, p.posts], [[], []], 'no wrap-up from the sweep')
   // A repeat failure: the check that failed on the last retry's head fails again on the fix's head -> the stop question, no dispatch.
   const prior = bot(`<!-- agent-ci-retry:retry sha=${OLD} n=1 wf=typecheck -->`)
   p = planCi({ ...base, openPrs: [pr()], checks: { [HEAD]: red }, comments: { 40: [prior] }, failedOn: failed(['typecheck']) })

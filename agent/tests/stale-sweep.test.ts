@@ -241,7 +241,7 @@ assert.deepEqual(runAct(`supersede 50 ${sha} 173`, '202', H('e')), { ok: true, c
 const bad = runAct(`restart 5 notasha 1\nrestart 5; ${sha} 1\nclose 5 ${sha} 1`)
 assert.deepEqual([bad.ok, bad.calls], [false, []], 'a malformed or unknown line dispatches nothing and fails the job')
 
-// #1009: the proposal's stale-act step also takes the CI decisions (retry, wrapup, rerun) in the same line format.
+// #1009: the proposal's stale-act step also takes the CI decisions (retry, rerun) in the same line format; a wrap-up stays with agent-ci-retry.yml.
 {
   const prop = readFileSync(new URL('../../.github/workflow-proposals/backlog-ledger.yml', import.meta.url), 'utf8').split('\n')
   const a = prop.findIndex((x) => x.includes('- name: Restart, rework, update or close stale agent PRs'))
@@ -255,7 +255,8 @@ assert.deepEqual([bad.ok, bad.calls], [false, []], 'a malformed or unknown line 
   assert.equal(retry.ok, true)
   assert.ok(retry.calls.includes('run view 123 --log-failed'), 'the failed log is read')
   assert.ok(retry.calls.some((c) => c.startsWith(`workflow run issue-agent.yml --ref main -f mode=ci-retry -f pr=5 -f sha=${sha} -f attempt=2 -f reason=Failed workflow: typecheck`)), 'a retry dispatches ci-retry with the sanitized reason')
-  assert.deepEqual(go(`wrapup 5 ${sha} 1`).calls, [`workflow run issue-agent.yml --ref main -f mode=wrapup -f pr=5 -f sha=${sha} -f attempt=1 -f reason=Checks green on ${sha.slice(0, 7)}`])
+  const w = go(`wrapup 5 ${sha} 1`)
+  assert.deepEqual([w.ok, w.calls], [false, []], 'the sweep dispatches no wrap-up')
   assert.deepEqual(go(`rerun 5 ${sha} 1 456 agent-tests`).calls, ['run rerun 456 --failed'], 'a rate-limited run reruns only its failed jobs')
   for (const bad of [`retry 5 ${sha} 1 12x typecheck`, `retry 5 ${sha} 1 123 type;check`, `rerun 5 ${sha} 1 abc`]) {
     const b = go(bad)

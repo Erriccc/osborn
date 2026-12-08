@@ -1,16 +1,135 @@
 name: agent-ci-retry
 
-# Retired (#1009). This workflow no longer runs on any check event, so no `decide` job takes a runner per completed check.
-# The CI retry, stop, rate-limit rerun and wrap-up decisions are made by the 5-minute backlog-ledger sweep
-# (scripts/issue-sweep.ts planCi, dispatched by backlog-ledger.yml's stale-act job). Delete this file when convenient.
+# #1009: the failed-check retry, stop and rate-limit rerun moved to the 5-minute backlog-ledger sweep
+# (scripts/issue-sweep.ts planCi, dispatched by backlog-ledger.yml's stale-act job); apply both proposals together.
+# This workflow keeps only the wrap-up: when a watched check passes (a pass from a push to main is skipped, a
+# merge has no PR to wrap up) and agent-review and every other check on that head are complete and green, it
+# starts one short wrap-up run (mode wrapup: mark ready, link the issue; decided by scripts/issue-sweep.ts
+# --wrapup), so the agent never waits on CI in its own run: at most one per head (its "Wrap-up pr-<n> <sha>"
+# run title; issue-agent.yml's target job runs only the oldest), none while an issue-agent run for the PR is
+# live (its continue job starts it then).
 on:
-  workflow_dispatch:
+  workflow_run:
+    workflows: [agent-tests, frontend-lint, typecheck, agent-review, ios-build, rn-ios-build]
+    types: [completed]
 
 permissions: {}
 
 jobs:
-  retired:
+  wrapup:
+    # agent-review is decided on any branch, as its dispatched runs report main's branch (the head step finds no PR
+    # for others and the wrap-up decision needs an auto/* branch or an owner /agent). One decision at a time per
+    # branch; a dispatched agent-review run is keyed by its "agent-review pr-<n> <sha>" title (its branch is main's).
+    if: >-
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.conclusion == 'success' &&
+      (github.event.workflow_run.name == 'agent-review' || github.event.workflow_run.head_branch != 'main')
+    concurrency:
+      group: agent-ci-retry-wrapup-${{ github.event.workflow_run.name == 'agent-review' && github.event.workflow_run.display_title || github.event.workflow_run.head_branch }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
-    timeout-minutes: 1
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+      actions: read
+      checks: read
+      statuses: read
+    outputs:
+      pr: ${{ steps.wrapup.outputs.pr }}
+      sha: ${{ steps.head.outputs.sha }}
     steps:
-      - run: echo "agent-ci-retry is retired; backlog-ledger.yml decides CI retries (#1009)."
+      # Batching (#980): wait for the next 5-minute boundary, so triggers inside one window make at most two passes. The group
+      # (cancel-in-progress: false) holds this run and one newer pending run; the rest are cancelled before they read anything.
+      - name: Wait for the next 5-minute window
+        run: sleep $((300 - $(date +%s) % 300))
+      - id: head
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          WORKFLOW: ${{ github.event.workflow_run.name }}
+          TITLE: ${{ github.event.workflow_run.display_title }}
+        run: |
+          # agent-review names the PR and the reviewed head in its title, "agent-review pr-<n> <sha>"
+          # (a workflow_dispatch run's branch and sha are main's).
+          if [ "$WORKFLOW" = agent-review ]; then
+            [[ "$TITLE" =~ ^agent-review\ pr-([0-9]+)\ ([0-9a-f]{40})$ ]] || { echo "Unreadable agent-review title."; exit 0; }
+            HEAD_SHA=${BASH_REMATCH[2]}
+            BRANCH=$(gh pr view "${BASH_REMATCH[1]}" --json headRefName --jq .headRefName)
+          fi
+          # The open same-repo PR whose head is the checked commit; none means
+          # closed, a fork, or a commit that is no longer the head.
+          pr=$(gh pr list --state open --head "$BRANCH" --limit 20 --json number,headRefOid,isCrossRepository \
+            --jq "map(select((.isCrossRepository | not) and .headRefOid == \"$HEAD_SHA\")) | first | .number // empty")
+          if [ -z "$pr" ]; then
+            echo "No open same-repo PR with head $HEAD_SHA on $BRANCH."
+            exit 0
+          fi
+          # An owner /agent on the auto/<n>-* branch's issue counts too.
+          issue=$(sed -nE 's#^auto/([0-9]+)-.*#\1#p' <<< "$BRANCH")
+          printf 'sha=%s\nbranch=%s\npr=%s\nissue=%s\n' "$HEAD_SHA" "$BRANCH" "$pr" "$issue" >> "$GITHUB_OUTPUT"
+      # scripts/issue-sweep.ts decides the wrap-up, from the default branch's code with the repo token (as
+      # issue-agent.yml's continue job). It posts nothing, so no App token is minted for it.
+      - if: steps.head.outputs.pr != ''
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - if: steps.head.outputs.pr != ''
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - id: wrapup
+        if: steps.head.outputs.pr != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          GITHUB_REPO: ${{ github.repository }}
+          OWNER: Erriccc
+          PR: ${{ steps.head.outputs.pr }}
+          ISSUE: ${{ steps.head.outputs.issue }}
+          BRANCH: ${{ steps.head.outputs.branch }}
+          SHA: ${{ steps.head.outputs.sha }}
+        run: |
+          out=$(npx --yes tsx@4.23.15 scripts/issue-sweep.ts --wrapup --pr "$PR" --issue "$ISSUE" --branch "$BRANCH" --sha "$SHA") \
+            || out='skip the wrap-up decision failed'
+          echo "$out"
+          # A limited wrap-up (#980) is tried again, never dropped: the decision already waited for the reset once.
+          for try in 1 2; do
+            case "$(tail -n 1 <<< "$out")" in limited*) sleep $((30 * try)) ;; *) break ;; esac
+            out=$(npx --yes tsx@4.23.15 scripts/issue-sweep.ts --wrapup --pr "$PR" --issue "$ISSUE" --branch "$BRANCH" --sha "$SHA") \
+              || out='skip the wrap-up decision failed'
+            echo "$out"
+          done
+          if [ "$(tail -n 1 <<< "$out")" = wrapup ]; then
+            printf 'pr=%s\n' "$PR" >> "$GITHUB_OUTPUT"
+          fi
+
+  # Its own job so only this token has actions: write. issue-agent.yml runs only if the PR's head is still the green commit.
+  dispatch:
+    needs: wrapup
+    if: needs.wrapup.outputs.pr != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - id: app-token
+        if: vars.LOOP_APP_CLIENT_ID != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.LOOP_APP_CLIENT_ID }}
+          private-key: ${{ secrets.LOOP_APP_PRIVATE_KEY }}
+          permission-actions: write
+      - env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ needs.wrapup.outputs.pr }}
+          HEAD_SHA: ${{ needs.wrapup.outputs.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          gh workflow run issue-agent.yml --ref "$DEFAULT_BRANCH" -f mode=wrapup \
+            -f pr="$PR" -f sha="$HEAD_SHA" -f attempt=1 -f reason="Checks green on ${HEAD_SHA:0:7}"
