@@ -45,7 +45,7 @@ run('post-tool', { tool_input: { subagent_type: 'tester' } })
 for (let i = 1; i <= 3; i++) {
   const s = run('stop', {})
   assert.equal(s.code, 2, `block ${i}`)
-  assert.match(s.err, /steward, reviewer/)
+  assert.match(s.err, /osborn:steward, osborn:reviewer/)
 }
 assert.equal(run('stop', {}).code, 0, 'at most 3 blocks')
 
