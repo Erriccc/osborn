@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { wasCut, foldsIntoCut, staleIdOnConsume, isStaleBlock, currentIdOnPush, ReplayScheduler, takePending, putBack, settleAfterSay, isExpired, expireDecision, appendBlock, partitionForReplay, liveBlocks, joinBlocks, expiredChars, heardSlice, playedSeconds } from '../src/stale-turn.js'
+import { wasCut, foldsIntoCut, staleIdOnConsume, isStaleBlock, currentIdOnPush, ReplayScheduler, takePending, putBack, settleAfterSay, isExpired, expireDecision, appendBlock, partitionForReplay, liveBlocks, joinBlocks, expiredChars, heardSlice, playedSeconds, SUPPRESSED_MAX_AGE_MS as MAX, HEARD_MAX_AGE_MS as HEARD, isHeardExpired } from '../src/stale-turn.js'
 import { noiseGate } from '../src/noise-gate.js'
 
 let stale: string | null = null
@@ -32,7 +32,7 @@ assert.equal(staleIdOnConsume({ spokenText: 'y', messageId: 'B' }, 'A'), 'B')
   assert.equal(currentIdOnPush(new Set(), 'LIVE'), 'LIVE')
 }
 
-assert.equal(isExpired(0, 60_000), false); assert.equal(isExpired(0, 60_001), true)
+assert.equal(isExpired(0, MAX), false); assert.equal(isExpired(0, MAX + 1), true); assert.equal(MAX, 300_000, 'a held reply stays speakable for about 5 min (#664)')
 
 // #539 A: the scheduler with fake timers and state (flap, triage, expiry)
 {
@@ -73,8 +73,8 @@ assert.equal(isExpired(0, 60_000), false); assert.equal(isExpired(0, 60_001), tr
     // agent speaking, then done: re-arm continues until quiet
     log.length = 0; st.li = mk('reply C', now); st.speaking = true
     sch.arm(); advance(2500); assert.equal(log.length, 2); st.speaking = false; advance(1300); assert.equal(log.at(-1), 'speak')
-    // expiry: text older than 60s is cleared, never spoken
-    log.length = 0; st.li = mk('old', now - 61_000); st.speaking = false
+    // expiry: text older than the max age is cleared, never spoken
+    log.length = 0; st.li = mk('old', now - MAX - 1_000); st.speaking = false
     sch.arm(); advance(1300); assert.ok(log.includes('expire') && !log.includes('speak'), JSON.stringify(log)); assert.equal(st.li, null)
     // consumed by a new turn: identity changed -> skipped, nothing spoken
     log.length = 0; st.speaking = false; st.li = mk('x', now); sch.arm(); st.li = null; advance(1300)
@@ -145,7 +145,7 @@ assert.equal(isExpired(0, 60_000), false); assert.equal(isExpired(0, 60_001), tr
   assert.equal(joinBlocks(after.suppressedBlocks), 'B2'); assert.equal(after.spokenText, 'heard'); assert.equal(after.suppressedBlocks[0].turnId, 'T1')
   assert.equal(after.timestamp, 900, 'an older put-back block never ages the heard context')
   assert.equal(joinBlocks((putBack(null, [B2], 1000) as any).suppressedBlocks), 'B2')
-  assert.equal(putBack(null, [{ text: 'B2', at: 0 }], 61_000), null, 'expired text is not put back')
+  assert.equal(putBack(null, [{ text: 'B2', at: 0 }], MAX + 1_000), null, 'expired text is not put back')
 }
 
 // #549: per-block provenance and age
@@ -165,12 +165,12 @@ assert.equal(isExpired(0, 60_000), false); assert.equal(isExpired(0, 60_001), tr
   assert.deepEqual(li.suppressedBlocks.map((b: any) => b.turnId), ['R', undefined])
   const p = partitionForReplay(li.suppressedBlocks, 2, stale(['R']))
   assert.deepEqual([texts(p.speak), texts(p.keep)], [['anon'], ['retired']])
-  // appends at t=0 and t=50s: the t=0 block expires at 60s whatever was appended later
+  // appends at t=0 and t=50s: the t=0 block expires at the max age whatever was appended later
   let e: any = appendBlock(null, 'first', 'T', 0)
   e = appendBlock(e, 'second', 'T', 50_000)
-  assert.deepEqual(texts(liveBlocks(e.suppressedBlocks, 60_000)), ['first', 'second'])
-  assert.deepEqual(texts(liveBlocks(e.suppressedBlocks, 60_001)), ['second'])
-  const q = partitionForReplay(e.suppressedBlocks, 60_001, () => false)
+  assert.deepEqual(texts(liveBlocks(e.suppressedBlocks, MAX)), ['first', 'second'])
+  assert.deepEqual(texts(liveBlocks(e.suppressedBlocks, MAX + 1)), ['second'])
+  const q = partitionForReplay(e.suppressedBlocks, MAX + 1, () => false)
   assert.deepEqual([texts(q.speak), q.expired], [['second'], 1])
   // carried into a new context (handleSpeechDone) keeps original times: same objects
   assert.equal(liveBlocks(e.suppressedBlocks, 1)[0].at, 0)
@@ -182,13 +182,16 @@ assert.equal(isExpired(0, 60_000), false); assert.equal(isExpired(0, 60_001), tr
 // #549: the replay timer's expire keeps a fresh heard context, dropping only its expired blocks
 {
   const heard = (timestamp: number, at: number) => ({ spokenText: 'heard', recentMessages: 'r', timestamp, suppressedBlocks: [{ text: 'old', at }] })
-  assert.equal(expireDecision(heard(59_500, 0), 60_100), 'drop-blocks', 'a barge-in 0.6s old survives its expired block')
-  assert.equal(expireDecision(heard(0, 0), 60_100), 'clear', 'the heard context itself is over 60s old')
-  assert.equal(expireDecision(appendBlock(null, 'only', 'T', 0), 60_100), 'clear', 'buffer-only, every block expired')
-  assert.equal(expireDecision({ ...heard(59_500, 0), spokenText: '' }, 60_100), 'clear', 'nothing heard: nothing to keep')
-  assert.equal(expireDecision(null, 60_100), 'keep', 'no context: no-op')
-  assert.equal(expireDecision(heard(59_500, 30_000), 60_100), 'keep', 'a live block: nothing expired')
+  assert.equal(expireDecision(heard(MAX - 500, 0), MAX + 100), 'drop-blocks', 'a barge-in 0.6s old survives its expired block')
+  assert.equal(expireDecision(heard(0, 0), MAX + 100), 'clear', 'the heard context itself is over the max age')
+  assert.equal(expireDecision(appendBlock(null, 'only', 'T', 0), MAX + 100), 'clear', 'buffer-only, every block expired')
+  assert.equal(expireDecision({ ...heard(MAX - 500, 0), spokenText: '' }, MAX + 100), 'clear', 'nothing heard: nothing to keep')
+  assert.equal(expireDecision(null, MAX + 100), 'keep', 'no context: no-op')
+  assert.equal(expireDecision(heard(MAX - 500, 30_000), MAX + 100), 'keep', 'a live block: nothing expired')
 }
+// #664: the heard context keeps its own 60s limit while blocks live 5 min
+assert.equal(HEARD, 60_000); assert.equal(isHeardExpired(0, HEARD + 1), true); assert.equal(isExpired(0, HEARD + 1), false)
+
 // B3: heardSlice
 assert.equal(heardSlice('hello world again', 8), 'hello', 'cut at the last space')
 assert.equal(heardSlice('extraordinarily long', 5), 'extra', 'first word longer than charCount: the chars, not the whole block')
@@ -202,9 +205,9 @@ assert.equal(heardSlice('one\ntwo three', 9), 'one\ntwo', 'cut at the last white
 // A residual: expired blocks are counted in chars, by the same clock as the partition
 {
   const bs = [{ text: 'abcd', at: 0 }, { text: 'xy', at: 50_000 }]
-  assert.equal(expiredChars(bs, 60_100), 4)
+  assert.equal(expiredChars(bs, MAX + 100), 4)
   assert.equal(expiredChars(bs, 1000), 0)
-  assert.equal(partitionForReplay(bs, 60_100, () => false).expired, 1)
+  assert.equal(partitionForReplay(bs, MAX + 100, () => false).expired, 1)
 }
 
 // #675: a cut before the first audio frame heard nothing, and still counts as an interruption
@@ -214,7 +217,7 @@ assert.equal(heardSlice('one\ntwo three', 9), 'one\ntwo', 'cut at the last white
   assert.equal(wasCut(nothing), true, 'heard nothing is still a cut')
   assert.equal(wasCut({ spokenText: '' }), false, 'buffer-only context is not a cut')
   assert.equal(staleIdOnConsume(nothing, null), 'T1', 'the cut turn goes stale')
-  assert.equal(expireDecision({ ...nothing, recentMessages: '', suppressedBlocks: [], timestamp: 59_500 }, 60_100), 'drop-blocks', 'a recent nothing-heard cut survives its expired blocks')
+  assert.equal(expireDecision({ ...nothing, recentMessages: '', suppressedBlocks: [], timestamp: MAX - 500 }, MAX + 100), 'drop-blocks', 'a recent nothing-heard cut survives its expired blocks')
   const note = getInterruptedNote({ ...nothing, fullBlockText: 'Second part.', recentMessages: 'First part. Second part.', userText: 'wait', liveSubagents: [] })
   assert.match(note, /heard before cutoff: nothing of the part being spoken/)
   assert.match(note, /everything after it are unheard:\n"Second part\."/, 'the unplayed part is quoted so earlier, played chunks are not taken as unheard')
