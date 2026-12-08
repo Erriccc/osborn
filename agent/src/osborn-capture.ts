@@ -67,7 +67,7 @@ export class OsbornCapture {
     this.#filed.push(now)
     let detail = ''
     const reply = await postFollowThrough(this.opts.frontendUrl, token, OSBORN_CAPTURE_PROJECT, [item], this.opts.fetchFn ?? fetch, undefined, (d) => { detail = d })
-    const r = reply === 'error' ? null : reply.find((x) => x.key === item.key)
+    const r = reply === 'error' || reply === 'needs-link' ? null : reply.find((x) => x.key === item.key)
     if (r && (r.action === 'created' || r.action === 'skipped' || r.action === 'updated') && r.url) {
       this.#capturedTurn = this.#turn
       return `Filed ${r.url} in Osborn's repo. Do not investigate or fix it in this session; it waits for the owner's /agent there. Tell the user it is filed and go on with their project.`
