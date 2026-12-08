@@ -3755,9 +3755,9 @@ async function main() {
       if (!hubIdle() || now - founderLastAt < FOUNDER_GAP_MS || inPhoneRoom()) return
       if ((noticeTimes.length && now - noticeTimes[noticeTimes.length - 1] < NOTICE_GAP_MS) || now - lastUnheardAt < NOTICE_GAP_MS) return
       if (process.env.OSBORN_FOUNDER_QUEUE === 'off') return
+      founderLastAt = now  // no linked repo or a failed read waits out the gap too
       const client = await founderClient()
       if (!client) return
-      founderLastAt = now  // a failed read waits out the gap too
       const items = await client.list(founderRead)
       if (!items) return
       founderRead = new Date(now).toISOString()
