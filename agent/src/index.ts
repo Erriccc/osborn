@@ -98,6 +98,7 @@ import { synthMeetingAudio, selectMeetingTtsProviders, isSonioxLimit } from './m
 import { MeetingTranscriptPoller } from './meeting-transcript-poller.js'
 import { envFlagOn, envWholeNumber, missingRequiredEnv, parseAecWarmupMs, parseInterruptionMode } from './env-keys.js'
 import { requestPhoneCall } from './phone-call-out.js'
+import { suggestFromTalk } from './attention-source.js'
 import { armPermissionPush, handleWatchAck, setWatchResultHandler, osbornFrontendUrl, notifyPhone, isWatchBridgeEnabled, phonePushPending, settlePermissionPush } from './pushover.js'
 import { startWatchGateway } from './watch-gateway.js'
 import { noiseGate, isShhCue } from './noise-gate.js'
@@ -8102,6 +8103,23 @@ async function main() {
         const busy = (currentLLM as any)?.busyState?.()
         const parks = KEEP_WARM && !activeMeetingBotId && !!warmParkKey(currentLLM as any)
         await sendToFrontend({ type: 'busy_state', idle: ((busy?.idle ?? true) || !!busy?.permissionPending) && !demotedBusy(), capMin: parks ? IDLE_EXIT_GRACE_MS / 60000 : 0, phone: isWatchBridgeEnabled() }, opts.sender)
+      }
+      else if (data.type === 'attention_suggest') {
+        // Attention funding (#575): only when the streamer asks, never on a timer. The card
+        // answers with the text it was sent matched to open issues that need help.
+        const cards = (r: Record<string, unknown>) => sendToFrontend({ type: 'attention_cards', ok: false, author: [], review: [], text: '', notes: [], ...r }, opts.sender)
+        try {
+          const topic = typeof data.topic === 'string' ? data.topic.trim().slice(0, 200) : ''
+          const talk = typeof data.text === 'string' ? data.text.slice(0, 4000) : ''
+          if (!topic) await cards({ notes: ['Give a topic.'] })
+          else if (!talk) await cards({ notes: ['Say something first, then ask again.'] })
+          else {
+            const r = await suggestFromTalk(talk, topic)
+            await cards({ ok: true, author: r.result.author, review: r.result.review, text: r.text, notes: r.notes })
+          }
+        } catch (e: any) {
+          await cards({ notes: [String(e?.message || e).slice(0, 200)] })
+        }
       }
       else if (data.type === 'keep_working') {
         keepWorkingRequested = true
