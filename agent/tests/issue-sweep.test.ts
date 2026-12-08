@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { parseClaim } from '../src/claim.js'
-import { sweep, render, refs, ledger, renderLedger, refsOnly, notDone, findLedger, writeLedger, mergeOrder, isAgentPr, planNotes, writeNotes, ciState, signedOff, MERGE_MARKER, quote, groupComments, openQuestion, continueDecision, ciPending, ownerCommentsToHandle, LEDGER_MARKER, LEDGER_TITLE,
+import { sweep, render, refs, ledger, renderLedger, refsOnly, notDone, findLedger, writeLedger, mergeOrder, isAgentPr, planNotes, writeNotes, ciState, signedOff, MERGE_MARKER, quote, groupComments, openQuestion, continueDecision, withRateLimitRetry, ciPending, ownerCommentsToHandle, LEDGER_MARKER, LEDGER_TITLE,
   linkedByMergedPrs, proofPosted, PROOF_MARKER, isNotice, decidedByDocs, mergeNow, closeNow, overlappingPrs } from '../../scripts/issue-sweep.js'
 
 const now = Date.parse('2026-11-24T00:00:00Z')
@@ -423,3 +423,15 @@ for (const item of ['wire the API', 'tests', 'agent-review did not run', 'checks
   assert.match(renderLedger({ waiting: [], leftovers: [], overlaps: ov }, [], 'https://github.com/o/r', new Date(now)), /## Overlapping PRs \(2\)\n- \[#82\].*\[#83\]/)
 }
 console.log('issue-sweep ok')
+
+// #987: a result comment (or the PR body) holding the only Not done list is a hand-off.
+const resultOnly = cc(BOTL, 'Issue agent result\nNot done:\n- [ ] tests', 2, 1)
+assert.deepEqual(continueDecision({ ...base, comments: [cc('Erriccc', '/agent go', 6), resultOnly] }), { action: 'dispatch', attempt: 1 }, 'result comment is a hand-off')
+assert.deepEqual(continueDecision({ ...base, comments: [cc('Erriccc', '/agent go', 6)], prBody: 'x\nNot done:\n- [ ] tests' }), { action: 'dispatch', attempt: 1 }, 'PR body Not done is a hand-off')
+assert.equal(continueDecision({ ...base, comments: [cc('Erriccc', '/agent go', 6)] }).reason, 'this run left no hand-off')
+// #987: a rate-limited read retries with backoff; other errors and exhaustion throw.
+let tries = 0; const waits: number[] = []
+assert.equal(withRateLimitRetry(() => { if (++tries < 3) throw new Error('HTTP 403: API rate limit exceeded'); return 'ok' }, (ms) => waits.push(ms)), 'ok')
+assert.deepEqual(waits, [30000, 60000])
+assert.throws(() => withRateLimitRetry(() => { throw new Error('HTTP 404') }, () => {}), /404/)
+assert.throws(() => withRateLimitRetry(() => { throw new Error('HTTP 429') }, () => {}, [1]), /429/)

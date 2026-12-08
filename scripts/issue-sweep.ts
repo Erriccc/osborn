@@ -420,7 +420,7 @@ export function writeLedger(self: { number: number } | undefined, body: string, 
 // ---- Auto-continue (issue-agent.yml `continue` job): start the next run from this run's hand-off. ----
 const isHandoff = (c) => {
   const b = String(c.body ?? '')
-  return botNotDone(c) && !b.startsWith('Issue agent result') && !/<!-- agent-(ci-retry|continue)/.test(b)
+  return botNotDone(c) && !/<!-- agent-(ci-retry|continue)/.test(b)
 }
 /** A Not done item that only waits on CI ("checks pending on <sha>", "agent-review pending on <sha>"): agent-ci-retry.yml
  * follows the checks (a fix run when one goes red, a wrap-up when all are green), so it starts no continuation. */
@@ -444,7 +444,7 @@ const sameSet = (a: string[], b: string[]) => {
  * later chain on the issue; openQuestion() is the stop. 'skip' posts nothing: only when Not done is empty or the chain is
  * not this run's (CI fix run, newer /agent: a stop note would be an open question that stops that chain); else 'stop'.
  */
-export function continueDecision({ comments, trigger, moved, runStartedAt, continueRuns = [] as string[], ciGreen = false, wrapupRan = false, owner = OWNER }: { comments: any[]; trigger: string; moved: boolean; runStartedAt: string; continueRuns?: string[]; ciGreen?: boolean; wrapupRan?: boolean; owner?: string }): { action: 'dispatch'; attempt: number } | { action: 'wrapup' } | { action: 'stop' | 'skip'; reason: string } {
+export function continueDecision({ comments, trigger, moved, runStartedAt, continueRuns = [] as string[], ciGreen = false, wrapupRan = false, owner = OWNER, prBody = '' }: { prBody?: string; comments: any[]; trigger: string; moved: boolean; runStartedAt: string; continueRuns?: string[]; ciGreen?: boolean; wrapupRan?: boolean; owner?: string }): { action: 'dispatch'; attempt: number } | { action: 'wrapup' } | { action: 'stop' | 'skip'; reason: string } {
   const followsCi = trigger === 'ci-retry' || trigger === 'wrapup'
   if (!['owner', 'continue', 'rework'].includes(trigger) && !followsCi) return { action: 'skip', reason: 'only an owner-started run, a continuation, a rework, a CI fix run or a wrap-up continues' }
   // A pushed head that went green while this run was live got no wrap-up from agent-ci-retry.yml (it skips a live run).
@@ -457,7 +457,8 @@ export function continueDecision({ comments, trigger, moved, runStartedAt, conti
   if (since && !(Date.parse(since) < Date.parse(runStartedAt))) return { action: 'skip', reason: 'a newer owner /agent started its own run' }
   if (trigger === 'ci-retry') return { action: 'stop', reason: 'the CI fix run pushed no new commit' }
   const hand = cs.filter(isHandoff)
-  const cur = hand.at(-1)
+  // The run's result comment counts as a hand-off (isHandoff); a Not done list only in the PR body counts when this run moved the head.
+  const cur = hand.at(-1) ?? (moved && notDone(prBody).length ? { body: prBody, updated_at: runStartedAt } : undefined)
   if (!cur || !(Date.parse(cur.updated_at ?? cur.created_at) >= Date.parse(runStartedAt))) return { action: 'stop', reason: 'this run left no hand-off' }
   const left = notDone(cur.body)
   if (!left.length) return { action: 'skip', reason: 'Not done is empty' }
@@ -525,10 +526,27 @@ export function wrapupDecision({ branch, pr, issue, sha, prComments = [] as any[
 }
 
 const cliArg = (argv: string[], k: string) => { const i = argv.indexOf(k); return i >= 0 ? String(argv[i + 1] ?? '') : '' }
+/** Runs a GitHub read again after a 403/429 rate limit (30 s, 60 s, 120 s); any other error, or the last one, throws. */
+export const withRateLimitRetry = <T>(f: () => T, wait: (ms: number) => void = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms), delays = [30000, 60000, 120000]): T => {
+  for (let i = 0; ; i++) {
+    try { return f() } catch (e: any) {
+      const msg = `${e?.message ?? ''} ${e?.stderr ?? ''}`
+      if (i >= delays.length || !/\b(403|429)\b|rate limit/i.test(msg)) throw e
+      wait(delays[i])
+    }
+  }
+}
 const dispatchedRuns = () => gh(`repos/${REPO}/actions/workflows/issue-agent.yml/runs?event=workflow_dispatch&per_page=100`).flatMap((p) => p.workflow_runs ?? [])
 
 /** `--continue --pr P [--issue N] --moved true|false [--sha HEAD] --run-id ID --trigger T`: prints "dispatch <k>", "wrapup", "stop <reason>" or "skip <reason>". */
 function continueCli(argv: string[]) {
+  // A rate-limited read that still fails leaves the PR for the next sweep: "skip" posts no stop note.
+  try { return withRateLimitRetry(() => continueDecideCli(argv)) } catch (e: any) {
+    if (/\b(403|429)\b|rate limit/i.test(`${e?.message ?? ''} ${e?.stderr ?? ''}`)) return 'skip GitHub rate limit: the next sweep retries'
+    throw e
+  }
+}
+function continueDecideCli(argv: string[]) {
   const arg = (k: string) => cliArg(argv, k)
   const pr = arg('--pr'), issue = arg('--issue'), runId = arg('--run-id')
   if (!/^\d+$/.test(pr) || !/^\d+$/.test(runId) || (issue && !/^\d+$/.test(issue))) return 'stop bad arguments to the continue decision'
@@ -542,7 +560,8 @@ function continueCli(argv: string[]) {
   const h = sha ? headChecks(sha) : null
   const ciGreen = !!h && reviewedGreen(h.checkRuns, h.statuses)
   const wrapupRan = !!sha && dispatched.some((r) => r.display_title === wrapupTitle(pr, sha))
-  const d = continueDecision({ comments, trigger: arg('--trigger'), moved: arg('--moved') === 'true', runStartedAt, continueRuns, ciGreen, wrapupRan })
+  const prBody = String(ghOne(`repos/${REPO}/issues/${pr}`).body ?? '')
+  const d = continueDecision({ comments, trigger: arg('--trigger'), moved: arg('--moved') === 'true', runStartedAt, continueRuns, ciGreen, wrapupRan, prBody })
   return d.action === 'dispatch' ? `dispatch ${d.attempt}` : d.action === 'wrapup' ? 'wrapup' : `${d.action} ${d.reason}`
 }
 

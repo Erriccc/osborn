@@ -1,0 +1,57 @@
+name: delete-merged-branches
+
+# Merged auto/* branches are removed here, with the workflow's own token, because a
+# cloud session's proxy refuses ref deletes (#630). Two jobs: a merged same-repo
+# auto/* PR deletes its head at once; the hourly sweep removes older ones whose PR
+# merged and that have no open PR. A branch with an open PR, or one that is not
+# auto/*, is never touched. The same effect without this file: Settings ->
+# General -> "Automatically delete head branches" (owner only).
+on:
+  pull_request:
+    types: [closed]
+  schedule:
+    - cron: '43 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  delete-head:
+    if: >-
+      github.event_name == 'pull_request' && github.event.pull_request.merged == true &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.event.pull_request.head.ref, 'auto/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: write
+    steps:
+      - name: Delete the merged head branch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+        run: 'gh api --method DELETE "repos/$GH_REPO/git/refs/heads/$BRANCH" || echo "Already gone or refused: $BRANCH"'
+
+  sweep:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - name: Delete auto/* branches whose PR merged and that have no open PR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -u
+          open=$(gh pr list --state open --limit 500 --json headRefName --jq '.[].headRefName')
+          merged=$(gh pr list --state merged --limit 500 --json headRefName,isCrossRepository --jq '.[] | select(.isCrossRepository | not) | .headRefName' | sort -u)
+          gh api "repos/$GH_REPO/branches?per_page=100" --paginate --jq '.[].name' | grep '^auto/' | while read -r b; do
+            grep -qxF -- "$b" <<< "$open" && continue
+            grep -qxF -- "$b" <<< "$merged" || continue
+            echo "Deleting merged $b"
+            gh api --method DELETE "repos/$GH_REPO/git/refs/heads/$b" || echo "refused: $b"
+          done
