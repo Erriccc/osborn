@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { ROLE_NAMES, AGENT_LIMITS, AGENT_MODELS } from '../src/agent-store.js'
 import { agentDraft, type CatalogEntry } from '../src/store-catalog.js'
 import { NAMED_AGENTS } from '../src/claude-llm.js'
+import { EMBED_DIM } from '../src/session-store.js'
 
 const dir = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'frontend', 'supabase', 'migrations')
 const sql = (f: string) => readFileSync(join(dir, f), 'utf-8').replace(/--.*$/gm, '')  // comments hold stray quotes
@@ -33,5 +34,8 @@ const entry = { id: 'x', source: 'wshobson-agents', kind: 'agent', name: 'Fronte
 assert.match(agentDraft(entry, 'prompt').forked_from, origin)
 assert.doesNotMatch('wshobson-agents:wshobson/agents/plugins/web/agents/frontend-dev.md', origin, 'an unpinned origin is refused')
 assert.match(m018, /set default 'reader'/)
+
+// project_memory (029) vector dimension equals the local store's EMBED_DIM.
+assert.ok(sql('029_project_memory.sql').includes(`extensions.vector(${EMBED_DIM})`))
 
 console.log('user-agents-migrations: all assertions passed')
