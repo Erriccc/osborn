@@ -1,6 +1,6 @@
 // discover-peers skill (#967): read-only, opt-outs never appear, no score or rank, no emails. npx tsx agent/tests/discover-peers.test.ts
 import assert from 'node:assert/strict'
-import { discoverPeers as discover, parseOptOut, readPeerOptOut } from '../src/discover-peers.js'
+import { discoverPeers as discover, readPeerOptOut } from '../src/discover-peers.js'
 import { makeGh } from '../src/repo-match.js'
 
 const repo = (login: string, name: string, extra: any = {}) => ({
@@ -17,8 +17,13 @@ const get = async (path: string) => {
   return { items: [pr('mid', 1), pr('opt-out-person', 2)] }
 }
 
-const optOut = parseOptOut('# removed on request\n@Optout-Person\n\nopt-out-person # asked by email\n')
-assert.deepEqual([...optOut].sort(), ['opt-out-person', 'optout-person'])
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+const optFile = join(mkdtempSync(join(tmpdir(), 'dp-')), 'optout.txt')
+writeFileSync(optFile, '# removed on request\n@Optout-Person\n\nopt-out-person # asked by email\n')
+const optOut = readPeerOptOut(optFile)
+assert.ok(optOut.has('opt-out-person') && optOut.has('optout-person'))
 
 const out = await discover([{ theme: 'voice', queries: ['voice agent'] }], { optOut, self: 'me/osborn', gh: get, sleep: async () => {} })
 const people = out.groups[0].matches.map((m: any) => m.person)
@@ -26,6 +31,10 @@ assert.deepEqual(people, ['abe', 'mid', 'zed'], 'opted-out, bots and the candida
 const text = JSON.stringify(out)
 for (const bad of ['email', 'x@y.z', '"score"', 'rank', '99']) assert.ok(!text.includes(bad), `no ${bad} in output`)
 assert.ok(out.groups[0].matches.every((m: any) => m.evidence && m.url && m.personUrl), 'link and evidence on every match')
+
+// A match inside an opted-out owner's repo is gone too.
+const inside = await discover([{ theme: 'x', queries: ['q'] }], { optOut, gh: async (p: string) => ({ items: p.startsWith('/search/repositories') ? [] : [{ ...pr('bob', 9), repository_url: 'https://api.github.com/repos/Optout-Person/tool' }] }), sleep: async () => {} })
+assert.equal(inside.groups[0].matches.length, 0)
 
 // At least ten distinct matches from a wider mocked result.
 const many = async (p: string) => ({ items: Array.from({ length: 8 }, (_, i) => (p.startsWith('/search/repositories') ? repo(`u${i}`, `r${i}`) : pr(`v${i}`, i))) })

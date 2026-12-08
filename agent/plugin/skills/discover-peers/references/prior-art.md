@@ -10,7 +10,7 @@ Checked 2026-12-07 with the GitHub API (license = repo license, last push). "Fit
 | All Contributors (`all-contributors/all-contributors`, bot `app`) | MIT, 2026-12-07 | Bot and `.all-contributorsrc` file in a repo | Evidence only: a repo's own list of who contributed what. Not scraped for people elsewhere. |
 | CHAOSS GrimoireLab | GPL-3.0, 2026-11-18 | Python services, Elasticsearch | Heavy and copyleft. Metric definitions (CHAOSS) are borrowed as vocabulary; no code is linked. Augur is archived. |
 | Good First Issue (DeepSource) | MIT, 2026-03-02 | Site plus `data/generated/repositories.json` | Source of repos with approachable issues for the build-on case; stale since March. |
-| OpenSSF Scorecard (`ossf/scorecard`) | Apache-2.0, 2026-12-04 | CLI, public API `api.securityscorecards.dev` | Evidence for "is this tool maintained"; shown as a fact per check, not folded into a rank. |
+| OpenSSF Scorecard (`ossf/scorecard`) | Apache-2.0, 2026-12-04 | CLI, public API `api.securityscorecards.dev` | Not queried; candidate evidence source for "is this tool maintained" (a fact per check, never folded into a rank). |
 | deps.dev (`google/deps.dev`) | Apache-2.0 (API docs; data terms on the site) | REST API, no key | Dependents and dependencies of a package: "whether others use their tools". |
 | Drips (`drips-network/app`) | GPL-3.0, 2026-12-05 | App, on-chain | Funding channel for credit (#606), not discovery. Copyleft: link out only. |
 | Open Collective (`opencollective-api`) | MIT, 2026-12-07 | GraphQL API | Funding and community evidence for #606. |
