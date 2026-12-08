@@ -167,10 +167,10 @@ async function ensureLabel(tok: string, repo: string, label: { name: string; col
   }
 }
 
-type IssueHit = { number: number; url: string }
+type IssueHit = { number: number; url: string; body?: string }
 type IssueRow = { number: number; title?: string; html_url?: string; body?: string; pull_request?: unknown; state?: string; state_reason?: string | null }
 const withTimeout = (ms?: number): { signal?: AbortSignal } => (ms ? { signal: AbortSignal.timeout(ms) } : {})
-const hitOf = (repo: string, it: IssueRow): IssueHit => ({ number: it.number, url: it.html_url || `https://github.com/${repo}/issues/${it.number}` })
+const hitOf = (repo: string, it: IssueRow): IssueHit => ({ number: it.number, url: it.html_url || `https://github.com/${repo}/issues/${it.number}`, body: it.body })
 
 // Find an issue already tracking `tokenStr`: OPEN only ('open'), or open or closed as not planned
 // ('open-or-dismissed': a follow-up the user dismissed is never filed again; one closed as done
@@ -323,6 +323,9 @@ const KIND_LABEL: Record<string, string> = {
   budget_denied: 'Work cut off', steward_block: 'Blocked change', plan_file: 'Plan file', tested_change: 'Tested change', open_loop: 'Open item', correction: 'Repeated correction',
 }
 
+// A plan excerpt sits between these markers, so an update replaces only it and keeps whatever a person edited around it.
+const EXCERPT_START = '<!-- osborn-excerpt -->'
+const EXCERPT_END = '<!-- /osborn-excerpt -->'
 // Pure: shape the inert follow-up issue.
 /** One line of user text as it goes into an issue body: mentions defused, markdown neutralized, HTML escaped. */
 const safeLine = (x: string): string => escapeHtml(neutralizeMarkdown(neutralizeMentions(x)))
@@ -370,7 +373,7 @@ function buildFollowUpContent(item: FollowUpItem): { title: string; body: string
     ? 'Source: the user asked for this in their own words. Proposed, not agreed.'
     : `Source: inferred by Osborn (${item.origin === 'user_mic' ? 'from the conversation' : `from ${item.origin}`}), not asked for or agreed.`)
   if (typeof item.turn === 'number' && item.turn > 0) lines.push(`Turn ${Math.floor(item.turn)} · ${new Date().toISOString().slice(0, 10)}`)
-  if (item.body) lines.push('Opening of the file:', '', ...item.body.split('\n').map((l) => `> ${safeLine(l)}`), '')
+  if (item.body) lines.push(EXCERPT_START, 'Opening of the file:', '', ...item.body.split('\n').map((l) => `> ${safeLine(l)}`), EXCERPT_END, '')
   else lines.push('')
   lines.push('<sub>Follow-up record, not a work order. Filed automatically by Osborn follow-through; reply or close to dismiss.</sub>')
   lines.push(`<!-- ${fingerprintToken(item.key)} do-not-remove -->`)
@@ -453,12 +456,18 @@ async function fileFollowUpOnce(repo: string, item: FollowUpItem): Promise<Follo
   const tokenStr = fingerprintToken(item.key)
   try {
     if (item.update) {
-      // The issue filed under this key, still open: its title and body are replaced. None open (closed, deleted or the
+      // The issue filed under this key, still open: only its excerpt region is replaced. None open (closed, deleted or the
       // project re-linked): never a new issue; a closed one is answered as skipped with its url, none found is an error.
       const open = (await findFollowUpByLabel(tok, repo, tokenStr, 'open')) ?? (await findDuplicate(tok, repo, tokenStr, 'open', FOLLOW_UP_FETCH_MS))
       if (open) {
-        const { title, body } = buildFollowUpContent(item)
-        const res = await fetch(`${GITHUB_API}/repos/${repo}/issues/${open.number}`, { method: 'PATCH', headers: ghHeaders(tok), body: JSON.stringify({ title, body }), ...withTimeout(FOLLOW_UP_FETCH_MS) })
+        const old = open.body ?? ''
+        const a = old.indexOf(EXCERPT_START)
+        const b = old.indexOf(EXCERPT_END, a)
+        // No excerpt region (an older issue, or a person removed it): nothing is overwritten.
+        if (a < 0 || b < 0) return { ok: true, action: 'skipped', url: open.url }
+        const region = buildFollowUpContent(item).body
+        const fresh = region.slice(region.indexOf(EXCERPT_START), region.indexOf(EXCERPT_END) + EXCERPT_END.length)
+        const res = await fetch(`${GITHUB_API}/repos/${repo}/issues/${open.number}`, { method: 'PATCH', headers: ghHeaders(tok), body: JSON.stringify({ body: old.slice(0, a) + fresh + old.slice(b + EXCERPT_END.length) }), ...withTimeout(FOLLOW_UP_FETCH_MS) })
         if (!res.ok) return { ok: false, error: `update failed: ${res.status} ${await safeText(res)}` }
         return { ok: true, action: 'updated', url: open.url }
       }

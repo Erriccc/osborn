@@ -105,7 +105,8 @@ const json = (o: any, status = 200) => new Response(JSON.stringify(o), { status,
     const issue = (gh.issues.get(m[1]) ?? []).find((i) => i.number === Number(m![2]))
     if (!issue) return json({}, 404)
     const payload = JSON.parse(init.body)
-    issue.title = payload.title; issue.body = payload.body
+    if (payload.title !== undefined) issue.title = payload.title
+    issue.body = payload.body
     gh.patches.push({ repo: m[1], number: issue.number, ...payload })
     return json({ number: issue.number, html_url: issue.html_url })
   }
@@ -236,6 +237,19 @@ async function main() {
     const second = await post({ repo: 'acme/private-repo', items: [plan(70, { update: true, body: '# Ship it v2\nStep two' })] })
     ok(second.body.results[0].action === 'updated' && second.body.results[0].url === 'https://github.com/acme/private-repo/issues/1', JSON.stringify(second.body.results))
     ok(gh.creates.length === 1 && gh.patches.length === 1 && gh.patches[0].body.includes('Step two') && !gh.patches[0].body.includes('Step one'), 'edited in place, no second issue')
+  })
+
+  await t('plan file (#451): an update keeps a person\'s edits outside the excerpt; no excerpt region means nothing is overwritten', async () => {
+    reset()
+    await post({ repo: 'acme/private-repo', items: [plan(74)] })
+    const issue = gh.issues.get('acme/private-repo')![0]
+    issue.body = 'HUMAN NOTE\n' + issue.body
+    await post({ repo: 'acme/private-repo', items: [plan(74, { update: true, body: '# v3\nStep three' })] })
+    ok(issue.body.startsWith('HUMAN NOTE') && issue.body.includes('Step three') && !issue.body.includes('Step one'), issue.body)
+    const edited = issue.body.slice(0, issue.body.indexOf('<!-- osborn-excerpt -->')) + issue.body.slice(issue.body.indexOf('<sub>'))
+    issue.body = edited
+    const r = await post({ repo: 'acme/private-repo', items: [plan(74, { update: true, body: '# v4' })] })
+    ok(r.body.results[0].action === 'skipped' && issue.body === edited, JSON.stringify(r.body.results))
   })
 
   await t('plan file: an update with no open issue never files a new one (none found: error; closed: skipped with its url)', async () => {

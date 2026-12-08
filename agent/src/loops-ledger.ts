@@ -288,8 +288,12 @@ export function foldLoops(records: LoopRecord[]): Map<string, LoopItem> {
     if (!r || !r.id) continue
     if (r.kind === 'filed') {
       const it = items.get(r.id)
-      if (it) { if (r.url !== it.filedUrl) it.recapped = false
-      it.filedUrl = r.url; it.filedAt = r.at; it.stale = false }
+      if (it) {
+        if (r.url !== it.filedUrl) it.recapped = false
+        it.filedUrl = r.url
+        it.filedAt = r.at
+        it.stale = false
+      }
       continue
     }
     if (r.kind === 'judged') {
@@ -320,7 +324,8 @@ export function foldLoops(records: LoopRecord[]): Map<string, LoopItem> {
     if (r.text && (!prev || !item.text || (SECTIONED_KINDS.has(r.kind) && !item.filedUrl))) item.text = r.text
     // A rewrite after filing is kept too (newest excerpt), and marks the issue out of date; the same content again does not.
     if (r.kind === 'plan_file' && r.text) {
-      if (item.filedUrl && (r.text !== item.text || r.body !== item.body)) item.stale = true
+      // An older record had no excerpt: the first one is not a rewrite.
+      if (item.filedUrl && item.body !== undefined && (r.text !== item.text || r.body !== item.body)) item.stale = true
       item.text = r.text
       item.body = r.body
     }

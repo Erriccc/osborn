@@ -141,6 +141,8 @@ export async function flushSession(sessionId: string, cwd: string, deps: FlushDe
     const repoPublic = heldHere.size > 0
     // A plan file rewritten after its issue was filed (#451): the issue is edited in place. The issue filer is skipped (it
     // would call the item a duplicate of its own issue); a public repo holds it back (the route answers `held`).
+    const hasToken = !!(deps.syncToken ?? process.env.OSBORN_SYNC_TOKEN)
+    if (!open.length && updates.length && !hasToken) return { status: 'no-token', filed: 0 }
     const updated = updates.length && !repoPublic ? await updateFiledPlans(sessionId, cwd, repo, updates, deps) : 0
     if (!open.length) return { status: updated ? 'done' : 'nothing', filed: 0, repo, via, ...(updated ? { detail: `${updated} plan update(s)` } : {}) }
     const items = orderForDispatch(open.filter((i) => !(repoPublic && i.source !== 'explicit' && !FILEABLE_INFERRED_KINDS.has(i.kind)) && !heldHere.has(i.id)))
