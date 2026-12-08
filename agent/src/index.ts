@@ -4858,6 +4858,7 @@ async function main() {
     }),
     speak: () => speakBuffered('user quiet, no new turn'),
     expire: () => {
+      if (attention.holding()) return  // a long video: releaseHeldText re-dates the blocks when it stops (#836)
       const d = expireDecision(lastInterruption, Date.now())
       if (d === 'clear') clearInterruption('expired 60s')
       else if (d === 'drop-blocks') {
@@ -4874,6 +4875,7 @@ async function main() {
     if (reset) {
       for (const b of lastInterruption?.suppressedBlocks ?? []) recordSpeech('stale', { messageId: b.turnId, unheard: b.text })
       droppedUnspokenChars = 0; bargeInPausedAt = null; unheardGap.clear()
+      if (attentionLapse) { clearTimeout(attentionLapse); attentionLapse = null }  // beside attention.reset() at every reset site
     }
     else if (lastInterruption?.suppressedBlocks.length) dropExpired(lastInterruption.suppressedBlocks, Date.now())
     if (lastInterruption?.suppressedBlocks.length) console.warn(`🤐 [suppressed] DISCARDED ${totalChars(lastInterruption.suppressedBlocks)} chars unspoken (${why}, agent: ${agentState}, user: ${userState})`)
