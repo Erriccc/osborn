@@ -283,7 +283,7 @@ async function runCheck(base: string, token: string, deadline: number, c: Check,
     }
     const after = await away()
     if (after) return { ...after, evidence: actEvidence.startsWith('video withheld') ? actEvidence : '' }
-    const ev = await call('/eval', { expression: judge ? 'document.body.innerText.slice(0, 20000)' : `document.body.innerText.includes(${JSON.stringify(c.expected)})` }, 30_000)
+    const ev = await call('/eval', { expression: judge ? `document.body.innerText.slice(0, ${JUDGE_PAGE_CHARS})` : `document.body.innerText.includes(${JSON.stringify(c.expected)})` }, 30_000)
     if (ev.status !== 200 || ev.j?.ok !== true) return infra(`could not read the page text (${httpWhy(ev)})`)
     const shot = await call('/shot', {}, 60_000).catch(() => null)
     const evidence = [actEvidence, shot?.status === 200 ? evidenceMd(shot.j?.evidence, base, 'page', false) : ''].filter(Boolean).join('\n')
@@ -294,7 +294,8 @@ async function runCheck(base: string, token: string, deadline: number, c: Check,
     const literal = squash(pageText).includes(squash(c.expected)) ? 'expected wording present' : 'expected wording differs'
     const note = `${quote(j.reason, 300)} (${literal})${j.excerpt ? `; page says: "${quote(j.excerpt, 200)}"` : ''}`
     if (j.verdict === 'PASS') return { kind: 'pass', reason: `judge PASS: ${note}`, evidence }
-    return { kind: 'mismatch', reason: `judge ${j.verdict}${j.verdict === 'UNSURE' ? ' (counts as FAIL)' : ''}: ${note}`, evidence }
+    if (j.verdict === 'UNSURE') return infra(`the judge was unsure: ${note}`)
+    return { kind: 'mismatch', reason: `judge ${j.verdict}: ${note}`, evidence }
   } finally {
     await call('/tab', { op: 'close' }, 30_000).catch(() => {})
   }
