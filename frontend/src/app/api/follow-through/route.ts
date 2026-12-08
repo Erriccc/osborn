@@ -43,10 +43,10 @@ export async function POST(request: Request) {
   for (const rawItem of items) {
     const cleaned = cleanItem(rawItem)
     if (!cleaned) continue
-    // A plan excerpt goes only into a private repo's issue.
+    // A plan excerpt goes only into a private repo's issue; a capture's evidence (#583) goes with it to Osborn's repo.
     const { body: _body, ...bare } = cleaned
-    const item = repoPrivate ? cleaned : bare
-    if (!mayFile(item, repoPrivate)) {
+    const item = repoPrivate || cleaned.kind === 'osborn_report' ? cleaned : bare
+    if (!mayFile(item, repoPrivate, repo)) {
       results.push({ key: item.key, action: 'held' })
       continue
     }

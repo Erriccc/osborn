@@ -83,10 +83,13 @@ export interface GhFacts {
   isPr: boolean
   state: 'open' | 'closed'
   merged: boolean
-  claimed: boolean // `q:claimed` label, or an assignee
+  claimed: boolean // `isClaimed` of the item's labels
   claimer?: string
   openPr?: { number: number; author?: string } // an open PR that names this issue
 }
+
+/** The claim rule of `claimState` in agent/src/claim.ts (the frontend cannot import the agent package; agent/tests/claim-parity.test.ts keeps them equal): the `q:claimed` label holds an issue; an assignee does not, a claim comment only on a labelled issue. An open PR is `openPr`, handled by `statusOf`. */
+export const isClaimed = (labels: string[]): boolean => labels.includes('q:claimed')
 
 export function statusOf(f: GhFacts): ItemStatus {
   if (f.isPr) return f.merged ? 'merged' : f.state === 'closed' ? 'closed' : 'in review'

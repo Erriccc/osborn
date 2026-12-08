@@ -33,7 +33,6 @@ console.log('screen-frame ok')
 {
   const { trackLabel } = await import('../src/screen-frame.js')
   const { TrackKind, TrackSource } = await import('@livekit/rtc-node')
-  const assert = (await import('node:assert')).default
   assert.equal(trackLabel(TrackKind.KIND_VIDEO, TrackSource.SOURCE_SCREENSHARE), 'video/screen_share')
   assert.equal(trackLabel(TrackKind.KIND_AUDIO, TrackSource.SOURCE_MICROPHONE), 'audio/microphone')
 }
