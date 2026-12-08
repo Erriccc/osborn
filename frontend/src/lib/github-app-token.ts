@@ -57,24 +57,31 @@ export const appTokenPermissions = (repo: string): Record<string, string> => cac
 /** Test hook: forget the cached installation token. */
 export function resetAppTokenCache(): void { cached.clear(); inflight.clear() }
 
-async function mint(creds: { clientId: string; privateKey: string }, repo: string, f: Fetch, nowMs: number): Promise<string | null> {
+/** One fresh installation token for `repo`, narrowed to `permissions` (not cached), or null on any failure. */
+export async function mintInstallationToken(creds: { clientId: string; privateKey: string }, repo: string, permissions: Record<string, string>, f: Fetch = fetch, nowMs: number = Date.now()): Promise<{ token: string; expiresAtMs: number; permissions: Record<string, string> } | null> {
   try {
     const headers = ghHeaders(signAppJwt(creds.clientId, creds.privateKey, nowMs))
     const inst = await f(`${GITHUB_API}/repos/${repo}/installation`, { headers, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) })
     if (!inst.ok) return null
     const id = ((await inst.json()) as { id?: unknown })?.id
     if (typeof id !== 'number') return null
-    const res = await f(`${GITHUB_API}/app/installations/${id}/access_tokens`, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ repositories: [repo.split('/')[1]], permissions: { issues: 'write' } }), signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) })
+    const res = await f(`${GITHUB_API}/app/installations/${id}/access_tokens`, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ repositories: [repo.split('/')[1]], permissions }), signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) })
     if (!res.ok) return null
     const data = (await res.json()) as { token?: unknown; expires_at?: unknown; permissions?: unknown }
     if (typeof data?.token !== 'string' || !data.token) return null
     const exp = typeof data.expires_at === 'string' ? Date.parse(data.expires_at) : NaN
-    const permissions = data.permissions && typeof data.permissions === 'object' ? (data.permissions as Record<string, string>) : {}
-    cached.set(repo, { token: data.token, expiresAtMs: Number.isFinite(exp) ? exp : nowMs + 55 * 60 * 1000, permissions })
-    return data.token
+    const granted = data.permissions && typeof data.permissions === 'object' ? (data.permissions as Record<string, string>) : {}
+    return { token: data.token, expiresAtMs: Number.isFinite(exp) ? exp : nowMs + 55 * 60 * 1000, permissions: granted }
   } catch {
     return null
   }
+}
+
+async function mint(creds: { clientId: string; privateKey: string }, repo: string, f: Fetch, nowMs: number): Promise<string | null> {
+  const t = await mintInstallationToken(creds, repo, { issues: 'write' }, f, nowMs)
+  if (!t) return null
+  cached.set(repo, t)
+  return t.token
 }
 
 /**

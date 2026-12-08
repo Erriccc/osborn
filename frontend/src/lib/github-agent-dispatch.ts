@@ -6,8 +6,7 @@
  * workflow (.github/workflow-proposals/central-agent.yml) does the work.
  * Server-only. Design and security model: docs/central-agent-workflow.md.
  */
-import { createSign } from 'node:crypto'
-import { ghHeaders, GITHUB_API } from './github-app-token'
+import { ghHeaders, GITHUB_API, mintInstallationToken } from './github-app-token'
 import { USER_REPORT_LABEL } from './github-issue-mirror'
 import { validRepo } from './follow-through'
 
@@ -59,18 +58,8 @@ export function decideDispatch(event: string, p: Payload, owners: string[]): Dec
   return no('event not handled')
 }
 
-const b64u = (b: Buffer | string) => Buffer.from(b).toString('base64url')
-
-/** The App's own JWT (RS256, 9 minutes), used only to ask for installation tokens. */
-export function appJwt(appId: string, privateKeyPem: string, nowSec = Math.floor(Date.now() / 1000)): string {
-  const head = b64u(JSON.stringify({ alg: 'RS256', typ: 'JWT' }))
-  const body = b64u(JSON.stringify({ iat: nowSec - 30, exp: nowSec + 9 * 60, iss: appId }))
-  const sig = createSign('RSA-SHA256').update(`${head}.${body}`).sign(privateKeyPem)
-  return `${head}.${body}.${b64u(sig)}`
-}
-
-async function gh(path: string, init: RequestInit, bearer: string): Promise<Response> {
-  return fetch(`${GITHUB_API}${path}`, { ...init, headers: { ...ghHeaders(bearer, 'voice-native-report-mirror'), 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(10_000) })
+async function post(path: string, body: unknown, bearer: string): Promise<Response> {
+  return fetch(`${GITHUB_API}${path}`, { method: 'POST', headers: { ...ghHeaders(bearer, 'voice-native-report-mirror'), 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(10_000) })
 }
 
 /**
@@ -79,23 +68,12 @@ async function gh(path: string, init: RequestInit, bearer: string): Promise<Resp
  * it from a person. The payload carries only the repo, number and comment id: no text
  * from the issue travels, the workflow reads it itself with the target-scoped token.
  */
-export async function dispatchToCentral(d: Extract<Decision, { run: true }>, appId: string, privateKeyPem: string): Promise<{ ok: boolean; status: number }> {
-  const jwt = appJwt(appId, privateKeyPem)
-  const inst = await gh(`/repos/${CENTRAL_REPO}/installation`, {}, jwt)
-  if (!inst.ok) return { ok: false, status: inst.status }
-  const { id } = (await inst.json()) as { id: number }
-  const tok = await gh(`/app/installations/${id}/access_tokens`, {
-    method: 'POST',
-    body: JSON.stringify({ repositories: [CENTRAL_REPO.split('/')[1]], permissions: { contents: 'write' } }),
-  }, jwt)
-  if (!tok.ok) return { ok: false, status: tok.status }
-  const { token } = (await tok.json()) as { token: string }
-  const res = await gh(`/repos/${CENTRAL_REPO}/dispatches`, {
-    method: 'POST',
-    body: JSON.stringify({
-      event_type: DISPATCH_EVENT,
-      client_payload: { repo: d.repo, number: d.number, is_pr: d.isPr, trigger: d.trigger, comment_id: d.commentId },
-    }),
-  }, token)
+export async function dispatchToCentral(d: Extract<Decision, { run: true }>, creds: { clientId: string; privateKey: string }): Promise<{ ok: boolean; status: number }> {
+  const t = await mintInstallationToken(creds, CENTRAL_REPO, { contents: 'write' })
+  if (!t) return { ok: false, status: 0 }
+  const res = await post(`/repos/${CENTRAL_REPO}/dispatches`, {
+    event_type: DISPATCH_EVENT,
+    client_payload: { repo: d.repo, number: d.number, is_pr: d.isPr, trigger: d.trigger, comment_id: d.commentId },
+  }, t.token)
   return { ok: res.status === 204, status: res.status }
 }

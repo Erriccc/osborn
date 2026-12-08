@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
-import { generateKeyPairSync, createVerify } from 'node:crypto'
-import { decideDispatch, appJwt } from '../src/lib/github-agent-dispatch'
+import { decideDispatch } from '../src/lib/github-agent-dispatch'
 
 const owners = ['Erriccc']
 const base = {
@@ -33,11 +32,4 @@ refused('issue_comment', { ...comment, action: 'edited' })
 refused('pull_request', opened)
 refused('issues', { ...opened, repository: { full_name: '../etc', owner: { login: 'Erriccc' } } })
 
-// the App JWT verifies against the public key and carries the app id
-const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
-const jwt = appJwt('123', privateKey.export({ type: 'pkcs8', format: 'pem' }) as string, 1000)
-const [h, b, s] = jwt.split('.')
-assert.equal(createVerify('RSA-SHA256').update(`${h}.${b}`).verify(publicKey, Buffer.from(s, 'base64url')), true)
-const claims = JSON.parse(Buffer.from(b, 'base64url').toString())
-assert.deepEqual([claims.iss, claims.iat, claims.exp], ['123', 970, 1540])
 console.log('github-agent-dispatch: ok')

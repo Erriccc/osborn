@@ -17,7 +17,7 @@ target repo --issues / issue_comment--> App webhook
        agent job: checkout the target with a token for that one repo, run the agent
 ```
 
-Code: `frontend/src/lib/github-agent-dispatch.ts` (rules, App JWT, dispatch), `frontend/src/app/api/github/webhook/route.ts`, test `frontend/tests/github-agent-dispatch.test.ts`. The workflow is `.github/workflow-proposals/central-agent.yml` (the agent cannot push workflows: `/apply-workflows`).
+Code: `frontend/src/lib/github-agent-dispatch.ts` (rules, dispatch; the token mint is `mintInstallationToken` in `github-app-token.ts`), `frontend/src/app/api/github/webhook/route.ts`, test `frontend/tests/github-agent-dispatch.test.ts`. The workflow is `.github/workflow-proposals/central-agent.yml` (the agent cannot push workflows: `/apply-workflows`).
 
 Decisions and why:
 
@@ -46,7 +46,7 @@ Decisions and why:
 ## To switch on (owner)
 
 1. App settings: webhook URL `https://www.voice-native.com/api/github/webhook`, a secret, subscribe to Issues and Issue comment; permissions Issues, Pull requests, Contents write, Administration read, Metadata read.
-2. Frontend env: `GITHUB_APP_WEBHOOK_SECRET`, `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`; optional `OSBORN_AGENT_OWNERS`.
+2. Frontend env: `GITHUB_APP_WEBHOOK_SECRET`, `LOOP_APP_CLIENT_ID`, `LOOP_APP_PRIVATE_KEY` (the same App key the website already uses); optional `OSBORN_AGENT_OWNERS`.
 3. Repo variables here: `CENTRAL_AGENT_OWNER` (`Erriccc`), optional `CENTRAL_AGENT_ALLOW_UNPROTECTED`.
 4. Comment `/apply-workflows` on the PR.
 5. Remove `osborn-worker.yml` from jappa-labs, open an issue there and watch the run.
