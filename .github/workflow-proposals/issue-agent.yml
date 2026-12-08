@@ -230,9 +230,9 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: ${{ steps.pw-cache.outputs.cache-primary-key }}
-      # The owner's /agent answers the question the agent marked needs:founder.
+      # The owner's /agent (or the agent:go label) answers the question the agent marked needs:founder.
       - name: Clear needs:founder
-        if: github.event_name == 'issue_comment'
+        if: github.event_name == 'issue_comment' || github.event.action == 'labeled'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
