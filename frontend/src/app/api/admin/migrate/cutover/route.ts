@@ -12,7 +12,7 @@ import {
   type Backup,
   type NameMap,
 } from '@/lib/org-migration'
-import { supabaseCutoverStore, type RowClient } from '@/lib/org-migration-store'
+import { supabaseCutoverStore } from '@/lib/org-migration-store'
 
 /**
  * POST /api/admin/migrate/cutover — the gated pointer flip of the org migration (#863).
@@ -38,7 +38,7 @@ export async function POST(req: Request) {
   const sb = serviceClient()
   const secret = process.env.SUPABASE_SERVICE_ROLE_KEY
   if (!sb || !secret) return NextResponse.json({ error: 'Server not configured' }, { status: 500 })
-  const store = supabaseCutoverStore(sb as unknown as RowClient)
+  const store = supabaseCutoverStore(sb)
   const namemap = body.namemap && typeof body.namemap === 'object' ? body.namemap : {}
   try {
     switch (body.action) {

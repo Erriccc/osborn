@@ -23,7 +23,7 @@ on:
         required: false
         default: ''
       only:
-        description: 'Comma list of source apps (default: the whole fleet)'
+        description: 'Comma list of source apps (default: the whole fleet); name at least one user app, a pool-only run has no row to flip'
         required: false
         default: ''
       namemap:
@@ -57,7 +57,7 @@ jobs:
         env:
           FLY_SRC_TOKEN: ${{ secrets.MIGRATION_FLY_SRC_TOKEN }}
           FLY_DST_TOKEN: ${{ secrets.MIGRATION_FLY_DST_TOKEN }}
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPO: ${{ github.repository }}

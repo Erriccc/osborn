@@ -132,12 +132,25 @@ async function main() {
   assert.equal(st2.pool[0].app_name, 'osborn-pool-abc123', 'pool app outside `only` is untouched')
   assert.ok(!JSON.stringify(out).includes('osborn-alice'), 'notices name no app')
 
-  // A failed cutover restores the rows from the backup.
+  // A failed cutover restores the rows from the backup (the write fails once; the restore's own writes go through).
   const st3 = store()
-  const flaky: typeof st3.s = { ...st3.s, updateInstance: async (id, patch) => { await st3.s.updateInstance(id, patch); throw new Error('write broke') } }
+  let broke = false
+  const flaky: typeof st3.s = { ...st3.s, updateInstance: async (id, patch) => { await st3.s.updateInstance(id, patch); if (!broke) { broke = true; throw new Error('write broke') } } }
   const r3 = await run(['confirm', 'cutover'], world(), { ...st3, s: flaky })
   assert.equal(r3.result.status, 'failed')
   assert.equal(st3.rows[0].sandbox_id, 'osborn-alice-n', 'rolled back')
+  assert.match(r3.notices.at(-1)!.text, /Restored \d+ row/)
+  assert.doesNotMatch(r3.notices.at(-1)!.text, /Dispatch again to resume/, 'a cutover failure never says to just dispatch again')
+
+  // A dispatch after the cutover (rows already name the new machines) stops before replicate and pull.
+  const st4 = store()
+  st4.rows[0].sandbox_id = 'osborn-alice-k'
+  const w4 = world()
+  const r4 = await run(['confirm', 'cutover'], w4, st4)
+  assert.equal(r4.result.status, 'failed')
+  assert.match((r4.result as any).reason, /already point at the new org/)
+  assert.ok(!w4.calls.some((c) => c.startsWith('POST')), 'nothing replicated or pulled over the new machines')
+  assert.equal(st4.rows[0].sandbox_id, 'osborn-alice-k')
 
   console.log('org-migration-runner: unattended run, both gates, cutover flip, failures, no secret in notices OK')
 }

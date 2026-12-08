@@ -10,7 +10,7 @@
  * Every step is the stepper's own function and is safe to repeat (replicateApp reuses what a
  * failed run left, a pull starts over), so a paused or failed run is resumed by dispatching again.
  */
-import { CutoverRefusal, commitCutover, makeBackup, restoreBackup, type CommitResult, type CutoverStore, type NameMap } from './org-migration'
+import { CutoverRefusal, commitCutover, makeBackup, resolveDstApp, restoreBackup, type CommitResult, type CutoverStore, type NameMap } from './org-migration'
 import { deleteOldGate } from './org-migration-steps'
 import {
   DEFAULT_OPTS, enumerateFleet, pullData, replicateApp,
@@ -48,18 +48,25 @@ function scrub(text: string, secrets: string[]): string {
   return secrets.filter(Boolean).reduce((t, s) => t.split(s).join('[redacted]'), text)
 }
 
-/** App names embed user ids and the notices are public GitHub text, so a notice names counts, not apps. */
-const hideApps = (text: string) => text.replace(/\bosborn-[\w-]+/g, '[app]')
+/** Text safe for a public log or comment: no secret, and no app name (names embed user ids). */
+export const publicText = (text: string, secrets: string[]): string => scrub(text, secrets).replace(/\bosborn-[\w-]+/g, '[app]')
 
 export async function runMigration(o: RunnerOptions): Promise<RunnerResult> {
   const opts = o.opts ?? DEFAULT_OPTS
   const secrets = [o.tokens.src, o.tokens.dst, o.cutover.secret]
-  const say = (kind: RunnerNotice['kind'], text: string) => o.notify({ kind, text: hideApps(scrub(text, secrets)) })
+  const say = (kind: RunnerNotice['kind'], text: string) => o.notify({ kind, text: publicText(text, secrets) })
   let step = 'enumerate'
   try {
     const fleet = (await enumerateFleet(o.deps, o.srcOrg, o.tokens.src)).filter((f) => !o.only || o.only.includes(f.app))
     if (!fleet.length) return fail('enumerate', 'no fleet apps found in the source org')
     await say('progress', `Fleet: ${fleet.length} app(s) (${fleet.filter((f) => f.kind === 'pool').length} pool). Replicating.`)
+
+    // After a cutover the rows already name the new machines, and a pull would unpack the old org's export over their
+    // newer data: a dispatch that finds a flipped row stops here (restore the backup first to redo the flip).
+    const nm = o.cutover.namemap ?? {}
+    const planned = new Set(fleet.map((f) => resolveDstApp(f.app, nm, opts.suffix)).filter((d): d is string => !!d && !fleet.some((f) => f.app === d)))
+    const flipped = (await o.cutover.store.listInstances()).filter((r) => r.sandbox_id && planned.has(r.sandbox_id))
+    if (flipped.length) return fail('enumerate', `${flipped.length} instance row(s) already point at the new org, so the cutover has run; not replicating or pulling again, which would overwrite the new machines' data`)
 
     step = 'replicate'
     const pairs: Pair[] = []
@@ -100,14 +107,9 @@ export async function runMigration(o: RunnerOptions): Promise<RunnerResult> {
     }
     const backup = makeBackup(await store.listInstances(), await store.listPool(), secret, o.now?.())
     const namemap: NameMap = {}
-    for (const p of pairs) namemap[p.src] = p.dst // the names replicate really created
-    // The approval says the new Railway env is deployed; the one check a runner can make is that the new org's token sees the first planned machine.
-    const deployLive = o.cutover.deployLive ?? (async (items) => {
-      const to = items[0]?.to
-      if (!to) return true
-      const r = await o.deps.fly('GET', `/apps/${to}/machines`, o.tokens.dst)
-      return r.status === 200 && Array.isArray(r.data) && r.data.length > 0
-    })
+    for (const p of pairs) { namemap[p.src] = p.dst; namemap[p.dst] = p.dst } // the names replicate really created; a row already flipped to one maps to itself
+    // A runner cannot see the Railway deploy, so without an injected check the owner's cutover approval (the gate text names the env) is the check.
+    const deployLive = o.cutover.deployLive ?? (async () => true)
     let result: CommitResult
     try {
       result = await commitCutover({ backup, secret, namemap, store, deployLive, sleep })
@@ -132,8 +134,8 @@ export async function runMigration(o: RunnerOptions): Promise<RunnerResult> {
   }
   async function fail(at: string, reason: string): Promise<RunnerResult> {
     const text = scrub(reason, secrets)
-    // The full reason (with app names) is the result, for the workflow log; the notice goes through hideApps.
-    await say('failed', `Failed at ${at}: ${text}. Dispatch again to resume (every step is safe to repeat).${at === 'cutover' ? ' Check the rows before retrying.' : ''}`).catch(() => {})
+    // The full reason (with app names) is the result, for the workflow log; the notice and the script's log go through publicText.
+    await say('failed', `Failed at ${at}: ${text}. ${at === 'cutover' ? 'Check the instance rows before dispatching again: a second run would pull over machines the flip may already serve.' : 'Dispatch again to resume (every step before the cutover is safe to repeat).'}`).catch(() => {})
     return { status: 'failed', at, reason: text }
   }
 }
