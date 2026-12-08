@@ -413,9 +413,9 @@ const filingState = (cwd: string) => {
 }
 /** One /api/project-repo call for a project, with this machine's sync token. */
 const projectRepo = (body: Record<string, unknown>, timeoutMs?: number) => projectRepoCall(osbornFrontendUrl(), process.env.OSBORN_SYNC_TOKEN, body, fetch, timeoutMs)
-/** For "is filing on?": the repo the server has confirmed for the project, best effort (none when it cannot be read). */
 /** A project-repo failure that is the server being out of reach or not for this account, not a refusal of the repo. */
 const SERVER_LINK_UNAVAILABLE = /^(no sync token|no frontend url|request failed|http (401|502|503)|http 403: not allowed)/
+/** For "is filing on?": the repo the server has confirmed for the project, best effort (none when it cannot be read). */
 async function linkedFilingState(cwd: string): Promise<{ on: boolean; repo?: string; offer?: string; blocked?: 'no-key' }> {
   const { on, blocked, offer } = filingState(cwd)
   const st = await projectRepo({ action: 'status', projectId: projectIdFor(cwd) }, 3000).catch(() => null)
@@ -1092,7 +1092,7 @@ function startApiServer(workingDir: string, port: number): void {
     }
 
     if (req.method === 'GET' && url.pathname === '/feed') {
-      // Open issues and PRs of the focused project's repo (the folder's own github.com origin, else its local link) plus any `repo` in the query, matching the query's subscription (#568): topic, repo, language; streamer and order=funded match nothing until #563 and #570 supply the data. Read from GitHub on each call, nothing stored. Same gate as /match/repos.
+      // Open issues and PRs of the focused project's repo (the server's confirmed link, else the local link, else the folder's github.com origin) plus any `repo` in the query, matching the query's subscription (#568): topic, repo, language; streamer and order=funded match nothing until #563 and #570 supply the data. Read from GitHub on each call, nothing stored. Same gate as /match/repos.
       if (unauthorized() || storeRefused(true)) return
       const feedDir = projectDirHook?.() ?? workingDir
       const repos = parseFeedRepos([(await linkedFilingState(feedDir)).repo ?? suggestedRepo(feedDir).repo ?? '', ...url.searchParams.getAll('repo')])
@@ -7892,6 +7892,8 @@ async function main() {
           const saved = writeProjectMode(workingDir, data.mode)
           console.log(`🕶️ Project mode: ${data.mode}${saved ? '' : ' (not saved: config.yaml unreadable)'}`)
           if (!saved) error = 'config.yaml could not be written'
+          // Public with no confirmed server link files nothing (#653): offer the link now, if items wait.
+          else if (data.mode === 'public') { linkOfferAt.delete(workingDir); void offerProjectLinkOnce({ force: true }) }
         }
         sendToFrontend({ type: 'project_mode', mode: projectModeOf(workingDir), error })
       } else if (data.type === 'favorite_changed') {
@@ -8944,7 +8946,10 @@ async function main() {
     // Nothing to suggest: offer the server's repos (or a new private one) instead of asking for a name; the yes also turns filing on.
     if (cmd.kind === 'on' && !state.on && !state.repo) { void offerProjectLink(workingDir, { andPublic: true, ask: true }); return true }
     const plan = planFiling(cmd, state, workingDir)
-    if (plan.pending) filingPending = { change: plan.pending, dir: workingDir, expires: Date.now() + 60_000 }
+    // "Turn filing on" with a repo to file to: the yes confirms that repo on the server (where filing reads it) and turns filing on.
+    if (plan.pending?.kind === 'mode' && plan.pending.mode === 'public' && state.repo && isRepoSlug(state.repo)) {
+      filingPending = { change: { kind: 'server-link', projectId: projectIdFor(workingDir), repo: state.repo }, dir: workingDir, expires: Date.now() + 60_000, andPublic: true }
+    } else if (plan.pending) filingPending = { change: plan.pending, dir: workingDir, expires: Date.now() + 60_000 }
     sayLine(plan.say)
     return true
   }
@@ -8973,13 +8978,17 @@ async function main() {
     const sug = await projectRepo({ action: 'suggest', projectId, name, ...(originRepo ? { originRepo } : {}) })
     // The room may have changed while the server answered: only speak into the quiet room it was asked from.
     if (!o.ask && ((!o.force && !hubQuiet()) || inPhoneRoom() || dir !== workingDir)) return 'unknown'
-    if (!sug.ok) {
+    // The folder's own origin or the locally confirmed repo is offered as is: the server checks access on the confirm,
+    // so the offer does not depend on the server's repo list (which needs a user token and holds only the newest 100).
+    if (!sug.ok && !originRepo) {
       const line = o.items ? noRepoNotice(o.items) : planFiling({ kind: 'on' }, { on: false }, dir).say
       void sendToFrontend({ type: 'system', text: line })
       sayLine(line)
       return 'offered'
     }
-    const plan = planLinkOffer({ linked: false }, sug.data as any, name, projectId)
+    const served: any = sug.ok ? sug.data : {}
+    const suggestion = originRepo ? { ...served, candidates: [{ repo: originRepo, reason: 'origin' as const }, ...(served.candidates ?? []).filter((c: any) => c?.repo !== originRepo)] } : served
+    const plan = planLinkOffer({ linked: false }, suggestion, name, projectId)
     if (!plan.say) return 'linked'
     if (plan.pending) filingPending = { change: plan.pending, dir, expires: Date.now() + 60_000, ...(o.andPublic ? { andPublic: true } : {}) }
     if (!o.ask) void sendToFrontend({ type: 'system', text: plan.say })
