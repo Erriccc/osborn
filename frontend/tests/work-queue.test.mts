@@ -57,7 +57,7 @@ const calls: string[] = []
 const fake: any = async (url: string) => { calls.push(String(url)); return String(url).endsWith('/graphql') ? { ok: true, json: async () => ({ data: { repository: { issues: { nodes: issuesN }, pullRequests: { nodes: prsN }, design: null } } }) } : { ok: true, json: async () => ({ workflow_runs: [] }) } }
 process.env.GITHUB_TOKEN = 'ghp_testtesttesttesttesttesttesttest1234'
 const snap = await readWorkSnapshot('o/r', { since: null }, fake)
-assert.equal(snap?.questions.length, 3)
+assert.equal(snap?.questions.length, 4, 'no design doc in this fake, so #17 stays open: 14, 20, 10, 17')
 assert.equal(calls.length, 2, 'one GraphQL call and one Actions list call')
 calls.length = 0
 await readWorkSnapshot('o/r', { runs: false }, fake)
