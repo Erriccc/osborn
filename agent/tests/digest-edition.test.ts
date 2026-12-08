@@ -2,7 +2,7 @@
 // Digest edition draft (#606): grouped by topic, listed by name, evidence next to each project, no score,
 // no email or mention, an opted-out person never appears.
 import assert from 'node:assert/strict'
-import { draftEdition } from '../src/digest-edition.js'
+import { blogDraft, draftEdition } from '../src/digest-edition.js'
 import type { RepoScan, ScanResult } from '../src/digest-scan.js'
 
 const z = { commits: 0, prsOpened: 0, prsMerged: 0, releases: 0, issuesOpened: 0 }
@@ -38,4 +38,8 @@ assert.ok(md.includes('## Not read') && md.includes('- bad/repo') && md.includes
 assert.ok(!md.includes('[quiet/repo](https://github.com/quiet/repo): '), 'a quiet repo is not in Shipped or Spotlight')
 // Nothing to show reads as such.
 assert.ok(draftEdition({ ...res, repos: [], skipped: [] }).includes('No project shipped'))
+// Blog draft: unpublished front matter, same body, same opt-out.
+const blog = blogDraft(res, new Set(['optout-person']))
+assert.ok(blog.startsWith('---\ntitle:') && blog.includes('status: draft') && blog.includes('slug: digest-2026-12-07'))
+assert.ok(!/optout-person/i.test(blog) && blog.includes('## Spotlight') && !blog.includes('# Digest draft'))
 console.log('digest-edition ok')

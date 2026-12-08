@@ -1,0 +1,38 @@
+# Daily digest (#606): scan the tracked list, draft the edition, push a branch for a person to review.
+# Drafts only: nothing is published, posted or contacted. Public GitHub data through the repo's own token.
+# The branch is pushed; a person opens the PR from it (or merges nothing) after reading the draft.
+name: digest
+
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  digest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: npm ci
+        working-directory: agent
+      - run: node scripts/digest-scan.mjs
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - run: npx tsx src/digest-edition.ts
+        working-directory: agent
+      - name: Push the draft branch for review
+        run: |
+          d=$(date -u +%F)
+          git config user.name "github-actions"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "digest/$d"
+          git add docs/digest/data docs/digest/editions
+          git diff --cached --quiet && exit 0
+          git commit -m "Digest draft $d"
+          git push origin "digest/$d"

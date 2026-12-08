@@ -70,6 +70,12 @@ export function draftEdition(res: ScanResult, optedOut: Set<string> = new Set())
   return out.join('\n')
 }
 
+/** The same draft as a /blog post draft: front matter marks it unpublished; a person publishes it. */
+export function blogDraft(res: ScanResult, optedOut: Set<string> = new Set()): string {
+  const body = draftEdition(res, optedOut).replace(/^# .*\n\n/, '')
+  return ['---', `title: "Open-source voice agents digest, ${res.date}"`, `slug: digest-${res.date}`, 'status: draft', '---', '', body].join('\n')
+}
+
 export async function main(argv: string[]): Promise<number> {
   const arg = (n: string) => { const i = argv.indexOf(n); return i >= 0 ? argv[i + 1] : undefined }
   let scanFile = arg('--scan')
@@ -82,8 +88,11 @@ export async function main(argv: string[]): Promise<number> {
   const dir = arg('--out') ?? DEFAULT_EDITIONS
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true })
   const file = join(dir, `${res.date}.md`)
-  writeFileSync(file, draftEdition(res, loadOptOut(arg('--optout') ?? DEFAULT_OPTOUT)))
-  console.log(`wrote draft ${file}`)
+  const optedOut = loadOptOut(arg('--optout') ?? DEFAULT_OPTOUT)
+  writeFileSync(file, draftEdition(res, optedOut))
+  const blog = join(dir, `${res.date}.blog.md`)
+  writeFileSync(blog, blogDraft(res, optedOut))
+  console.log(`wrote draft ${file} and blog draft ${blog}`)
   return 0
 }
 
