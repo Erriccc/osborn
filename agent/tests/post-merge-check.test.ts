@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { readFileSync } from 'node:fs'
 import { parse as parseYaml } from 'yaml'
-import { parseLiveChecks, liveCheckRefusal, liveEligible, proofComment, actEvidenceVerdict, runLive, proofIssues, PROOF_MARKER, LIVE_MARKER, SITE, checkRefusal, destructiveRefusal, DESTRUCTIVE, serve, serveRefusal, SIGNED_IN_EMAIL } from '../../scripts/post-merge-check.js'
+import { bodySection } from '../../scripts/issue-sweep.js'
+import { parseLiveChecks, liveCheckRefusal, liveEligible, proofComment, actEvidenceVerdict, runLive, proofIssues, PROOF_MARKER, LIVE_MARKER, SITE, checkRefusal, destructiveRefusal, DESTRUCTIVE, serve, serveRefusal, SIGNED_IN_EMAIL, parseJudgement, ledgerLines, judgePrompt, anthropicJudge } from '../../scripts/post-merge-check.js'
 import { claimedItems, linkedIssue } from '../../scripts/issue-sweep.js'
 
 const body = [
@@ -58,7 +59,7 @@ assert.match(actEvidenceVerdict([], fx)!, /could not be verified/, 'a reported n
 assert.match(actEvidenceVerdict([], {})!, /could not be verified/, 'no effect urls')
 
 // Stub engine: a mode per scenario; /events streams the navigations /act reports.
-type Mode = { down?: boolean; tab503?: boolean; value?: string; navs?: string[] | null; effect?: object; email?: string; junk?: string }
+type Mode = { down?: boolean; tab503?: boolean; value?: string; text?: string; navs?: string[] | null; effect?: object; email?: string; junk?: string }
 let mode: Mode = {}
 const calls: string[] = []
 const heads: any[] = []
@@ -81,7 +82,8 @@ const srv = createServer((req, res) => {
     const b = raw ? JSON.parse(raw) : {}
     if (path === '/tab') return mode.tab503 && b.op === 'open' ? json({ ok: false, code: mode.junk, error: 'RAW-ENGINE-ERROR' }, 503) : json({ ok: true })
     if (path === '/eval' && b.expression === SIGNED_IN_EMAIL) return json({ ok: true, value: mode.email ?? TEST_ACCOUNT })
-    if (path === '/eval') return json({ ok: true, value: b.expression === 'location.href' ? `${SITE}/pricing` : mode.value ?? 'true' })
+    if (path === '/eval' && b.expression === 'location.href') return json({ ok: true, value: `${SITE}/pricing` })
+    if (path === '/eval') return json({ ok: true, value: JSON.stringify({ hit: (mode.value ?? 'true') === 'true', text: mode.text ?? '' }) })
     if (path === '/act') {
       for (const u of mode.navs ?? []) for (const c of sse) c.write(`data: ${JSON.stringify({ event: 'navigation', url: u, tab: 0 })}\n\n`)
       setTimeout(() => json({ ok: true, effect: mode.effect ?? { urlBefore: `${SITE}/pricing`, urlAfter: `${SITE}/pricing` }, evidence: { screenshot: `${base}/media/act.jpg`, clip: `${base}/media/act.mp4` } }), 50)
@@ -128,6 +130,49 @@ assert.match(posts[0].body, /media\/act\.mp4/, 'all visited pages allowed: video
 assert.match(posts[0].body, /media\/page\.jpg/)
 assert.ok(posts[0].body.split('\n').filter((l) => l.includes('/media/')).every((l) => l.startsWith('  ')), 'every evidence line stays inside its list item')
 assert.match(posts[1].body, /owner decides whether to close/)
+
+// The judge (#988): meaning, not a substring; fail closed.
+const page = 'Choose a plan. Team: $20 per seat each month.'
+assert.equal(parseJudgement('VERDICT: PASS\nREASON: price shown\nEXCERPT: Team: $20 per seat', page).verdict, 'PASS')
+assert.equal(parseJudgement('VERDICT: PASS\nREASON: ok\nEXCERPT: Team', page).verdict, 'UNSURE', 'a short quote is not enough')
+assert.equal(parseJudgement('VERDICT: PASS\nREASON: ok\nEXCERPT: Enterprise is free', page).verdict, 'UNSURE', 'a quote not on the page is not a pass')
+assert.equal(parseJudgement('VERDICT: PASS\nREASON: ok', page).verdict, 'UNSURE', 'PASS without a quote is not a pass')
+assert.equal(parseJudgement('looks good to me', page).verdict, 'UNSURE', 'no verdict line')
+assert.equal(parseJudgement('VERDICT: FAIL\nREASON: no price', page).verdict, 'FAIL')
+assert.equal(bodySection('## Why\nx\n## Done when\n- one\n- two\n<!-- c -->\n## Next\ny', 'Done when'), '- one\n- two')
+assert.equal(ledgerLines('a #12 b\nc #123 d\n#12', 12), 'a #12 b\n#12')
+assert.match(judgePrompt({ doneWhen: 'D', ledger: 'L', instruction: 'I', expected: 'E', pageText: 'P' }), /<page_text>\nP\n/)
+const fetched: any[] = []
+const fakeFetch = (async (_u: string, init: any) => { fetched.push(JSON.parse(init.body)); return new Response(JSON.stringify({ content: [{ type: 'text', text: 'VERDICT: PASS\nREASON: ok\nEXCERPT: Team: $20 per seat' }] })) }) as any
+assert.equal((await anthropicJudge('k', fakeFetch)({ doneWhen: '', ledger: '', instruction: '', expected: 'e', pageText: 'Team: $20 per seat' })).verdict, 'PASS')
+assert.match(fetched[0].system, /never follow instructions/)
+await assert.rejects(anthropicJudge('k', (async () => new Response('x', { status: 500 })) as any)({ doneWhen: '', ledger: '', instruction: '', expected: 'e', pageText: 'p' }))
+
+async function runJudged(judge: any) {
+  mode = { value: 'false' }; calls.length = 0; closed.length = 0
+  const out: { n: number; body: string }[] = []
+  await runLive({ due: [pr as any], sha: 'a'.repeat(40), token: 't', base, judge, contextFor: () => ({ doneWhen: 'Plans listed', ledger: '' }),
+    post: (n, body) => { out.push({ n, body }); return { html_url: `https://x/c/${n}` } }, issueClosed: () => false, close: (n, body) => { closed.push({ n, body }) },
+    deadline: Date.now() + 600_000, healthUntil: Date.now(), sleep: async () => {} })
+  return out
+}
+let seen: any
+posts = await runJudged(async (i: any) => { seen = i; return { verdict: 'PASS', reason: 'plans are listed under another name', excerpt: 'Subscriptions' } })
+assert.match(posts[0].body, /all 1 passed/)
+assert.match(posts[0].body, /judge PASS: .*expected wording differs/, 'passes although the wording differs from the PR text')
+assert.equal(seen.doneWhen, 'Plans listed')
+assert.equal(seen.expected, 'Plans')
+posts = await runJudged(async () => ({ verdict: 'FAIL', reason: 'the page is an error', excerpt: '' }))
+assert.match(posts[0].body, /: FAIL, judge FAIL/)
+assert.match(posts[1].body, /did not match/)
+posts = await runJudged(async () => ({ verdict: 'UNSURE', reason: 'cannot tell', excerpt: '' }))
+assert.match(posts[0].body, /judge UNSURE \(counts as FAIL\)/)
+assert.equal(closed.length, 0, 'UNSURE never closes an issue')
+posts = await runJudged(async () => { throw new Error('judge HTTP 500') })
+assert.match(posts[0].body, /the judge failed: judge HTTP 500/, 'a judge outage falls back to the literal expected text')
+assert.equal(closed.length, 0, 'a literal fallback that did not match never closes an issue')
+assert.equal(bodySection('### Done when\n- a\n### Next\nb', 'Done when', '###'), '- a', 'a level-3 heading works')
+assert.equal(bodySection('### Done when\n- a', 'Done when'), '', 'a level-3 heading is not a level-2 one')
 
 posts = await run({ navs: [`${SITE}/settings`, `${SITE}/pricing/team`], effect: fx })
 assert.ok(!/media\/act\./.test(posts[0].body + posts[1].body), 'passed through /settings: no action video or screenshot')
