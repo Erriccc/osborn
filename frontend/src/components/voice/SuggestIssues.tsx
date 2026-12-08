@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react'
 import { HEADER_TAP_TARGET } from '../LogsDrawer'
 import { CHIP_CLASS } from './ApprovalPicker'
-import { usePanelExclusive, useViewportClamp } from './shared'
+import { usePanelExclusive, useEscapeClose, useViewportClamp } from './shared'
 
 // "Suggest issues" (#575): the streamer picks the moment; the agent matches the recent talk to open
 // issues and PRs that need help. Modelled on the Activity row's mode chips (ApprovalPicker) with a small
@@ -37,12 +37,7 @@ export function SuggestIssues({ onAsk, cards, busy, defaultOpen = false }: { onA
   const [topic, setTopic] = useState('')
   usePanelExclusive('suggest-issues', open, setOpen)
   const popRef = useViewportClamp(open)
-  useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [open])
+  useEscapeClose(open, setOpen)
   const empty = !!cards && cards.ok && !cards.author.length && !cards.review.length
   return (
     <div className="relative shrink-0 flex items-center">

@@ -100,7 +100,7 @@ import { synthMeetingAudio, selectMeetingTtsProviders, isSonioxLimit } from './m
 import { MeetingTranscriptPoller } from './meeting-transcript-poller.js'
 import { envFlagOn, envWholeNumber, missingRequiredEnv, parseAecWarmupMs, parseInterruptionMode } from './env-keys.js'
 import { requestPhoneCall } from './phone-call-out.js'
-import { suggestFromTalk } from './attention-source.js'
+import { suggestFromTalk, attentionCards } from './attention-source.js'
 import { armPermissionPush, handleWatchAck, setWatchResultHandler, osbornFrontendUrl, notifyPhone, isWatchBridgeEnabled, phonePushPending, settlePermissionPush } from './pushover.js'
 import { startWatchGateway } from './watch-gateway.js'
 import { noiseGate, isShhCue } from './noise-gate.js'
@@ -7775,7 +7775,7 @@ async function main() {
           await sendToFrontend({ type: 'approval_mode', mode: approvalMode, error: 'Another device controls this session' }, participant.identity)
         }
         if (data.type === 'attention_suggest' && participant?.identity) {
-          await sendToFrontend({ type: 'attention_cards', ok: false, author: [], review: [], notes: ['Another device controls this session'], id: data.id }, participant.identity)
+          await sendToFrontend(attentionCards(data.id, { notes: ['Another device controls this session'] }), participant.identity)
         }
         return
       }
@@ -8117,7 +8117,7 @@ async function main() {
       else if (data.type === 'attention_suggest') {
         // Attention funding (#575): only when the streamer asks, never on a timer. The card
         // answers with the text it was sent matched to open issues that need help.
-        const cards = (r: Record<string, unknown>) => sendToFrontend({ type: 'attention_cards', ok: false, author: [], review: [], notes: [], id: data.id, ...r }, opts.sender)
+        const cards = (r: Parameters<typeof attentionCards>[1]) => sendToFrontend(attentionCards(data.id, r), opts.sender)
         try {
           const topic = typeof data.topic === 'string' ? data.topic.trim().slice(0, 200) : ''
           const talk = typeof data.text === 'string' ? data.text.slice(0, 4000) : ''

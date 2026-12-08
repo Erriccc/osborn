@@ -77,6 +77,16 @@ export const PANEL_ANCHORED =
   'sm:right-0 sm:top-full sm:mt-2 sm:max-h-none sm:w-[min(26rem,calc(100vw-1.5rem))] sm:rounded-xl sm:pb-0'
 
 // ── Header-panel mutual exclusion ────────────────────────────────────────
+// Esc closes an open popover (outside-click is handled by each one's backdrop).
+export function useEscapeClose(open: boolean, setOpen: (v: boolean) => void) {
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open, setOpen])
+}
+
 // Each header dropdown (History, Agents, Skills, Instances, More, Meeting) owns
 // its own open-state. Without coordination they STACK and overlap, and once
 // stacked a backdrop sits over the triggers so re-click and Escape can't close

@@ -95,3 +95,8 @@ export async function suggestFromTalk(talk: string, topic: string, opts: { gh?: 
   const result = matchTranscript(talk, candidates, { optedOut })
   return { result, notes }
 }
+
+// The `attention_cards` reply (#575): a refusal or an error is the empty shape plus its notes.
+export function attentionCards(id: unknown, r: { ok?: boolean; author?: unknown[]; review?: unknown[]; notes?: string[] } = {}) {
+  return { type: 'attention_cards', ok: false, author: [], review: [], notes: [], id, ...r }
+}

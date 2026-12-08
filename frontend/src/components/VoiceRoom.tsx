@@ -32,7 +32,7 @@ import { agentReadUrl } from '@/lib/agent-read'
 import { useHeaderPanel } from '@/lib/use-header-panel'
 import { useChatSession, type ChatHandle } from './ChatSessionProvider'
 import { useSearchParams } from 'next/navigation'
-import { usePanelExclusive, useViewportClamp, addTimeTag, formatElapsed, toolMetaFromEvent, toolTarget, completeToolRow, type ToolMeta, type ChatMessage, type CompactionMarker, type StewardVerdict, type StewardGateRecord, type SidecarRecord, agentResultRow, stewardGateLine, stewardGateRow, type SpeakingChunk, type SessionInfo, type SlotInfo, type GeneratedFile } from './voice/shared'
+import { usePanelExclusive, useEscapeClose, useViewportClamp, addTimeTag, formatElapsed, toolMetaFromEvent, toolTarget, completeToolRow, type ToolMeta, type ChatMessage, type CompactionMarker, type StewardVerdict, type StewardGateRecord, type SidecarRecord, agentResultRow, stewardGateLine, stewardGateRow, type SpeakingChunk, type SessionInfo, type SlotInfo, type GeneratedFile } from './voice/shared'
 import { MicLevelStrip, StatusIndicator, VoiceVisualizer } from './voice/OrbStatus'
 import { MIC_LEVEL_INTERVAL_MS, publishMicLevel, pulseGotIt } from '@/lib/mic-level'
 import { MicBanner } from './voice/MicBanner'
@@ -91,12 +91,7 @@ function AudioPopover({ disabled }: { disabled?: boolean }) {
   const [open, setOpen] = useState(false)
   usePanelExclusive('audio', open, setOpen)
   const popRef = useViewportClamp(open)
-  useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [open])
+  useEscapeClose(open, setOpen)
 
   return (
     <div className="relative">
@@ -3473,7 +3468,7 @@ function VoiceRoomInner({
     attentionTimerRef.current = setTimeout(() => {  // an older agent never answers
       setAttentionBusy(false)
       setAttentionCards({ ok: false, author: [], review: [], notes: ['No answer from the agent.'] })
-    }, 20000)
+    }, 90000)  // a cache-cold match makes several GitHub calls, up to 15 s each
   }, [sendToAgent])
 
   const handlePermissionResponse = useCallback((response: 'allow' | 'deny' | 'always_allow') => {
