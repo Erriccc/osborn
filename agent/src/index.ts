@@ -395,6 +395,8 @@ let canvasTokenHook: (() => Promise<{ token: string; url: string; room: string }
 let canvasKey: string | null = null
 // The live project folder (set in main), for routes that act on the focused project (#685).
 let projectDirHook: (() => string) | null = null
+// GitHub webhook ping (#993): true when the live session's project files to that repo and a founder read was started.
+let founderNudgeHook: ((repo: string) => boolean) | null = null
 /** Whether the project files to GitHub and where: the follow-through route's own target (`filingRepo`). */
 const filingState = (cwd: string) => {
   const offer = filingOffer(cwd)
@@ -558,7 +560,7 @@ function parseDevSubdomainPort(req: { headers: { host?: string; 'fly-replay-src'
 // Route prefixes that belong to the agent itself. The proxy fall-through checks
 // this list FIRST so it never intercepts an agent API path.
 const AGENT_ROUTE_PREFIXES = [
-  '/health', '/sessions', '/skills', '/agents', '/store', '/canvas', '/canvas-token', '/view-token',
+  '/health', '/founder-nudge', '/sessions', '/skills', '/agents', '/store', '/canvas', '/canvas-token', '/view-token',
   '/canvas-stream', '/events', '/room-code', '/connect-room', '/leave-room',
   '/report-bug', '/restart', '/tts', '/noise-cancel', '/webhook', '/sessions/export',
   '/sessions/import', '/sessions/manifest',
@@ -1435,6 +1437,21 @@ function startApiServer(workingDir: string, port: number): void {
             res.writeHead(500, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'turn failed' }))
           }
         })()
+      })
+      return
+    }
+
+    // POST /founder-nudge {repo} -> {nudged}: the website's GitHub webhook says that repo changed (#993). A trigger only:
+    // the agent re-reads the founder queue itself. Owner's Bearer only; no event text is accepted.
+    if (req.method === 'POST' && url.pathname === '/founder-nudge') {
+      if (!syncToken || !bearerOk) { res.writeHead(401, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Unauthorized' })); return }
+      let body = ''
+      req.on('data', (chunk: Buffer) => { if (body.length < 2000) body += chunk.toString() })
+      req.on('end', () => {
+        let repo = ''
+        try { repo = String(JSON.parse(body || '{}').repo ?? '') } catch { /* below */ }
+        if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) { res.writeHead(400, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'repo required' })); return }
+        res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ nudged: founderNudgeHook?.(repo) ?? false }))
       })
       return
     }
@@ -3723,10 +3740,11 @@ async function main() {
   const founderAnswers = new FounderAnswers(
     { list: async (s) => founderClient()?.list(s) ?? null, answer: async (n, t) => founderClient()?.answer(n, t) ?? null },
     () => founderItems)
-  async function surfaceFounderQueue(): Promise<void> {
+  // `nudged` (a webhook ping, #993) skips the 10-minute gap only; every other gate stays.
+  async function surfaceFounderQueue(nudged = false): Promise<void> {
     try {
       const now = Date.now()
-      if (!hubIdle() || now - founderLastAt < FOUNDER_GAP_MS || inPhoneRoom()) return
+      if (!hubIdle() || (!nudged && now - founderLastAt < FOUNDER_GAP_MS) || inPhoneRoom()) return
       if ((noticeTimes.length && now - noticeTimes[noticeTimes.length - 1] < NOTICE_GAP_MS) || now - lastUnheardAt < NOTICE_GAP_MS) return
       if (process.env.OSBORN_FOUNDER_QUEUE === 'off') return
       const client = founderClient()
@@ -3746,6 +3764,12 @@ async function main() {
     } catch (err) { console.warn(`⚠️ Founder queue surfacing failed: ${(err as Error).message}`) }
   }
   setInterval(() => { void surfaceFounderQueue() }, 30_000).unref()
+  founderNudgeHook = (repo) => {
+    const cwd = (currentLLM as any)?.workingDirectory as string | undefined
+    if (!cwd || process.env.OSBORN_FOUNDER_QUEUE === 'off' || projectRepo(cwd)?.toLowerCase() !== repo.toLowerCase()) return false
+    void surfaceFounderQueue(true)
+    return true
+  }
   const hubTools = () => ({ ...dispatchServers(dispatchByName)(), ...founderServers(founderAnswers)() })
 
   // Backlog loop (#462), opt-in: OSBORN_BACKLOG_LOOP=on AND approval mode allow-all (the user already let tools run
