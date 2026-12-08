@@ -36,14 +36,14 @@ const clean = (s: string, max = MAX_LINE): string => {
   const t = redactSecrets(String(s || '')).replace(/\s+/g, ' ').trim()
   return t.length > max ? t.slice(0, max - 1) + '…' : t
 }
-const bullet = (l: string): string => l.replace(/^\s*(?:[-*•]|\d+[.)])\s*(?:\[[ xX]\]\s*)?/, '')
+export const bullet = (l: string): string => l.replace(/^\s*(?:[-*•]|\d+[.)])\s*(?:\[[ xX]\]\s*)?/, '')
 
 /** Section name → its lines (the text after the heading on its own line comes first). */
-function sections(msg: string): Map<string, string[]> {
+export function sections(msg: string, headingRe: RegExp = HEADING_RE): Map<string, string[]> {
   const out = new Map<string, string[]>()
   let cur: string[] | null = null
   for (const line of String(msg || '').split('\n')) {
-    const m = HEADING_RE.exec(line)
+    const m = headingRe.exec(line)
     if (m) {
       cur = []
       out.set(m[1].toUpperCase(), cur)

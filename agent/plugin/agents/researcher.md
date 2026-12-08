@@ -29,6 +29,14 @@ Structured findings with specifics:
 - Direct quotes from documentation or web sources
 - What you looked for but did NOT find (negative results matter)
 
+### Durable findings
+Only when the answer outlasts this conversation (competitor map, price ladder, legal check, design comparison), end the return with a trailing block, nothing after it:
+FINDING: <title>
+SOURCES:
+<one URL or path per line>
+PRIVATE: <optional: what must stay out of the repo>
+Quick lookups must not include it. Never put secrets in it.
+
 ## What NOT to do
 - Do NOT make recommendations or decisions — just surface facts
 - Do NOT edit or write any files
