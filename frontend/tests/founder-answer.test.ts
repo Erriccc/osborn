@@ -19,30 +19,33 @@ globalThis.fetch = (async (url: string, init: any) => {
   return new Response('{}', { status: 200 })
 }) as typeof fetch
 
-// no token at all: refused with a reason, nothing posted
-resetAppTokenCache()
-let r = await postFounderAnswer('o/r', 612, 'use option B')
-assert.equal(r.ok, false)
-assert.equal(calls.length, 0)
+async function main() {
+  // no token at all: refused with a reason, nothing posted
+  resetAppTokenCache()
+  let r = await postFounderAnswer('o/r', 612, 'use option B')
+  assert.equal(r.ok, false)
+  assert.equal(calls.length, 0)
 
-// App credentials only: the comment and the label removal go out with the installation token, flagged asBot
-process.env.LOOP_APP_CLIENT_ID = 'Iv1.abc'
-process.env.LOOP_APP_PRIVATE_KEY = privateKey
-resetAppTokenCache()
-r = await postFounderAnswer('o/r', 612, 'use option B')
-assert.deepEqual(r.ok && { url: r.url, labelRemoved: r.labelRemoved, asBot: r.asBot }, { url: 'https://github.com/o/r/issues/612#issuecomment-1', labelRemoved: true, asBot: true })
-const post = calls.find((c) => c.url.endsWith('/issues/612/comments'))!
-assert.equal(post.method, 'POST')
-assert.equal(post.auth, 'Bearer ghs_app')
-assert.equal(JSON.parse(post.body!).body, '/agent use option B')
-assert.ok(calls.some((c) => c.method === 'DELETE' && c.url.includes('/issues/612/labels/')))
+  // App credentials only: the comment and the label removal go out with the installation token, flagged asBot
+  process.env.LOOP_APP_CLIENT_ID = 'Iv1.abc'
+  process.env.LOOP_APP_PRIVATE_KEY = privateKey
+  resetAppTokenCache()
+  r = await postFounderAnswer('o/r', 612, 'use option B')
+  assert.deepEqual(r.ok && { url: r.url, labelRemoved: r.labelRemoved, asBot: r.asBot }, { url: 'https://github.com/o/r/issues/612#issuecomment-1', labelRemoved: true, asBot: true })
+  const post = calls.find((c) => c.url.endsWith('/issues/612/comments'))!
+  assert.equal(post.method, 'POST')
+  assert.equal(post.auth, 'Bearer ghs_app')
+  assert.equal(JSON.parse(post.body!).body, '/agent use option B')
+  assert.ok(calls.some((c) => c.method === 'DELETE' && c.url.includes('/issues/612/labels/')))
 
-// an explicit token wins and posts as the owner
-process.env.GITHUB_TOKEN = 'ghp_owner'
-calls.length = 0
-r = await postFounderAnswer('o/r', 612, 'x')
-assert.equal(r.ok && r.asBot, false)
-assert.equal(calls.find((c) => c.url.endsWith('/comments'))!.auth, 'Bearer ghp_owner')
+  // an explicit token wins and posts as the owner
+  process.env.GITHUB_TOKEN = 'ghp_owner'
+  calls.length = 0
+  r = await postFounderAnswer('o/r', 612, 'x')
+  assert.equal(r.ok && r.asBot, false)
+  assert.equal(calls.find((c) => c.url.endsWith('/comments'))!.auth, 'Bearer ghp_owner')
 
-globalThis.fetch = realFetch
-console.log('founder-answer: passed')
+  globalThis.fetch = realFetch
+  console.log('founder-answer: passed')
+}
+main().catch((e) => { console.error(e); process.exit(1) })
