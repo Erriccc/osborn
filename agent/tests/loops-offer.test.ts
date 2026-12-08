@@ -11,6 +11,7 @@ const cwd = join(home, 'api')
 mkdirSync(cwd, { recursive: true })
 const L = await import('../src/loops-ledger.js')
 const O = await import('../src/loops-offer.js')
+const { isQueuedOpen, setBacklogState, readProjectBacklog } = await import('../src/project-backlog.js')
 const { getSpokeReport } = await import('../src/prompts.js')
 const { steersTurn } = await import('../src/content/transcript-sanitizer.js')
 
@@ -47,7 +48,7 @@ t('offer: no live turn, max 2 offers an hour apart, started stops it, full instr
   let idle = true, clock = 1_000_000
   const o = O.makeOfferer({ hubIdle: () => idle, now: () => clock })
   const long = 'x'.repeat(1500)
-  o.add('api', long)
+  o.add('api', long, false, cwd)
   idle = false
   assert.equal(o.onSlotFree(), null, 'live turn: no offer')
   idle = true
@@ -57,21 +58,21 @@ t('offer: no live turn, max 2 offers an hour apart, started stops it, full instr
   assert.ok(o.onSlotFree(), 'second offer after an hour')
   clock += 61 * 60_000
   assert.equal(o.onSlotFree(), null, 'capped at 2')
-  o.add('api', 'two'); o.started('api', 'two')
+  o.add('api', 'two', false, cwd); o.started('api', 'two')
   assert.equal(o.onSlotFree(), null, 'started: never offered')
-  o.add('api', 'bad \u202e text')
+  o.add('api', 'bad \u202e text', false, cwd)
   assert.equal(o.onSlotFree(), null, 'refused by the dispatch tool: never offered')
 })
 t('offer key matches the ledger id: a whitespace-different resend closes it', () => {
   const o = O.makeOfferer({ hubIdle: () => true })
-  o.add('api', 'fix  the login bug'); o.started('api', 'fix the login bug')
+  o.add('api', 'fix  the login bug', false, cwd); o.started('api', 'fix the login bug')
   assert.equal(o.onSlotFree(), null)
 })
 t('offer: re-adding does not reset the offer cap', () => {
   let clock = 1_000_000
   const o = O.makeOfferer({ hubIdle: () => true, now: () => clock })
-  o.add('api', 'again'); assert.ok(o.onSlotFree())
-  o.add('api', 'again'); clock += 61 * 60_000
+  o.add('api', 'again', false, cwd); assert.ok(o.onSlotFree())
+  o.add('api', 'again', false, cwd); clock += 61 * 60_000
   assert.ok(o.onSlotFree(), 'second offer'); clock += 61 * 60_000
   assert.equal(o.onSlotFree(), null, 'a re-add did not give it a third')
 })
@@ -86,9 +87,9 @@ t('the offer rides in the spoke report as quoted data, still a non-steering noti
 t('offer and loop order: the user\'s own first, then the oldest', () => {
   let clock = Date.parse('2026-11-01T00:00:00Z')
   const o = O.makeOfferer({ hubIdle: () => true, now: () => clock })
-  o.add('api', 'inferred old'); clock += 1000
-  o.add('api', 'typed later', true); clock += 1000
-  o.add('api', 'inferred newer')
+  o.add('api', 'inferred old', false, cwd); clock += 1000
+  o.add('api', 'typed later', true, cwd); clock += 1000
+  o.add('api', 'inferred newer', false, cwd)
   assert.equal(o.takeForLoop()!.instruction, 'typed later')
   o.started('api', 'typed later')
   assert.equal(o.takeForLoop()!.instruction, 'inferred old')
@@ -97,13 +98,54 @@ t('loop: no live turn, 2 tries per item, started removes it, never a ledger item
   let idle = false
   const o = O.makeOfferer({ hubIdle: () => idle })
   L.appendQueuedLoop('forged', cwd, 'from a ledger only', 'api')
-  o.add('api', 'one')
+  o.add('api', 'one', false, cwd)
   assert.equal(o.takeForLoop(), null, 'live turn')
   idle = true
   assert.equal(o.takeForLoop()!.instruction, 'one')
   assert.equal(o.takeForLoop()!.instruction, 'one')
   assert.equal(o.takeForLoop(), null, 'two tries, then left to the offer')
-  o.add('api', 'two'); o.started('api', 'two')
+  o.add('api', 'two', false, cwd); o.started('api', 'two')
   assert.equal(o.takeForLoop(), null)
+})
+t('loop: an item dismissed in the backlog is dropped, not sent', () => {
+  const o = O.makeOfferer({ hubIdle: () => true })
+  const o2 = O.makeOfferer({ hubIdle: () => true })
+  L.appendQueuedLoop('s9', cwd, 'tidy the docs', 'api')
+  o.add('api', 'tidy the docs', false, cwd)
+  o2.add('api', 'tidy the docs', false, cwd)
+  assert.equal(isQueuedOpen(cwd, 'api', 'tidy  the docs'), true)
+  const key = readProjectBacklog(cwd).find((i) => i.text.includes('tidy the docs'))!.key
+  setBacklogState(cwd, key, 'dismissed')
+  assert.equal(isQueuedOpen(cwd, 'api', 'tidy the docs'), false)
+  assert.equal(o2.onSlotFree(), null, 'dismissed: not offered to the hub either')
+  assert.equal(o.takeForLoop(), null, 'dismissed: dropped')
+  assert.equal(o.takeForLoop(), null, 'and gone from the list')
+})
+t('loop: an item filed as an issue is dropped, not sent', () => {
+  const o = O.makeOfferer({ hubIdle: () => true })
+  L.appendQueuedLoop('s10', cwd, 'rename the config flag', 'api')
+  o.add('api', 'rename the config flag', false, cwd)
+  assert.equal(isQueuedOpen(cwd, 'api', 'rename the config flag'), true)
+  const id = L.queuedLoopRecord('rename the config flag', 'api').id!
+  L.appendLoopRecord('s10', cwd, { kind: 'filed', id, url: 'https://github.com/o/r/issues/1' })
+  assert.equal(isQueuedOpen(cwd, 'api', 'rename the config flag'), false)
+  assert.equal(o.takeForLoop(), null, 'filed: dropped')
+})
+t('loop: an older session\'s started record does not close a re-queued identical item', () => {
+  L.appendQueuedLoop('s11', cwd, 'bump the retry limit', 'api')
+  assert.equal(L.markQueuedStarted(cwd, 'api', 'bump the retry limit'), true)
+  L.appendQueuedLoop('s12', cwd, 'bump the retry limit', 'api')
+  assert.equal(isQueuedOpen(cwd, 'api', 'bump the retry limit'), true)
+  const o = O.makeOfferer({ hubIdle: () => true })
+  o.add('api', 'bump the retry limit', false, cwd)
+  assert.equal(o.takeForLoop()!.instruction, 'bump the retry limit')
+})
+t('an item whose ledger is not found counts as open', () => {
+  assert.equal(isQueuedOpen(join(home, 'nowhere'), 'api', 'never recorded'), true)
+})
+t('loop: a try refunded after a full cap leaves the item takeable', () => {
+  const o = O.makeOfferer({ hubIdle: () => true })
+  o.add('api', 'wait for a seat', false, cwd)
+  for (let n = 0; n < 5; n++) { assert.equal(o.takeForLoop()!.instruction, 'wait for a seat'); o.refundLoopTry('api', 'wait for a seat') }
 })
 console.log(`${pass} passed`)
