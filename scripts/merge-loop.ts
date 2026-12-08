@@ -4,8 +4,8 @@ import { jsonMarker, readJsonMarker } from './gh-batch.js'
 
 /** Newest check run per name, then commit statuses (same rule as issue-sweep's checkStates, kept here so this file has no cycle). */
 const PASS = new Set(['success', 'neutral', 'skipped'])
-/** agent-review's commit status is a clean pass: success, not "not an agent PR", and no non-blocking findings listed (scripts/agent-review.py; the PR stays a draft until they are handled). One owner for merge-loop and issue-sweep. */
-export const reviewPassedClean = (statuses: any[] = []) => {
+/** agent-review's commit status is a clean pass: success, not "not an agent PR", and no non-blocking findings listed (scripts/agent-review.py; the PR stays a draft until they are handled). */
+const reviewPassedClean = (statuses: any[] = []) => {
   const r = statuses.find((s) => s.context === 'agent-review')
   return !!r && r.state === 'success' && r.description !== 'not an agent PR' && !/finding\(s\)$/.test(r.description ?? '')
 }

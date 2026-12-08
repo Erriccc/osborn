@@ -3,6 +3,7 @@
 // after the review change merged, no agent PR has more than one flip. Re-run: `npx tsx scripts/flip-check.ts [hours]`
 // (needs `gh` and a checkout with origin; reads PRs on auto/* branches or with an owner /agent comment pushed in the window).
 import { execFileSync } from 'node:child_process'
+import { OWNER } from './issue-sweep.js'
 
 export type Commit = { sha: string; subject: string; added: string[]; removed: string[] }
 export type Flip = { sha: string; subject: string; why: string }
@@ -26,7 +27,6 @@ export function flipsInPr(commits: Commit[]): Flip[] {
 }
 
 const sh = (cmd: string, args: string[]) => execFileSync(cmd, args, { encoding: 'utf8', maxBuffer: 1 << 28 })
-import { OWNER } from './issue-sweep.js'
 
 function readCommit(sha: string): Commit {
   const out = sh('git', ['show', '--no-color', '--format=%s', '--unified=0', sha]).split('\n')

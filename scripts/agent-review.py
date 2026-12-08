@@ -17,7 +17,7 @@ import json, os, re, sys
 
 TAG = re.compile(r"\s*\[(BLOCKER|MAJOR|MINOR|NIT|SETTLED)\]", re.I)
 LINE = re.compile(r"^\s*(?:[-*]\s*(?:\[.\]\s*)?)?(Decisions made|SETTLED)\s*:\s*(.+)$", re.I)
-TRUSTED_BOTS = ("github-actions[bot]",)  # only our own review comments carry SETTLED: lines; the issue agent's identity is not trusted
+TRUSTED_BOTS = ("github-actions[bot]",)  # the issue agent can post as this bot, so only its agent-review comments count, and only their SETTLED: lines
 MAX_SETTLED, MAX_LEN = 40, 300
 
 
@@ -32,19 +32,20 @@ def collect_settled(comments, owner):
         text = one_line(text)
         if text and not any(o["text"] == text for o in out):
             out.append({"src": src, "text": text})
-    def lines(text, trusted):
+    def lines(text, settled_only):
         for ln in str(text or "").splitlines():
             m = LINE.match(ln)
-            if m and trusted:
-                add("settled" if m.group(1).lower() == "settled" else "decision", m.group(2))
+            if not m or (settled_only and m.group(1).lower() != "settled"):
+                continue
+            add("settled" if m.group(1).lower() == "settled" else "decision", m.group(2))
     for c in comments:
         user, text = c.get("user", ""), str(c.get("body", ""))
         if user == owner:
             if text.lstrip().startswith("/agent"):
                 add("owner", text.lstrip()[len("/agent"):])
-            lines(text, True)
-        elif user in TRUSTED_BOTS:
-            lines(text, True)
+            lines(text, False)
+        elif user in TRUSTED_BOTS and text.startswith("<!-- agent-review -->"):
+            lines(text, True)  # a bot never states a decision: only its own review comment's SETTLED: lines, as context
     return out[-MAX_SETTLED:]
 
 

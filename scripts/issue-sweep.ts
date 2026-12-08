@@ -642,7 +642,7 @@ export const failingChecks = (st: Record<string, string>) => Object.keys(st).fil
 /** The main ruleset's required checks all pass; with none required, every check passes (no checks at all counts as green). */
 export const checksGreen = (st: Record<string, string>, required: string[] = []) =>
   required.length ? required.every((c) => st[c] === 'pass') : Object.values(st).every((v) => v === 'pass')
-/** agent-review reviewed it as an agent PR (not the "not an agent PR" pass); MINOR-only findings still count, the PR stays a draft. */
+/** agent-review reviewed it as an agent PR (not the "not an agent PR" pass); non-blocking findings still count, the PR stays a draft. */
 const reviewedAsAgentPr = (statuses: any[] = []) => !statuses.some((s) => s.context === 'agent-review' && s.description === 'not an agent PR')
 /** agent-review passed as a review on the head and every other check passed (the wrap-up's bar). */
 const reviewedGreen = (checkRuns: any[] = [], statuses: any[] = []) => {

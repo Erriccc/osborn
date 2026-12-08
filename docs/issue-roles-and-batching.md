@@ -41,7 +41,7 @@ Proposed rules for sharing it across repos (#372):
 - Findings are `BLOCKER`, `MAJOR` or `MINOR`. Only open BLOCKER findings go into Not done; MAJOR and MINOR are notes (the PR stays a draft listing them).
 - A red check starts an automatic fix run (`agent-ci-retry.yml`), which continues while each run pushes a new commit. A run that pushes nothing stops and asks the owner.
 - A reviewer raises a SETTLED finding again only with new evidence. Rounds after the first review only the new commits. Two passes in a row raising the same findings stop the loop and put the disputed point to the owner as a "Question for owner:".
-- Only BLOCKER (and untagged or security) findings block (#1010); MAJOR, MINOR and NIT are notes: the PR is pushed as a draft with them listed. Settled items (owner `/agent` decisions, `Decisions made:`, earlier SETTLED lines) are given to every pass and never re-raised.
+- Only BLOCKER (and untagged or security) findings block (#1010); MAJOR, MINOR and NIT are notes: the PR is pushed as a draft with them listed. Settled items (owner `/agent` decisions, `Decisions made:` lines in the owner's own comments, earlier SETTLED lines) are given to every pass and never re-raised.
 - A PR idle 24h and in conflict is redone on fresh main (`Rework`).
 
 Proposed additions, none needed to start:
