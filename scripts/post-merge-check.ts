@@ -4,7 +4,7 @@
 //   --proof <pr>   merged agent PR (auto/* branch): one "Prove on live" checklist comment on the PR.
 //   --live <sha>   after a website deploy of <sha>: run each merged PR's `Live check:` lines on the
 //                  hosted browser engine and post the evidence on the PR and its issue. When every line
-//                  passed, it closes each open issue the PR names as `Closes on proof: #N` (proof, not a model).
+//                  passed, it closes each open issue the PR names as `Closes on proof: #N` (a judge model, when ANTHROPIC_API_KEY is set, only decides each line).
 //   --serve <port> --driver <issue or PR>   loopback helper for an issue-agent run: the engine token and test account email on stdin,
 //                  one route, POST /check {path, instruction, expected}, answered {kind, reason, evidence}.
 import { readFileSync } from 'node:fs'
