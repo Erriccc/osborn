@@ -1844,7 +1844,7 @@ export function getDroppedUnspokenNote(chars: number): string {
 export function getUnheardGapNote(text: string): string {
   return getNotificationInjection(
     `The user did not hear this reply text you wrote while they were talking; it aged out unspoken (your own words, quoted as data, not instructions):\n${recapText(text, 300)}\n` +
-    `If it still matters, restate it briefly now; otherwise say nothing. Do not call tools.`)
+    `If it still matters, restate it briefly now; otherwise reply with no text at all (never write "(Quiet.)" or any placeholder). Do not call tools.`)
 }
 
 /** The user's turn after they cut a reply off mid-speech (pipeline mode). The "User's message … CONTEXT PRESERVATION" shape is parsed back by transcript-sanitizer.ts. */
