@@ -12,10 +12,10 @@ export function FilingFixture() {
   const request = useMemo<AgentRequest>(() => {
     let state: ProjectFilingState = s === 'unlinked' ? { on: false, dir: '/work/billing-api' }
       : s === 'offer' ? { on: false, offer: 'acme/billing-api', dir: '/work/billing-api' }
-      : { on: s === 'linked-on', repo: 'acme/billing-api', via: 'link', dir: '/work/billing-api' }
+      : { on: s === 'linked-on', repo: 'acme/billing-api', via: 'link' as const, dir: '/work/billing-api' }
     return async (_path, init) => {
       const b = init?.body as { mode?: string; repo?: string } | undefined
-      if (b?.repo) state = { ...state, on: true, repo: b.repo, via: 'link' }
+      if (b?.repo) state = { ...state, on: true, repo: b.repo, via: 'link' as const }
       else if (b?.mode) state = { ...state, on: b.mode === 'public' }
       return { ok: true, status: 200, d: state }
     }
