@@ -20,8 +20,7 @@ import { EventEmitter } from 'events'
 import { markChat } from './turn-timing.js'
 import { wasCut } from './stale-turn.js'
 import { speechTimeline, speechTimelineHold, truncatedInput } from './speech-timeline.js'
-import { attention } from './attention.js'
-import { getContinuationNote, getTruncatedInputNote, getVisibleContentNote, getInterruptedNote, getSuppressedNote } from './prompts.js'
+import { getContinuationNote, getTruncatedInputNote, getInterruptedNote, getSuppressedNote } from './prompts.js'
 
 // Bypass marker for gate-approved contexts: the deferred gate stream re-enters
 // chat() with the SAME chatCtx after a forward verdict; the marker makes the
@@ -498,9 +497,6 @@ export class PipelineDirectLLM extends llm.LLM {
       console.log(`🧩 [pipeline] user kept talking after the previous turn started (${Math.round(continued.continuedAfterMs / 1000)}s)`)
       ctxForClaude = withNotePrepended(ctxForClaude, getContinuationNote(continued.continuedAfterMs))
     }
-
-    const onScreen = userTurn ? attention.visibleSummary() : null
-    if (onScreen) ctxForClaude = withNotePrepended(ctxForClaude, getVisibleContentNote(onScreen))
 
     const cutOff = userTurn && !continued && speechTimelineHold()
       ? truncatedInput(userText, wasCut(interruptCtx)) : null

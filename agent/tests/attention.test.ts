@@ -10,23 +10,16 @@ process.env.CLAUDE_CONFIG_DIR = join(home, '.claude')
 delete process.env.OSBORN_SPEECH_TIMELINE_HOLD
 
 const { AttentionState, parseAttention, ATTENTION_TTL_MS } = await import('../src/attention.js')
-const { getVisibleContentNote } = await import('../src/prompts.js')
-const { CONTROL_MESSAGE_TYPES } = await import('../src/data-sender-auth.js')
 
-// parse: bad input refused, summary cleaned and clipped
+// parse: bad input refused
 assert.equal(parseAttention(null), null)
 assert.equal(parseAttention({ kind: 'audio', state: 'playing' }), null)
+assert.equal(parseAttention({ kind: 'deck', state: 'playing' }), null)
 assert.equal(parseAttention({ kind: 'video', state: 'rewinding' }), null)
-assert.deepEqual(parseAttention({ kind: 'video', state: 'playing' }), { kind: 'video', state: 'playing' })
-assert.equal(parseAttention({ kind: 'deck', state: 'paused', summary: 'abc' })!.summary, 'abc')
-assert.equal(parseAttention({ kind: 'deck', state: 'paused', summary: 'x'.repeat(5000) })!.summary!.length, 600)
+assert.deepEqual(parseAttention({ kind: 'video', state: 'playing', summary: 'x' }), { kind: 'video', state: 'playing' })
 
-// no signal: nothing held, nothing on screen
-{
-  const a = new AttentionState()
-  assert.equal(a.holding(1000), false)
-  assert.equal(a.visibleSummary(1000), null)
-}
+// no signal: nothing held
+assert.equal(new AttentionState().holding(1000), false)
 
 // a video plays: hold; it stops: released (set returns true so the replay arms)
 {
@@ -46,30 +39,25 @@ assert.equal(parseAttention({ kind: 'deck', state: 'paused', summary: 'x'.repeat
   assert.equal(a.holding(ATTENTION_TTL_MS + 1), false)
 }
 
-// visible content: playing or paused summary; closed clears it
+// the hold's length is taken once, from its first playing report (heartbeats do not restart it); reset clears it
 {
   const a = new AttentionState()
-  a.set({ kind: 'deck', state: 'paused', summary: 'Slide 3: Pricing tiers' }, 0)
-  assert.equal(a.visibleSummary(1000), 'Slide 3: Pricing tiers')
-  assert.equal(a.holding(1000), false, 'a paused deck does not hold speech')
-  a.set({ kind: 'deck', state: 'closed' }, 2000)
-  assert.equal(a.visibleSummary(2500), null)
+  a.set({ kind: 'video', state: 'playing' }, 1000)
+  a.set({ kind: 'video', state: 'playing' }, 16_000)
+  a.set({ kind: 'video', state: 'paused' }, 20_000)
+  assert.equal(a.takeHeldMs(20_000), 19_000)
+  assert.equal(a.takeHeldMs(30_000), 0, 'taken once')
+  a.set({ kind: 'video', state: 'playing' }, 40_000)
+  a.reset()
+  assert.equal(a.takeHeldMs(50_000), 0, 'reset clears the hold')
+  assert.equal(a.holding(50_000), false)
 }
 
 // the kill switch: off means unchanged behaviour
 {
   const a = new AttentionState()
-  a.set({ kind: 'video', state: 'playing', summary: 'x' }, 0)
+  a.set({ kind: 'video', state: 'playing' }, 0)
   assert.equal(a.holding(10, false), false)
-  assert.equal(a.visibleSummary(10, false), null)
 }
 
-// the note quotes the summary as data and tells the agent not to restate it
-{
-  const n = getVisibleContentNote('Slide 3: Pricing tiers')
-  assert.ok(n.includes('Slide 3: Pricing tiers'))
-  assert.ok(/not read it out or restate/i.test(n))
-}
-
-assert.equal(CONTROL_MESSAGE_TYPES.has('user_attention'), true)
 console.log('attention tests passed')

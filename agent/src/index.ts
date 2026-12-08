@@ -3630,8 +3630,8 @@ async function main() {
   // A person is in the room, the agent is listening, the user is quiet, nothing is queued to speak, no meeting.
   const hubQuiet = (): boolean =>
     !!currentLLM && !!activeRoom && peopleIn(activeRoom) > 0 && !activeMeetingBotId
-    && agentState === 'listening' && userState !== 'speaking' && !attention.holding() && !haikuInFlight && !isProcessingQueue && voiceQueue.length === 0
-  const hubIdle = (): boolean => hubQuiet() && ((currentLLM as any).busyState?.()?.idle ?? false)
+    && agentState === 'listening' && userState !== 'speaking' && !haikuInFlight && !isProcessingQueue && voiceQueue.length === 0
+  const hubIdle = (): boolean => hubQuiet() && !attention.holding() && ((currentLLM as any).busyState?.()?.idle ?? false)
   function surfaceUndelivered(): void {
     try {
       if (!workLedgerEnabled() || !hubIdle()) return
@@ -4847,11 +4847,13 @@ async function main() {
 
   // Quiet for 1.2s with no new turn: speak the buffered text (#539 A).
   let attentionLapse: ReturnType<typeof setTimeout> | null = null
-  // Held text ages from the moment playback ends, so a long video never cuts the reply short.
+  // Held text ages as if the hold had not happened (its age is shifted by the hold time), so a long video never cuts the reply short and never revives old text (#549).
   const releaseHeldText = (): void => {
     if (attentionLapse) { clearTimeout(attentionLapse); attentionLapse = null }
     if (attention.holding()) return
-    for (const b of lastInterruption?.suppressedBlocks ?? []) b.at = Date.now()
+    const heldMs = attention.takeHeldMs()
+    const now = Date.now()
+    for (const b of lastInterruption?.suppressedBlocks ?? []) b.at = Math.min(now, b.at + heldMs)
     replayTimer.arm()
   }
   const replayTimer = new ReplayScheduler({
@@ -4866,7 +4868,7 @@ async function main() {
     }),
     speak: () => speakBuffered('user quiet, no new turn'),
     expire: () => {
-      if (attention.holding()) return  // a long video: releaseHeldText re-dates the blocks when it stops (#836)
+      if (attention.holding()) return  // a long video: releaseHeldText shifts the blocks by the hold time when it stops (#836)
       const d = expireDecision(lastInterruption, Date.now())
       if (d === 'clear') clearInterruption('expired')
       else if (d === 'drop-blocks') {
@@ -4883,7 +4885,8 @@ async function main() {
     if (reset) {
       for (const b of lastInterruption?.suppressedBlocks ?? []) recordSpeech('stale', { messageId: b.turnId, unheard: b.text })
       droppedUnspokenChars = 0; bargeInPausedAt = null; unheardGap.clear()
-      if (attentionLapse) { clearTimeout(attentionLapse); attentionLapse = null }  // beside attention.reset() at every reset site
+      if (attentionLapse) { clearTimeout(attentionLapse); attentionLapse = null }
+      attention.reset()
     }
     else if (lastInterruption?.suppressedBlocks.length) dropExpired(lastInterruption.suppressedBlocks, Date.now())
     if (lastInterruption?.suppressedBlocks.length) console.warn(`🤐 [suppressed] DISCARDED ${totalChars(lastInterruption.suppressedBlocks)} chars unspoken (${why}, agent: ${agentState}, user: ${userState})`)
@@ -4912,7 +4915,8 @@ async function main() {
     if (!lastInterruption) return null
     // Expire per block from its first-buffered time (#549); the heard context expires from its own time.
     // Every live block is folded in, retired or stale turns too: the agent should know the user never heard them (they are never spoken, see speakBuffered).
-    const now = Date.now()
+    // While a video holds speech the held text does not age out: time counts from the oldest block (#836).
+    const now = attention.holding() ? Math.min(Date.now(), ...lastInterruption.suppressedBlocks.map((b) => b.at)) : Date.now()
     const live = liveBlocks(lastInterruption.suppressedBlocks, now)
     const heard = !isHeardExpired(lastInterruption.timestamp, now)
     if (!heard && !live.length) {
@@ -5402,7 +5406,7 @@ async function main() {
       voiceQueue.length = 0
       isProcessingQueue = false
       dropSpeech()
-      clearInterruption('performSessionSwitch', true); speechTimeline.reset(); attention.reset()
+      clearInterruption('performSessionSwitch', true); speechTimeline.reset()
       if (researchBatchTimer) { clearTimeout(researchBatchTimer); researchBatchTimer = null }
       stopProactiveLoop()
       if (activeResearch) {
@@ -6361,7 +6365,7 @@ async function main() {
     voiceQueue.length = 0
     isProcessingQueue = false
     dropSpeech()
-    clearInterruption('room-disconnect', true); speechTimeline.reset(); attention.reset()
+    clearInterruption('room-disconnect', true); speechTimeline.reset()
 
     if (researchBatchTimer) { clearTimeout(researchBatchTimer); researchBatchTimer = null }
     stopProactiveLoop()
@@ -6617,7 +6621,7 @@ async function main() {
     voiceQueue.length = 0
     isProcessingQueue = false
     dropSpeech()
-    clearInterruption('room-join', true); speechTimeline.reset(); attention.reset()
+    clearInterruption('room-join', true); speechTimeline.reset()
 
     if (researchBatchTimer) { clearTimeout(researchBatchTimer); researchBatchTimer = null }
     stopProactiveLoop()
@@ -7642,7 +7646,7 @@ async function main() {
     voiceQueue.length = 0
     isProcessingQueue = false
     dropSpeech()
-    clearInterruption('participant-disconnect', true); speechTimeline.reset(); attention.reset()
+    clearInterruption('participant-disconnect', true); speechTimeline.reset()
 
     if (researchBatchTimer) { clearTimeout(researchBatchTimer); researchBatchTimer = null }
     stopProactiveLoop()
@@ -8894,7 +8898,7 @@ async function main() {
   function tellNoRepoOnce(): void {
     try {
       // Only into a quiet room, never on a call (the link command is refused there); the 15 s tick tries again.
-      if (!hubQuiet() || inPhoneRoom()) return
+      if (!hubQuiet() || attention.holding() || inPhoneRoom()) return
       const dir = workingDir
       if (noRepoToldFor.has(dir) || projectModeOf(dir) !== 'public') return
       const st = filingState(dir)

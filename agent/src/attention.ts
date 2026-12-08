@@ -1,40 +1,38 @@
 /**
- * Attention (#836): what the user is looking at in the app, as the browser reports it over the
- * `user_attention` data message ({kind, state, summary?}). Pure state; the speech queue asks
- * `holding()` (hold new replies while a video or visual plays; one already playing finishes) and the next turn
- * asks `visibleSummary()` (do not restate what is on screen). It adds no hold system of its own:
+ * Attention (#836): whether the user is watching a video in the app, as the browser reports it over the
+ * `user_attention` data message ({kind:'video', state}). Pure state; the speech queue asks `holding()`
+ * (hold new replies while a video plays; one already playing finishes). It adds no hold system of its own:
  * held text rides the existing suppressed blocks, replay and unheard-gap restate (#581, #612).
  * No report, a stale one or OSBORN_SPEECH_TIMELINE_HOLD=off: behaviour is unchanged.
  */
 import { speechTimelineHold } from './speech-timeline.js'
 
-type AttentionKind = 'video' | 'deck' | 'visual'
 type AttentionPlayState = 'playing' | 'paused' | 'closed'
-type AttentionReport = { kind: AttentionKind; state: AttentionPlayState; summary?: string }
+type AttentionReport = { kind: 'video'; state: AttentionPlayState }
 
 /** The browser re-reports every 15 s while something plays; a report older than this is dropped (a closed tab never mutes the agent for good). */
 export const ATTENTION_TTL_MS = 45_000
-export const SUMMARY_MAX = 600
-const KINDS: ReadonlySet<string> = new Set(['video', 'deck', 'visual'])
 const STATES: ReadonlySet<string> = new Set(['playing', 'paused', 'closed'])
 
-/** Validate a data-channel payload; the summary is clipped (the reader sanitizes it with `recapText`). */
+/** Validate a data-channel payload. */
 export function parseAttention(data: any): AttentionReport | null {
-  if (!data || !KINDS.has(data.kind) || !STATES.has(data.state)) return null
-  const summary = typeof data.summary === 'string' ? data.summary.slice(0, SUMMARY_MAX) : ''
-  return { kind: data.kind, state: data.state, ...(summary ? { summary } : {}) }
+  if (!data || data.kind !== 'video' || !STATES.has(data.state)) return null
+  return { kind: 'video', state: data.state }
 }
 
 export class AttentionState {
   #report: AttentionReport | null = null
   #at = 0
+  #holdSince: number | null = null
 
   /** Record a report. Returns true when speech was held and may now play (a playing report became paused, closed or stale-replaced). */
   set(report: AttentionReport | null, now = Date.now()): boolean {
     const was = this.holding(now, true)
     this.#report = report && report.state !== 'closed' ? report : null
     this.#at = now
-    return was && !this.holding(now, true)
+    const holds = this.holding(now, true)
+    if (holds && !was) this.#holdSince = now
+    return was && !holds
   }
 
   #live(now: number): AttentionReport | null {
@@ -46,13 +44,14 @@ export class AttentionState {
     return on && this.#live(now)?.state === 'playing'
   }
 
-  /** The text on screen (playing or paused, still in focus) the reply must not repeat, else null. */
-  visibleSummary(now = Date.now(), on = speechTimelineHold()): string | null {
-    const r = on ? this.#live(now) : null
-    return r?.summary ? r.summary : null
+  /** How long the current hold has lasted; clears it. Held text is aged by this so a video never revives old text (#549). */
+  takeHeldMs(now = Date.now()): number {
+    const ms = this.#holdSince === null ? 0 : Math.max(0, now - this.#holdSince)
+    this.#holdSince = null
+    return ms
   }
 
-  reset(): void { this.#report = null; this.#at = 0 }
+  reset(): void { this.#report = null; this.#at = 0; this.#holdSince = null }
 }
 
 export const attention = new AttentionState()
