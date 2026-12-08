@@ -9,7 +9,8 @@ import type { Backup, NameMap } from '@/lib/org-migration'
  * (same surface, border and text tokens). Each step needs the one before it and a
  * confirm; the Fly tokens live only in this component's state and are sent per
  * request. Steps replicate..verify call /api/admin/migrate/fleet once per app (#862); cutover runs
- * backup -> dry-run plan -> commit through /api/admin/migrate/cutover.
+ * backup -> dry-run plan -> commit through /api/admin/migrate/cutover. The same steps also run unattended
+ * from the "org-migration" workflow (frontend/scripts/org-migration-runner.ts, #864).
  */
 
 type Phase = 'idle' | 'running' | 'done' | 'error'

@@ -10,7 +10,7 @@
  * Every step is the stepper's own function and is safe to repeat (replicateApp reuses what a
  * failed run left, a pull starts over), so a paused or failed run is resumed by dispatching again.
  */
-import { commitCutover, makeBackup, type CommitResult, type CutoverStore, type NameMap } from './org-migration'
+import { CutoverRefusal, commitCutover, makeBackup, restoreBackup, type CommitResult, type CutoverStore, type NameMap } from './org-migration'
 import { deleteOldGate } from './org-migration-steps'
 import {
   DEFAULT_OPTS, enumerateFleet, pullData, replicateApp,
@@ -29,7 +29,7 @@ export interface RunnerOptions {
   approved: ReadonlySet<GatedStep>
   notify: (n: RunnerNotice) => Promise<void>
   /** Cutover: only used once both gates are approved. */
-  cutover: { store: CutoverStore; secret: string; deployLive: Parameters<typeof commitCutover>[0]['deployLive']; namemap?: NameMap; sleep?: (ms: number) => Promise<void> }
+  cutover: { store: CutoverStore; secret: string; deployLive?: Parameters<typeof commitCutover>[0]['deployLive']; namemap?: NameMap; sleep?: (ms: number) => Promise<void> }
   opts?: MigrationOpts
   /** Only these source apps (default: the whole fleet). */
   only?: string[]
@@ -43,15 +43,18 @@ export type RunnerResult =
 
 type Pair = { src: string; dst: string }
 
-/** Secrets never leave through a notice, whatever a failure message carried. */
+/** Secrets never leave through a result or notice, whatever a failure message carried. */
 function scrub(text: string, secrets: string[]): string {
   return secrets.filter(Boolean).reduce((t, s) => t.split(s).join('[redacted]'), text)
 }
 
+/** App names embed user ids and the notices are public GitHub text, so a notice names counts, not apps. */
+const hideApps = (text: string) => text.replace(/\bosborn-[\w-]+/g, '[app]')
+
 export async function runMigration(o: RunnerOptions): Promise<RunnerResult> {
   const opts = o.opts ?? DEFAULT_OPTS
   const secrets = [o.tokens.src, o.tokens.dst, o.cutover.secret]
-  const say = (kind: RunnerNotice['kind'], text: string) => o.notify({ kind, text: scrub(text, secrets) })
+  const say = (kind: RunnerNotice['kind'], text: string) => o.notify({ kind, text: hideApps(scrub(text, secrets)) })
   let step = 'enumerate'
   try {
     const fleet = (await enumerateFleet(o.deps, o.srcOrg, o.tokens.src)).filter((f) => !o.only || o.only.includes(f.app))
@@ -61,7 +64,7 @@ export async function runMigration(o: RunnerOptions): Promise<RunnerResult> {
     step = 'replicate'
     const pairs: Pair[] = []
     for (const f of fleet) {
-      const r = await replicateApp(o.deps, o.tokens, f.app, opts)
+      const r = await replicateApp(o.deps, o.tokens, f.app, opts, o.cutover.namemap?.[f.app])
       pairs.push({ src: f.app, dst: r.dst })
     }
     await say('progress', `Replicated ${pairs.length} app(s) into the new org. Pulling data.`)
@@ -87,11 +90,34 @@ export async function runMigration(o: RunnerOptions): Promise<RunnerResult> {
     }
 
     step = 'cutover'
-    const { store, secret, deployLive, sleep } = o.cutover
+    const { secret, sleep } = o.cutover
+    // Only rows of apps this run replicated are flipped: a row for any other app would point at a name that does not exist.
+    const mine = new Set(pairs.flatMap((p) => [p.src, p.dst])) // a flipped row shows the new name
+    const store: CutoverStore = {
+      ...o.cutover.store,
+      listInstances: async () => (await o.cutover.store.listInstances()).filter((r) => r.sandbox_id && mine.has(r.sandbox_id)),
+      listPool: async () => (await o.cutover.store.listPool()).filter((r) => mine.has(r.app_name)),
+    }
     const backup = makeBackup(await store.listInstances(), await store.listPool(), secret, o.now?.())
-    const namemap: NameMap = { ...(o.cutover.namemap ?? {}) }
-    for (const p of pairs) if (!namemap[p.src]) namemap[p.src] = p.dst // pool apps get fresh names
-    const result = await commitCutover({ backup, secret, namemap, store, deployLive, sleep })
+    const namemap: NameMap = {}
+    for (const p of pairs) namemap[p.src] = p.dst // the names replicate really created
+    // The approval says the new Railway env is deployed; the one check a runner can make is that the new org's token sees the first planned machine.
+    const deployLive = o.cutover.deployLive ?? (async (items) => {
+      const to = items[0]?.to
+      if (!to) return true
+      const r = await o.deps.fly('GET', `/apps/${to}/machines`, o.tokens.dst)
+      return r.status === 200 && Array.isArray(r.data) && r.data.length > 0
+    })
+    let result: CommitResult
+    try {
+      result = await commitCutover({ backup, secret, namemap, store, deployLive, sleep })
+    } catch (err) {
+      // A refusal before any write needs no rollback; anything later may have left rows half flipped.
+      const early = err instanceof CutoverRefusal && err.code !== 'unstable'
+      if (early) throw err
+      const n = await restoreBackup(backup, secret, store).then((k) => `Restored ${k} row(s) from the backup.`, () => 'Restoring the backup also failed: check the rows by hand.')
+      throw new Error(`${err instanceof Error ? err.message : String(err)} ${n}`)
+    }
     const cutoverAt = (o.now?.() ?? new Date()).toISOString()
     const gateInfo = deleteOldGate(cutoverAt, 0)
     await say('done', `Cutover done: ${result.applied.length} row(s) flipped, ${result.repaired.length} repaired, ${result.pool} pool. The old org stays as the rollback; "Delete old org" opens ${gateInfo.opensAt} and is not run by this runner.`)
@@ -106,7 +132,8 @@ export async function runMigration(o: RunnerOptions): Promise<RunnerResult> {
   }
   async function fail(at: string, reason: string): Promise<RunnerResult> {
     const text = scrub(reason, secrets)
-    await say('failed', `Failed at ${at}: ${text}. Dispatch again to resume (every step is safe to repeat).${at === 'cutover' ? ' Check the rows against the backup before retrying.' : ''}`).catch(() => {})
+    // The full reason (with app names) is the result, for the workflow log; the notice goes through hideApps.
+    await say('failed', `Failed at ${at}: ${text}. Dispatch again to resume (every step is safe to repeat).${at === 'cutover' ? ' Check the rows before retrying.' : ''}`).catch(() => {})
     return { status: 'failed', at, reason: text }
   }
 }

@@ -118,6 +118,27 @@ async function main() {
   const all = JSON.stringify([r.notices, r.result])
   for (const s of [SRC, DST, KEY]) assert.ok(!all.includes(s), 'secret leaked')
 
+  // A namemap entry names the app replicate creates, and the flip uses it.
+  const nm = world(); const st2 = store()
+  const out: RunnerNotice[] = []
+  const r2 = await runMigration({
+    deps: nm.deps, tokens: { src: SRC, dst: DST }, srcOrg: 'old', approved: new Set<GatedStep>(['confirm', 'cutover']),
+    notify: async (n) => { out.push(n) }, only: ['osborn-alice-n'],
+    cutover: { store: st2.s, secret: KEY, namemap: { 'osborn-alice-n': 'osborn-alice-z' }, sleep: async () => {} },
+  })
+  assert.equal(r2.status, 'done')
+  assert.ok(nm.calls.includes('POST /apps/osborn-alice-z/machines'), 'replicated under the mapped name')
+  assert.equal(st2.rows[0].sandbox_id, 'osborn-alice-z')
+  assert.equal(st2.pool[0].app_name, 'osborn-pool-abc123', 'pool app outside `only` is untouched')
+  assert.ok(!JSON.stringify(out).includes('osborn-alice'), 'notices name no app')
+
+  // A failed cutover restores the rows from the backup.
+  const st3 = store()
+  const flaky: typeof st3.s = { ...st3.s, updateInstance: async (id, patch) => { await st3.s.updateInstance(id, patch); throw new Error('write broke') } }
+  const r3 = await run(['confirm', 'cutover'], world(), { ...st3, s: flaky })
+  assert.equal(r3.result.status, 'failed')
+  assert.equal(st3.rows[0].sandbox_id, 'osborn-alice-n', 'rolled back')
+
   console.log('org-migration-runner: unattended run, both gates, cutover flip, failures, no secret in notices OK')
 }
 main().catch((e) => { console.error(e); process.exit(1) })

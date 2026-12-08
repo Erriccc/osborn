@@ -10,11 +10,9 @@ import {
   planCutover,
   restoreBackup,
   type Backup,
-  type CutoverStore,
-  type InstanceRow,
   type NameMap,
-  type PoolRow,
 } from '@/lib/org-migration'
+import { supabaseCutoverStore, type RowClient } from '@/lib/org-migration-store'
 
 /**
  * POST /api/admin/migrate/cutover — the gated pointer flip of the org migration (#863).
@@ -40,26 +38,7 @@ export async function POST(req: Request) {
   const sb = serviceClient()
   const secret = process.env.SUPABASE_SERVICE_ROLE_KEY
   if (!sb || !secret) return NextResponse.json({ error: 'Server not configured' }, { status: 500 })
-  const store: CutoverStore = {
-    async listInstances() {
-      const { data, error } = await sb.from('instances').select('user_id, sandbox_id, server_url, sandbox_url, instance_type, sandbox_status, status')
-      if (error) throw new Error(error.message)
-      return (data ?? []) as InstanceRow[]
-    },
-    async updateInstance(userId, patch) {
-      const { error } = await sb.from('instances').update(patch).eq('user_id', userId)
-      if (error) throw new Error(error.message)
-    },
-    async listPool() {
-      const { data, error } = await sb.from('machine_pool').select('id, app_name')
-      if (error) throw new Error(error.message)
-      return (data ?? []) as PoolRow[]
-    },
-    async updatePool(id, appName) {
-      const { error } = await sb.from('machine_pool').update({ app_name: appName }).eq('id', id)
-      if (error) throw new Error(error.message)
-    },
-  }
+  const store = supabaseCutoverStore(sb as unknown as RowClient)
   const namemap = body.namemap && typeof body.namemap === 'object' ? body.namemap : {}
   try {
     switch (body.action) {
