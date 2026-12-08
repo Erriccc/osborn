@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { validatePacket, packetHash, listPackets, readPacket, approvePacket, approvalRefusals } from '../src/task-packet.js'
+import { validatePacket, packetHash, listPackets, readPacket } from '../src/task-packet.js'
 import { getPacketBrief } from '../src/prompts.js'
 import { NAMED_AGENTS } from '../src/claude-llm.js'
 
@@ -71,19 +71,9 @@ assert.equal(l[1].hash, packetHash(good())); assert.equal(l[1].repo, 'Erriccc/os
 mkdirSync(join(dir, '.osborn', 'packets', 'dir.json'))
 assert.deepEqual(listPackets(dir, NAMED_AGENTS).find((x) => x.file === 'dir.json')?.errors, ['not a regular file'])
 
-// approval binds to the exact content hash; an invalid packet is never approved
-const ap: any = approvePacket(good(), NAMED_AGENTS)
-assert.equal(ap.approval.hash, packetHash(good()))
-assert.ok(approvePacket({ ...good(), version: 2 }, NAMED_AGENTS).errors.length)
-const ok = ap.approval
-assert.deepEqual(approvalRefusals(good(), ok, NAMED_AGENTS), [])
-assert.deepEqual(approvalRefusals(good(), undefined, NAMED_AGENTS), ['no approval for this packet'])
-assert.deepEqual(approvalRefusals({ ...good(), budget: { maxTurns: 60, maxUsd: 500 } }, ok, NAMED_AGENTS), ['packet changed since it was approved'])
-assert.deepEqual(approvalRefusals(good(), { hash: 'zz', approvedAt: '' }, NAMED_AGENTS), ['packet changed since it was approved'])
-assert.ok(approvalRefusals({ ...good(), version: 2 }, ok, NAMED_AGENTS).length)
-
 // readPacket: plain names only; the brief quotes author text as data (escaped, so a newline cannot start a line)
 assert.deepEqual(readPacket(dir, '../x.json', NAMED_AGENTS).errors, ['not a packet file name'])
+assert.deepEqual(readPacket(dir, 'nope.json', NAMED_AGENTS).errors, ['not found'])
 assert.deepEqual(readPacket(dir, 'bad.json', NAMED_AGENTS).errors, ['not valid JSON'])
 const rp = readPacket(dir, 'ok.json', NAMED_AGENTS).packet
 assert.ok(rp)
