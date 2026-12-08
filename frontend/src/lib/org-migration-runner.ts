@@ -15,7 +15,7 @@
 import { CutoverRefusal, commitCutover, makeBackup, restoreBackup, type CommitResult, type CutoverStore, type NameMap } from './org-migration'
 import { deleteOldGate } from './org-migration-steps'
 import {
-  DEFAULT_OPTS, DORMANT_REASON, dstAppFor, enumerateFleet, listMachines, pullData, replicateApp,
+  DEFAULT_OPTS, DORMANT_REASON, dstAppFor, enumerateFleet, pullData, replicateApp, setVerified, verifiedState,
   type MigrationDeps, type MigrationOpts, type MigrationTokens, type PullResult,
 } from './org-migration-fleet'
 
@@ -58,10 +58,12 @@ export async function runMigration(o: RunnerOptions): Promise<RunnerResult> {
   const secrets = [o.tokens.src, o.tokens.dst, o.cutover.secret]
   const say = (kind: RunnerNotice['kind'], text: string) => o.notify({ kind, text: publicText(text, secrets) })
   let step = 'enumerate'
+  let wrote = false // a cutover row write happened: only then can a failure leave rows half flipped
+  const cutoverRun = o.approved.has('confirm') && o.approved.has('cutover')
   try {
     const fleet = (await enumerateFleet(o.deps, o.srcOrg, o.tokens.src)).filter((f) => !o.only || o.only.includes(f.app))
     if (!fleet.length) return fail('enumerate', 'no fleet apps found in the source org')
-    await say('progress', `Fleet: ${fleet.length} app(s) (${fleet.filter((f) => f.kind === 'pool').length} pool). Replicating.`)
+    await say('progress', `Fleet: ${fleet.length} app(s) (${fleet.filter((f) => f.kind === 'pool').length} pool). ${cutoverRun ? 'Checking the new apps.' : 'Replicating.'}`)
 
     // After a cutover the rows already name the new machines, and a pull would unpack the old org's export over their
     // newer data: a dispatch that finds a flipped row stops here (restore the backup first to redo the flip).
@@ -73,17 +75,18 @@ export async function runMigration(o: RunnerOptions): Promise<RunnerResult> {
     if (flipped) return fail('enumerate', `${flipped} row(s) already point at the new org, so the cutover has run; not replicating or pulling again, which would overwrite the new machines' data`)
 
     const pairs: Pair[] = []
-    if (o.approved.has('confirm') && o.approved.has('cutover')) {
+    if (cutoverRun) {
       // The cutover dispatch flips only: the confirm dispatch replicated, pulled and verified, and redoing that here
-      // would take hours while the new deploy already serves. It checks the new apps exist, then flips.
+      // would take hours while the new deploy already serves. Every app it flips must carry the confirm run's verified mark.
       step = 'check'
-      const missing: string[] = []
+      const notReady: string[] = []
       for (const f of fleet) {
         const dst = dstAppFor(f.app, nm, opts.suffix)
-        if (!dst || !(await listMachines(o.deps, dst, o.tokens.dst)).length) missing.push(f.app)
-        else pairs.push({ src: f.app, dst })
+        const state = dst ? await verifiedState(o.deps, dst, o.tokens.dst) : 'missing'
+        if (dst && state === 'verified') pairs.push({ src: f.app, dst })
+        else notReady.push(`${f.app} (${state === 'missing' ? 'not replicated' : 'pull not verified'})`)
       }
-      if (missing.length) return fail('check', `not replicated in the new org: ${missing.join(', ')}; dispatch with approve=confirm first`)
+      if (notReady.length) return fail('check', `not ready to flip: ${notReady.join(', ')}; dispatch with approve=confirm first`)
     } else {
       step = 'replicate'
       for (const f of fleet) {
@@ -94,7 +97,10 @@ export async function runMigration(o: RunnerOptions): Promise<RunnerResult> {
 
       step = 'pull'
       const pulls: PullResult[] = []
-      for (const p of pairs) pulls.push(await pullData(o.deps, o.tokens, p.src, p.dst))
+      for (const p of pairs) {
+        await setVerified(o.deps, p.dst, o.tokens.dst, null) // a re-pull voids an earlier verification until this run verifies again
+        pulls.push(await pullData(o.deps, o.tokens, p.src, p.dst))
+      }
       const failed = pulls.filter((p) => p.status === 'failed')
       if (failed.length) return fail('pull', `pull failed for ${failed.map((p) => `${p.src} (${p.reason})`).join(', ')}`)
       const skipped = pulls.filter((p) => p.status === 'skipped')
@@ -108,6 +114,9 @@ export async function runMigration(o: RunnerOptions): Promise<RunnerResult> {
       if (bad.length) {
         return fail('verify', `session counts differ: ${bad.map((p) => `${p.src} ${p.parity!.src} vs ${p.parity!.dst}`).join(', ')}`)
       }
+      // Proof for the cutover dispatch: every app of this run pulled (or dormant) and in parity.
+      const at = (o.now?.() ?? new Date()).toISOString()
+      for (const p of pairs) await setVerified(o.deps, p.dst, o.tokens.dst, at)
       const summary = `Parity holds for ${pulls.filter((p) => p.status === 'ok').length} machine(s).`
 
       if (!o.approved.has('confirm')) return gate('confirm', `${summary} Confirm every migrated user is fine before the flip.`)
@@ -118,7 +127,6 @@ export async function runMigration(o: RunnerOptions): Promise<RunnerResult> {
     const { secret, sleep } = o.cutover
     // Only rows of apps the check found in the new org are flipped: a row for any other app would point at a name that does not exist.
     const mine = new Set(pairs.flatMap((p) => [p.src, p.dst])) // a flipped row shows the new name
-    let wrote = false
     const store: CutoverStore = {
       ...o.cutover.store,
       updateInstance: async (...a) => { wrote = true; return o.cutover.store.updateInstance(...a) },
@@ -154,7 +162,7 @@ export async function runMigration(o: RunnerOptions): Promise<RunnerResult> {
   async function fail(at: string, reason: string): Promise<RunnerResult> {
     const text = scrub(reason, secrets)
     // The full reason (with app names) is the result, for the workflow log; the notice and the script's log go through publicText.
-    await say('failed', `Failed at ${at}: ${text}. ${at === 'cutover' ? 'Check the instance rows before dispatching again: a second run would pull over machines the flip may already serve.' : 'Dispatch again to resume (every step before the cutover is safe to repeat).'}`).catch(() => {})
+    await say('failed', `Failed at ${at}: ${text}. ${at !== 'cutover' ? 'Dispatch again to resume (every step before the cutover is safe to repeat).' : wrote ? 'Rows may be partly flipped: check the instance rows before dispatching again.' : 'No row was changed: dispatch again with approve=confirm,cutover once the new deploy is live.'}`).catch(() => {})
     return { status: 'failed', at, reason: text }
   }
 }

@@ -107,6 +107,33 @@ export async function listMachines(d: MigrationDeps, app: string, token: string)
   return Array.isArray(r.data) ? r.data : []
 }
 
+/** A destination app's machines, or null when the app does not exist (404). Any other failure throws. */
+async function dstMachines(d: MigrationDeps, app: string, token: string): Promise<any[] | null> {
+  const r = await d.fly('GET', `/apps/${app}/machines`, token)
+  if (r.status === 404) return null
+  must(r, `list machines for ${app}`)
+  return Array.isArray(r.data) ? r.data : []
+}
+
+/** Machine metadata key the confirm run sets on a destination app once its pull is verified; the cutover requires it. */
+export const VERIFIED_KEY = 'migration_verified'
+
+/** Set (a timestamp) or clear the verified mark on every machine of a destination app. Metadata writes do not restart a machine. */
+export async function setVerified(d: MigrationDeps, app: string, token: string, at: string | null): Promise<void> {
+  for (const m of (await dstMachines(d, app, token)) ?? []) {
+    if (!at && !m?.config?.metadata?.[VERIFIED_KEY]) continue // nothing to clear: no DELETE of an absent key
+    const path = `/apps/${app}/machines/${m.id}/metadata/${VERIFIED_KEY}`
+    must(at ? await d.fly('POST', path, token, { value: at }) : await d.fly('DELETE', path, token), `${at ? 'mark' : 'unmark'} ${app} verified`)
+  }
+}
+
+/** Whether a destination app is ready to flip onto: missing (no app or no machine), unverified, or verified on every machine. */
+export async function verifiedState(d: MigrationDeps, app: string, token: string): Promise<'missing' | 'unverified' | 'verified'> {
+  const ms = await dstMachines(d, app, token)
+  if (!ms?.length) return 'missing'
+  return ms.every((m) => m?.config?.metadata?.[VERIFIED_KEY]) ? 'verified' : 'unverified'
+}
+
 /** Prefer the /workspace-mounted machine. */
 function workspaceMachine(ms: any[]): any | undefined {
   return ms.find((m) => (m?.config?.mounts ?? []).some((mt: any) => mt.path === '/workspace')) ?? ms[0]
@@ -173,6 +200,7 @@ export async function replicateApp(
       for (const mt of cfg.mounts) mt.volume = volume
     }
     cfg.image = image
+    delete cfg.metadata?.[VERIFIED_KEY] // a source that was an earlier migration's target carries its mark: a new machine starts unverified
     const env: Record<string, string> = cfg.env ?? {}
     for (const k of Object.keys(env)) if (STRIP_ENV(k)) delete env[k]
     if ('FLY_API_TOKEN' in env) env.FLY_API_TOKEN = t.dst
@@ -306,9 +334,7 @@ export async function parityReport(
   for (const p of pairs) {
     if (!isAppName(p.src) || !isAppName(p.dst)) continue
     // A missing dest app answers 404: not replicated yet. Any other failure (bad token, outage) throws.
-    const r = await d.fly('GET', `/apps/${p.dst}/machines`, t.dst)
-    if (r.status !== 404) must(r, `list machines for ${p.dst}`)
-    out.push({ ...p, replicated: Array.isArray(r.data) && r.data.length > 0 })
+    out.push({ ...p, replicated: !!(await dstMachines(d, p.dst, t.dst))?.length })
   }
   return out
 }

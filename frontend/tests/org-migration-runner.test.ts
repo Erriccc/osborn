@@ -10,10 +10,11 @@ const SRC = 'src-token-SECRET'
 const DST = 'dst-token-SECRET'
 const KEY = 'service-role-SECRET'
 
-function world(opts: { parityBreak?: boolean; failCreate?: boolean; tokenExecFail?: boolean } = {}) {
+function world(opts: { parityBreak?: boolean; failCreate?: boolean; tokenExecFail?: boolean; pullFailFor?: string } = {}) {
   const calls: string[] = []
   const created = new Set<string>()
   const done = new Set<string>()
+  const meta: Record<string, Record<string, string>> = {}
   const src: Record<string, any[]> = {
     'osborn-alice-n': [{ id: 'm1', region: 'iad', config: { image: 'registry.fly.io/osborn-sandbox3:1', env: { FLY_API_TOKEN: SRC, OSBORN_SYNC_TOKEN: 'sync1' }, mounts: [{ name: 'workspace', path: '/workspace', volume: 'v1' }] } }],
     'osborn-pool-abc123': [{ id: 'm2', region: 'iad', config: { image: 'registry.fly.io/osborn-sandbox3:1', env: { FLY_API_TOKEN: SRC, OSBORN_SYNC_TOKEN: 'sync2' }, mounts: [{ name: 'workspace', path: '/workspace', volume: 'v2' }] } }],
@@ -34,9 +35,16 @@ function world(opts: { parityBreak?: boolean; failCreate?: boolean; tokenExecFai
       if (method === 'POST' && path.endsWith('/ip_assignments')) return { status: 200, data: {} }
       if ((m = path.match(/^\/apps\/([^/]+)\/machines$/)) && method === 'GET') {
         if (token === SRC) return { status: 200, data: src[m[1]] ?? [] }
-        return { status: 200, data: created.has(m[1]) && done.has('machine:' + m[1]) ? [{ id: 'd1', config: {} }] : [] }
+        if (!created.has(m[1])) return { status: 404, data: 'app not found' }
+        return { status: 200, data: done.has('machine:' + m[1]) ? [{ id: 'd1', config: { metadata: { ...meta[m[1]] } } }] : [] }
       }
       if (method === 'POST' && (m = path.match(/^\/apps\/([^/]+)\/machines$/))) { done.add('machine:' + m[1]); return { status: 200, data: { id: 'd1' } } }
+      if ((m = path.match(/^\/apps\/([^/]+)\/machines\/\w+\/metadata\/(\w+)$/))) {
+        if (method === 'POST') (meta[m[1]] ??= {})[m[2]] = (body as any).value
+        else if (meta[m[1]]?.[m[2]] === undefined) return { status: 404, data: {} }
+        else delete meta[m[1]][m[2]]
+        return { status: 200, data: {} }
+      }
       if (method === 'GET' && /\/volumes$/.test(path)) return { status: 200, data: [{ id: 'v1', size_gb: 10 }, { id: 'v2', size_gb: 10 }] }
       if (method === 'POST' && /\/volumes$/.test(path)) return { status: 200, data: { id: 'vnew' } }
       if (method === 'GET' && /\/machines\/\w+$/.test(path)) return { status: 200, data: { state: 'started' } }
@@ -44,7 +52,7 @@ function world(opts: { parityBreak?: boolean; failCreate?: boolean; tokenExecFai
         const cmd: string = (body as any).command[2]
         if (opts.tokenExecFail && cmd.startsWith('printenv')) return { status: 500, data: 'exec failed' }
         if (cmd.includes('.jsonl')) return { status: 200, data: { stdout: opts.parityBreak && token === DST ? '3' : '5' } }
-        if (cmd.startsWith('cat /tmp/m2m.done')) return { status: 200, data: { stdout: 'OK' } }
+        if (cmd.startsWith('cat /tmp/m2m.done')) return { status: 200, data: { stdout: opts.pullFailFor && path.startsWith(`/apps/${opts.pullFailFor}/`) ? 'FAIL' : 'OK' } }
         return { status: 200, data: { stdout: '' } }
       }
       return { status: 200, data: {} }
@@ -113,9 +121,24 @@ async function main() {
   r = await run(['confirm', 'cutover'])
   assert.equal(r.result.status, 'failed')
   assert.equal((r.result as any).at, 'check')
-  assert.match((r.result as any).reason, /approve=confirm first/)
+  assert.match((r.result as any).reason, /not replicated.*approve=confirm first/)
   assert.equal(r.st.rows[0].sandbox_id, 'osborn-alice-n')
   assert.ok(!r.w.calls.some((c) => c.startsWith('POST')), 'nothing replicated or pulled')
+
+  // A confirm run whose pull fails for one of two apps verifies neither: the cutover dispatch fails at check, rows unchanged.
+  // The run before it verified both, so this also proves a re-pull voids the earlier mark.
+  const wpOpts: { pullFailFor?: string } = {}
+  const wp = world(wpOpts); const stp = store()
+  assert.deepEqual((await run(['confirm'], wp, stp)).result, { status: 'paused', at: 'cutover' })
+  wpOpts.pullFailFor = 'osborn-alice-k'
+  const rp1 = await run(['confirm'], wp, stp)
+  assert.equal((rp1.result as any).at, 'pull')
+  const rp2 = await run(['confirm', 'cutover'], wp, stp)
+  assert.equal(rp2.result.status, 'failed')
+  assert.equal((rp2.result as any).at, 'check')
+  assert.match((rp2.result as any).reason, /pull not verified/)
+  assert.equal(stp.rows[0].sandbox_id, 'osborn-alice-n')
+  assert.equal(stp.pool[0].app_name, 'osborn-pool-abc123')
 
   // Deploy not live: cutover refuses, the run fails and rows stay.
   r = await cut(world(), store(), false)
@@ -190,13 +213,15 @@ async function main() {
   st7.rows[0].server_url = 'changed-after-backup'
   const w7 = world()
   await run(['confirm'], w7)
+  const n7: RunnerNotice[] = []
   const r7 = await runMigration({
     deps: w7.deps, tokens: { src: SRC, dst: DST }, srcOrg: 'old', approved: new Set<GatedStep>(['confirm', 'cutover']),
-    notify: async () => {},
+    notify: async (n) => { n7.push(n) },
     cutover: { store: st7.s, secret: KEY, deployLive: async () => { throw new Error('network') }, sleep: async () => {} },
   })
   assert.equal(r7.status, 'failed')
   assert.equal(st7.rows[0].server_url, 'changed-after-backup', 'no restore when nothing was written')
+  assert.match(n7.at(-1)!.text, /No row was changed/)
 
   console.log('org-migration-runner: unattended run, both gates, cutover flip, failures, no secret in notices OK')
 }
