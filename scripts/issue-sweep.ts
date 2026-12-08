@@ -665,8 +665,11 @@ export function planCi({ openPrs, checks, comments, dispatched, live, failedOn, 
       const d = wrapupDecision({ branch: p.head.ref, pr: p.number, issue, sha, prComments: prC, issueComments: issueC, ...h, owner,
         dispatchedTitles: runs.map((r) => r.display_title), liveTitles: liveRuns.map((r) => r.display_title),
         liveEventTitles: liveRuns.filter((r) => r.event !== 'workflow_dispatch').map((r) => r.display_title), targetTitles: [p.title, issue ? titleOf(issue) : ''] })
-      if (d.action === 'wrapup' && wrappedBefore(p.number, sha)) log.push(`PR #${p.number}: no wrap-up: a wrap-up run already started for ${sha.slice(0, 7)}`)
-      else if (d.action === 'wrapup') actions.push({ action: 'wrapup', pr: p.number, sha, attempt: 1 })
+      // A wrap-up already marked on this head costs no run-list paging (the marker is written with the dispatch).
+      const marked = prC.some((c) => isBot(c.user?.login) && String(c.body ?? '').includes(`<!-- agent-ci-retry:wrapup sha=${sha} -->`))
+      if (d.action === 'wrapup' && marked) log.push(`PR #${p.number}: no wrap-up: already started for ${sha.slice(0, 7)}`)
+      else if (d.action === 'wrapup' && wrappedBefore(p.number, sha)) log.push(`PR #${p.number}: no wrap-up: a wrap-up run already started for ${sha.slice(0, 7)}`)
+      else if (d.action === 'wrapup') { posts.push({ pr: p.number, body: `<!-- agent-ci-retry:wrapup sha=${sha} -->` }); actions.push({ action: 'wrapup', pr: p.number, sha, attempt: 1 }) }
       else log.push(`PR #${p.number}: no wrap-up: ${d.reason}`)
       continue
     }
@@ -1020,12 +1023,18 @@ else if (isMain) try {
   const config = readConfig()
   const items = gh(`repos/${REPO}/issues?state=open&per_page=100`)
   const issues = items.filter((i) => !i.pull_request)
-  const closedPrs = gh(`repos/${REPO}/pulls?state=closed&per_page=100`)
-  const prs = closedPrs.filter((p) => p.merged_at)
   const openPrs = gh(`repos/${REPO}/pulls?state=open&per_page=100`)
+  // #1009: with the proposal workflow applied (OSBORN_CI_SWEEP=on) the sweep runs every 5 minutes. Only the pass 55 minutes after the last (the `stale-at` marker) or one run by hand (OSBORN_STALE_NOW=on) does the rest (the ledger rewrite, the stale restarts, the merge loop: 3 restarts per pass, 3 an hour by #980); the other passes make only the CI decisions, decided here so they skip the closed-PR and branch reads.
+  const ciSweep = process.env.OSBORN_CI_SWEEP === 'on'
+  const selfEarly = process.argv.includes('--ledger') ? findLedger(issues) : null
+  const staleAt = readStaleAt(selfEarly?.body)
+  const staleAct = process.argv.includes('--act') && (!ciSweep || process.env.OSBORN_STALE_NOW === 'on' || staleDue(staleAt, Date.now()))
+  const ciOnly = ciSweep && process.argv.includes('--act') && process.argv.includes('--write') && !staleAct && !!selfEarly && !(!!budget && lowBudget(budget))
+  const closedPrs = ciOnly ? [] : gh(`repos/${REPO}/pulls?state=closed&per_page=100`)
+  const prs = closedPrs.filter((p) => p.merged_at)
   // A branch whose PR is closed or merged is no longer a claim (the repo does not delete branches on merge); sweep() applies it.
   const closedRefs = closedPrs.map((p) => p.head?.ref)
-  const branches = gh(`repos/${REPO}/branches?per_page=100`).map((b) => b.name)
+  const branches = ciOnly ? [] : gh(`repos/${REPO}/branches?per_page=100`).map((b) => b.name)
   const ledgerMode = process.argv.includes('--ledger')
   let comments = {}
   // The ledger reads every open issue's and PR's comments (questions, Not done lists) in one paginated call since the
@@ -1041,7 +1050,7 @@ else if (isMain) try {
   } else {
     const self = findLedger(issues)
     const skip = self ? [self.number] : []
-    const r = sweep({ issues: issues.filter((i) => !skip.includes(i.number)), prs, openPrs, branches, closedRefs, comments, config })
+    const r = ciOnly ? null : sweep({ issues: issues.filter((i) => !skip.includes(i.number)), prs, openPrs, branches, closedRefs, comments, config })
     // One read of each head's checks feeds the merge order and the stale sweep; unreadable (null) is not green.
     const checks: Record<string, Record<string, string> | null> = {}
     // One GraphQL call per 25 open PRs gives every head's checks, plus the mergeability and commits the stale pass reads; a PR it missed falls back to REST.
@@ -1053,11 +1062,6 @@ else if (isMain) try {
       rawChecks[sha] = g && g.headSha === sha ? g : headChecks(sha)
       checks[sha] = rawChecks[sha] && checkStates(rawChecks[sha]!.checkRuns, rawChecks[sha]!.statuses)
     }
-    // #1009: with the proposal workflow applied (OSBORN_CI_SWEEP=on) the sweep runs every 5 minutes. Only the pass 55 minutes after the last (the `stale-at` marker) or one run by hand (OSBORN_STALE_NOW=on) does the rest (the ledger rewrite, the stale restarts, the merge loop: 3 restarts per pass, 3 an hour by #980); the other passes make only the CI decisions, from the reads above.
-    const ciSweep = process.env.OSBORN_CI_SWEEP === 'on'
-    const staleAt = readStaleAt(self?.body)
-    const staleAct = process.argv.includes('--act') && (!ciSweep || process.env.OSBORN_STALE_NOW === 'on' || staleDue(staleAt, Date.now()))
-    const ciOnly = ciSweep && process.argv.includes('--act') && process.argv.includes('--write') && !staleAct && !!self && !(!!budget && lowBudget(budget))
     // CI retry and wrap-up (#1009): what agent-ci-retry.yml decided per check event, from the same snapshot. Acts only with --act, like the stale pass.
     const lazy = <T,>(f: () => T) => { let v: T | undefined, done = false; return () => (done ? v! : ((done = true), (v = f()))) }
     const lazy1 = <A, B, T>(f: (a: A, b: B) => T) => { const m = new Map<string, T>(); return (a: A, b: B) => { const k = `${a} ${b}`; if (!m.has(k)) m.set(k, f(a, b)); return m.get(k)! } }
@@ -1085,7 +1089,7 @@ else if (isMain) try {
     const writeCi = (ci: ReturnType<typeof planCi> | null) => {
       const posted = new Set<number>()
       for (const c of ci?.posts ?? []) try { ghSend('POST', `repos/${REPO}/issues/${c.pr}/comments`, { body: c.body }); posted.add(c.pr) } catch (e) { console.log(`PR #${c.pr}: CI retry comment not written (${(e as Error).message.split('\n')[0].slice(0, 120)})`); if (isLimitError(e)) break }
-      return (ci?.actions ?? []).filter((a) => a.action !== 'retry' || posted.has(a.pr))
+      return (ci?.actions ?? []).filter((a) => a.action === 'rerun' || posted.has(a.pr))
     }
     if (ciOnly) {
       const ci = ciPass(new Set())
@@ -1141,7 +1145,7 @@ else if (isMain) try {
     l.staleMarker = staleMarker(s.marker)
     // Stamped only when the pass could act (a paused or CI-only pass keeps the old time).
     if (ciSweep) l.staleAtMarker = staleAtMarker(!paused && staleAct ? Date.now() : staleAt)
-    const ci = ciPass(new Set([...s.actions, ...l.loopActions].map((a) => a.pr)))
+    const ci = paused ? null : ciPass(new Set([...s.actions, ...l.loopActions].map((a) => a.pr)))
     for (const line of ci?.log ?? []) console.log(line)
     let body = renderLedger(l, r.duplicates)
     if (body.length > 65000) body = `${((cut) => cut + ((cut.match(/<details>/g) ?? []).length > (cut.match(/<\/details>/g) ?? []).length ? '\n\n</details>' : ''))(body.slice(0, 64000))}\n\n(truncated at GitHub's body limit: run \`npx tsx scripts/issue-sweep.ts --ledger\` for the full list)`

@@ -451,7 +451,8 @@ for (const item of ['wire the API', 'tests', 'agent-review did not run', 'checks
   // A green PR: a wrap-up (no marker), no retry.
   p = planCi({ ...base, openPrs: [pr()], checks: { [HEAD]: green }, comments: {}, failedOn: failed([]) })
   assert.deepEqual(p.actions, [{ action: 'wrapup', pr: 40, sha: HEAD, attempt: 1 }])
-  assert.deepEqual(p.posts, [], 'a wrap-up posts nothing')
+  assert.deepEqual(p.posts, [{ pr: 40, body: `<!-- agent-ci-retry:wrapup sha=${HEAD} -->` }], 'a wrap-up records its marker')
+  assert.deepEqual(planCi({ ...base, openPrs: [pr()], checks: { [HEAD]: green }, comments: { 40: [{ user: { login: 'github-actions[bot]' }, body: `<!-- agent-ci-retry:wrapup sha=${HEAD} -->` }] }, failedOn: failed([]) }).actions, [], 'a marked head is not wrapped up again')
   assert.deepEqual(planCi({ ...base, dispatched: () => [{ display_title: `Wrap-up pr-40 ${HEAD}` }], openPrs: [pr()], checks: { [HEAD]: green }, comments: {}, failedOn: failed([]) }).actions, [], 'one wrap-up per head')
   // The dispatch list is one page: a wrap-up older than it is found by wrappedBefore, asked only when a wrap-up is about to start.
   let asked = 0
