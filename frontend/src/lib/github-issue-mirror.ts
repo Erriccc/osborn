@@ -523,3 +523,71 @@ export async function postFounderAnswer(repo: string, number: number, text: stri
     return { ok: false, error: 'github unavailable' }
   }
 }
+
+// ── research findings by PR (#621, docs/design/research-findings-storage.md §4) ──
+
+export const RESEARCH_LABEL = 'research'
+export const RESEARCH_FILE_RE = /^docs\/research\/\d{4}-\d{2}-\d{2}-[a-z0-9][a-z0-9-]{0,80}\.md$/
+export const RESEARCH_MAX_BYTES = 24 * 1024
+const RESEARCH_FETCH_MS = 6_000
+
+export type ResearchPrResult = { ok: true; url: string; updated: boolean } | { ok: false; error: string }
+
+/**
+ * Open (or update) the `research` PR that adds one finding file: branch `osborn/research/<slug>` off the default
+ * branch, one commit, a PR labelled `research`. Never merges, never comments, never throws. An open PR for the branch
+ * is reused (the file is rewritten on it), so a rewritten finding updates its PR.
+ */
+export async function openResearchPr(repo: string, path: string, content: string, title: string): Promise<ResearchPrResult> {
+  const tok = token()
+  if (!tok) return { ok: false, error: 'GITHUB_TOKEN not configured' }
+  if (!RESEARCH_FILE_RE.test(path)) return { ok: false, error: 'bad path' }
+  const slug = path.slice('docs/research/'.length + 11, -3)
+  const branch = `osborn/research/${slug}`
+  const api = `${GITHUB_API}/repos/${repo}`
+  const call = (url: string, method: string, body?: unknown) =>
+    fetch(url, { method, headers: ghHeaders(tok), ...(body ? { body: JSON.stringify(body) } : {}), ...withTimeout(RESEARCH_FETCH_MS) })
+  try {
+    const meta = await call(api, 'GET')
+    if (!meta.ok) return { ok: false, error: `repo read failed: ${meta.status}` }
+    const base = ((await meta.json()) as { default_branch?: string }).default_branch
+    if (!base) return { ok: false, error: 'no default branch' }
+
+    const open = await call(`${api}/pulls?state=open&head=${encodeURIComponent(`${repo.split('/')[0]}:${branch}`)}`, 'GET')
+    const existingPr = open.ok ? ((await open.json()) as Array<{ html_url: string }>)[0] : undefined
+
+    const ref = await call(`${api}/git/ref/heads/${encodeURIComponent(base)}`, 'GET')
+    if (!ref.ok) return { ok: false, error: `base ref failed: ${ref.status}` }
+    const baseSha = ((await ref.json()) as { object?: { sha?: string } }).object?.sha
+    if (!baseSha) return { ok: false, error: 'no base sha' }
+    // 422: the branch already exists (an earlier run); the file is then committed on top of it.
+    const made = await call(`${api}/git/refs`, 'POST', { ref: `refs/heads/${branch}`, sha: baseSha })
+    if (!made.ok && made.status !== 422) return { ok: false, error: `branch failed: ${made.status} ${await safeText(made)}` }
+
+    const cur = await call(`${api}/contents/${path}?ref=${encodeURIComponent(branch)}`, 'GET')
+    const sha = cur.ok ? ((await cur.json()) as { sha?: string }).sha : undefined
+    const put = await call(`${api}/contents/${path}`, 'PUT', {
+      message: `Research: ${title}`.slice(0, 200),
+      content: Buffer.from(content, 'utf8').toString('base64'),
+      branch,
+      ...(sha ? { sha } : {}),
+    })
+    if (!put.ok) return { ok: false, error: `commit failed: ${put.status} ${await safeText(put)}` }
+    if (existingPr) return { ok: true, url: existingPr.html_url, updated: true }
+
+    await ensureLabel(tok, repo, { name: RESEARCH_LABEL, color: '5319e7', description: 'A research finding added by Osborn for review' }, RESEARCH_FETCH_MS)
+    const pr = await call(`${api}/pulls`, 'POST', {
+      title: `Research: ${title}`.slice(0, 200),
+      head: branch,
+      base,
+      body: `Adds \`${path}\`, a research finding saved by Osborn. Review it; the owner merges.`,
+      draft: false,
+    })
+    if (!pr.ok) return { ok: false, error: `pr failed: ${pr.status} ${await safeText(pr)}` }
+    const created = (await pr.json()) as { number: number; html_url: string }
+    await call(`${api}/issues/${created.number}/labels`, 'POST', { labels: [RESEARCH_LABEL] }).catch(() => null)
+    return { ok: true, url: created.html_url, updated: false }
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : 'research pr failed' }
+  }
+}

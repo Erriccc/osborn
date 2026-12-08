@@ -95,7 +95,7 @@ curl -X POST -H "Authorization: Bearer $FLY_API_TOKEN" https://api.machines.dev/
 ```
 
 ### Read the persistent agent log on the volume
-Per-disconnect logs upload to Supabase Storage `osborn-storage/logs/<spriteName>/<ts>_<sessionId>.log`. As of v0.9.46 + new Dockerfile (entrypoint tees to `/workspace/osborn.log`), uploads contain real content. Pre-v0.9.46 uploads were always 39-byte `Logs API error 404: 404 page not found` — known bug.
+Per-disconnect logs upload to Supabase Storage `osborn-storage/<userId>/logs/<spriteName>/<ts>_<sessionId>.log` (the bucket is private since migration 028; older uploads sit at `logs/<spriteName>/...` and need the service role). As of v0.9.46 + new Dockerfile (entrypoint tees to `/workspace/osborn.log`), uploads contain real content. Pre-v0.9.46 uploads were always 39-byte `Logs API error 404: 404 page not found` — known bug.
 
 Live tail on a running machine:
 ```bash
@@ -103,15 +103,16 @@ flyctl ssh console -a <app> -C 'tail -n 200 /workspace/osborn.log'
 ```
 
 ### Check Supabase Storage for recent log uploads
+The bucket is private: list and sign with the service role key (never print it).
 ```bash
 curl -sS -X POST "https://frzbawsadhmmltokvexj.supabase.co/storage/v1/object/list/osborn-storage" \
-  -H "apikey: $SUPABASE_ANON_KEY" -H "Authorization: Bearer $SUPABASE_ANON_KEY" \
+  -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" \
   -H "Content-Type: application/json" \
-  -d '{"prefix":"logs/<spriteName>/","limit":20,"sortBy":{"column":"created_at","order":"desc"}}'
+  -d '{"prefix":"<userId>/logs/<spriteName>/","limit":20,"sortBy":{"column":"created_at","order":"desc"}}'
 ```
-Download a specific log:
+Download a specific log through an authenticated read:
 ```bash
-curl -sS "https://frzbawsadhmmltokvexj.supabase.co/storage/v1/object/public/osborn-storage/logs/<spriteName>/<filename>" -H "apikey: $SUPABASE_ANON_KEY"
+curl -sS "https://frzbawsadhmmltokvexj.supabase.co/storage/v1/object/authenticated/osborn-storage/<userId>/logs/<spriteName>/<filename>" -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY"
 ```
 
 ### Test Recall.ai transcript fetch for a meeting bot

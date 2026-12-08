@@ -1,6 +1,6 @@
 # Where session research lives: `docs/research/` markdown by PR (#689)
 
-Status: **design; the local write is built (#842, `agent/src/research-finding.ts`, no caller yet), the PR path is not.** Design pass for #621 (with #451, #653, #663, #685).
+Status: **design; the local write is built (#842, `agent/src/research-finding.ts`; a researcher's `FINDING:` return calls it at SubagentStop, local write only), the PR path, link comment and panel link are not.** Design pass for #621 (with #451, #653, #663, #685).
 
 ## Requirement
 
