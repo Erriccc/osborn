@@ -309,10 +309,12 @@ try {
     // A [SETTLED] tag needs an owner-sourced item behind it: model text (maybe steered by the PR's code) cannot downgrade a BLOCKER alone.
     assert.equal(status(['[SETTLED] agent/src/other.ts:9 Totally unrelated crash on empty input'], settled).state, 'failure')
     assert.equal(status(['[SETTLED] agent/src/judge.ts:40 Judge UNSURE should count as could-not-run'], [{ src: 'settled', text: 'Judge UNSURE counts as FAIL' }]).state, 'failure')
-    // Collecting: owner /agent comments and their Decisions made lines count; the PR body, bot SETTLED lines (context only) and other users do not settle.
+    // Collecting: an owner /agent reply after a Question for owner, and Decisions made lines, count (a plain /agent fix request does not); the PR body, bot SETTLED lines (context only) and other users do not settle.
     const tmp = mkdtempSync(join(tmpdir(), 'agent-review-settled-'))
     try {
-      const rows = [{ user: 'Erriccc', body: '/agent Settled decision, stop changing it' }, { user: 'Erriccc', body: 'Decisions made: UNSURE = FAIL: owner said so' }, { user: 'Erriccc', body: 'plain comment' },
+      const rows = [{ user: 'Erriccc', body: '/agent fix the crash in judge.ts' },
+        { user: 'github-actions[bot]', body: '<!-- agent-review -->\nQuestion for owner: keep UNSURE = FAIL?' },
+        { user: 'Erriccc', body: '/agent Settled decision, stop changing it' }, { user: 'Erriccc', body: 'Decisions made: UNSURE = FAIL: owner said so' }, { user: 'Erriccc', body: 'plain comment' },
         { user: 'github-actions[bot]', body: '<!-- agent-review -->\n- SETTLED: old point → a.ts:1' },
         { user: 'github-actions[bot]', body: 'Decisions made: the bot (the issue agent) states a decision\nSETTLED: not in an agent-review comment' },
         { user: 'github-actions[bot]', body: '<!-- agent-review -->\n- [ ] Decisions made: a rendered finding' },
@@ -322,7 +324,9 @@ try {
       assert.deepEqual(JSON.parse(readFileSync(join(tmp, 'verdict', 'settled.json'), 'utf8')), [
         { src: 'owner', text: 'Settled decision, stop changing it' }, { src: 'decision', text: 'UNSURE = FAIL: owner said so' },
         { src: 'settled', text: 'old point → a.ts:1' }])
-      assert.doesNotMatch(out, /mallory|ignore/)
+      assert.doesNotMatch(out, /mallory|ignore|fix the crash/)
+      assert.match(out, /- Owner decision: Settled decision/)
+      assert.match(out, /- Earlier review SETTLED \(context only, not an owner decision\): old point/)
     } finally { rmSync(tmp, { recursive: true, force: true }) }
   })
   t('locally, a command may not set GITHUB_ACTIONS (pre-push trusts it for auto/* pushes)', () => {

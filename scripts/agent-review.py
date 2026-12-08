@@ -8,7 +8,7 @@
 
 Only a BLOCKER, an untagged finding or a security finding fails the check (and so starts a fix run). MAJOR, MINOR and NIT
 findings are notes: the check passes and the PR stays a draft (pre-pr-gate.py). A finding that re-raises a settled item
-(an owner /agent decision or a `Decisions made:` line in an owner comment), which the reviewer tags [SETTLED], is never a finding: it becomes a
+(an owner `/agent` reply to a `Question for owner:` or a `Decisions made:` line in an owner comment), which the reviewer tags [SETTLED], is never a finding: it becomes a
 `Question for owner:` line and fails nothing. Trust: the PR body is agent-written and settles nothing, and the reviewer's [SETTLED] tag counts only
 when an owner-sourced item shares 3+ key terms (40% of its own) with the finding (model text, possibly steered by the PR's code, cannot downgrade a BLOCKER by
 itself). Earlier `SETTLED:` lines from our own review comment are shown to the reviewer as context only.
@@ -38,13 +38,15 @@ def collect_settled(comments, owner):
             if not m or (settled_only and m.group(1).lower() != "settled"):
                 continue
             add("settled" if m.group(1).lower() == "settled" else "decision", m.group(2))
+    asked = False  # a plain `/agent fix X` is an instruction, not a decision: only a reply after a "Question for owner:" settles
     for c in sorted(comments, key=lambda c: str(c.get("created_at", ""))):  # oldest first across the PR and its issue, so the newest 40 are kept
         user, text = c.get("user", ""), str(c.get("body", ""))
         if user == owner:
-            if text.lstrip().startswith("/agent"):
+            if asked and text.lstrip().startswith("/agent"):
                 add("owner", text.lstrip()[len("/agent"):])
             lines(text, False)
         elif user in TRUSTED_BOTS and text.startswith("<!-- agent-review -->"):
+            asked = asked or "Question for owner:" in text
             lines(text, True)  # a bot never states a decision: only its own review comment's SETTLED: lines, as context
     return out[-MAX_SETTLED:]
 
@@ -129,7 +131,8 @@ def main(argv):
         items = collect_settled(comments, env["OWNER"])
         os.makedirs(os.path.join(tmp, "verdict"), exist_ok=True)
         json.dump(items, open(os.path.join(tmp, "verdict", "settled.json"), "w"))
-        print("\n".join(f"- {i['text']}" for i in items) or "(none)")
+        label = {"owner": "Owner decision", "decision": "Owner decision", "settled": "Earlier review SETTLED (context only, not an owner decision)"}
+        print("\n".join(f"- {label[i['src']]}: {i['text']}" for i in items) or "(none)")
         return 0
     if argv[:1] == ["post"]:
         try:

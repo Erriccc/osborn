@@ -127,7 +127,7 @@ jobs:
           git fetch --no-tags origin "pull/$PR/head"
           [ "$(git rev-parse FETCH_HEAD)" = "$SHA" ] || { echo "PR #$PR moved on from $SHA."; exit 1; }
           git worktree add --detach "$RUNNER_TEMP/pr-head" "$SHA"
-      # Settled items (#1010): the owner's /agent decisions, `Decisions made:` lines and earlier SETTLED lines go to both agents.
+      # Settled items (#1010): the owner's /agent replies to a question and `Decisions made:` lines (settled), and earlier SETTLED lines (context only) go to both agents.
       - id: settled
         continue-on-error: true
         env:

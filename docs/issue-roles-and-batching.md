@@ -38,10 +38,10 @@ Proposed rules for sharing it across repos (#372):
 
 **Built**: reject means a finding, a failed check or an owner comment on the PR, and the answer is a new run on the same branch.
 
-- Findings are `BLOCKER`, `MAJOR`, `MINOR` or `NIT`. Only open BLOCKER findings go into Not done; MAJOR and MINOR are notes (the PR stays a draft listing them).
+- Findings are `BLOCKER`, `MAJOR`, `MINOR` or `NIT`. Only open blocking findings go into Not done (rule below); the rest are notes (the PR stays a draft listing them).
 - A red check starts an automatic fix run (`agent-ci-retry.yml`), which continues while each run pushes a new commit. A run that pushes nothing stops and asks the owner.
 - A reviewer raises a SETTLED finding again only with new evidence. Rounds after the first review only the new commits. Two passes in a row raising the same findings stop the loop and put the disputed point to the owner as a "Question for owner:".
-- Only BLOCKER (and untagged or security) findings block (#1010); MAJOR, MINOR and NIT are notes: the PR is pushed as a draft with them listed. Settled items (owner `/agent` decisions, `Decisions made:` lines in the owner's own comments, earlier SETTLED lines) are given to every pass and never re-raised.
+- Only BLOCKER (and untagged or security) findings block (#1010); MAJOR, MINOR and NIT are notes: the PR is pushed as a draft with them listed. Settled items (owner `/agent` replies to a `Question for owner:`, `Decisions made:` lines in the owner's own comments) are given to every pass and never re-raised; earlier SETTLED lines are context only and may be raised again with new evidence.
 - A PR idle 24h and in conflict is redone on fresh main (`Rework`).
 
 Proposed additions, none needed to start:
