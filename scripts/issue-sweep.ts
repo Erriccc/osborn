@@ -261,11 +261,11 @@ const whyHere = (e: { ci?: string; ready: boolean; mark: string; blockedBy: numb
 }
 
 /** The one marker comment on an agent PR: its place in the merge order. No timestamps, so an unchanged order edits nothing. */
-const mergeNote = (e: { position: number; total: number; mark: string; why: string; blockedBy: number[]; unblocks: number[]; closes: number[]; worksOn: number[]; related?: ReturnType<typeof relatedOf>; asks?: { number: number; text: string }[] }, relatedText?: string) => [
+const mergeNote = (e: { position: number; total: number; mark: string; why: string; blockedBy: number[]; unblocks: number[]; closes: number[]; worksOn: number[]; related?: ReturnType<typeof relatedOf>; asks?: { number: number; text: string }[] }, carried?: { pr: number; text: string }[]) => [
   MERGE_MARKER,
   `**Merge order: ${e.position} of ${e.total} open PRs. Status: ${e.mark}.**`,
   `Why here: ${e.why}.`,
-  ...(relatedText ? [relatedText] : e.related ? [relatedLine(e.related)] : []).filter(Boolean),
+  ...(e.related ? [relatedLine(e.related, carried)] : []).filter(Boolean),
   ...(e.asks?.length ? [asksLine(e.asks)] : []),
   'Edited in place by the backlog-ledger workflow; the full list is in the Backlog ledger issue.',
 ].join('\n\n')
@@ -276,8 +276,9 @@ export function planNotes(order: any[], comments: Record<number, any[]>) {
   for (const e of order.filter((x) => x.agent)) {
     const prior = (comments[e.number] ?? []).filter((c) => isBot(c.user?.login) && String(c.body ?? '').includes(MERGE_MARKER))
       .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))[0]
-    // A file list that was not read says nothing about shared files: the note keeps its last Related line, the rest is still rewritten.
-    const kept = e.related?.filesUnread ? /^Related: .*same files as.*$/m.exec(String(prior?.body))?.[0] : undefined
+    // A PR whose file list was not read says nothing about shared files: the note keeps its old "same files" entry for it, the rest is rebuilt.
+    const old = e.related?.unread?.length ? /^Related: .*?same files as .*$/m.exec(String(prior?.body))?.[0].replace(/^.*?same files as /, '') ?? '' : ''
+    const kept = [...old.matchAll(/#(\d+) \([^)]*\)/g)].map((m) => ({ pr: +m[1], text: m[0] })).filter((x) => e.related.unread.includes(x.pr) && !e.related.sameFiles.some((y) => y.pr === x.pr))
     const body = mergeNote(e, kept)
     if (!prior) plan.push({ pr: e.number, action: 'create', body })
     else if (prior.body !== body) plan.push({ pr: e.number, action: 'update', id: prior.id, body })
@@ -338,7 +339,7 @@ const SHARED_NOISE = /(^|\/)(package-lock\.json|CHANGELOG\.md)$/
 /** What a PR is connected to: issues it names or closes, its epic, open sibling PRs on the same epic or issue, open PRs changing the same files. `files`: {[pr]: changed paths}. */
 export function relatedOf(n: number, { openPrs = [] as any[], items = [] as any[], files = {} as Record<number, string[]>, closes = [] as number[], mergedPrs = [] as any[] }) {
   const p = openPrs.find((x) => x.number === n)
-  if (!p) return { issues: [], epic: null, siblings: [], sameFiles: [], filesUnread: false }
+  if (!p) return { issues: [], epic: null, siblings: [], sameFiles: [], unread: [] as number[] }
   const prNums = new Set([...openPrs, ...mergedPrs].map((x) => x.number))
   const issue = linkedIssue(p), epic = prEpic(p, items)
   const issues = [...new Set([...targets(p.body ?? '', RELATED_KEYS), ...(issue ? [issue] : []), ...closes])].filter((x) => x !== n && x !== epic && !prNums.has(x)).sort((a, b) => a - b)
@@ -346,15 +347,18 @@ export function relatedOf(n: number, { openPrs = [] as any[], items = [] as any[
   const siblings = others.filter((q) => (epic && prEpic(q, items) === epic) || (!!issue && linkedIssue(q) === issue)).map((q) => q.number).sort((a, b) => a - b)
   const mine = new Set((files[n] ?? []).filter((f) => !SHARED_NOISE.test(f)))
   const sameFiles = others.map((q) => ({ pr: q.number, files: (files[q.number] ?? []).filter((f) => mine.has(f)).sort() })).filter((x) => x.files.length).sort((a, b) => a.pr - b.pr)
-  return { issues, epic, siblings, sameFiles, filesUnread: !files[n] || others.some((q) => !files[q.number]) }
+  // PRs whose shared files are unknown: every other PR when this one's list is unread, else only those whose own list is.
+  const unread = others.filter((q) => !files[n] || !files[q.number]).map((q) => q.number).sort((a, b) => a - b)
+  return { issues, epic, siblings, sameFiles, unread }
 }
 /** One line for the merge-order note; '' when the PR is connected to nothing. */
-export function relatedLine(r: ReturnType<typeof relatedOf>): string {
+export function relatedLine(r: ReturnType<typeof relatedOf>, carried: { pr: number; text: string }[] = []): string {
+  const same = [...r.sameFiles.map((x) => ({ pr: x.pr, text: `#${x.pr} (${more(x.files.map((f) => `\`${f}\``), 2)})` })), ...carried].sort((a, b) => a.pr - b.pr)
   const parts = [
     r.issues.length ? `issues ${more(r.issues.map((x) => `#${x}`))}` : '',
     r.epic ? `epic #${r.epic}` : '',
     r.siblings.length ? `sibling PRs ${more(r.siblings.map((x) => `#${x}`))}` : '',
-    r.sameFiles.length ? `same files as ${more(r.sameFiles.map((x) => `#${x.pr} (${more(x.files.map((f) => `\`${f}\``), 2)})`), 4)}` : '',
+    same.length ? `same files as ${more(same.map((x) => x.text), 4)}` : '',
   ].filter(Boolean)
   return parts.length ? `Related: ${parts.join('; ')}.` : ''
 }
@@ -399,7 +403,7 @@ export function ledger({ items, openPrs = [] as any[], mergedPrs = [] as any[], 
     if (!open && !founder) continue
     const line = open ? String(q.body).split('\n').find((l) => l.includes(QUESTION))!.replace(/^.*?Question for owner:/, '') : ''
     const openPr = i.pull_request ? openPrs.find((p) => p.number === i.number) : null
-    const row = { number: i.number, title: openPr ? plainLine(openPr) : i.title, pr: !!i.pull_request, since: open ? q.created_at : i.created_at, question: line.trim() ? quote(line) : null, ask120: line.trim() ? quote(line, 120).replace(/"/g, "'") : '', needsFounder: founder }
+    const row = { number: i.number, title: openPr ? plainLine(openPr) : i.title, pr: !!i.pull_request, since: open ? q.created_at : i.created_at, question: line.trim() ? quote(line) : null, needsFounder: founder }
     if (open && isNotice(q) && !founder) { notices.push(row); continue }
     waiting.push(row)
   }
@@ -416,7 +420,7 @@ export function ledger({ items, openPrs = [] as any[], mergedPrs = [] as any[], 
   }
   waiting.sort(byUnlock)
   // Two-way (#783): the PR's note carries the open questions on its related issues (built from the rows above, no extra reads); the issue's row carries each PR's status (renderLedger).
-  const askOn = new Map<number, string>(waiting.filter((w) => !w.pr).map((w) => [w.number, w.ask120]))
+  const askOn = new Map<number, string>(waiting.filter((w) => !w.pr).map((w) => [w.number, (w.question ?? '').replace(/"/g, "'").slice(0, 120).replace(/\\$/, '')]))
   for (const e of order) e.asks = [...new Set([...e.related.issues, ...(e.related.epic ? [e.related.epic] : [])])].filter((x) => askOn.has(x)).map((x) => ({ number: x, text: askOn.get(x)! }))
   const inPr = new Map<number, number>()
   for (const p of openPrs) { const n = linkedIssue(p); if (n && !inPr.has(n)) inPr.set(n, p.number) }
@@ -1001,12 +1005,12 @@ else if (isMain) try {
       checks[p.head?.sha] = g && g.headSha === p.head?.sha ? checkStates(g.checkRuns, g.statuses) : headStates(p.head?.sha)
     }
     const docs = (() => { try { return readdirSync(new URL('../docs/design/', import.meta.url)).filter((f) => f.endsWith('.md')) } catch { return [] } })().map((f) => readFileSync(new URL(`../docs/design/${f}`, import.meta.url), 'utf8'))
-    // Changed paths of each open PR, for "same files" in the merge-order note: from the GraphQL batch above; a PR it missed is read over REST unless the budget is low. An unread list is left out (the note keeps its last Related line).
+    // Changed paths of each open PR, for "same files" in the merge-order note: from the GraphQL batch above; a PR it missed is read over REST unless the budget is low. An unread list is left out (the note keeps its old entry for that PR).
     const paused = !!budget && lowBudget(budget)
     const files: Record<number, string[]> = {}
     for (const p of openPrs) if (sameRepo(p)) {
       const g = facts?.get(p.number)?.files
-      const fs = g ?? (facts?.has(p.number) || paused ? null : tryGh(() => gh(`repos/${REPO}/pulls/${p.number}/files?per_page=100`), null)?.map((f) => f.filename))
+      const fs = g ?? (facts?.has(p.number) || paused || !facts ? null : tryGh(() => gh(`repos/${REPO}/pulls/${p.number}/files?per_page=100`), null)?.map((f) => f.filename))
       if (fs) files[p.number] = fs
     }
     const l: any = ledger({ items, openPrs, mergedPrs: prs, comments, checks, closing: closingRefs('OPEN'), skip, decided: decidedByDocs(docs), files })
