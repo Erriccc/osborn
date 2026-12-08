@@ -157,10 +157,10 @@ async function ensureLabel(tok: string, repo: string, label: { name: string; col
   }
 }
 
-type IssueHit = { number: number; url: string }
+type IssueHit = { number: number; url: string; body?: string }
 type IssueRow = { number: number; title?: string; html_url?: string; body?: string; pull_request?: unknown; state?: string; state_reason?: string | null }
 const withTimeout = (ms?: number): { signal?: AbortSignal } => (ms ? { signal: AbortSignal.timeout(ms) } : {})
-const hitOf = (repo: string, it: IssueRow): IssueHit => ({ number: it.number, url: it.html_url || `https://github.com/${repo}/issues/${it.number}` })
+const hitOf = (repo: string, it: IssueRow): IssueHit => ({ number: it.number, url: it.html_url || `https://github.com/${repo}/issues/${it.number}`, body: it.body })
 
 // Find an issue already tracking `tokenStr`: OPEN only ('open'), or open or closed as not planned
 // ('open-or-dismissed': a follow-up the user dismissed is never filed again; one closed as done
@@ -256,6 +256,10 @@ export interface FollowUpItem {
   detail?: { steps: string[]; doneWhen: string[]; tests: string[]; unfinished?: string; result?: 'PASS' | 'FAIL' }
   /** `tangent` (#884): where the conversation stood when the thread was parked, scrubbed by `cleanItem`. */
   snapshot?: { decisions: string[]; openQuestions: string[]; running: string[] }
+  /** `plan_file` (#451): the file's opening lines, scrubbed. The route passes it only for a private repo. */
+  body?: string
+  /** `plan_file`: edit the issue already filed under this key instead of skipping it. */
+  update?: boolean
 }
 
 export const FOLLOW_THROUGH_LABEL = 'follow-through'
@@ -309,17 +313,22 @@ const KIND_LABEL: Record<string, string> = {
   budget_denied: 'Work cut off', steward_block: 'Blocked change', plan_file: 'Plan file', tested_change: 'Tested change', open_loop: 'Open item', correction: 'Repeated correction',
 }
 
+// A plan excerpt sits between these markers, so an update replaces only it and keeps whatever a person edited around it.
+const EXCERPT_START = '<!-- osborn-excerpt -->'
+const EXCERPT_END = '<!-- /osborn-excerpt -->'
 // Pure: shape the inert follow-up issue.
+/** One line of user text as it goes into an issue body: mentions defused, markdown neutralized, HTML escaped. */
+const safeLine = (x: string): string => escapeHtml(neutralizeMarkdown(neutralizeMentions(x)))
 /** The user-facing issue for a change the tester tested (#373): what you'll experience, how to check it, done when, the tests. */
 function buildTestedChangeContent(repo: string, item: FollowUpItem): { title: string; body: string; labels: string[]; assignees: string[] } {
   const d = item.detail!
   const text = neutralizeMarkdown(neutralizeMentions(trim(item.text, 200))) || 'Tested change'
-  const list = (xs: string[], numbered: boolean) => xs.map((x, i) => `${numbered ? `${i + 1}.` : '- [ ]'} ${escapeHtml(neutralizeMarkdown(neutralizeMentions(x)))}`)
+  const list = (xs: string[], numbered: boolean) => xs.map((x, i) => `${numbered ? `${i + 1}.` : '- [ ]'} ${safeLine(x)}`)
   const lines: string[] = ['## What you\'ll experience', '', escapeHtml(text), '']
   if (d.steps.length) lines.push('## How to reproduce / check it', '', ...list(d.steps, true), '')
   if (d.doneWhen.length) lines.push('## Done when', '', ...list(d.doneWhen, false), '')
   if (d.tests.length) lines.push('## Automated tests', '', ...d.tests.map((t) => `- [\`${t}\`](https://github.com/${repo}/blob/HEAD/${t.split('/').map(encodeURIComponent).join('/')})`), '')
-  if (d.unfinished) lines.push('## Not finished', '', escapeHtml(neutralizeMarkdown(neutralizeMentions(d.unfinished))), '', 'This issue stays open until that is done; any agent or person can pick it up.', '')
+  if (d.unfinished) lines.push('## Not finished', '', safeLine(d.unfinished), '', 'This issue stays open until that is done; any agent or person can pick it up.', '')
   lines.push(`Tester result: ${d.result ?? 'not stated'}. Written by Osborn's tester from the change it tested.`)
   lines.push('')
   lines.push('<sub>Filed automatically by Osborn follow-through; reply or close to dismiss.</sub>')
@@ -331,7 +340,7 @@ function buildTestedChangeContent(repo: string, item: FollowUpItem): { title: st
 export function buildTangentContent(item: FollowUpItem): { title: string; body: string; labels: string[]; assignees: string[] } {
   const s = item.snapshot!
   const text = neutralizeMarkdown(neutralizeMentions(trim(item.text, 200))) || 'Parked thread'
-  const list = (xs: string[], box: boolean) => (xs.length ? xs : ['Nothing recorded.']).map((x) => `${box && xs.length ? '- [ ]' : '-'} ${escapeHtml(neutralizeMarkdown(neutralizeMentions(x)))}`)
+  const list = (xs: string[], box: boolean) => (xs.length ? xs : ['Nothing recorded.']).map((x) => `${box && xs.length ? '- [ ]' : '-'} ${safeLine(x)}`)
   const lines: string[] = ['The conversation moved on from this thread:', '', escapeHtml(text), '',
     '## Decisions', '', ...list(s.decisions, false), '',
     '## Open questions', '', ...list(s.openQuestions, true), '',
@@ -354,7 +363,8 @@ function buildFollowUpContent(item: FollowUpItem): { title: string; body: string
     ? 'Source: the user asked for this in their own words. Proposed, not agreed.'
     : `Source: inferred by Osborn (${item.origin === 'user_mic' ? 'from the conversation' : `from ${item.origin}`}), not asked for or agreed.`)
   if (typeof item.turn === 'number' && item.turn > 0) lines.push(`Turn ${Math.floor(item.turn)} · ${new Date().toISOString().slice(0, 10)}`)
-  lines.push('')
+  if (item.body) lines.push(EXCERPT_START, 'Opening of the file:', '', ...item.body.split('\n').map((l) => `> ${safeLine(l)}`), EXCERPT_END, '')
+  else lines.push('')
   lines.push('<sub>Follow-up record, not a work order. Filed automatically by Osborn follow-through; reply or close to dismiss.</sub>')
   lines.push(`<!-- ${fingerprintToken(item.key)} do-not-remove -->`)
   return { title, body: lines.join('\n'), labels: [FOLLOW_THROUGH_LABEL, explicit ? PROPOSED_LABEL : NOTED_LABEL], assignees: [] }
@@ -373,9 +383,10 @@ async function listIssueRows(tok: string, repo: string, query: string): Promise<
 }
 
 // Search can lag behind a just-created issue; the newest follow-through issues by label are listed directly too.
-async function findFollowUpByLabel(tok: string, repo: string, tokenStr: string): Promise<IssueHit | null> {
-  const rows = await listIssueRows(tok, repo, `labels=${encodeURIComponent(FOLLOW_THROUGH_LABEL)}&state=all&sort=created&direction=desc&per_page=50`)
-  const hit = rows?.find((it) => typeof it.body === 'string' && it.body.includes(tokenStr) && blocksRefiling(it))
+// 'open': open issues; 'open-or-dismissed': also one closed as not planned (blocks refiling); 'any': whatever its state.
+async function findFollowUpByLabel(tok: string, repo: string, tokenStr: string, mode: 'open' | 'open-or-dismissed' | 'any'): Promise<IssueHit | null> {
+  const rows = await listIssueRows(tok, repo, `labels=${encodeURIComponent(FOLLOW_THROUGH_LABEL)}&state=${mode === 'open' ? 'open' : 'all'}&sort=created&direction=desc&per_page=50`)
+  const hit = rows?.find((it) => typeof it.body === 'string' && it.body.includes(tokenStr) && (mode !== 'open-or-dismissed' || blocksRefiling(it)))
   return hit ? hitOf(repo, hit) : null
 }
 
@@ -391,7 +402,7 @@ export async function listKnownIssues(repo: string): Promise<KnownIssue[] | null
     .map((it) => ({ number: it.number, title: it.title!, state: it.state === 'closed' ? 'closed' as const : 'open' as const, ...(it.state_reason === 'not_planned' ? { notPlanned: true } : {}), url: hitOf(repo, it).url }))
 }
 
-export type FollowUpResult = { ok: true; action: 'created' | 'skipped'; url: string } | { ok: false; error: string }
+export type FollowUpResult = { ok: true; action: 'created' | 'updated' | 'skipped'; url: string } | { ok: false; error: string }
 
 /**
  * What the server's GitHub token may do in `repo`: push access, and visibility. Unknown
@@ -436,7 +447,26 @@ async function fileFollowUpOnce(repo: string, item: FollowUpItem): Promise<Follo
   if (!tok) return { ok: false, error: 'GitHub not configured' }
   const tokenStr = fingerprintToken(item.key)
   try {
-    const dup = (await findFollowUpByLabel(tok, repo, tokenStr)) ?? (await findDuplicate(tok, repo, tokenStr, 'open-or-dismissed', FOLLOW_UP_FETCH_MS))
+    if (item.update) {
+      // The issue filed under this key, still open: only its excerpt region is replaced. None open (closed, deleted or the
+      // project re-linked): never a new issue; a closed one is answered as skipped with its url, none found is an error.
+      const open = (await findFollowUpByLabel(tok, repo, tokenStr, 'open')) ?? (await findDuplicate(tok, repo, tokenStr, 'open', FOLLOW_UP_FETCH_MS))
+      if (open) {
+        const old = open.body ?? ''
+        const a = old.indexOf(EXCERPT_START)
+        const b = old.indexOf(EXCERPT_END, a)
+        // No excerpt region (an older issue, or a person removed it): nothing is overwritten.
+        if (a < 0 || b < 0) return { ok: true, action: 'skipped', url: open.url }
+        const region = buildFollowUpContent(item).body
+        const fresh = region.slice(region.indexOf(EXCERPT_START), region.indexOf(EXCERPT_END) + EXCERPT_END.length)
+        const res = await fetch(`${GITHUB_API}/repos/${repo}/issues/${open.number}`, { method: 'PATCH', headers: ghHeaders(tok), body: JSON.stringify({ body: old.slice(0, a) + fresh + old.slice(b + EXCERPT_END.length) }), ...withTimeout(FOLLOW_UP_FETCH_MS) })
+        if (!res.ok) return { ok: false, error: `update failed: ${res.status} ${await safeText(res)}` }
+        return { ok: true, action: 'updated', url: open.url }
+      }
+      const gone = await findFollowUpByLabel(tok, repo, tokenStr, 'any')
+      return gone ? { ok: true, action: 'skipped', url: gone.url } : { ok: false, error: 'no issue to update' }
+    }
+    const dup = (await findFollowUpByLabel(tok, repo, tokenStr, 'open-or-dismissed')) ?? (await findDuplicate(tok, repo, tokenStr, 'open-or-dismissed', FOLLOW_UP_FETCH_MS))
     if (dup) return { ok: true, action: 'skipped', url: dup.url }
     const { title, body, labels } = item.kind === 'tested_change' && item.detail ? buildTestedChangeContent(repo, item) : item.kind === 'tangent' && item.snapshot ? buildTangentContent(item) : buildFollowUpContent(item)
     for (const name of labels) await ensureLabel(tok, repo, { name, ...LABEL_SPECS[name] }, FOLLOW_UP_FETCH_MS)
@@ -500,13 +530,15 @@ export async function listFounderQueue(repo: string, since: string | null): Prom
   }
 }
 
-export type FounderAnswerResult = { ok: true; url: string; labelRemoved: boolean } | { ok: false; error: string }
+export type FounderAnswerResult = { ok: true; url: string; labelRemoved: boolean; asBot: boolean } | { ok: false; error: string }
 
 /** Posts the owner's answer as a comment (which re-triggers the worker's issue_comment run), then removes needs:founder. */
 export async function postFounderAnswer(repo: string, number: number, text: string): Promise<FounderAnswerResult> {
-  // The issue agent starts only for the owner's own /agent comment (issue-agent.yml), so a bot-authored one would start nothing.
-  const tok = explicitToken()
-  if (!tok) return { ok: false, error: 'posting an answer needs GITHUB_TOKEN (the App token posts as a bot, which starts no run)' }
+  // An explicit token posts as the owner, whose /agent comment starts the worker (issue-agent.yml); the App token (#1003)
+  // posts the same comment and removes the label, but as a bot, which starts no run.
+  const explicit = explicitToken()
+  const tok = explicit ?? (await githubToken(repo))
+  if (!tok) return { ok: false, error: 'no GitHub token (set GITHUB_TOKEN, or LOOP_APP_CLIENT_ID and LOOP_APP_PRIVATE_KEY)' }
   try {
     const res = await fetch(`${GITHUB_API}/repos/${repo}/issues/${number}/comments`, {
       method: 'POST', headers: ghJson(tok), body: JSON.stringify({ body: `/agent ${text}` }), ...withTimeout(FOLLOW_UP_FETCH_MS),
@@ -518,7 +550,7 @@ export async function postFounderAnswer(repo: string, number: number, text: stri
       const del = await fetch(`${GITHUB_API}/repos/${repo}/issues/${number}/labels/${encodeURIComponent(FOUNDER_LABEL)}`, { method: 'DELETE', headers: ghJson(tok), ...withTimeout(FOLLOW_UP_FETCH_MS) })
       labelRemoved = del.ok
     } catch {}
-    return { ok: true, url: posted.html_url || `https://github.com/${repo}/issues/${number}`, labelRemoved }
+    return { ok: true, url: posted.html_url || `https://github.com/${repo}/issues/${number}`, labelRemoved, asBot: !explicit }
   } catch {
     return { ok: false, error: 'github unavailable' }
   }

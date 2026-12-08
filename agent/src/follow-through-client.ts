@@ -6,8 +6,9 @@
  * 'error'. The GitHub token never lives on this machine. Items stay open on
  * anything but a clean reply.
  */
+import { HIDDEN_CHARS } from './lib/validate.js'
 import { redactSecrets } from './content/secret-rules.js'
-import { MAX_ITEM_CHARS, type LoopOrigin, type LoopSource } from './loops-ledger.js'
+import { MAX_ITEM_CHARS, MAX_PLAN_BODY, type LoopOrigin, type LoopSource } from './loops-ledger.js'
 import type { TangentSnapshot } from './tangent-snapshot.js'
 import type { TestedChangeDetail } from './tested-change.js'
 
@@ -23,17 +24,21 @@ export interface FollowThroughItem {
   detail?: TestedChangeDetail
   /** `tangent` only: decisions, open questions and running work (#884). */
   snapshot?: TangentSnapshot
+  /** `plan_file` only: the file's opening lines. The route uses it for a private repo and holds it back from any other (#451). */
+  body?: string
+  /** `plan_file` only: its issue is already filed; edit that issue instead of skipping it. */
+  update?: boolean
 }
 
 export interface FollowThroughResult {
   key: string
-  action: 'created' | 'skipped' | 'held' | 'error'
+  action: 'created' | 'updated' | 'skipped' | 'held' | 'error'
   url?: string
 }
 
 const KEY_RE = /^[0-9a-f]{12}$/
 const GITHUB_URL_RE = /^https:\/\/github\.com\//
-const ACTIONS = new Set(['created', 'skipped', 'held', 'error'])
+const ACTIONS = new Set(['created', 'updated', 'skipped', 'held', 'error'])
 const FOLLOW_THROUGH_TIMEOUT_MS = 15_000
 
 /** Redacted, one line, short: what may leave the machine for an item. The frontend scrubs paths and emails again. */
@@ -41,6 +46,10 @@ export function outboundText(text: string): string {
   const t = redactSecrets(String(text || '')).replace(/\s+/g, ' ').trim()
   return t.length > MAX_ITEM_CHARS ? t.slice(0, MAX_ITEM_CHARS - 1) + '…' : t
 }
+
+/** A plan excerpt as it may leave the machine: secrets redacted, line breaks kept, control characters dropped, short. */
+const outboundBody = (text: string): string =>
+  redactSecrets(String(text || '')).replace(HIDDEN_CHARS, '').trim().slice(0, MAX_PLAN_BODY)
 
 /** A tested change's sections, each string redacted and clipped like the item text; test paths pass as they are (the route checks them). */
 export const outboundDetail = (d: TestedChangeDetail): TestedChangeDetail => ({
@@ -73,7 +82,7 @@ export function readFollowThroughReply(status: number, body: unknown): FollowThr
   const out: FollowThroughResult[] = []
   for (const r of results as any[]) {
     if (!r || typeof r.key !== 'string' || !KEY_RE.test(r.key) || !ACTIONS.has(r.action)) return 'error'
-    if ((r.action === 'created' || r.action === 'skipped') && !(typeof r.url === 'string' && GITHUB_URL_RE.test(r.url))) return 'error'
+    if ((r.action === 'created' || r.action === 'updated' || r.action === 'skipped') && !(typeof r.url === 'string' && GITHUB_URL_RE.test(r.url))) return 'error'
     out.push({ key: r.key, action: r.action, ...(typeof r.url === 'string' ? { url: r.url } : {}) })
   }
   return out
@@ -90,7 +99,7 @@ export async function postFollowThrough(
   onFailure?: (detail: string) => void,
 ): Promise<FollowThroughResult[] | 'error'> {
   // Every item leaves through here, so redaction cannot be bypassed by a caller.
-  const sent = items.map((i) => ({ ...i, text: outboundText(i.text), ...(i.detail ? { detail: outboundDetail(i.detail) } : {}), ...(i.snapshot ? { snapshot: outboundSnapshot(i.snapshot) } : {}) })).filter((i) => i.text)
+  const sent = items.map((i) => ({ ...i, text: outboundText(i.text), ...(i.detail ? { detail: outboundDetail(i.detail) } : {}), ...(i.snapshot ? { snapshot: outboundSnapshot(i.snapshot) } : {}), ...(i.body ? { body: outboundBody(i.body) } : {}) })).filter((i) => i.text)
   if (!syncToken || !frontendUrl || !repo || !sent.length) return 'error'
   try {
     const r = await postToFrontend(fetchFn, `${frontendUrl}/api/follow-through`, syncToken, { repo, items: sent }, timeoutMs)
