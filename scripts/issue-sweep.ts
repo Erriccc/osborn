@@ -261,11 +261,11 @@ const whyHere = (e: { ci?: string; ready: boolean; mark: string; blockedBy: numb
 }
 
 /** The one marker comment on an agent PR: its place in the merge order. No timestamps, so an unchanged order edits nothing. */
-const mergeNote = (e: { position: number; total: number; mark: string; why: string; blockedBy: number[]; unblocks: number[]; closes: number[]; worksOn: number[]; related?: ReturnType<typeof relatedOf>; asks?: { number: number; text: string }[] }) => [
+const mergeNote = (e: { position: number; total: number; mark: string; why: string; blockedBy: number[]; unblocks: number[]; closes: number[]; worksOn: number[]; related?: ReturnType<typeof relatedOf>; asks?: { number: number; text: string }[] }, relatedText?: string) => [
   MERGE_MARKER,
   `**Merge order: ${e.position} of ${e.total} open PRs. Status: ${e.mark}.**`,
   `Why here: ${e.why}.`,
-  ...(e.related ? [relatedLine(e.related)] : []).filter(Boolean),
+  ...(relatedText ? [relatedText] : e.related ? [relatedLine(e.related)] : []).filter(Boolean),
   ...(e.asks?.length ? [asksLine(e.asks)] : []),
   'Edited in place by the backlog-ledger workflow; the full list is in the Backlog ledger issue.',
 ].join('\n\n')
@@ -274,11 +274,11 @@ const mergeNote = (e: { position: number; total: number; mark: string; why: stri
 export function planNotes(order: any[], comments: Record<number, any[]>) {
   const plan = [] as { pr: number; action: 'create' | 'update'; id?: number; body: string }[]
   for (const e of order.filter((x) => x.agent)) {
-    const body = mergeNote(e)
     const prior = (comments[e.number] ?? []).filter((c) => isBot(c.user?.login) && String(c.body ?? '').includes(MERGE_MARKER))
       .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))[0]
-    // A file list that was not read (a failed read) says nothing: leave a note that already names shared files as it is.
-    if (prior && e.related?.filesUnread && /same files as/.test(String(prior.body))) continue
+    // A file list that was not read says nothing about shared files: the note keeps its last Related line, the rest is still rewritten.
+    const kept = e.related?.filesUnread ? /^Related: .*same files as.*$/m.exec(String(prior?.body))?.[0] : undefined
+    const body = mergeNote(e, kept)
     if (!prior) plan.push({ pr: e.number, action: 'create', body })
     else if (prior.body !== body) plan.push({ pr: e.number, action: 'update', id: prior.id, body })
   }
@@ -354,7 +354,7 @@ export function relatedLine(r: ReturnType<typeof relatedOf>): string {
     r.issues.length ? `issues ${more(r.issues.map((x) => `#${x}`))}` : '',
     r.epic ? `epic #${r.epic}` : '',
     r.siblings.length ? `sibling PRs ${more(r.siblings.map((x) => `#${x}`))}` : '',
-    r.sameFiles.length ? `same files as ${more(r.sameFiles.map((x) => `#${x.pr} (${x.files.slice(0, 2).map((f) => `\`${f}\``).join(', ')}${x.files.length > 2 ? `, ${x.files.length - 2} more` : ''})`), 4)}` : '',
+    r.sameFiles.length ? `same files as ${more(r.sameFiles.map((x) => `#${x.pr} (${more(x.files.map((f) => `\`${f}\``), 2)})`), 4)}` : '',
   ].filter(Boolean)
   return parts.length ? `Related: ${parts.join('; ')}.` : ''
 }
@@ -953,13 +953,16 @@ export const ghSend = (method: string, path: string, body: object) => withBackof
   JSON.parse(execFileSync('gh', ['api', '-X', method, path, '--input', '-'], { input: JSON.stringify(body), encoding: 'utf8', maxBuffer: 1 << 26 }))))
 
 const isMain = process.argv[1] === fileURLToPath(import.meta.url)
+/** The open issues, open PRs and newest 100 closed PRs every run reads. */
+const readLists = () => ({ items: gh(`repos/${REPO}/issues?state=open&per_page=100`) as any[], openPrs: gh(`repos/${REPO}/pulls?state=open&per_page=100`) as any[], closedPrs: gh(`repos/${REPO}/pulls?state=closed&per_page=100`) as any[] })
 /** A decision that hit a rate limit (after waiting for the reset) answers "limited <reset time>": never "stop", so no stop notice is posted and no try is spent. */
 const decide = (f: (argv: string[]) => string, argv: string[]) => { try { return f(argv) } catch (e) { if (isLimitError(e)) return `limited ${e instanceof RateLimitError ? new Date(e.resetAt).toISOString() : 'at an unknown time'}`; throw e } }
 if (isMain && process.argv.includes('--related')) {
   // `--related <n>`: what an owner `/agent` on issue n should end its reply with (#783).
   const n = +process.argv[process.argv.indexOf('--related') + 1]
   if (!Number.isInteger(n) || n < 1) throw new Error('usage: issue-sweep.ts --related <issue number>')
-  console.log(relatedToIssue(n, { items: gh(`repos/${REPO}/issues?state=open&per_page=100`), openPrs: gh(`repos/${REPO}/pulls?state=open&per_page=100`), mergedPrs: gh(`repos/${REPO}/pulls?state=closed&per_page=100`).filter((p) => p.merged_at) }))
+  const { items, openPrs, closedPrs } = readLists()
+  console.log(relatedToIssue(n, { items, openPrs, mergedPrs: closedPrs.filter((p) => p.merged_at) }))
 } else if (isMain && process.argv.includes('--continue')) console.log(decide(continueCli, process.argv))
 else if (isMain && process.argv.includes('--wrapup')) console.log(decide(wrapupCli, process.argv))
 else if (isMain) try {
@@ -967,11 +970,9 @@ else if (isMain) try {
   // Almost no budget left: skip the whole pass (a read now would only fail and burn what the running workers need).
   if (budget && floorBudget(budget) && process.argv.includes('--ledger')) { console.log(`${budgetLine(budget, true)}; the ledger pass is skipped until then.`); process.exit(0) }
   const config = readConfig()
-  const items = gh(`repos/${REPO}/issues?state=open&per_page=100`)
+  const { items, openPrs, closedPrs } = readLists()
   const issues = items.filter((i) => !i.pull_request)
-  const closedPrs = gh(`repos/${REPO}/pulls?state=closed&per_page=100`)
   const prs = closedPrs.filter((p) => p.merged_at)
-  const openPrs = gh(`repos/${REPO}/pulls?state=open&per_page=100`)
   // A branch whose PR is closed or merged is no longer a claim (the repo does not delete branches on merge); sweep() applies it.
   const closedRefs = closedPrs.map((p) => p.head?.ref)
   const branches = gh(`repos/${REPO}/branches?per_page=100`).map((b) => b.name)
@@ -1000,9 +1001,14 @@ else if (isMain) try {
       checks[p.head?.sha] = g && g.headSha === p.head?.sha ? checkStates(g.checkRuns, g.statuses) : headStates(p.head?.sha)
     }
     const docs = (() => { try { return readdirSync(new URL('../docs/design/', import.meta.url)).filter((f) => f.endsWith('.md')) } catch { return [] } })().map((f) => readFileSync(new URL(`../docs/design/${f}`, import.meta.url), 'utf8'))
-    // Changed paths of each open PR, for "same files" in the merge-order note; an unread list is left out (the note keeps what it says).
+    // Changed paths of each open PR, for "same files" in the merge-order note: from the GraphQL batch above; a PR it missed is read over REST unless the budget is low. An unread list is left out (the note keeps its last Related line).
+    const paused = !!budget && lowBudget(budget)
     const files: Record<number, string[]> = {}
-    for (const p of openPrs) if (sameRepo(p)) { const fs = tryGh(() => gh(`repos/${REPO}/pulls/${p.number}/files?per_page=100`), null); if (fs) files[p.number] = fs.map((f) => f.filename) }
+    for (const p of openPrs) if (sameRepo(p)) {
+      const g = facts?.get(p.number)?.files
+      const fs = g ?? (facts?.has(p.number) || paused ? null : tryGh(() => gh(`repos/${REPO}/pulls/${p.number}/files?per_page=100`), null)?.map((f) => f.filename))
+      if (fs) files[p.number] = fs
+    }
     const l: any = ledger({ items, openPrs, mergedPrs: prs, comments, checks, closing: closingRefs('OPEN'), skip, decided: decidedByDocs(docs), files })
     const closing = closingRefs()
     l.close = linkedByMergedPrs(items.filter((i) => !skip.includes(i.number)), prs.map((p) => ({ number: p.number, body: p.body, closing: closing.get(p.number) ?? [] })), comments)
@@ -1010,7 +1016,6 @@ else if (isMain) try {
     l.closeNow = closeNow(l.close, l.leftovers, l.order)
     // --act only on the hourly or manual run; a merge-triggered run keeps the marker and dispatches nothing.
     // A low installation budget pauses the stale-PR pass: no facts are read (about 4 calls per PR) and nothing is dispatched; the marker is kept.
-    const paused = !!budget && lowBudget(budget)
     const seen = readSeen(self?.body)
     const agentPrs = openPrs.filter((p) => isBot(p.user?.login) && isAgentPr(p))
     const plan = planReads({ prs: agentPrs.map((p) => ({ number: p.number, headSha: p.head?.sha, updated_at: p.updated_at })), seen })

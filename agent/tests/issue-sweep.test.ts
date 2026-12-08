@@ -407,7 +407,7 @@ for (const item of ['wire the API', 'tests', 'agent-review did not run', 'checks
   assert.deepEqual(lu.waiting.map((w) => w.kind), ['decision', 'decision', 'physical'])
   const md = renderLedger(lu, [], 'https://github.com/o/r', new Date(now))
   assert.match(md, /## Needs you physically \(1\)\n- \[#71\]/)
-  assert.match(md, /## Waiting on you \(2\)\n- \[#60\].*\n.*> which model\?\n {2}Unlocks 2: \[#61\]\(https:\/\/github\.com\/o\/r\/pull\/61\)( \(waiting on you\))?, \[#62\]/)
+  assert.match(md, /## Waiting on you \(2\)\n- \[#60\].*\n.*> which model\?\n {2}Unlocks 2: \[#61\]\(https:\/\/github\.com\/o\/r\/pull\/61\) \(waiting on you\), \[#62\]/)
   assert.ok(md.indexOf('## Needs you physically') < md.indexOf('Waiting on you'), 'keyboard steps come before decisions')
   // Merge now: only a ready, non-draft PR with green checks.
   const mo = mergeOrder({ openPrs: prs3, checks: checks7, closing: new Map([[1, [50]], [2, [51, 52]]]) })
@@ -441,6 +441,11 @@ for (const item of ['wire the API', 'tests', 'agent-review did not run', 'checks
   assert.deepEqual(planNotes(mo, { 301: [{ id: 9, user: { login: 'github-actions[bot]' }, body: notes.find((n) => n.pr === 301)!.body, created_at: d(1) }] }).map((n) => n.pr).includes(301), false, 'same related line: no write')
   const unread = planNotes(mergeOrder({ openPrs: ps, items: its, files: {}, checks: { s301: green } }), { 301: [{ id: 9, user: { login: 'github-actions[bot]' }, body: notes.find((n) => n.pr === 301)!.body, created_at: d(1) }] })
   assert.equal(unread.some((n) => n.pr === 301), false, 'unread file lists leave a note that names shared files as it is')
+  const prior301 = [{ id: 9, user: { login: 'github-actions[bot]' }, body: notes.find((n) => n.pr === 301)!.body, created_at: d(1) }]
+  const moved = planNotes(mergeOrder({ openPrs: ps, items: its, files: {}, checks: {} }), { 301: prior301 }).find((n) => n.pr === 301)!
+  assert.match(moved.body, /Related: issues #201; epic #200; sibling PRs #302, #303; same files as #302 \(`a\.ts`\), #303 \(`a\.ts`\)\./, 'the old Related line is kept')
+  assert.notEqual(moved.body, prior301[0].body, 'the rest of the note is still rewritten')
+  assert.equal(relatedLine({ issues: [], epic: null, siblings: [], filesUnread: false, sameFiles: [{ pr: 302, files: ['a', 'b', 'c', 'd'] }] }), 'Related: same files as #302 (`a`, `b` and 2 more).')
   // Ledger: waiting rows group under their epic with the epic's other open PRs.
   const cm = { 201: [c('github-actions[bot]', 'Question for owner: which?', 3)], 202: [c('github-actions[bot]', 'Question for owner: and this?', 2)] }
   const lw = ledger({ items: its, openPrs: ps, comments: cm, checks: { s301: green }, files })
@@ -463,7 +468,7 @@ for (const item of ['wire the API', 'tests', 'agent-review did not run', 'checks
   const e = lw.order.find((x) => x.number === 301)!
   assert.deepEqual(e.asks, [{ number: 201, text: 'keep the old order?' }], 'the issue question shows on its PR')
   assert.match(planNotes(lw.order, {}).find((n) => n.pr === 301)!.body, /Open on issues: #201 "keep the old order\?"\./)
-  assert.match(renderLedger(lw, [], 'https://github.com/o/r', new Date(now)), /Unlocks 1: \[#301\]\([^)]*\) \((?:not ready|waiting|ready|draft)[^)]*\)/, 'the issue row names the PR status')
+  assert.match(renderLedger(lw, [], 'https://github.com/o/r', new Date(now)), /Unlocks 1: \[#301\]\([^)]*\) \(waiting on you\)/, 'the issue row names the PR status')
   // The owner answers on another item, naming the issue: the row retires and the PR note no longer carries it.
   const ans = ledger({ items: its, openPrs: ps, comments: { ...cm, 202: [c('Erriccc', 'Answers #201: yes keep it', 1)] }, checks: { s301: green } })
   assert.deepEqual(ans.order.find((x) => x.number === 301)!.asks, [], 'an answered question clears from the PR')
