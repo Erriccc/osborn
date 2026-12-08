@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { planMergeMain, readMergeMainMarker, mergeMainMarker, migrationClashes, planRenumber, orderAfter, supersededPrs, addedMigrations, rank, NOISE } from '../../scripts/merge-loop.js'
+import { planMergeMain, readMergeMainMarker, mergeMainMarker, migrationClashes, planRenumber, orderAfter, addedMigrations, rank, NOISE } from '../../scripts/merge-loop.js'
 import { mergeOrder, renderLedger, staleActionLines } from '../../scripts/issue-sweep.js'
 import { fromNode, prFactsQuery, restFiles } from '../../scripts/gh-batch.js'
 
@@ -36,9 +36,6 @@ const off = planMergeMain({ prs: [c(3)], order: [3], marker: p1.marker, act: fal
 assert.deepEqual(off, { actions: [], marker: p1.marker }, 'act=false plans nothing and keeps the marker')
 assert.deepEqual(Object.keys(planMergeMain({ prs: [c(5)], order: [5], marker: p2.marker }).marker.sent), ['5'], 'closed PRs drop out of the marker')
 
-// Superseded: conflicting, files read and none left. Offered, never dispatched; unread files are not "none".
-assert.deepEqual(supersededPrs([c(1, { files: [] }), c(2, { files: null }), c(3), c(4, { files: [{ path: 'a.ts', status: 'modified' }] }), c(5, { files: [], conflict: false })]), [1])
-assert.deepEqual(planMergeMain({ prs: [c(1, { files: [] }), c(2)], order: [1, 2], marker: empty }).actions.map((a) => a.pr), [2], 'a superseded PR is skipped, the next one goes')
 
 // Migration numbers: only added files (and renames that changed the number) count.
 const mig = (n: string) => `frontend/supabase/migrations/${n}_x.sql`

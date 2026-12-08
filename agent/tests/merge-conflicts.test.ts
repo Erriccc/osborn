@@ -25,10 +25,6 @@ const two = planMergeMain({ prs: [pr(5), pr(4)], order: [4, 5], mainSha: sha('m'
 assert.equal(two.actions.length, 1)
 assert.equal(two.actions[0].pr, 4)
 
-// A PR whose remaining diff is empty is not dispatched.
-const emptyDiff = planMergeMain({ prs: [pr(1, { emptyDiff: true, changedFiles: 0, files: [] } as any)], order: [1], mainSha: sha('m'), marker: empty })
-assert.deepEqual(emptyDiff.actions, [], 'empty remaining diff is not dispatched')
-
 // mergeOrder: same files in sequence, conflicting PRs after the PR they overlap, order changes with new overlap.
 const created = { 7: '2026-12-01T00:00:00Z', 8: '2026-12-02T00:00:00Z', 9: '2026-12-03T00:00:00Z' }
 const mk = (number: number) => ({ number, title: `t${number}`, body: '', draft: false, created_at: (created as any)[number], head: { ref: `auto/${number}-x`, sha: `s${number}`, repo: { full_name: 'o/r' } }, base: { ref: 'main', repo: { full_name: 'o/r' } }, user: { login: 'osborn-voice-native[bot]' } })

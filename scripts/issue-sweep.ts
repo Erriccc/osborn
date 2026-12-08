@@ -8,12 +8,12 @@ import { CLAIMED_LABEL, claimState, refs, branchIssue, labelNames, openPrRefs, l
 import { FOLLOW_THROUGH_LABEL, REPO } from '../frontend/src/lib/github-issue-mirror.js'
 import { planReads, readSeen, seenMarker, recordSeen, countCall, callsSpent, overCap, batchLine } from './batch-window.js'
 import { fromNode, readPrFacts, etagGet, fileStore, ghExec, jsonMarker, readJsonMarker, restFiles, type PrFile } from './gh-batch.js'
-import { planMergeMain, readMergeMainMarker, mergeMainMarker, migrationClashes, planRenumber, orderAfter, supersededPrs, addedMigrations, MIGRATION_DIR } from './merge-loop.js'
+import { planMergeMain, readMergeMainMarker, mergeMainMarker, migrationClashes, planRenumber, orderAfter, addedMigrations, MIGRATION_DIR } from './merge-loop.js'
 import { RateLimitError, isLimitError, withBackoff, readBudget, budgetLine, lowBudget, floorBudget, MAX_STALE_DISPATCH } from './gh-limit.js'
 
 export const DAY = 864e5
 /** A merged PR with no linked issue keeps its own Leftovers after merge row this many days after its merge. */
-export const LEFTOVER_DAYS = 14
+const LEFTOVER_DAYS = 14
 /** docs/issue-sweep-config.json, and the issues it parks or leaves for a founder decision (no sweep entry, no fan-out run). */
 export const readConfig = () => JSON.parse(readFileSync(new URL('../docs/issue-sweep-config.json', import.meta.url), 'utf8'))
 export const skipSet = (config: { parked?: number[]; founderDecision?: number[] } = {}) => new Set<number>([...(config.parked ?? []), ...(config.founderDecision ?? [])])
@@ -290,7 +290,7 @@ const mergeNote = (e: { position: number; total: number; mark: string; why: stri
 ].join('\n\n')
 
 /** One create or edit per PR: edits the bot's first comment holding `marker`, never adds a second; nothing when unchanged. */
-export function planMarkerNotes(notes: { pr: number; body: string }[], comments: Record<number, any[]>, marker: string) {
+function planMarkerNotes(notes: { pr: number; body: string }[], comments: Record<number, any[]>, marker: string) {
   const plan = [] as { pr: number; action: 'create' | 'update'; id?: number; body: string }[]
   for (const { pr, body } of notes) {
     const prior = (comments[pr] ?? []).filter((c) => isBot(c.user?.login) && String(c.body ?? '').includes(marker))
@@ -304,15 +304,6 @@ export function planMarkerNotes(notes: { pr: number; body: string }[], comments:
 export const planNotes = (order: any[], comments: Record<number, any[]>) =>
   planMarkerNotes(order.filter((x) => x.agent).map((e) => ({ pr: e.number, body: mergeNote(e) })), comments, MERGE_MARKER)
 
-/** The one note on a conflicting agent PR with no changed file left (supersededPrs): offered for closing, no merge-main run. */
-export const SUPERSEDED_MARKER = '<!-- superseded-offer -->'
-const supersededNote = (sha: string) => [
-  SUPERSEDED_MARKER,
-  `**Superseded?** At ${String(sha).slice(0, 7)} this PR conflicts with main and changes no file any more: a merged change already holds its work. No merge-main run is sent for it. Close it if nothing is missing; the Backlog ledger lists it under Superseded?.`,
-].join('\n\n')
-/** One note per superseded PR, rewritten in place when its head moves, so one head gets one note. */
-export const planSupersededNotes = (rows: { number: number; headSha: string }[], comments: Record<number, any[]>) =>
-  planMarkerNotes(rows.map((r) => ({ pr: r.number, body: supersededNote(r.headSha) })), comments, SUPERSEDED_MARKER)
 export function writeNotes(plan: ReturnType<typeof planMarkerNotes>, send = ghSend, what = 'Merge-order notes') {
   for (const n of plan) n.action === 'update' ? send('PATCH', `repos/${REPO}/issues/comments/${n.id}`, { body: n.body }) : send('POST', `repos/${REPO}/issues/${n.pr}/comments`, { body: n.body })
   return `${what}: ${plan.filter((n) => n.action === 'create').length} created, ${plan.filter((n) => n.action === 'update').length} updated`
@@ -398,7 +389,7 @@ export function ledger({ items, openPrs = [] as any[], mergedPrs = [] as any[], 
   const openIssues = new Map<number, any>(live.filter((i) => !i.pull_request).map((i) => [i.number, i]))
   const byIssue = new Map<number, number[]>()
   for (const p of [...mergedPrs].sort((a, b) => Date.parse(a.merged_at) - Date.parse(b.merged_at)))
-    for (const n of new Set(refsOnly(p.body))) if (openIssues.has(n)) byIssue.set(n, [...(byIssue.get(n) ?? []), p.number])
+    for (const n of new Set(refsOnly(p.body))) if (openIssues.has(n) && !(orphanSince && Date.parse(p.merged_at) < Date.parse(orphanSince))) byIssue.set(n, [...(byIssue.get(n) ?? []), p.number])
   const leftovers = []
   const byNum = new Map<number, any>(mergedPrs.map((p) => [p.number, p]))
   const fromComment = (c: any) => (c ? notDone(c.body) : [])
@@ -408,7 +399,7 @@ export function ledger({ items, openPrs = [] as any[], mergedPrs = [] as any[], 
     if (lines.length) leftovers.push({ number: n, title: openIssues.get(n).title, prs: prNums, items: lines, openPr: inPr.get(n) ?? null })
   }
   for (const p of mergedPrs) {
-    if (own.has(p.number) || linkedIssue(p) != null || (orphanSince && !(Date.parse(p.merged_at) >= Date.parse(orphanSince)))) continue
+    if (linkedIssue(p) != null || (orphanSince && !(Date.parse(p.merged_at) >= Date.parse(orphanSince)))) continue
     const lines = prLeftovers(p, comments).map((t) => quote(t, 500))
     if (lines.length) leftovers.push({ number: p.number, title: p.title ?? `PR #${p.number}`, prs: [p.number], items: lines, openPr: null, pr: true })
   }
@@ -439,7 +430,6 @@ export function renderLedger(l, duplicates: number[][], url = `https://github.co
   const left = l.leftovers.map((x) => `${x.pr
     ? `### ${link(x.number, true)} ${t(x.title)}\n**merged with no linked issue**: open an issue for what is left.`
     : `### ${link(x.number)} ${t(x.title)}\n${x.openPr ? `**blocked by ${link(x.openPr, true)}** (open PR)` : '**no open PR**: comment `/agent` on the issue to continue'}. Merged with Refs: ${x.prs.map((n) => link(n, true)).join(', ')}`}\n${x.items.map((s) => `- [ ] ${s}`).join('\n')}`)
-  const superseded = (l.superseded ?? []).map((x) => `- ${link(x.number, true)} ${t(x.title)}: conflicts with main and changes no file any more; close it if a merged change holds its work`)
   const dupes = duplicates.map((g) => `- ${g.map((n) => link(n)).join(' ')}`)
   // A long section folds so the issue reads on a phone; the count stays in its header.
   const sec = (h: string, a: string[]) => a.length > 3
@@ -458,12 +448,11 @@ export function renderLedger(l, duplicates: number[][], url = `https://github.co
     sec('Close now', closeNowRows),
     sec('Close?', close),
     sec('Overlapping PRs', overlaps),
-    sec('Superseded?', superseded),
     sec('Stale PRs acted on this run', acted),
     ...(limited.length ? [sec('Deferred to the next sweep', limited)] : []),
     sec('Leftovers after merge', left),
     sec('Likely duplicates', dupes),
-    `Refreshed ${now.toISOString().slice(0, 16)}Z by the backlog-ledger workflow (\`scripts/issue-sweep.ts --ledger --write\`); do not edit by hand. It never closes issues or labels; Close? and Superseded? are for you to check, and each agent PR carries one merge-order comment it edits in place. Each scheduled run restarts, redoes or updates agent PRs idle for 24h (planStale), closes one its redo superseded, and stops when the last try made no progress; with the merge loop on it also sends one conflicting agent PR a merge-main run per head, in merge order, and renumbers clashing migrations.`,
+    `Refreshed ${now.toISOString().slice(0, 16)}Z by the backlog-ledger workflow (\`scripts/issue-sweep.ts --ledger --write\`); do not edit by hand. It never closes issues or labels; Close? is for you to check, and each agent PR carries one merge-order comment it edits in place. Each scheduled run restarts, redoes or updates agent PRs idle for 24h (planStale), closes one its redo superseded, and stops when the last try made no progress; with the merge loop on it also sends one conflicting agent PR a merge-main run per head, in merge order, and renumbers clashing migrations.`,
   ].join('\n\n')
 }
 
@@ -473,7 +462,10 @@ export const findLedger = (issues: any[], owner = OWNER) =>
     .sort((a, b) => a.number - b.number)[0]
 
 /** Edits the found ledger, else creates it: never a second one. */
-export function writeLedger(self: { number: number } | undefined, body: string, send = ghSend) {
+const noStamp = (b: string) => String(b ?? '').replace(/^Refreshed \S+ by the backlog-ledger.*$/m, '')
+export function writeLedger(self: { number: number; body?: string } | undefined, body: string, send = ghSend) {
+  // The 5-minute cron rewrites nothing when only the Refreshed timestamp moved.
+  if (self?.body != null && noStamp(self.body) === noStamp(body)) return `Unchanged #${self.number}`
   if (self) { send('PATCH', `repos/${REPO}/issues/${self.number}`, { body }); return `Updated #${self.number}` }
   return `Created #${send('POST', `repos/${REPO}/issues`, { title: LEDGER_TITLE, body }).number}`
 }
@@ -825,7 +817,7 @@ function staleOne(p, { queueHead, pred, marker, own, comments, waiting, now, own
   const runs = p.runs ?? []
   if (runs.some((r) => r.status && r.status !== 'completed')) return null
   const last = Math.max(ms(p.created_at), ...(p.commits ?? []).map((c) => ms(c.commit?.committer?.date ?? c.commit?.author?.date)),
-    ...cs.filter((c) => ![MERGE_MARKER, SUPERSEDED_MARKER].some((m) => String(c.body ?? '').includes(m))).map((c) => ms(c.updated_at ?? c.created_at)), ...runs.map((r) => ms(r.updated_at ?? r.created_at)))
+    ...cs.filter((c) => !String(c.body ?? '').includes(MERGE_MARKER)).map((c) => ms(c.updated_at ?? c.created_at)), ...runs.map((r) => ms(r.updated_at ?? r.created_at)))
   if (now - last < DAY) return null
   const since = new Date(last).toISOString()
   const human = humanTouch({ commits: p.commits, runs, owner })
@@ -855,7 +847,7 @@ const headChecks = (sha: string): { checkRuns: any[]; statuses: any[] } | null =
 /** A commit's check states (checkStates), or null when GitHub could not be read. */
 const headStates = (sha: string) => { const h = headChecks(sha); return h && checkStates(h.checkRuns, h.statuses) }
 /** The issue-agent runs created in the last 3 days, any state (one paginated list). */
-export const recentAgentRuns = () => {
+const recentAgentRuns = () => {
   const day3 = new Date(Date.now() - 3 * DAY).toISOString().slice(0, 10)
   return tryGh(() => gh(`repos/${REPO}/actions/workflows/issue-agent.yml/runs?created=${encodeURIComponent(`>=${day3}`)}&per_page=100`), []).flatMap((p) => p.workflow_runs ?? [])
 }
@@ -987,9 +979,8 @@ else if (isMain) try {
       checks[p.head?.sha] = g && g.headSha === p.head?.sha ? checkStates(g.checkRuns, g.statuses) : headStates(p.head?.sha)
     }
     const docs = (() => { try { return readdirSync(new URL('../docs/design/', import.meta.url)).filter((f) => f.endsWith('.md')) } catch { return [] } })().map((f) => readFileSync(new URL(`../docs/design/${f}`, import.meta.url), 'utf8'))
-    // The files each open PR changes: shared files order PRs, added migrations are checked for number clashes, none left offers
-    // a conflicting PR for closing. From the GraphQL read; REST (one call, skipped past the call cap) when it missed the PR, listed
-    // more than 100 files, or a migration was renamed (only REST names the old path). Unread: absent, never empty.
+    // The files each open PR changes: shared files order PRs, added migrations are checked for number clashes,     // From the GraphQL read; REST (one call of up to 100 files, skipped past the call cap) when it missed the PR, listed
+    // more than 100 files (the first 100 only), or a migration was renamed (only REST names the old path). Unread: absent, never empty.
     const files: Record<number, PrFile[]> = {}
     for (const p of openPrs) if (sameRepo(p)) {
       const g = facts?.get(p.number)?.files
@@ -1012,12 +1003,10 @@ else if (isMain) try {
     const plan = planReads({ prs: agentPrs.map((p) => ({ number: p.number, headSha: p.head?.sha, updated_at: p.updated_at })), seen })
     const readDone: number[] = []
     const agentRuns = paused ? [] : recentAgentRuns()
-    // A conflicting agent PR with no changed file left is offered for closing (Superseded?): neither the stale pass nor the merge loop sends it a run.
-    const superseded = supersededPrs(agentPrs.map((p) => ({ number: p.number, agent: true, headSha: p.head?.sha, busy: false, conflict: conflicts.has(p.number), files: files[p.number] ?? null })))
     const sf = paused ? [] : staleFacts(openPrs, checks, new Set(plan.read), readDone, facts, { agentRuns })
     const s = paused
       ? { actions: [], acted: [], deferred: [], waiting: [], marker: readStaleMarker(self?.body) }
-      : planStale({ prs: sf, marker: readStaleMarker(self?.body), comments, waiting: new Set([...l.waiting, ...l.notices].map((w) => w.number).concat(l.retired, superseded)), act: process.argv.includes('--act'), max: MAX_STALE_DISPATCH })
+      : planStale({ prs: sf, marker: readStaleMarker(self?.body), comments, waiting: new Set([...l.waiting, ...l.notices].map((w) => w.number).concat(l.retired)), act: process.argv.includes('--act'), max: MAX_STALE_DISPATCH })
     const act = process.argv.includes('--act') && !paused
     l.budget = budgetLine(budget, paused)
     l.batch = batchLine({ read: readDone.length, skipped: plan.skipped.length, deferred: plan.deferred.length + plan.read.length - readDone.length, calls: callsSpent(), notModified: notModifiedCount() })
@@ -1034,7 +1023,7 @@ else if (isMain) try {
       return agentRunLive({ pr: p.number, issue, liveTitles: live.map((x) => x.display_title), liveEventTitles: live.filter((x) => x.event !== 'workflow_dispatch').map((x) => x.display_title),
         targetTitles: [p.title, issue ? titleOf.get(issue) ?? '' : ''], comments: [...(comments[p.number] ?? []), ...(issue && issue !== p.number ? comments[issue] ?? [] : [])] })
     }
-    const loopPrs = agentPrs.map((p) => ({ number: p.number, agent: true, headSha: p.head?.sha, busy: loopAct && busy(p), files: files[p.number] ?? null,
+    const loopPrs = agentPrs.map((p) => ({ number: p.number, agent: true, headSha: p.head?.sha, busy: loopAct && busy(p),
       conflict: conflicts.has(p.number) ? true : typeof facts?.get(p.number)?.mergeable === 'boolean' ? false : byPr.get(p.number)?.conflict ?? null }))
     const order = l.order.map((e) => e.number)
     const taken = new Set<number>(s.actions.map((a) => a.pr))
@@ -1044,7 +1033,6 @@ else if (isMain) try {
     const added = Object.fromEntries(Object.entries(files).map(([n, fs]) => [n, addedMigrations(fs)]).filter(([, fs]) => (fs as string[]).length)) as Record<number, string[]>
     const mainNumbers = loopAct && Object.keys(added).length ? tryGh(() => ghOne(`repos/${REPO}/contents/${MIGRATION_DIR}`), [] as any[]).map((f: any) => +String(f.name).split('_')[0]).filter(Number.isInteger) : []
     const renumber = planRenumber({ clashes: loopAct ? migrationClashes({ files: added, mainNumbers, order }) : [], prs: loopPrs, marker: mergeMain.marker, skip: taken })
-    l.superseded = superseded.map((n) => { const p = agentPrs.find((x) => x.number === n); return { number: n, title: p?.title ?? '', headSha: p?.head?.sha } })
     l.mergeMainMarker = mergeMainMarker(renumber.marker)
     l.loopActions = [...mergeMain.actions, ...renumber.actions]
     l.rateLimited = s.deferred
@@ -1060,7 +1048,6 @@ else if (isMain) try {
       if (act && process.env.STALE_ACTIONS) writeFileSync(process.env.STALE_ACTIONS, staleActionLines([...s.actions, ...l.loopActions]))
       // The ledger is written; one refused comment (a locked PR) must not fail the run or skip the rest.
       for (const n of planNotes(l.order, comments)) try { console.log(writeNotes([n])) } catch (e) { console.log(`PR #${n.pr}: merge-order note not written (${(e as Error).message.split('\n')[0].slice(0, 120)})`) }
-      for (const n of planSupersededNotes(l.superseded, comments)) try { console.log(writeNotes([n], ghSend, 'Superseded notes')) } catch (e) { console.log(`PR #${n.pr}: superseded note not written (${(e as Error).message.split('\n')[0].slice(0, 120)})`) }
     }
   }
 } catch (e) {

@@ -13,8 +13,7 @@ name: backlog-ledger
 # closes an agent PR once its rework PR supersedes it. The merge loop (#999,
 # OSBORN_MERGE_LOOP=on) sends one conflicting agent PR per pass a merge-main run
 # (once per head, never while its run is in flight) and renumbers clashing
-# migrations; a conflicting PR with no changed file left is only offered for
-# closing (Superseded?). The token cannot pin: the owner pins the issue once.
+# migrations. The token cannot pin: the owner pins the issue once.
 on:
   pull_request:
     types: [closed]

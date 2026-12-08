@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { parseClaim } from '../src/claim.js'
 import { sweep, render, refs, ledger, renderLedger, refsOnly, notDone, findLedger, writeLedger, mergeOrder, isAgentPr, planNotes, writeNotes, ciState, signedOff, MERGE_MARKER, quote, groupComments, openQuestion, continueDecision, ciPending, ownerCommentsToHandle, LEDGER_MARKER, LEDGER_TITLE,
-  linkedByMergedPrs, proofPosted, PROOF_MARKER, isNotice, decidedByDocs, mergeNow, closeNow, overlappingPrs, mergeItems, prLeftovers, agentRunLive, planSupersededNotes, SUPERSEDED_MARKER } from '../../scripts/issue-sweep.js'
+  linkedByMergedPrs, proofPosted, PROOF_MARKER, isNotice, decidedByDocs, mergeNow, closeNow, overlappingPrs, mergeItems, prLeftovers, agentRunLive } from '../../scripts/issue-sweep.js'
 
 const now = Date.parse('2026-11-24T00:00:00Z')
 const d = (n: number) => new Date(now - n * 864e5).toISOString()
@@ -164,6 +164,7 @@ const calls: any[] = []
 const send = (m: string, path: string, b: any) => { calls.push([m, path, b.title ?? null]); return { number: 99 } }
 assert.equal(writeLedger({ number: 7 }, 'b', send), 'Updated #7')
 assert.equal(writeLedger(undefined, 'b', send), 'Created #99')
+assert.equal(writeLedger({ number: 7, body: 'x\n\nRefreshed 2026-12-08T10:00Z by the backlog-ledger workflow (a)' }, 'x\n\nRefreshed 2026-12-08T10:05Z by the backlog-ledger workflow (a)', send), 'Unchanged #7', 'only the timestamp moved: no write')
 assert.deepEqual(calls.map((x) => [x[0], x[2]]), [['PATCH', null], ['POST', LEDGER_TITLE]])
 assert.match(calls[0][1], /\/issues\/7$/)
 
@@ -466,18 +467,6 @@ assert.deepEqual(continueDecision({ ...base, trigger: 'merge-main', moved: false
   assert.equal(live({ liveEventTitles: ['The issue'], targetTitles: ['The PR', 'The issue'] }), true)
   assert.equal(live({ comments: [{ user: { login: 'Erriccc' }, body: '/agent go', created_at: new Date(now - 10 * 60e3).toISOString() }] }), true)
   assert.equal(live({}), false)
-}
-// Superseded: one note per PR, rewritten in place when the head moves, nothing when unchanged.
-{
-  const rows = [{ number: 50, headSha: 'a'.repeat(40) }]
-  const first = planSupersededNotes(rows, {})
-  assert.deepEqual(first.map((n) => [n.pr, n.action]), [[50, 'create']])
-  assert.ok(first[0].body.startsWith(SUPERSEDED_MARKER) && !first[0].body.includes('Not done'), 'never read as a hand-off')
-  const posted = { 50: [{ id: 9, user: { login: 'osborn-voice-native[bot]' }, body: first[0].body, created_at: d(1) }] }
-  assert.deepEqual(planSupersededNotes(rows, posted), [], 'same head: no second note')
-  assert.deepEqual(planSupersededNotes([{ number: 50, headSha: 'b'.repeat(40) }], posted).map((n) => [n.action, n.id]), [['update', 9]], 'a new head edits the same note')
-  assert.match(renderLedger({ waiting: [], leftovers: [], superseded: [{ number: 50, title: 'Old work', headSha: 'a'.repeat(40) }] }, [], 'https://github.com/o/r', new Date(now)),
-    /## Superseded\? \(1\)\n- \[#50\]\(https:\/\/github\.com\/o\/r\/pull\/50\) Old work: conflicts with main/)
 }
 console.log('issue-sweep ok')
 

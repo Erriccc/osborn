@@ -16,26 +16,22 @@ export const readMergeMainMarker = (body: unknown): MergeMainMarker => {
 }
 export const mergeMainMarker = (m: MergeMainMarker) => jsonMarker('merge-main', m)
 
-/** `files`: the PR's changed files, null or absent when they were not read. `busy`: an issue-agent run for it is queued or running. */
-export type ConflictFacts = { number: number; agent: boolean; headSha: string; conflict: boolean | null; busy: boolean; files?: unknown[] | null }
-/** Conflicting agent PRs with nothing left to merge (no changed file: a merged change already holds the work): offered for closing, never dispatched. */
-export const supersededPrs = (prs: ConflictFacts[]) =>
-  prs.filter((p) => p.agent && p.conflict === true && Array.isArray(p.files) && !p.files.length).map((p) => p.number).sort((a, b) => a - b)
+/** `busy`: an issue-agent run for it is queued or running. */
+export type ConflictFacts = { number: number; agent: boolean; headSha: string; conflict: boolean | null; busy: boolean }
 
 /**
  * `order` is the ledger's merge order (PR numbers). A conflicting agent PR (mergeable false) gets one merge-main dispatch
  * per head: the same head is never sent twice, a push (still conflicting) may be sent once more. One PR per pass, the first
  * in merge order; none while a PR sent at its current head still has a run in flight, so the runs follow the order. A PR
- * with a live run, one in `skip` (another action this pass) or a superseded one is left. act=false keeps the marker.
+ * with a live run or one in `skip` (another action this pass) is left. act=false keeps the marker.
  */
 export function planMergeMain({ prs, order, marker, skip = new Set<number>(), act = true }: { prs: ConflictFacts[]; order: number[]; marker: MergeMainMarker; skip?: Set<number>; act?: boolean }) {
   const none = [] as { action: 'merge-main'; pr: number; sha: string; attempt: number }[]
   if (!act) return { actions: none, marker }
   const open = new Set(prs.map((p) => String(p.number)))
-  const next: MergeMainMarker = { sent: Object.fromEntries(Object.entries(marker.sent).filter(([k]) => open.has(k))), renumbered: { ...marker.renumbered } }
+  const next: MergeMainMarker = { sent: Object.fromEntries(Object.entries(marker.sent).filter(([k]) => open.has(k))), renumbered: Object.fromEntries(Object.entries(marker.renumbered).filter(([k]) => open.has(k))) }
   const r = rank(order)
-  const gone = new Set(supersededPrs(prs))
-  const conflicting = prs.filter((p) => p.agent && p.conflict === true && !gone.has(p.number)).sort((a, b) => r(a.number) - r(b.number))
+  const conflicting = prs.filter((p) => p.agent && p.conflict === true).sort((a, b) => r(a.number) - r(b.number))
   const held = conflicting.some((p) => next.sent[p.number] === p.headSha && p.busy)
   const target = held ? undefined : conflicting.find((p) => !p.busy && !skip.has(p.number) && next.sent[p.number] !== p.headSha)
   if (!target) return { actions: none, marker: next }
