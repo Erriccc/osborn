@@ -40,11 +40,12 @@ import { stripInjected } from './content/lens-strip.js'
 import { outboundText } from './follow-through-client.js'
 import { writeLastSession } from './content/lens-paths.js'
 import { parseStewardVerdict, appendStewardRecord, agentResultRecord, githubIssueBase, type StewardRecord } from './steward-verdict.js'
-import { ROLES, EDIT_TOOLS, roleOf, coreRole, installsSkillsSilently, parseFrontMatter, OSBORN_PLUGINS, PLUGIN_DIR, type Role, type WriteRule } from './agent-store.js'
+import { ROLES, EDIT_TOOLS, roleModelsFromEnv, roleOf, coreRole, installsSkillsSilently, parseFrontMatter, OSBORN_PLUGINS, PLUGIN_DIR, type Role, type WriteRule } from './agent-store.js'
 import { isOwnApiCurl } from './canvas-key.js'
 import { currentIdOnPush } from './stale-turn.js'
 import { markPush, markHookDone } from './turn-timing.js'
 import { envWholeNumber } from './env-keys.js'
+import { noteCorrections, stripCorrectionsForSkill } from './corrections.js'
 import { latestScreenImage, turnTakesFrame, screenShareLive, MAX_FRAMES_PER_SHARE, MAX_TOTAL_FRAMES, MAX_TOTAL_FRAME_BYTES, shareEpoch, sessionFrameTotals, type ScreenImage } from './screen-frame.js'
 
 // Directory of this module — used to locate co-located prompt files (e.g., compact-learnings instruction).
@@ -627,19 +628,21 @@ export function shouldRestartForAuth(
 }
 
 /**
- * Apply turbo override to an agents roster.
- * When turbo is true returns a DEEP COPY with every agent's model set to
- * FAST_MODEL. When false returns the input object unchanged (zero allocation).
- * NEVER mutates the input — NAMED_AGENTS and DB-sourced rows are untouched.
+ * Apply the model overrides to an agents roster, returning a copy (the input is never mutated; it is
+ * returned as is when neither applies). `roleModels` (#703, see roleModelsFromEnv) wins: a built-in
+ * agent's own role id, else `all`; else turbo sets FAST_MODEL on every agent.
  */
 export function applyTurbo(
   agents: Record<string, any>,
   turbo: boolean,
+  roleModels: Partial<Record<string, string>> = {},
 ): Record<string, any> {
-  if (!turbo) return agents
+  if (!turbo && !Object.keys(roleModels).length) return agents
   const out: Record<string, any> = {}
   for (const [name, agent] of Object.entries(agents)) {
-    out[name] = { ...agent, model: FAST_MODEL }
+    const role = coreRole(name, NAMED_AGENTS)
+    const id = (role ? roleModels[role] : undefined) ?? roleModels.all
+    out[name] = id ? { ...agent, model: id } : turbo ? { ...agent, model: FAST_MODEL } : agent
   }
   return out
 }
@@ -3164,7 +3167,7 @@ class ClaudeLLMStream extends llm.LLMStream {
                   while ((um = updateRe.exec(summary)) !== null) {
                     const targetSkill = um[1].trim()
                     const targetHeading = um[2].trim()
-                    const newBody = um[3].trim()
+                    const newBody = targetSkill === 'learned-behaviors' ? stripCorrectionsForSkill(um[3].trim()) : um[3].trim()
                     const skillPath = join(skillDir, '.claude', 'skills', targetSkill, 'SKILL.md')
                     if (!existsSyncFs(skillPath)) {
                       console.warn(`⚠️ PostCompact: UPDATE_SECTION skipped — no such skill '${targetSkill}'`)
@@ -3212,11 +3215,12 @@ class ClaudeLLMStream extends llm.LLMStream {
                     const skillPath = join(skillFolder, 'SKILL.md')
                     mkdirSync(skillFolder, { recursive: true })
                     const header = `---\nname: learned-behaviors\ndescription: "User corrections, preferences, domain knowledge, effective patterns, and anti-patterns learned across sessions; apply to align with how this user works."\nmetadata:\n  type: learned\n  source: postcompact\n  updated: ${today}\n---\n\n# Learned Behaviors\n\nAuto-extracted from voice sessions via PostCompact.\nLast updated: ${today} | Session: ${sessionId.substring(0, 8)}...\n\n`
-                    writeSyncFs(skillPath, header + learnings + '\n', 'utf-8')
+                    writeSyncFs(skillPath, header + stripCorrectionsForSkill(learnings) + '\n', 'utf-8')
                     console.log(`🧠 PostCompact: wrote learned behaviors to ${skillPath} (${learnings.length} chars)`)
                     skillsWritten++
                     skillNames.push('learned-behaviors')
                     progress('Wrote skill', 'learned-behaviors')
+                    if (this.#opts.followThrough) for (const rec of noteCorrections(learnings, sessionId, this.#opts.workingDirectory || process.cwd())) this.#llmRef.recordLoop(rec, sessionId) // #845
                   } else {
                     console.log('🧠 PostCompact: no BEHAVIORAL_LEARNINGS section found or too short — skipping')
                   }
@@ -3424,12 +3428,10 @@ class ClaudeLLMStream extends llm.LLMStream {
         // DB-backed definitions (opts.agents, via set_agents) take precedence.
         // TURBO BYPASS: when turbo is on and no custom agents were provided,
         // opts.agents is undefined — the ?? NAMED_AGENTS fallback would skip
-        // the override entirely. Explicitly apply applyTurbo(NAMED_AGENTS)
-        // so built-in agents always get FAST_MODEL when turbo is on.
+        // the override entirely. Always go through applyTurbo
+        // so built-in agents get FAST_MODEL when turbo is on.
         agents: applyGrounding(
-          this.#llmRef.turbo
-            ? applyTurbo(this.#opts.agents ?? NAMED_AGENTS, true)
-            : (this.#opts.agents ?? NAMED_AGENTS),
+          applyTurbo(this.#opts.agents ?? NAMED_AGENTS, this.#llmRef.turbo, roleModelsFromEnv()),
           this.#sessionId,
           this.#opts.workingDirectory,
         ),

@@ -29,8 +29,8 @@ function scrubPaths(text: string): string {
 }
 
 /** A plan excerpt: the same scrub per line, line breaks kept, capped. Only a private repo's issue ever carries it. */
-const MAX_BODY_TEXT = 1200
-export function scrubBody(text: string): string {
+const MAX_BODY_TEXT = 1200 // keep equal to MAX_PLAN_BODY in agent/src/loops-ledger.ts
+function scrubBody(text: string): string {
   return redactSecrets(text ?? '').split('\n').map((l) => scrubText(l).slice(0, 300)).join('\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, MAX_BODY_TEXT)
 }
 
@@ -123,5 +123,7 @@ export function mayFile(item: FollowUpItem, repoPrivate: boolean): boolean {
     const d = item.snapshot
     return !looksSecurityRelated([item.text, ...d.decisions, ...d.openQuestions, ...d.running].join('\n'))
   }
+  // A correction the user repeated across sessions (#845) files on the same terms, screened for security.
+  if (item.kind === 'correction') return !looksSecurityRelated(item.text)
   return isUserExplicit(item) && !looksSecurityRelated(item.text)
 }

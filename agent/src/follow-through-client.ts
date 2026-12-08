@@ -47,7 +47,7 @@ export function outboundText(text: string): string {
 }
 
 /** A plan excerpt as it may leave the machine: secrets redacted, line breaks kept, control characters dropped, short. */
-export const outboundBody = (text: string): string =>
+const outboundBody =(text: string): string =>
   redactSecrets(String(text || '')).replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').trim().slice(0, MAX_PLAN_BODY)
 
 /** A tested change's sections, each string redacted and clipped like the item text; test paths pass as they are (the route checks them). */

@@ -13,7 +13,7 @@ import { acquireLock, releaseLock } from './content/lens-paths.js'
 import { fetchKnownIssues, postFollowThrough, type FollowThroughItem } from './follow-through-client.js'
 import { addFiledToday, filedToday, filerApiKey, filerDailyCap, runIssueFiler } from './issue-filer.js'
 import {
-  LOOPS_LOCK, LOOPS_LOCK_TTL_MS, appendLoopRecord, fileableLoops, type LoopItem, getLoopsPath, loopKey, planUpdates, readLoopRecords, repoFromCwd,
+  FILEABLE_INFERRED_KINDS, LOOPS_LOCK, LOOPS_LOCK_TTL_MS, appendLoopRecord, fileableLoops, type LoopItem, getLoopsPath, loopKey, planUpdates, readLoopRecords, repoFromCwd,
 } from './loops-ledger.js'
 import { orderForDispatch } from './project-backlog.js'
 import { osbornFrontendUrl } from './pushover.js'
@@ -79,6 +79,11 @@ export function filingRepo(cwd: string, deps: FlushDeps = {}): { repo?: string; 
   return fallback ? { repo: fallback, via: 'default' } : {}
 }
 
+/** The project's GitHub repo for reading (a saved link, else its github.com origin, else the default); reading public issues is not filing, so an incognito clone counts. */
+export function projectRepo(cwd: string, deps: FlushDeps = {}): string | undefined {
+  return filingRepo(cwd, deps).repo ?? (deps.repoFor ?? repoFromCwd)(cwd)
+}
+
 /**
  * The one-time "file this project's items to <repo>?" offer (#841): the cwd's github.com origin when the project has
  * no stored link and is not yet public; a linked project is never offered another repo. Served by `filingState` as `offer`.
@@ -94,7 +99,7 @@ async function updateFiledPlans(sessionId: string, cwd: string, repo: string, up
   const syncToken = deps.syncToken ?? process.env.OSBORN_SYNC_TOKEN
   if (!syncToken) return 0
   const byKey = new Map(updates.slice(0, MAX_BATCH).map((it) => [loopKey(it.kind, `${sessionId} ${it.id}`), it]))
-  const payload: FollowThroughItem[] = [...byKey].map(([key, it]) => ({ key, kind: it.kind, text: it.text, body: it.body, update: true, source: it.source, origin: it.origin }))
+  const payload: FollowThroughItem[] = [...byKey].map(([key, it]) => ({ key, kind: it.kind, text: it.text, body: it.body, update: true, source: it.source, origin: it.origin, ...(typeof it.turn === 'number' ? { turn: it.turn } : {}) }))
   const results = await postFollowThrough(deps.frontendUrl ?? osbornFrontendUrl(), syncToken, repo, payload, deps.fetchFn)
   if (results === 'error') return 0
   let sent = 0
@@ -103,7 +108,7 @@ async function updateFiledPlans(sessionId: string, cwd: string, repo: string, up
     if (!it) continue
     // Held: the repo is public, so the update is never sent again from this repo (as an open item held is not).
     if (r.action === 'held') appendLoopRecord(sessionId, cwd, { kind: 'held', id: it.id, repo })
-    else if (r.url && (r.action === 'updated' || r.action === 'created' || r.action === 'skipped') && appendLoopRecord(sessionId, cwd, { kind: 'filed', id: it.id, url: r.url })) sent++
+    else if (r.url && (r.action === 'updated' || r.action === 'skipped') && appendLoopRecord(sessionId, cwd, { kind: 'filed', id: it.id, url: r.url })) sent++
   }
   return sent
 }
@@ -134,8 +139,8 @@ export async function flushSession(sessionId: string, cwd: string, deps: FlushDe
     // A plan file rewritten after its issue was filed (#451): the issue is edited in place. The issue filer is skipped (it
     // would call the item a duplicate of its own issue); a public repo holds it back (the route answers `held`).
     const updated = updates.length && !repoPublic ? await updateFiledPlans(sessionId, cwd, repo, updates, deps) : 0
-    if (!open.length) return { status: updated ? 'done' : 'nothing', filed: 0, repo, via }
-    const items = orderForDispatch(open.filter((i) => !(repoPublic && i.source !== 'explicit' && i.kind !== 'tested_change' && i.kind !== 'tangent') && !heldHere.has(i.id)))
+    if (!open.length) return { status: updated ? 'done' : 'nothing', filed: 0, repo, via, ...(updated ? { detail: `${updated} plan update(s)` } : {}) }
+    const items = orderForDispatch(open.filter((i) => !(repoPublic && i.source !== 'explicit' && !FILEABLE_INFERRED_KINDS.has(i.kind)) && !heldHere.has(i.id)))
       .slice(0, MAX_BATCH)
     if (!items.length) return { status: 'nothing', filed: 0 }
     const syncToken = deps.syncToken ?? process.env.OSBORN_SYNC_TOKEN
