@@ -36,7 +36,8 @@ assert.ok(makeOptin('../etc', file('o/r'), admin, T, 'x').refused)
 
 // accept, run one workflow with credit, sponsor sees spend and PR link
 const credits: CreditEntry[] = [{ kind: 'donate', id: 'd1', at: T, donor: 'ann', cents: 1000, ref: 'p1' }]
-const bal = () => foldCredits(credits).balance
+credits.push({ kind: 'allocate', id: 'al1', at: T, donation: 'd1', route: 'upstream:o/r', cents: 1000 })  // a run draws from credit set aside for its repo
+const bal = () => foldCredits(credits).allocated['upstream:o/r'] ?? 0
 const log: MaintainerEntry[] = [optin('O/R')]
 st = foldMaintainer(log)
 assert.equal(mayAct(st, 'o/r', 'issue').ok, true)
@@ -58,7 +59,7 @@ assert.deepEqual(sponsorView(st), [{ run: 'r1', repo: 'o/r', issue: 5, cents: 15
 const sp = spendEntry(st.runs[0], 's1', T)!
 credits.push(sp)
 assert.equal(bal(), 850)
-assert.deepEqual(foldCredits(credits).donations[0].spent, [{ run: 'r1', issue: 5, cents: 150 }])
+assert.deepEqual(foldCredits(credits).donations[0].spent, [{ run: 'r1', issue: 5, cents: 150, route: 'upstream:o/r' }])
 
 // bad entries change nothing
 st = foldMaintainer([...log, { kind: 'run_end', id: id(), at: T, run: 'r1', outcome: 'closed', spentCents: 1 }, { kind: 'run_end', id: id(), at: T, run: 'zz', outcome: 'closed', spentCents: 1 }, { kind: 'run_start', id: id(), at: T, repo: 'o/r', run: 'r2', issue: 1, cents: 5 }, { kind: 'run_end', id: id(), at: T, run: 'r2', outcome: 'failed', spentCents: 6 }])

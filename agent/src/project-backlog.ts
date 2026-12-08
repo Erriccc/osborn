@@ -10,7 +10,7 @@
  * prompts are never backlog items.
  */
 import { statSync } from 'node:fs'
-import { appendLoopRecord, foldLoops, isParkedId, itemKey, LOCAL_UNTIL_FILED_KINDS, projectLedgers, readLoopRecordsAt, type BacklogHandler, type LoopItem, type LoopKind, type LoopRecord } from './loops-ledger.js'
+import { appendLoopRecord, foldLoops, isParkedId, itemKey, LOCAL_UNTIL_FILED_KINDS, projectLedgers, queuedLoopRecord, readLoopRecordsAt, type BacklogHandler, type LoopItem, type LoopKind, type LoopRecord } from './loops-ledger.js'
 
 type BacklogState = 'open' | 'in_progress' | 'done' | 'dismissed'
 const BACKLOG_STATES: BacklogState[] = ['open', 'in_progress', 'done', 'dismissed']
@@ -100,6 +100,23 @@ export function orderForDispatch<T extends { source?: 'explicit' | 'inferred'; a
       || (x.b.at ?? '').localeCompare(y.b.at ?? '')
       || x.i - y.i)
     .map((x) => x.b)
+}
+
+/** An item the user dismissed or finished, or that is filed as an issue, whatever its state: it is closed for good. */
+export function isSettled(i: Pick<BacklogItem, 'state' | 'issueUrl'>): boolean {
+  return i.state === 'dismissed' || i.state === 'done' || !!i.issueUrl
+}
+
+/**
+ * Whether the queued item for `instruction` is still wanted in the project's backlog: closed only by a row found there
+ * that is dismissed, done or filed as an issue (at any time, for the same text). No row found (its ledger is outside the
+ * newest-ledgers window) counts as open. An older session's `started` record (in progress) does not close a re-queued identical item.
+ */
+export function isQueuedOpen(cwd: string, project: string, instruction: string): boolean {
+  const rec = queuedLoopRecord(instruction, project)
+  const key = itemKey({ kind: rec.kind, id: rec.id!, text: rec.text ?? '' })
+  const row = readProjectBacklog(cwd).find((i) => i.key === key)
+  return !row || !isSettled(row)
 }
 
 /** The newest session ledgers of a project: a long-lived folder is read in bounded time on the HTTP handler. */

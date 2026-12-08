@@ -366,8 +366,8 @@ jobs:
   # pull_request and whose paths filter matches the PR's files. A PR that
   # edits a workflow keeps the click, so its new workflow code runs only once
   # approved. This is its own job so only this token has actions: write.
-  # Once the loop App token is live, the agent's pushes start these checks
-  # natively, so this job becomes redundant; kept until that is seen working.
+  # The loop App token's pushes start these checks natively: a workflow with a
+  # pull_request run on the head not held for approval is skipped (API error: run).
   ci-dispatch:
     needs: [target, agent]
     if: always() && (needs.target.outputs.issue || needs.target.outputs.pr)
@@ -442,7 +442,13 @@ jobs:
           for wf in .github/workflows/*.yml; do
             on_pr=$(yq '.on | has("pull_request")' "$wf")
             [ "$on_pr" = true ] || continue
+            # A pull_request trigger limited to other types (backlog-ledger and delete-merged-branches: closed)
+            # never runs on a push, so dispatching it only starts a full ledger sweep per agent push (#980).
+            starts=$(yq '(.on.pull_request.types // ["opened", "synchronize", "reopened"]) | map(select(. == "opened" or . == "synchronize" or . == "reopened")) | length' "$wf")
+            if [ "${starts:-0}" -eq 0 ]; then echo "Skipped ${wf##*/}: its pull_request types do not include a push."; continue; fi
             if matches "$wf"; then
+              n=$(gh api "repos/$GH_REPO/actions/workflows/${wf##*/}/runs?head_sha=$sha&event=pull_request&per_page=20" --jq '[.workflow_runs[] | select(.status != "action_required" and .conclusion != "action_required")] | length' 2>/dev/null) || n=0
+              if [ "${n:-0}" -gt 0 ] 2>/dev/null; then echo "Skipped ${wf##*/}: pull_request run exists for $sha"; continue; fi
               gh workflow run "${wf##*/}" --ref "$branch" || failed=1
             else
               echo "Skipped ${wf##*/}: no changed file matches its paths."

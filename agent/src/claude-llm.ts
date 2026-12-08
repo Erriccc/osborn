@@ -16,6 +16,7 @@ import { statusManager } from './status-manager.js'
 import { getResearchSystemPrompt, getDirectModeResearchPrompt, getTurnShapeReminder, SPEAK_CADENCE_N, getSpeakCadenceNudge, loadAgentDef, getChainReminder, getGroundingBlock, getRecalledContextBlock, getFollowThroughRecap, getPointsChecklist, getLongLocalWriteNote, PHONE_TOOLS_DENIED, SCREEN_NO_FRAME_NOTE, getScreenFrameCapNote } from './prompts.js'
 import { dispatchCallRefusal, DISPATCH_TOOL, DELEGATION_CALLS } from './dispatch.js'
 import { founderCallRefusal } from './founder-queue.js'
+import { mailCallRefusal } from './mail.js'
 import { steersTurn, cleanTurnText, cutAttachments } from './content/transcript-sanitizer.js'
 import { userEchoText } from './transcript-wiring.js'
 import { phoneToolPolicy } from './data-sender-auth.js'
@@ -34,13 +35,14 @@ import { stewardGate } from './steward-gate.js'
 import { issueGate } from './issue-gate.js'
 import { addressedPoints, turnPoints } from './points.js'
 import { testedChangeRecord } from './tested-change.js'
+import { saveResearchFinding } from './research-finding.js'
 import { buildTangentSnapshot, tangentRecord } from './tangent-snapshot.js'
 import { appendLoopRecord, classifyPromptOrigin, diffTodos, extractAsks, loopIds, MAX_PROMPT_BYTES, namesThread, parkableThreads, planFileRecord, readLoopRecords, takeLoopsRecap, workLedgerEnabled, type LoopRecordInput, type SpokenLine } from './loops-ledger.js'
 import { stripInjected } from './content/lens-strip.js'
 import { outboundText } from './follow-through-client.js'
 import { writeLastSession } from './content/lens-paths.js'
 import { parseStewardVerdict, appendStewardRecord, agentResultRecord, githubIssueBase, type StewardRecord } from './steward-verdict.js'
-import { ROLES, EDIT_TOOLS, roleOf, coreRole, installsSkillsSilently, parseFrontMatter, OSBORN_PLUGINS, PLUGIN_DIR, type Role, type WriteRule } from './agent-store.js'
+import { ROLES, EDIT_TOOLS, roleModelsFromEnv, roleOf, coreRole, installsSkillsSilently, parseFrontMatter, OSBORN_PLUGINS, PLUGIN_DIR, type Role, type WriteRule } from './agent-store.js'
 import { isOwnApiCurl } from './canvas-key.js'
 import { currentIdOnPush } from './stale-turn.js'
 import { markPush, markHookDone } from './turn-timing.js'
@@ -628,19 +630,21 @@ export function shouldRestartForAuth(
 }
 
 /**
- * Apply turbo override to an agents roster.
- * When turbo is true returns a DEEP COPY with every agent's model set to
- * FAST_MODEL. When false returns the input object unchanged (zero allocation).
- * NEVER mutates the input — NAMED_AGENTS and DB-sourced rows are untouched.
+ * Apply the model overrides to an agents roster, returning a copy (the input is never mutated; it is
+ * returned as is when neither applies). `roleModels` (#703, see roleModelsFromEnv) wins: a built-in
+ * agent's own role id, else `all`; else turbo sets FAST_MODEL on every agent.
  */
 export function applyTurbo(
   agents: Record<string, any>,
   turbo: boolean,
+  roleModels: Partial<Record<string, string>> = {},
 ): Record<string, any> {
-  if (!turbo) return agents
+  if (!turbo && !Object.keys(roleModels).length) return agents
   const out: Record<string, any> = {}
   for (const [name, agent] of Object.entries(agents)) {
-    out[name] = { ...agent, model: FAST_MODEL }
+    const role = coreRole(name, NAMED_AGENTS)
+    const id = (role ? roleModels[role] : undefined) ?? roleModels.all
+    out[name] = id ? { ...agent, model: id } : turbo ? { ...agent, model: FAST_MODEL } : agent
   }
   return out
 }
@@ -2717,7 +2721,7 @@ class ClaudeLLMStream extends llm.LLMStream {
               }
 
               // Sub-agents inherit every tool, but only the main conversation may dispatch.
-              const dispatchRefusal = dispatchCallRefusal(toolName, agentType) ?? founderCallRefusal(toolName, agentType)
+              const dispatchRefusal = dispatchCallRefusal(toolName, agentType) ?? founderCallRefusal(toolName, agentType) ?? mailCallRefusal(toolName, agentType)
               if (dispatchRefusal) {
                 this.#eventEmitter.emit('tool_blocked', { name: toolName, reason: dispatchRefusal, agent: agentType })
                 return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny' }, reason: dispatchRefusal }
@@ -3370,6 +3374,8 @@ class ClaudeLLMStream extends llm.LLMStream {
                   // A tested change becomes a follow-through item (#373); the flush files it only for a public project.
                   const tested = atRole === 'tester' ? testedChangeRecord(msg) : null
                   if (tested) this.#llmRef.recordLoop(tested, input?.session_id)
+                  // A researcher's FINDING: block becomes a local docs/research file (#621); no GitHub call.
+                  if (atRole === 'researcher' && this.#opts.workingDirectory && input?.session_id) saveResearchFinding(this.#opts.workingDirectory, msg, String(input.session_id))
                   this.#recordSteward(result)
                   this.#eventEmitter.emit('agent_result', result)
                   if (input?.agent_id) this.#llmRef.noteWorkShown(loopIds.work(String(input.agent_id)), input?.session_id)
@@ -3426,12 +3432,10 @@ class ClaudeLLMStream extends llm.LLMStream {
         // DB-backed definitions (opts.agents, via set_agents) take precedence.
         // TURBO BYPASS: when turbo is on and no custom agents were provided,
         // opts.agents is undefined — the ?? NAMED_AGENTS fallback would skip
-        // the override entirely. Explicitly apply applyTurbo(NAMED_AGENTS)
-        // so built-in agents always get FAST_MODEL when turbo is on.
+        // the override entirely. Always go through applyTurbo
+        // so built-in agents get FAST_MODEL when turbo is on.
         agents: applyGrounding(
-          this.#llmRef.turbo
-            ? applyTurbo(this.#opts.agents ?? NAMED_AGENTS, true)
-            : (this.#opts.agents ?? NAMED_AGENTS),
+          applyTurbo(this.#opts.agents ?? NAMED_AGENTS, this.#llmRef.turbo, roleModelsFromEnv()),
           this.#sessionId,
           this.#opts.workingDirectory,
         ),

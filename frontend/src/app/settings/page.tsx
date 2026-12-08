@@ -12,6 +12,7 @@ import DeleteSandboxDialog from '@/components/settings/DeleteSandboxDialog'
 import PhoneCalls from '@/components/settings/PhoneCalls'
 import ProjectFiling from '@/components/settings/ProjectFiling'
 import CrossProjectRecall from '@/components/settings/CrossProjectRecall'
+import DonationCredits from '@/components/settings/DonationCredits'
 import { AgentStore, ListState, SkillStore, SkillViewer, pill, rolesData, type NamedAgent, type RolesData } from '@/components/AgentStore'
 import { StoreBrowse } from '@/components/StoreBrowse'
 import { useUserAgents } from '@/lib/user-agents'
@@ -859,8 +860,9 @@ export default function SettingsPage() {
           survive a reload. The old dead "Auto-approve" switch has been removed. */}
       <ProjectFiling request={storeRequest} ready={!awaitingMachine} />
       <CrossProjectRecall request={storeRequest} ready={!awaitingMachine} />
+      <DonationCredits request={storeRequest} ready={!awaitingMachine} />
       {user && (
-        <SettingsRow label="Turbo" sublabel="Run all agents on a faster, lighter model">
+        <SettingsRow label="Turbo" sublabel="Run all agents, the steward and reviewer too, on a faster, lighter model">
           <Switch checked={turbo} onChange={handleTurboToggle} label="Toggle turbo mode" disabled={turboSaving} />
         </SettingsRow>
       )}

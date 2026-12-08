@@ -7,7 +7,8 @@
  * Server-only. Design and security model: docs/central-agent-workflow.md.
  */
 import { createSign } from 'node:crypto'
-import { ghHeaders, GITHUB_API, USER_REPORT_LABEL } from './github-issue-mirror'
+import { ghHeaders, GITHUB_API } from './github-app-token'
+import { USER_REPORT_LABEL } from './github-issue-mirror'
 import { validRepo } from './follow-through'
 
 // A fixed literal on purpose (not github-issue-mirror's env-driven REPO): a retargeted mirror must not retarget the dispatch.
@@ -69,7 +70,7 @@ export function appJwt(appId: string, privateKeyPem: string, nowSec = Math.floor
 }
 
 async function gh(path: string, init: RequestInit, bearer: string): Promise<Response> {
-  return fetch(`${GITHUB_API}${path}`, { ...init, headers: ghHeaders(bearer), signal: AbortSignal.timeout(10_000) })
+  return fetch(`${GITHUB_API}${path}`, { ...init, headers: { ...ghHeaders(bearer, 'voice-native-report-mirror'), 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(10_000) })
 }
 
 /**
