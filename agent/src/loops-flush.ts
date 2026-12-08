@@ -79,6 +79,11 @@ export function filingRepo(cwd: string, deps: FlushDeps = {}): { repo?: string; 
   return fallback ? { repo: fallback, via: 'default' } : {}
 }
 
+/** The project's GitHub repo for reading (a saved link, else its github.com origin, else the default); reading public issues is not filing, so an incognito clone counts. */
+export function projectRepo(cwd: string, deps: FlushDeps = {}): string | undefined {
+  return filingRepo(cwd, deps).repo ?? (deps.repoFor ?? repoFromCwd)(cwd)
+}
+
 /**
  * The one-time "file this project's items to <repo>?" offer (#841): the cwd's github.com origin when the project has
  * no stored link and is not yet public; a linked project is never offered another repo. Served by `filingState` as `offer`.
