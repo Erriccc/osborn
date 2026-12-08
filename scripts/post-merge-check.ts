@@ -85,11 +85,11 @@ function proof(n: number) {
 }
 
 /** What the judge is shown besides the page: the issue's Done when and the Backlog ledger lines naming it. */
-export type JudgeContext = { doneWhen: string; ledger: string }
-export type JudgeInput = JudgeContext & { instruction: string; expected: string; pageText: string }
+type JudgeContext = { doneWhen: string; ledger: string }
+type JudgeInput = JudgeContext & { instruction: string; expected: string; pageText: string }
 const NO_CONTEXT: JudgeContext = { doneWhen: '', ledger: '' }
-export type Judgement = { verdict: 'PASS' | 'FAIL' | 'UNSURE'; reason: string; excerpt: string }
-export type Judge = (i: JudgeInput) => Promise<Judgement>
+type Judgement = { verdict: 'PASS' | 'FAIL' | 'UNSURE'; reason: string; excerpt: string }
+type Judge = (i: JudgeInput) => Promise<Judgement>
 
 /** The ledger lines that name issue #n (at most 5). */
 export const ledgerLines = (ledgerBody: string, n: number) =>
@@ -114,7 +114,7 @@ export function parseJudgement(answer: string, pageText: string): Judgement {
   return { verdict: 'UNSURE', reason: v === 'UNSURE' ? reason : 'the judge gave no usable verdict', excerpt: '' }
 }
 
-const JUDGE_SYSTEM = readFileSync(fileURLToPath(new URL('../agent/src/prompts/live-check-judge.md', import.meta.url)), 'utf-8').trim()
+const JUDGE_SYSTEM = readFileSync(fileURLToPath(new URL('./prompts/live-check-judge.md', import.meta.url)), 'utf-8').trim()
 
 /** The judge sees this much of the page, and a PASS quote is checked against the same text. */
 const JUDGE_PAGE_CHARS = 12_000
@@ -281,19 +281,22 @@ async function runCheck(base: string, token: string, deadline: number, c: Check,
     }
     const after = await away()
     if (after) return { ...after, evidence: actEvidence.startsWith('video withheld') ? actEvidence : '' }
-    const ev = await call('/eval', { expression: judge ? `document.body.innerText.slice(0, ${JUDGE_PAGE_CHARS})` : `document.body.innerText.includes(${JSON.stringify(c.expected)})` }, 30_000)
-    if (ev.status !== 200 || ev.j?.ok !== true) return infra(`could not read the page text (${httpWhy(ev)})`)
+    // The literal check runs on the whole page; the judge is shown only the first JUDGE_PAGE_CHARS of it.
+    const ev = await call('/eval', { expression: `JSON.stringify({hit: document.body.innerText.includes(${JSON.stringify(c.expected)}), text: document.body.innerText.slice(0, ${judge ? JUDGE_PAGE_CHARS : 0})})` }, 30_000)
+    let read: { hit: boolean; text: string } | null = null
+    try { read = ev.status === 200 && ev.j?.ok === true ? JSON.parse(String(ev.j.value)) : null } catch { /* reported below */ }
+    if (!read) return infra(`could not read the page text (${httpWhy(ev)})`)
     const shot = await call('/shot', {}, 60_000).catch(() => null)
     const evidence = [actEvidence, shot?.status === 200 ? evidenceMd(shot.j?.evidence, base, 'page', false) : ''].filter(Boolean).join('\n')
-    if (!judge) return ev.j.value === 'true' ? { kind: 'pass', reason: 'expected text found', evidence } : { kind: 'mismatch', reason: 'expected text not found', evidence }
-    const pageText = String(ev.j.value ?? '')
+    if (!judge) return read.hit ? { kind: 'pass', reason: 'expected text found', evidence } : { kind: 'mismatch', reason: 'expected text not found', evidence }
+    const pageText = read.text
     let j: Judgement
     try { j = await judge({ ...ctx, instruction: c.instruction, expected: c.expected, pageText }) } catch (e) {
       // A judge that cannot answer (a revoked key, an outage) falls back to the literal expected text, as with no key.
-      const found = squash(pageText).includes(squash(c.expected))
+      const found = read.hit
       return { kind: found ? 'pass' : 'mismatch', reason: `${found ? 'expected text found' : 'expected text not found'} (the judge failed: ${quote((e as Error).message, 80)})`, evidence }
     }
-    const literal = squash(pageText).includes(squash(c.expected)) ? 'expected wording present' : 'expected wording differs'
+    const literal = read.hit ? 'expected wording present' : 'expected wording differs'
     const note = `${quote(j.reason, 300)} (${literal})${j.excerpt ? `; page says: "${quote(j.excerpt, 200)}"` : ''}`
     if (j.verdict === 'PASS') return { kind: 'pass', reason: `judge PASS: ${note}`, evidence }
     return { kind: 'mismatch', reason: `judge ${j.verdict}${j.verdict === 'UNSURE' ? ' (counts as FAIL)' : ''}: ${note}`, evidence }
@@ -399,7 +402,7 @@ async function live(sha: string) {
   const key = process.env.ANTHROPIC_API_KEY ?? ''
   let ledgerBody = ''
   if (key) try { ledgerBody = String(findLedger(gh(`repos/${REPO}/issues?state=open&per_page=100`).filter((i) => !i.pull_request))?.body ?? '') } catch { /* the judge then runs without ledger lines */ }
-  const doneWhenOf = (body: string) => bodySection(body, 'Done when') || bodySection(body, 'Done when', '###') || bodySection(body, 'Expected vs actual', '###') || bodySection(body, 'Acceptance', '###')
+  const doneWhenOf = (body: string) => bodySection(body, 'Done when') || bodySection(body, 'Done when', '###') || bodySection(body, 'Expected vs actual', '###') 
   const contextFor = (p: any): JudgeContext => {
     const ns = [...new Set([linkedIssue(p), ...proofIssues(p.body)].filter((n): n is number => !!n && n !== p.number))]
     return {

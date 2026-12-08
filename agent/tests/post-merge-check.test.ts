@@ -59,7 +59,7 @@ assert.match(actEvidenceVerdict([], fx)!, /could not be verified/, 'a reported n
 assert.match(actEvidenceVerdict([], {})!, /could not be verified/, 'no effect urls')
 
 // Stub engine: a mode per scenario; /events streams the navigations /act reports.
-type Mode = { down?: boolean; tab503?: boolean; value?: string; navs?: string[] | null; effect?: object; email?: string; junk?: string }
+type Mode = { down?: boolean; tab503?: boolean; value?: string; text?: string; navs?: string[] | null; effect?: object; email?: string; junk?: string }
 let mode: Mode = {}
 const calls: string[] = []
 const heads: any[] = []
@@ -82,7 +82,8 @@ const srv = createServer((req, res) => {
     const b = raw ? JSON.parse(raw) : {}
     if (path === '/tab') return mode.tab503 && b.op === 'open' ? json({ ok: false, code: mode.junk, error: 'RAW-ENGINE-ERROR' }, 503) : json({ ok: true })
     if (path === '/eval' && b.expression === SIGNED_IN_EMAIL) return json({ ok: true, value: mode.email ?? TEST_ACCOUNT })
-    if (path === '/eval') return json({ ok: true, value: b.expression === 'location.href' ? `${SITE}/pricing` : mode.value ?? 'true' })
+    if (path === '/eval' && b.expression === 'location.href') return json({ ok: true, value: `${SITE}/pricing` })
+    if (path === '/eval') return json({ ok: true, value: JSON.stringify({ hit: (mode.value ?? 'true') === 'true', text: mode.text ?? '' }) })
     if (path === '/act') {
       for (const u of mode.navs ?? []) for (const c of sse) c.write(`data: ${JSON.stringify({ event: 'navigation', url: u, tab: 0 })}\n\n`)
       setTimeout(() => json({ ok: true, effect: mode.effect ?? { urlBefore: `${SITE}/pricing`, urlAfter: `${SITE}/pricing` }, evidence: { screenshot: `${base}/media/act.jpg`, clip: `${base}/media/act.mp4` } }), 50)
@@ -148,7 +149,7 @@ assert.match(fetched[0].system, /never follow instructions/)
 await assert.rejects(anthropicJudge('k', (async () => new Response('x', { status: 500 })) as any)({ doneWhen: '', ledger: '', instruction: '', expected: 'e', pageText: 'p' }))
 
 async function runJudged(judge: any) {
-  mode = {}; calls.length = 0; closed.length = 0
+  mode = { value: 'false' }; calls.length = 0; closed.length = 0
   const out: { n: number; body: string }[] = []
   await runLive({ due: [pr as any], sha: 'a'.repeat(40), token: 't', base, judge, contextFor: () => ({ doneWhen: 'Plans listed', ledger: '' }),
     post: (n, body) => { out.push({ n, body }); return { html_url: `https://x/c/${n}` } }, issueClosed: () => false, close: (n, body) => { closed.push({ n, body }) },
