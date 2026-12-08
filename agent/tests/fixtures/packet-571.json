@@ -4,7 +4,7 @@
     "repo": "Erriccc/osborn",
     "commit": "79ee9528a3f333bab10a14ee6ab3d4f809a46e60",
     "issues": [571],
-    "acceptance": "npx tsx agent/tests/task-packet.test.ts prints 'task-packet: ok'",
+    "acceptance": "Format example only: a real packet states a check that fails at the pinned commit and passes after the change",
     "output": "pr"
   },
   "agents": [
