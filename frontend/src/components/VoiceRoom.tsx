@@ -386,6 +386,7 @@ function VoiceRoomInner({
   // "Suggest issues" (#575): the last answer and whether a request is out.
   const [attentionCards, setAttentionCards] = useState<AttentionCards | null>(null)
   const [attentionBusy, setAttentionBusy] = useState(false)
+  const attentionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   // One-time warning the first time "Allow all" auto-approves this session.
   const allowAllWarnedRef = useRef(false)
   // One-time notice the first time "Auto-review" auto-approves a low-risk request.
@@ -2313,6 +2314,7 @@ function VoiceRoomInner({
         if (data.mode) setApprovalModeState(data.mode as ApprovalMode)
         if (typeof data.error === 'string') addMessageRef.current?.('system', `Approval mode not changed: ${data.error}`, undefined, 'log')
       } else if (data.type === 'attention_cards') {
+        if (attentionTimerRef.current) clearTimeout(attentionTimerRef.current)
         setAttentionBusy(false)
         setAttentionCards({ ok: !!data.ok, author: data.author || [], review: data.review || [], notes: data.notes || [] })
       } else if (data.type === 'project_mode') {
@@ -3460,8 +3462,9 @@ function VoiceRoomInner({
   // The streamer asks (#575): the recent things they said go with the topic; the agent keeps no talk.
   const askSuggestIssues = useCallback((topic: string) => {
     setAttentionBusy(true)
+    if (attentionTimerRef.current) clearTimeout(attentionTimerRef.current)
     sendToAgent(new TextEncoder().encode(JSON.stringify({ type: 'attention_suggest', topic, text: recentTalk(messagesRef.current) })), { reliable: true })
-    setTimeout(() => setAttentionBusy(false), 20000)  // an older agent never answers
+    attentionTimerRef.current = setTimeout(() => setAttentionBusy(false), 20000)  // an older agent never answers
   }, [sendToAgent])
 
   const handlePermissionResponse = useCallback((response: 'allow' | 'deny' | 'always_allow') => {

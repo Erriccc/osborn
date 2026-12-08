@@ -19,7 +19,7 @@ export function recentTalk(messages: { role: string; content: string }[], maxCha
     if (next.length > maxChars) break
     out = next
   }
-  return out
+  return out || (turns.length ? turns[turns.length - 1].slice(-maxChars) : '')
 }
 
 function Group({ title, items }: { title: string; items: AttentionMatch[] }) {

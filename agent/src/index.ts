@@ -8107,7 +8107,7 @@ async function main() {
       else if (data.type === 'attention_suggest') {
         // Attention funding (#575): only when the streamer asks, never on a timer. The card
         // answers with the text it was sent matched to open issues that need help.
-        const cards = (r: Record<string, unknown>) => sendToFrontend({ type: 'attention_cards', ok: false, author: [], review: [], text: '', notes: [], ...r }, opts.sender)
+        const cards = (r: Record<string, unknown>) => sendToFrontend({ type: 'attention_cards', ok: false, author: [], review: [], notes: [], ...r }, opts.sender)
         try {
           const topic = typeof data.topic === 'string' ? data.topic.trim().slice(0, 200) : ''
           const talk = typeof data.text === 'string' ? data.text.slice(0, 4000) : ''
@@ -8115,7 +8115,7 @@ async function main() {
           else if (!talk) await cards({ notes: ['Say something first, then ask again.'] })
           else {
             const r = await suggestFromTalk(talk, topic)
-            await cards({ ok: true, author: r.result.author, review: r.result.review, text: r.text, notes: r.notes })
+            await cards({ ok: true, author: r.result.author, review: r.result.review, notes: r.notes })
           }
         } catch (e: any) {
           await cards({ notes: [String(e?.message || e).slice(0, 200)] })
