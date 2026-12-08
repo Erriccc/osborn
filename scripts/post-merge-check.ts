@@ -87,6 +87,7 @@ function proof(n: number) {
 /** What the judge is shown besides the page: the issue's Done when and the Backlog ledger lines naming it. */
 export type JudgeContext = { doneWhen: string; ledger: string }
 export type JudgeInput = JudgeContext & { instruction: string; expected: string; pageText: string }
+export const NO_CONTEXT: JudgeContext = { doneWhen: '', ledger: '' }
 export type Judgement = { verdict: 'PASS' | 'FAIL' | 'UNSURE'; reason: string; excerpt: string }
 export type Judge = (i: JudgeInput) => Promise<Judgement>
 
@@ -113,7 +114,7 @@ export function parseJudgement(answer: string, pageText: string): Judgement {
   return { verdict: 'UNSURE', reason: v === 'UNSURE' ? reason : 'the judge gave no usable verdict', excerpt: '' }
 }
 
-const JUDGE_SYSTEM = readFileSync(fileURLToPath(new URL('./prompts/live-check-judge.md', import.meta.url)), 'utf-8').trim()
+const JUDGE_SYSTEM = readFileSync(fileURLToPath(new URL('../agent/src/prompts/live-check-judge.md', import.meta.url)), 'utf-8').trim()
 
 /** The judge sees this much of the page, and a PASS quote is checked against the same text. */
 const JUDGE_PAGE_CHARS = 12_000
@@ -122,7 +123,8 @@ const MIN_EXCERPT = 15
 export const judgePrompt = (i: JudgeInput) => [
   `<done_when>\n${i.doneWhen || '(none found)'}\n</done_when>`,
   `<ledger>\n${i.ledger || '(none)'}\n</ledger>`,
-  `<live_check_intent>\nAction taken on the page: ${i.instruction || '(none, the page as loaded)'}\nWording the PR expected (optional hint, not required verbatim): ${i.expected}\n</live_check_intent>`,
+  `<action>${i.instruction || '(none)'}</action>`,
+  `<expected_wording>${i.expected}</expected_wording>`,
   `<page_text>\n${i.pageText.slice(0, JUDGE_PAGE_CHARS)}\n</page_text>`,
 ].join('\n\n')
 
@@ -238,7 +240,7 @@ export const SIGNED_IN_EMAIL = `(() => {
   return found.size === 1 ? [...found][0] : '';
 })()`
 
-async function runCheck(base: string, token: string, deadline: number, c: Check, driver = 'post-merge-check', account?: string, judge?: Judge, ctx: JudgeContext = { doneWhen: '', ledger: '' }): Promise<Result> {
+async function runCheck(base: string, token: string, deadline: number, c: Check, driver = 'post-merge-check', account?: string, judge?: Judge, ctx: JudgeContext = NO_CONTEXT): Promise<Result> {
   const call = (path: string, body?: object, ms?: number) => engine(base, token, deadline, path, body, ms, driver)
   const infra = (reason: string): Result => ({ kind: 'infra', reason, evidence: '' })
   const open = await call('/tab', { op: 'open', url: `${SITE}${c.path}`, owner: driver })
@@ -286,7 +288,11 @@ async function runCheck(base: string, token: string, deadline: number, c: Check,
     if (!judge) return ev.j.value === 'true' ? { kind: 'pass', reason: 'expected text found', evidence } : { kind: 'mismatch', reason: 'expected text not found', evidence }
     const pageText = String(ev.j.value ?? '')
     let j: Judgement
-    try { j = await judge({ ...ctx, instruction: c.instruction, expected: c.expected, pageText }) } catch (e) { return infra(`the judge failed (${quote((e as Error).message, 80)})`) }
+    try { j = await judge({ ...ctx, instruction: c.instruction, expected: c.expected, pageText }) } catch (e) {
+      // A judge that cannot answer (a revoked key, an outage) falls back to the literal expected text, as with no key.
+      const found = squash(pageText).includes(squash(c.expected))
+      return { kind: found ? 'pass' : 'mismatch', reason: `${found ? 'expected text found' : 'expected text not found'} (the judge failed: ${quote((e as Error).message, 80)})`, evidence }
+    }
     const literal = squash(pageText).includes(squash(c.expected)) ? 'expected wording present' : 'expected wording differs'
     const note = `${quote(j.reason, 300)} (${literal})${j.excerpt ? `; page says: "${quote(j.excerpt, 200)}"` : ''}`
     if (j.verdict === 'PASS') return { kind: 'pass', reason: `judge PASS: ${note}`, evidence }
@@ -315,14 +321,14 @@ async function waitHealthy(base: string, until: number, sleep: (ms: number) => P
 }
 
 /** A failed context read (a deleted issue, no network) only costs the judge its extra context. */
-const safeContext = (f: (p: any) => JudgeContext, p: any): JudgeContext => { try { return f(p) } catch { return { doneWhen: '', ledger: '' } } }
+const safeContext = (f: (p: any) => JudgeContext, p: any): JudgeContext => { try { return f(p) } catch { return NO_CONTEXT } }
 
 /**
  * Runs the due PRs' Live check lines and posts the results. No marker, and no comment at all, when the engine
  * never came up or every check failed on the engine, so the next deploy retries. The issue hears "did not match"
  * only for real mismatches.
  */
-export async function runLive({ due, sha, token, post, issueClosed, close = () => {}, judge, contextFor = () => ({ doneWhen: '', ledger: '' }), base = ENGINE, deadline, healthUntil, sleep = (ms: number) => new Promise((r) => setTimeout(r, ms)) }: {
+export async function runLive({ due, sha, token, post, issueClosed, close = () => {}, judge, contextFor = () => NO_CONTEXT, base = ENGINE, deadline, healthUntil, sleep = (ms: number) => new Promise((r) => setTimeout(r, ms)) }: {
   due: any[]; sha: string; token: string; post: (n: number, body: string) => unknown; issueClosed: (n: number) => boolean
   close?: (n: number, body: string) => void
   judge?: Judge; contextFor?: (p: any) => JudgeContext
@@ -392,17 +398,18 @@ async function live(sha: string) {
   if (!token) return console.log(`Skipped: OSBORN_ENGINE_TOKEN is not set, so ${due.length} PR(s) with Live check lines were not run.`)
   const key = process.env.ANTHROPIC_API_KEY ?? ''
   let ledgerBody = ''
-  if (key) try { ledgerBody = String(findLedger(gh(`repos/${REPO}/issues?state=open&per_page=100`))?.body ?? '') } catch { /* the judge then runs without ledger lines */ }
+  if (key) try { ledgerBody = String(findLedger(gh(`repos/${REPO}/issues?state=open&per_page=100`).filter((i) => !i.pull_request))?.body ?? '') } catch { /* the judge then runs without ledger lines */ }
+  const doneWhenOf = (body: string) => bodySection(body, 'Done when') || bodySection(body, 'Done when', '###') || bodySection(body, 'Expected vs actual', '###') || bodySection(body, 'Acceptance', '###')
   const contextFor = (p: any): JudgeContext => {
     const ns = [...new Set([linkedIssue(p), ...proofIssues(p.body)].filter((n): n is number => !!n && n !== p.number))]
     return {
-      doneWhen: ns.map((n) => bodySection(String(ghOne(`repos/${REPO}/issues/${n}`).body ?? ''), 'Done when')).filter(Boolean).join('\n\n').slice(0, 3000),
+      doneWhen: ns.map((n) => doneWhenOf(String(ghOne(`repos/${REPO}/issues/${n}`).body ?? ''))).filter(Boolean).join('\n\n').slice(0, 3000),
       ledger: ns.map((n) => ledgerLines(ledgerBody, n)).filter(Boolean).join('\n').slice(0, 1500),
     }
   }
   console.log(key ? 'Judging each check with a model.' : 'No ANTHROPIC_API_KEY: checks fall back to the literal expected text.')
   await runLive({
-    due, sha, token, post: comment, contextFor, judge: key ? anthropicJudge(key) : undefined, deadline: start + RUN_BUDGET_MS, healthUntil: Date.now() + 300_000,
+    due, sha, token, post: comment, contextFor: key ? contextFor : undefined, judge: key ? anthropicJudge(key) : undefined, deadline: start + RUN_BUDGET_MS, healthUntil: Date.now() + 300_000,
     close: (n, body) => { comment(n, body); ghSend('PATCH', `repos/${REPO}/issues/${n}`, { state: 'closed', state_reason: 'completed' }) },
     issueClosed: (n) => ghOne(`repos/${REPO}/issues/${n}`).state === 'closed',
   })

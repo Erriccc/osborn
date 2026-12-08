@@ -168,7 +168,10 @@ posts = await runJudged(async () => ({ verdict: 'UNSURE', reason: 'cannot tell',
 assert.match(posts[0].body, /judge UNSURE \(counts as FAIL\)/)
 assert.equal(closed.length, 0, 'UNSURE never closes an issue')
 posts = await runJudged(async () => { throw new Error('judge HTTP 500') })
-assert.deepEqual(posts, [], 'a judge outage is an infra failure: nothing posted, retried next deploy')
+assert.match(posts[0].body, /the judge failed: judge HTTP 500/, 'a judge outage falls back to the literal expected text')
+assert.equal(closed.length, 0, 'a literal fallback that did not match never closes an issue')
+assert.equal(bodySection('### Done when\n- a\n### Next\nb', 'Done when', '###'), '- a', 'a level-3 heading works')
+assert.equal(bodySection('### Done when\n- a', 'Done when'), '', 'a level-3 heading is not a level-2 one')
 
 posts = await run({ navs: [`${SITE}/settings`, `${SITE}/pricing/team`], effect: fx })
 assert.ok(!/media\/act\./.test(posts[0].body + posts[1].body), 'passed through /settings: no action video or screenshot')
