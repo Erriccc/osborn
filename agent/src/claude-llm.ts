@@ -34,8 +34,9 @@ import { monitorEventLoopDelay } from 'node:perf_hooks'
 import { stewardGate } from './steward-gate.js'
 import { issueGate } from './issue-gate.js'
 import { addressedPoints, turnPoints } from './points.js'
-import { addCandidates, answer as answerReadback, looseEnds, newReadback, offer as offerReadback, silence as readbackSilence, type ReadbackReason, type ReadbackState } from './readback.js'
-import type { IntentKind } from './intent-pass.js'
+import { addCandidates, answer as answerReadback, looseEnds, newReadback, READBACK_DEFAULTS, offer as offerReadback, silence as readbackSilence, type ReadbackReason, type ReadbackState } from './readback.js'
+import { anthropicComplete, runIntentPass, type IntentKind } from './intent-pass.js'
+import { filerApiKey } from './issue-filer.js'
 import { testedChangeRecord } from './tested-change.js'
 import { saveResearchFinding } from './research-finding.js'
 import { buildTangentSnapshot, tangentRecord } from './tangent-snapshot.js'
@@ -1376,6 +1377,10 @@ export class ClaudeLLM extends llm.LLM {
           const r = answerReadback(this.#readback, said)
           this.#readback = r.state
           if (r.confirmed.length) this.recordConfirmedAsks(r.confirmed.map((i) => i.text), sessionId)
+          this.#lastMicAt = Date.now()
+          // Only candidates: the intent pass (#853) reads this turn in the background; a reply to a read-back is not read again.
+          const key = filerApiKey()
+          if (key && r.kind === 'other' && said.trim()) void runIntentPass({ user: said }, (p) => anthropicComplete(p, key)).then((o) => this.addReadbackCandidates(o.items)).catch(() => {})
         }
         const tp = this.#opts.followThrough ? turnPoints(prompt) : { points: [] as string[], total: 0 }
         points = tp.points
@@ -1398,6 +1403,9 @@ export class ClaudeLLM extends llm.LLM {
   }
 
   #readback: ReadbackState = newReadback()
+  #lastMicAt = 0
+  /** Whether the user has been quiet long enough (READBACK_DEFAULTS.pauseSecondsMin) for a pause read-back. */
+  readbackDue(now = Date.now()): boolean { return this.#lastMicAt > 0 && now - this.#lastMicAt >= READBACK_DEFAULTS.pauseSecondsMin * 1000 }
   /** Candidate items (the intent pass, #853) to read back later. */
   addReadbackCandidates(items: Array<{ text: string; kind?: IntentKind }>): void { this.#readback = addCandidates(this.#readback, items) }
   /** The next read-back sentence for a pause, topic boundary or disconnect (null: nothing to read back). */

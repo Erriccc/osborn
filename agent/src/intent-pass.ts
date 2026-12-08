@@ -134,3 +134,16 @@ export async function runIntentPass(
     return { items: [] }
   }
 }
+
+/** The injected model call: one Haiku message through api.anthropic.com; a failure throws (`runIntentPass` turns it into no items). */
+export async function anthropicComplete(prompt: string, apiKey: string, fetchFn: typeof fetch = fetch): Promise<string> {
+  const r = await fetchFn('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
+    body: JSON.stringify({ model: 'claude-haiku-5-5', max_tokens: 600, messages: [{ role: 'user', content: prompt }] }),
+    signal: AbortSignal.timeout(8000),
+  })
+  if (r.status !== 200) throw new Error(`HTTP ${r.status}`)
+  const body: any = await r.json()
+  return Array.isArray(body?.content) ? body.content.filter((b: any) => b?.type === 'text').map((b: any) => b.text).join('') : ''
+}
