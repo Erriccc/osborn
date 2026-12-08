@@ -11,7 +11,7 @@ import { createSupabaseServer } from '@/lib/supabase-server'
  *
  * Auth: user identity is verified via the cookie-based Supabase client, which
  * also does the storage ops: the bucket is private and only lets a user touch
- * `{userId}/...` (migration 028).
+ * `{userId}/...` (migration 030).
  */
 
 const BUCKET = 'osborn-storage'
