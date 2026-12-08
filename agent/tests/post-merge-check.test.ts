@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { readFileSync } from 'node:fs'
 import { parse as parseYaml } from 'yaml'
-import { parseLiveChecks, liveCheckRefusal, liveEligible, proofComment, actEvidenceVerdict, runLive, proofIssues, PROOF_MARKER, LIVE_MARKER, SITE, checkRefusal, destructiveRefusal, DESTRUCTIVE, serve, serveRefusal, SIGNED_IN_EMAIL, parseJudgement, doneWhenOf, ledgerLines, judgePrompt, anthropicJudge } from '../../scripts/post-merge-check.js'
+import { bodySection } from '../../scripts/issue-sweep.js'
+import { parseLiveChecks, liveCheckRefusal, liveEligible, proofComment, actEvidenceVerdict, runLive, proofIssues, PROOF_MARKER, LIVE_MARKER, SITE, checkRefusal, destructiveRefusal, DESTRUCTIVE, serve, serveRefusal, SIGNED_IN_EMAIL, parseJudgement, ledgerLines, judgePrompt, anthropicJudge } from '../../scripts/post-merge-check.js'
 import { claimedItems, linkedIssue } from '../../scripts/issue-sweep.js'
 
 const body = [
@@ -137,7 +138,7 @@ assert.equal(parseJudgement('VERDICT: PASS\nREASON: ok\nEXCERPT: Enterprise is f
 assert.equal(parseJudgement('VERDICT: PASS\nREASON: ok', page).verdict, 'UNSURE', 'PASS without a quote is not a pass')
 assert.equal(parseJudgement('looks good to me', page).verdict, 'UNSURE', 'no verdict line')
 assert.equal(parseJudgement('VERDICT: FAIL\nREASON: no price', page).verdict, 'FAIL')
-assert.equal(doneWhenOf('## Why\nx\n## Done when\n- one\n- two\n<!-- c -->\n## Next\ny'), '- one\n- two')
+assert.equal(bodySection('## Why\nx\n## Done when\n- one\n- two\n<!-- c -->\n## Next\ny', 'Done when'), '- one\n- two')
 assert.equal(ledgerLines('a #12 b\nc #123 d\n#12', 12), 'a #12 b\n#12')
 assert.match(judgePrompt({ doneWhen: 'D', ledger: 'L', instruction: 'I', expected: 'E', pageText: 'P' }), /<page_text>\nP\n/)
 const fetched: any[] = []

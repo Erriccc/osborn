@@ -156,7 +156,7 @@ const newestNotDone = (cs: any[] = []) => [...cs]
 export const MERGE_MARKER = '<!-- merge-order -->'
 export const stripComments = (s: string) => String(s ?? '').replace(/<!--[\s\S]*?-->/g, '')
 /** Text under a `## <name>` heading of a PR body, template comments removed. */
-const bodySection = (body: string, name: string): string => {
+export const bodySection = (body: string, name: string): string => {
   const m = new RegExp(`^##[ \\t]*${name}[ \\t]*$([\\s\\S]*?)(?=^##[ \\t]|(?![\\s\\S]))`, 'im').exec(stripComments(body))
   return m ? m[1].trim() : ''
 }
