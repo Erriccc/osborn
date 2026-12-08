@@ -1,4 +1,4 @@
-// Run: cd frontend && npx --yes tsx tests/founder-answer.test.ts
+// Run: cd frontend && npx --yes tsx tests/founder-answer.test.mts
 // Spec (#1003): a spoken needs:founder answer posts through the GitHub App installation token when no GITHUB_TOKEN is set.
 import assert from 'node:assert/strict'
 import { generateKeyPairSync } from 'node:crypto'
