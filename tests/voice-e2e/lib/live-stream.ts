@@ -119,7 +119,11 @@ export async function startLiveStream(page: Page | null, opts?: { port?: number;
   // One small size for every screencast (shared and per-tab, which viewers watch),
   // so capture keeps the shared CPU unthrottled.
   const CAST_W = Math.min(1280, Math.max(960, CLIP_W))
-  const SCREENCAST = { format: 'jpeg' as const, quality: 55, everyNthFrame: 1, maxWidth: CAST_W, maxHeight: Math.round(CAST_W * 9 / 16) }
+  // CDP paints up to ~60 frames/s and each one is JPEG-encoded by Chrome and base64-decoded here, while clips are resampled
+  // to ~10 fps: keeping every 3rd paint costs a third of that CPU on a throttled core (#214). OSBORN_CAST_EVERY_NTH (1 to 10) and
+  // OSBORN_CAST_QUALITY (20 to 90) tune it.
+  const envInt = (name: string, def: number, lo: number, hi: number) => { const n = Math.round(Number(process.env[name])); return Number.isFinite(n) && n >= lo && n <= hi ? n : def }
+  const SCREENCAST = { format: 'jpeg' as const, quality: envInt('OSBORN_CAST_QUALITY', 55, 20, 90), everyNthFrame: envInt('OSBORN_CAST_EVERY_NTH', 3, 1, 10), maxWidth: CAST_W, maxHeight: Math.round(CAST_W * 9 / 16) }
   let cdp: CDPSession | null = null
   let target: Page | null = null  // the tab the screencast is attached to
   const pushFrame = (buf: Buffer) => {
