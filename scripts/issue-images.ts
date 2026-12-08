@@ -3,8 +3,17 @@
 // Downloads each GitHub-hosted image to <out>/<n>.<ext> and writes <out>/manifest.md (what the agent reads first).
 // The manifest is data only; how to treat it is in .github/issue-agent-prompt.md.
 import { mkdirSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { gh, ghOne } from './issue-sweep.js'
+import { gh } from './issue-sweep.js'
+
+/** Rendered bodies (`body_html`): every attachment there is an <img> with a short-lived signed private-user-images URL that needs no auth; the raw user-attachments link in `body` redirects. */
+const ghHtml = (path: string): any[] => {
+  const out = JSON.parse(execFileSync('gh', ['api', '--paginate', '--slurp', '-H', 'Accept: application/vnd.github.full+json', path], { encoding: 'utf8', maxBuffer: 1 << 26 }))
+  return out.flat()
+}
+/** A signed URL is a short-lived credential: never print its query. */
+export const redactUrl = (u: string): string => u.replace(/\?.*$/, '?…')
 
 const MAX_IMAGES = 12
 const MAX_BYTES = 8 * 1024 * 1024
@@ -85,9 +94,10 @@ async function main() {
   if (!nums.length || !repo) { console.error('usage: GH_REPO=o/n GH_TOKEN=... issue-images.ts <number>... [--out dir]'); process.exit(2) }
   const texts: string[] = []
   for (const n of nums) {
-    const item = ghOne(`repos/${repo}/issues/${n}`)
-    texts.push(item.body ?? '')
-    for (const c of gh(`repos/${repo}/issues/${n}/comments?per_page=100`)) texts.push(c.body ?? '')
+    // Rendered bodies first (signed image URLs, fetched right away), then the markdown as a fallback.
+    const item = ghHtml(`repos/${repo}/issues/${n}`)[0]
+    texts.push(item.body_html ?? '', item.body ?? '')
+    for (const c of ghHtml(`repos/${repo}/issues/${n}/comments?per_page=100`)) texts.push(c.body_html ?? '', c.body ?? '')
     if (item.pull_request) for (const part of ['comments', 'reviews']) for (const c of gh(`repos/${repo}/pulls/${n}/${part}?per_page=100`)) texts.push(c.body ?? '')
   }
   const links = extractImageLinks(texts)
@@ -96,7 +106,7 @@ async function main() {
   let failed = 0
   for (const [i, url] of links.slice(0, MAX_IMAGES).entries()) {
     const r = await fetchImage(url, token)
-    if (r.ok) { const f = `${out}/${i + 1}.${r.ext}`; writeFileSync(f, r.bytes); lines.push(`- ${f}`) } else { failed++; lines.push(`- NOT READ ${url}: ${r.reason}`) }
+    if (r.ok) { const f = `${out}/${i + 1}.${r.ext}`; writeFileSync(f, r.bytes); lines.push(`- ${f}`) } else { failed++; lines.push(`- NOT READ ${redactUrl(url)}: ${r.reason}`) }
   }
   const manifest = [`images: ${links.length}`, `not read: ${failed}`, `over cap, not fetched: ${Math.max(0, links.length - MAX_IMAGES)}`, ...lines, ''].join('\n')
   writeFileSync(`${out}/manifest.md`, manifest)
