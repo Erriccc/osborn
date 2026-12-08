@@ -256,5 +256,5 @@ for (const s of selects) {
   assert.ok(s.includes('if ${PR_NUMBER:-0} > 0 and \\"$MODE\\" != \\"rework\\" then .number == ${PR_NUMBER:-0}'), 'a rework does not pin the old PR')
   assert.ok(s.includes('(.headRefName | startswith(\\"auto/${ISSUE_NUMBER}-\\")) and .number != ${PR_NUMBER:-0} end'), 'a rework picks the new auto/<issue>- PR, never the old one')
 }
-assert.equal(agentYml.match(/^ {10}MODE: \$\{\{ inputs\.mode \}\}$/gm)?.length, 3, 'target, before and ci-dispatch read the dispatch mode')
+assert.equal(agentYml.match(/^ {10}MODE: \$\{\{ inputs\.mode \}\}$/gm)?.length, 4, 'target, before, fallback-dispatch and ci-dispatch read the dispatch mode')
 console.log('stale-sweep ok')
