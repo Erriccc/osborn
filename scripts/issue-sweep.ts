@@ -1018,12 +1018,13 @@ else if (isMain) try {
     const allFiles: Record<number, string[]> = {}
     const files: Record<number, string[]> = {}
     for (const p of openPrs) if (sameRepo(p)) {
-      const g = facts?.get(p.number)?.files
+      const gf = facts?.get(p.number)
+      const g = gf?.files
       const fs = g ?? (facts?.has(p.number) || paused || overCap() ? null : tryGh(() => gh(`repos/${REPO}/pulls/${p.number}/files?per_page=100`), null)?.map((f) => f.filename))
       if (!fs) continue
       allFiles[p.number] = fs
       // A full page of 100 may be cut short: it still orders merges and finds migration clashes, but says nothing in the Related line.
-      if (fs.length < 100) files[p.number] = fs
+      if (!(g ? gf!.filesCut : fs.length >= 100)) files[p.number] = fs
     }
     const l: any = ledger({ items, openPrs, mergedPrs: prs, comments, checks, closing: closingRefs('OPEN'), skip, decided: decidedByDocs(docs), files, after: orderAfter(allFiles,Object.fromEntries(openPrs.map((p) => [p.number, p.created_at]))) })
     const closing = closingRefs()

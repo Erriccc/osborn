@@ -41,9 +41,9 @@ export function fromNode(node: any) {
     author: authorLogin(c?.author) ? { login: authorLogin(c.author) } : null,
     commit: { author: { name: c?.author?.name, date: c?.authoredDate }, committer: { date: c?.committedDate } } }))
   const merged = !!node?.merged
-  // The first 100 changed paths; a PR with more is cut, so its list is not trusted (null).
-  const paths: string[] | null = Array.isArray(node?.files?.nodes) && node.files.nodes.length < 100 ? node.files.nodes.map((f: any) => String(f.path)) : null
-  return { checkRuns, statuses, commits, files: paths, merged, state: merged ? 'merged' : lower(node?.state),
+  // The first 100 changed paths (null: none read); `filesCut` says a PR with 100 may have more.
+  const paths: string[] | null = Array.isArray(node?.files?.nodes) ? node.files.nodes.map((f: any) => String(f.path)) : null
+  return { checkRuns, statuses, commits, files: paths, filesCut: !!paths && paths.length >= 100, merged, state: merged ? 'merged' : lower(node?.state),
     mergeable: node?.mergeable === 'MERGEABLE' ? true : node?.mergeable === 'CONFLICTING' ? false : null, headSha: node?.headRefOid as string }
 }
 

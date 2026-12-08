@@ -72,7 +72,12 @@ const f = gb.fromNode(node(sha('a')))
 assert.ok(q.includes('files(first:100){nodes{path}}'), 'changed paths ride the same query')
 assert.equal(f.files, null, 'no files in the node: unread')
 assert.deepEqual(gb.fromNode({ ...node(sha('a')), files: { nodes: [{ path: 'a.ts' }] } }).files, ['a.ts'])
-assert.equal(gb.fromNode({ ...node(sha('a')), files: { nodes: Array.from({ length: 100 }, (_, i) => ({ path: `f${i}` })) } }).files, null, '100 paths may be cut: unread')
+{
+  const cut = gb.fromNode({ ...node(sha('a')), files: { nodes: Array.from({ length: 100 }, (_, i) => ({ path: 'f' + i })) } })
+  assert.equal(cut.files?.length, 100, '100 paths are kept for merge order')
+  assert.equal(cut.filesCut, true, '100 paths may be cut')
+  assert.equal(gb.fromNode({ ...node(sha('a')), files: { nodes: [{ path: 'a.ts' }] } }).filesCut, false)
+}
 assert.equal(f.mergeable, false); assert.equal(f.state, 'open'); assert.equal(f.headSha, sha('a'))
 const { checkStates } = await import('../../scripts/issue-sweep.js')
 assert.deepEqual(checkStates(f.checkRuns, f.statuses), { tests: 'pass', lint: 'pending', 'agent-review': 'pass' })
