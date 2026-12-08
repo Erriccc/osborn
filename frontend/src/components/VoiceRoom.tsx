@@ -61,6 +61,7 @@ import { RightPanel, PanelToggleButton, PANEL_ANCHOR_ATTR } from './panel/RightP
 import { usePaneSize } from '@/lib/use-pane-size'
 import { PanelDataProvider, usePanelState, type PanelData } from './panel/PanelDataContext'
 import { resolveTabId } from './panel/registry'
+import { useAttentionRelay } from '@/lib/attention'
 import { isOAuthInProgress, shouldAutoOpenAuthModal } from '@/lib/connect-gate'
 import { AUTO_OPEN_OUTPUTS_ON_WRITE, CONTENT_REPLY_TIMEOUT_MS, LOAD_ERROR_NO_REPLY, LEGACY_FAVORITES_KEY, contentRequestFor, favoriteRepairAction, favoritesStorageKey, isSensitivePath, favoriteSaveOutcome, regeneratePrompt, fileFromToolEvent, fileIdentity, isImageName, markUnread, replaceArtifacts, timeUnderDay, toMs, upsertAgentFile } from '@/lib/outputs-model'
 import { FLOOR_MAX, afterAnalyserBuild, bargeInTiming, duckOnset, planAgentTrack, type AgentTrackState, learnEchoFloor, liftEchoFloor, duckRestoreHoldMs, shouldLiftOnRestore } from '@/lib/echo-floor'
@@ -1691,6 +1692,7 @@ function VoiceRoomInner({
   const sendJson = useCallback((m: Record<string, unknown>) =>
     sendToAgent(new TextEncoder().encode(JSON.stringify(m)), { reliable: true }),
   [sendToAgent])
+  useAttentionRelay(sendJson)
   // Request/reply over the data channel: resolves with the next message of replyType
   // (handleDataMessage hands it over), or an error after timeoutMs (e.g. an older machine).
   const replyWaiters = useRef(new Map<string, ((d: any) => void)[]>())

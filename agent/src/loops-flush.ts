@@ -13,7 +13,7 @@ import { acquireLock, releaseLock } from './content/lens-paths.js'
 import { fetchKnownIssues, postFollowThrough, type FollowThroughItem } from './follow-through-client.js'
 import { addFiledToday, filedToday, filerApiKey, filerDailyCap, runIssueFiler } from './issue-filer.js'
 import {
-  FILEABLE_INFERRED_KINDS, LOOPS_LOCK, LOOPS_LOCK_TTL_MS, appendLoopRecord, fileableLoops, getLoopsPath, loopKey, readLoopRecords, repoFromCwd,
+  FILEABLE_INFERRED_KINDS, LOOPS_LOCK, LOOPS_LOCK_TTL_MS, appendLoopRecord, fileableLoops, type LoopItem, getLoopsPath, loopKey, planUpdates, readLoopRecords, repoFromCwd,
 } from './loops-ledger.js'
 import { orderForDispatch } from './project-backlog.js'
 import { osbornFrontendUrl } from './pushover.js'
@@ -94,6 +94,28 @@ export function filingOffer(cwd: string, deps: FlushDeps = {}): string | undefin
   return (deps.repoFor ?? repoFromCwd)(cwd)
 }
 
+/** A plan file's key: the session and the file's id, so it is stable for a retried flush and distinct per session. */
+const planKey = (sessionId: string, id: string) => `${sessionId} ${id}`
+
+/** Sends each rewritten plan file's newest excerpt for its issue; a confirmed answer closes the update (`filed` clears the stale mark). Returns how many closed. */
+async function updateFiledPlans(sessionId: string, cwd: string, repo: string, updates: LoopItem[], deps: FlushDeps): Promise<number> {
+  const syncToken = deps.syncToken ?? process.env.OSBORN_SYNC_TOKEN
+  if (!syncToken) return 0
+  const byKey = new Map(updates.slice(0, MAX_BATCH).map((it) => [loopKey(it.kind, planKey(sessionId, it.id)), it]))
+  const payload: FollowThroughItem[] = [...byKey].map(([key, it]) => ({ key, kind: it.kind, text: it.text, body: it.body, update: true, source: it.source, origin: it.origin, ...(typeof it.turn === 'number' ? { turn: it.turn } : {}) }))
+  const results = await postFollowThrough(deps.frontendUrl ?? osbornFrontendUrl(), syncToken, repo, payload, deps.fetchFn, undefined, (d) => console.log(`[follow-through] plan update refused: ${d}`))
+  if (results === 'error') return 0
+  let sent = 0
+  for (const r of results) {
+    const it = byKey.get(r.key)
+    if (!it) continue
+    // Held: the repo is public, so the update is never sent again from this repo (as an open item held is not).
+    if (r.action === 'held') appendLoopRecord(sessionId, cwd, { kind: 'held', id: it.id, repo })
+    else if (r.url && (r.action === 'updated' || r.action === 'skipped') && appendLoopRecord(sessionId, cwd, { kind: 'filed', id: it.id, url: r.url })) sent++
+  }
+  return sent
+}
+
 export async function flushSession(sessionId: string, cwd: string, deps: FlushDeps = {}): Promise<{ status: FlushStatus; filed: number; repo?: string; via?: 'origin' | 'link' | 'default'; detail?: string }> {
   // Incognito (the default) files nothing; a public project files only what was recorded after the switch.
   const since = (deps.publicSince ?? readPublicSince)(cwd)
@@ -106,7 +128,8 @@ export async function flushSession(sessionId: string, cwd: string, deps: FlushDe
   try {
     const records = readLoopRecords(sessionId, cwd)
     const open = fileableLoops(records).filter((i) => i.at >= since)
-    if (!open.length) return { status: 'nothing', filed: 0 }
+    const updates = planUpdates(records).filter((i) => i.at >= since)
+    if (!open.length && !updates.length) return { status: 'nothing', filed: 0 }
     const { repo, via } = filingRepo(cwd, deps)
     if (!repo) return { status: 'no-repo', filed: 0 }
     // Once this repo has held an item back it is known public: inferred items, and any ask it held
@@ -116,9 +139,15 @@ export async function flushSession(sessionId: string, cwd: string, deps: FlushDe
     const repoKey = repo.toLowerCase()
     const heldHere = new Set(records.filter((r) => r.kind === 'held' && r.repo?.toLowerCase() === repoKey).map((r) => r.id))
     const repoPublic = heldHere.size > 0
+    // A plan file rewritten after its issue was filed (#451): the issue is edited in place. The issue filer is skipped (it
+    // would call the item a duplicate of its own issue); a public repo holds it back (the route answers `held`).
+    const hasToken = !!(deps.syncToken ?? process.env.OSBORN_SYNC_TOKEN)
+    if (!open.length && updates.length && !hasToken) return { status: 'no-token', filed: 0 }
+    const updated = updates.length && !repoPublic ? await updateFiledPlans(sessionId, cwd, repo, updates, deps) : 0
+    if (!open.length) return { status: updated ? 'done' : 'nothing', filed: 0, repo, via, ...(updated ? { detail: `${updated} plan update(s)` } : {}) }
     const items = orderForDispatch(open.filter((i) => !(repoPublic && i.source !== 'explicit' && !FILEABLE_INFERRED_KINDS.has(i.kind)) && !heldHere.has(i.id)))
       .slice(0, MAX_BATCH)
-    if (!items.length) return { status: 'nothing', filed: 0 }
+    if (!items.length) return { status: updated ? 'done' : 'nothing', filed: 0, ...(updated ? { repo, via } : {}) }
     const syncToken = deps.syncToken ?? process.env.OSBORN_SYNC_TOKEN
     if (!syncToken) return { status: 'no-token', filed: 0 }
 
@@ -127,10 +156,10 @@ export async function flushSession(sessionId: string, cwd: string, deps: FlushDe
     for (const it of items) {
       // A plan file's text changes on every rewrite, so its key is the session and the file's id: stable for a retried
       // flush, yet distinct per session (the server dedupes on repo and key, so two sessions' plan.md must not collide).
-      const key = loopKey(it.kind, it.kind === 'plan_file' ? `${sessionId} ${it.id}` : it.text)
+      const key = loopKey(it.kind, it.kind === 'plan_file' ? planKey(sessionId, it.id) : it.text)
       if (byKey.has(key)) continue
       byKey.set(key, it.id)
-      payload.push({ key, kind: it.kind, text: it.text, source: it.source, origin: it.origin, ...(typeof it.turn === 'number' ? { turn: it.turn } : {}), ...(it.detail ? { detail: it.detail } : {}), ...(it.snapshot ? { snapshot: it.snapshot } : {}) })
+      payload.push({ key, kind: it.kind, text: it.text, ...(it.kind === 'plan_file' && it.body ? { body: it.body } : {}), source: it.source, origin: it.origin, ...(typeof it.turn === 'number' ? { turn: it.turn } : {}), ...(it.detail ? { detail: it.detail } : {}), ...(it.snapshot ? { snapshot: it.snapshot } : {}) })
     }
     if (!payload.length) return { status: 'nothing', filed: 0 }
 
