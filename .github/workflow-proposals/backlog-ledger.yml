@@ -81,6 +81,7 @@ jobs:
       # Batching (#980): wait for the next 5-minute boundary, so triggers inside one window make at most two passes. The group
       # (cancel-in-progress: false) holds this run and one newer pending run; the rest are cancelled before they read anything.
       - name: Wait for the next 5-minute window
+        if: github.event_name != 'schedule'
         run: sleep $((300 - $(date +%s) % 300))
       - uses: actions/checkout@v7
         with:
@@ -104,6 +105,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPO: ${{ github.repository }}
           OWNER: Erriccc
+          OSBORN_CI_SWEEP: 'on'
+          OSBORN_STALE_NOW: ${{ github.event_name == 'workflow_dispatch' && 'on' || '' }}
           ACT: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '--act' || '' }}
         run: |
           export STALE_ACTIONS="$RUNNER_TEMP/stale-actions.txt"

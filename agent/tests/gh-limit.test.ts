@@ -1,6 +1,6 @@
 // GitHub API rate limits are transient (#980): classification, backoff, decision paths, the dispatch cap and the ledger's own state.
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { LIMIT_ERE, lowBudget, floorBudget, isRateLimited, waitMs, withBackoff, RateLimitError, isLimitError, budgetLine, readBudget, MAX_STALE_DISPATCH } from '../../scripts/gh-limit.js'
 import { planStale, renderLedger } from '../../scripts/issue-sweep.js'
 
@@ -64,8 +64,8 @@ assert.match(md, /\*\*deferred\*\* \(this run's cap of 3 restarts/)
 assert.doesNotMatch(md, /waiting on you\*\*/)
 
 // One classifier: both workflow proposals grep for the same text rule as gh-limit.ts.
-// agent-ci-retry.yml goes away with /apply-workflows (#1009): its rate-limit rerun moved into the sweep (scripts/issue-sweep.ts, same LIMIT_ERE).
-for (const f of ['agent-review', 'agent-ci-retry'].filter((n) => existsSync(new URL(`../../.github/workflows/${n}.yml`, import.meta.url)))) assert.ok(readFileSync(new URL(`../../.github/workflows/${f}.yml`, import.meta.url), 'utf8').includes(LIMIT_ERE), `${f} carries LIMIT_ERE`)
+// agent-ci-retry.yml's rate-limit rerun moved into the sweep (#1009), which uses isRateLimited.
+for (const f of ['agent-review']) assert.ok(readFileSync(new URL(`../../.github/workflows/${f}.yml`, import.meta.url), 'utf8').includes(LIMIT_ERE), `${f} carries LIMIT_ERE`)
 assert.equal(isRateLimited({ text: 'HTTP 429 from gh' }), true)
 
 // Thresholds scale with the budget's own limit (a GITHUB_TOKEN has about 1,000 an hour).

@@ -9,7 +9,7 @@ import { FOLLOW_THROUGH_LABEL, REPO } from '../frontend/src/lib/github-issue-mir
 import { planReads, readSeen, seenMarker, recordSeen, countCall, callsSpent, overCap, batchLine } from './batch-window.js'
 import { fromNode, readPrFacts, etagGet, fileStore, ghExec, jsonMarker, readJsonMarker } from './gh-batch.js'
 import { planReady, planMergeMain, readMergeMainMarker, mergeMainMarker, migrationClashes, planRenumber, orderAfter, MIGRATION_DIR } from './merge-loop.js'
-import { RateLimitError, isLimitError, withBackoff, readBudget, budgetLine, lowBudget, floorBudget, MAX_STALE_DISPATCH, LIMIT_ERE } from './gh-limit.js'
+import { RateLimitError, isLimitError, isRateLimited, withBackoff, readBudget, budgetLine, lowBudget, floorBudget, MAX_STALE_DISPATCH } from './gh-limit.js'
 
 export const DAY = 864e5
 /** docs/issue-sweep-config.json, and the issues it parks or leaves for a founder decision (no sweep entry, no fan-out run). */
@@ -414,7 +414,7 @@ export function renderLedger(l, duplicates: number[][], url = `https://github.co
     ...(limited.length ? [sec('Deferred to the next sweep', limited)] : []),
     sec('Leftovers after merge', left),
     sec('Likely duplicates', dupes),
-    `Refreshed ${now.toISOString().slice(0, 16)}Z by the backlog-ledger workflow (\`scripts/issue-sweep.ts --ledger --write\`); do not edit by hand. It never closes issues or labels; Close? is for you to check, and each agent PR carries one merge-order comment it edits in place. Each hourly run restarts, redoes or updates agent PRs idle for 24h (planStale), closes one its redo superseded, and stops when the last try made no progress.`,
+    `Refreshed ${now.toISOString().slice(0, 16)}Z by the backlog-ledger workflow (\`scripts/issue-sweep.ts --ledger --write\`); do not edit by hand. It never closes issues or labels; Close? is for you to check, and each agent PR carries one merge-order comment it edits in place. Each hourly pass (the first 5-minute window of the hour once the CI sweep is on) restarts, redoes or updates agent PRs idle for 24h (planStale), closes one its redo superseded, and stops when the last try made no progress.`,
   ].join('\n\n')
 }
 
@@ -506,7 +506,7 @@ export function ownerCommentsToHandle(comments: any[], owner = OWNER, since?: st
 const wrapupTitle = (pr: number | string, sha: string) => `Wrap-up pr-${pr} ${sha}`
 
 /**
- * agent-ci-retry.yml on a passing check: start the one wrap-up run for this head, or skip with why. Same-repo only and the
+ * The sweep's wrap-up of a green head (planCi; once agent-ci-retry.yml's per-check decision): start the one wrap-up run for this head, or skip with why. Same-repo only and the
  * PR's head being `sha` are the workflow's to check. prComments/issueComments: the PR's and its auto/<n>-* issue's
  * comments; checkRuns/statuses: the head's; dispatchedTitles: issue-agent dispatch run titles (any state); liveTitles:
  * titles of the issue-agent runs not finished (liveAgentRuns); liveEventTitles: those of them an issue or comment event
@@ -582,8 +582,6 @@ function wrapupCli(argv: string[]) {
 export const CI_WATCHED = ['typecheck', 'agent-tests', 'frontend-lint']
 const RETRY_MARKER = /<!-- agent-ci-retry:(retry|stop) sha=([0-9a-f]{40})(?: n=([0-9]+))?(?: wf=([\w.-]+(?:,[\w.-]+)*))? -->/
 const checkName = (s: string) => /^[\w.-]+$/.test(s)
-const LIMIT_TEXT = new RegExp(LIMIT_ERE, 'i')
-const WRAPUP_MARKER = /<!-- agent-ci-retry:wrapup sha=([0-9a-f]{40}) -->/
 
 /**
  * A red head: retry (one fix run per head, numbered), stop (a check red on the last retry's head is red again: ask the owner) or skip.
@@ -595,7 +593,7 @@ export function retryDecision({ branch, head, failedByHead, comments, retryRuns 
   branch: string; head: string; first?: string; failedByHead: Record<string, string[]>; comments: any[]; retryRuns?: string[]; runUrl?: string; owner?: string
 }): { action: 'retry'; attempt: number; comment: string } | { action: 'stop'; comment: string } | { action: 'skip'; reason: string } {
   const rows = [...comments].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
-  const isAgent = (r: any) => r.user?.login === owner && String(r.body ?? '').startsWith('/agent')
+  const isAgent = (r: any) => ownerAgents([r], owner).length > 0
   const eligible = String(branch).startsWith('auto/') || rows.some((r) => r.on === 'pr' && isAgent(r))
   const lastAgent = rows.map(isAgent).lastIndexOf(true)
   const marks: { i: number; kind: string; sha: string; wf?: string }[] = []
@@ -622,20 +620,20 @@ export function retryDecision({ branch, head, failedByHead, comments, retryRuns 
 }
 
 /** The CI-retry state of one commit: the newest run of each watched workflow, failed (with its run) or not, plus agent-review through its own run title. */
-function failedChecksOn(sha: string, pr: number): { names: string[]; runs: Record<string, { id: number; url: string; attempt: number }> } {
-  const runs: Record<string, { id: number; url: string; attempt: number }> = {}
+function failedChecksOn(sha: string, pr: number): { names: string[]; runs: Record<string, { id: number; url: string; attempt: number; at: number }> } {
+  const runs: Record<string, { id: number; url: string; attempt: number; at: number }> = {}
   const newest = new Map<string, any>()
   for (const r of gh(`repos/${REPO}/actions/runs?head_sha=${sha}&per_page=100`).flatMap((p) => p.workflow_runs ?? []))
     if (CI_WATCHED.includes(r.name) && (!newest.has(r.name) || r.id > newest.get(r.name).id)) newest.set(r.name, r)
-  for (const [n, r] of newest) if (r.conclusion === 'failure') runs[n] = { id: r.id, url: r.html_url, attempt: r.run_attempt ?? 1 }
+  for (const [n, r] of newest) if (r.conclusion === 'failure') runs[n] = { id: r.id, url: r.html_url, attempt: r.run_attempt ?? 1, at: Date.parse(r.updated_at) || 0 }
   const review = gh(`repos/${REPO}/actions/workflows/agent-review.yml/runs?event=workflow_dispatch&per_page=100`)
     .flatMap((p) => p.workflow_runs ?? []).filter((r) => r.display_title === `agent-review pr-${pr} ${sha}`).sort((a, b) => b.id - a.id)[0]
-  if (review?.conclusion === 'failure') runs['agent-review'] = { id: review.id, url: review.html_url, attempt: review.run_attempt ?? 1 }
+  if (review?.conclusion === 'failure') runs['agent-review'] = { id: review.id, url: review.html_url, attempt: review.run_attempt ?? 1, at: Date.parse(review.updated_at) || 0 }
   return { names: Object.keys(runs), runs }
 }
 /** A failed run whose log shows only a GitHub API rate limit (#980): not a failed try. */
 const rateLimited = (runId: number) => {
-  try { return LIMIT_TEXT.test(execFileSync('gh', ['run', 'view', String(runId), '--log-failed', '-R', REPO], { encoding: 'utf8', maxBuffer: 1 << 26, stdio: ['ignore', 'pipe', 'ignore'] })) } catch { return false }
+  try { return isRateLimited({ text: execFileSync('gh', ['run', 'view', String(runId), '--log-failed', '-R', REPO], { encoding: 'utf8', maxBuffer: 1 << 26, stdio: ['ignore', 'pipe', 'ignore'] }) }) } catch { return false }
 }
 
 export type CiAction = { action: 'retry' | 'wrapup' | 'rerun'; pr: number; sha: string; attempt: number; run?: number; wf?: string }
@@ -657,17 +655,20 @@ export function planCi({ openPrs, checks, comments, dispatched, live, failedOn, 
     const prC = own(p.number), issueC = issueNum && issueNum !== p.number ? own(issueNum) : []
     const st = checkStates(h.checkRuns, h.statuses)
     if (reviewedGreen(h.checkRuns, h.statuses)) {
-      // A wrap-up marks a draft ready: a PR already ready has nothing to wrap up. One per head, kept as a marker comment (the run list covers only the newest runs).
-      if (!p.draft || prC.some((c) => isBot(c.user?.login) && WRAPUP_MARKER.exec(String(c.body ?? ''))?.[1] === sha)) continue
+      // One per head: wrapupDecision reads it from the `Wrap-up pr-<n> <sha>` run titles.
       const runs = dispatched(), liveRuns = live()
       const d = wrapupDecision({ branch: p.head.ref, pr: p.number, issue, sha, prComments: prC, issueComments: issueC, ...h, owner,
         dispatchedTitles: runs.map((r) => r.display_title), liveTitles: liveRuns.map((r) => r.display_title),
         liveEventTitles: liveRuns.filter((r) => r.event !== 'workflow_dispatch').map((r) => r.display_title), targetTitles: [p.title, issue ? titleOf(issue) : ''] })
-      if (d.action === 'wrapup') { actions.push({ action: 'wrapup', pr: p.number, sha, attempt: 1 }); posts.push({ pr: p.number, body: `Checks are green on ${sha.slice(0, 7)}. Starting the automatic wrap-up.\n\n<!-- agent-ci-retry:wrapup sha=${sha} -->\n` }) }
+      if (d.action === 'wrapup') actions.push({ action: 'wrapup', pr: p.number, sha, attempt: 1 })
       else log.push(`PR #${p.number}: no wrap-up: ${d.reason}`)
       continue
     }
     if (!failingChecks(withoutLedgerJobs(st)).length) continue
+    // The comment-only skips (not eligible, head already handled, stopped) come before any run list or log read.
+    const cheap = retryDecision({ branch: p.head.ref, head: sha, failedByHead: { [sha]: ['x'] }, owner,
+      comments: [...prC.map((c) => ({ ...c, on: 'pr' })), ...issueC.map((c) => ({ ...c, on: 'issue' }))] })
+    if (cheap.action === 'skip') { log.push(`PR #${p.number}: ${cheap.reason}`); continue }
     const cur = failedOn(sha, p.number)
     if (!cur.names.length) { log.push(`PR #${p.number}: red, but no retried check failed (iOS build or an unreadable run): no fix run`); continue }
     // A check that failed only on a rate limit is not a failed try: its failed jobs are rerun. agent-review's log quotes findings, so it is never probed.
@@ -675,6 +676,8 @@ export function planCi({ openPrs, checks, comments, dispatched, live, failedOn, 
     const limit = probed.filter((n) => limited(cur.runs[n].id))
     const real = cur.names.filter((n) => !limit.includes(n))
     if (limit.length && !real.length) {
+      // Rerun after the limit has had time to reset, not at the next pass: both reruns could otherwise be used up inside the limit.
+      if (limit.some((n) => Date.now() - cur.runs[n].at < 10 * 60e3)) { log.push(`PR #${p.number}: ${limit.join(', ')} failed on a rate limit under 10 minutes ago: rerun later`); continue }
       for (const n of limit) actions.push({ action: 'rerun', pr: p.number, sha, attempt: 1, run: cur.runs[n].id, wf: n })
       log.push(`PR #${p.number}: ${limit.join(', ')} failed on a GitHub API rate limit: not a failed try, rerun`)
       continue
@@ -1053,9 +1056,12 @@ else if (isMain) try {
     const plan = planReads({ prs: agentPrs.map((p) => ({ number: p.number, headSha: p.head?.sha, updated_at: p.updated_at })), seen })
     const readDone: number[] = []
     const sf = paused ? [] : staleFacts(openPrs, checks, new Set(plan.read), readDone, facts)
+    // #1009: with the proposal workflow applied (OSBORN_CI_SWEEP=on) the sweep runs every 5 minutes, so the stale restarts (3 per sweep, 3 an hour by #980) act only in the first window of the hour or when run by hand (OSBORN_STALE_NOW=on).
+    const ciSweep = process.env.OSBORN_CI_SWEEP === 'on'
+    const staleAct = process.argv.includes('--act') && (!ciSweep || process.env.OSBORN_STALE_NOW === 'on' || new Date().getUTCMinutes() < 5)
     const s = paused
       ? { actions: [], acted: [], deferred: [], waiting: [], marker: readStaleMarker(self?.body) }
-      : planStale({ prs: sf, marker: readStaleMarker(self?.body), comments, waiting: new Set([...l.waiting, ...l.notices].map((w) => w.number).concat(l.retired)), act: process.argv.includes('--act'), max: MAX_STALE_DISPATCH })
+      : planStale({ prs: sf, marker: readStaleMarker(self?.body), comments, waiting: new Set([...l.waiting, ...l.notices].map((w) => w.number).concat(l.retired)), act: staleAct, max: MAX_STALE_DISPATCH })
     const act = process.argv.includes('--act') && !paused
     l.budget = budgetLine(budget, paused)
     l.batch = batchLine({ read: readDone.length, skipped: plan.skipped.length, deferred: plan.deferred.length + plan.read.length - readDone.length, calls: callsSpent(), notModified: notModifiedCount() })
@@ -1081,9 +1087,15 @@ else if (isMain) try {
     l.staleMarker = staleMarker(s.marker)
     // CI retry and wrap-up (#1009): what agent-ci-retry.yml decided per check event, from the same snapshot. Acts only with --act, like the stale pass.
     const lazy = <T,>(f: () => T) => { let v: T | undefined, done = false; return () => (done ? v! : ((done = true), (v = f()))) }
-    const ci = act ? planCi({ openPrs: openPrs.filter((p) => !s.actions.some((a) => a.pr === p.number)), comments, owner: OWNER,
-      checks: Object.fromEntries(openPrs.map((p) => [p.head?.sha, ((g) => g && g.headSha === p.head?.sha ? g : headChecks(p.head?.sha))(facts?.get(p.number))])),
-      dispatched: lazy(dispatchedRuns), live: lazy(liveAgentRuns), failedOn: (sha, n) => failedChecksOn(sha, n), titleOf: (n) => items.find((i) => i.number === n)?.title ?? '' }) : null
+    const lazy1 = <A, B, T>(f: (a: A, b: B) => T) => { const m = new Map<string, T>(); return (a: A, b: B) => { const k = `${a}`; if (!m.has(k)) m.set(k, f(a, b)); return m.get(k)! } }
+    // Only where the proposal workflow is applied (OSBORN_CI_SWEEP=on): the live stale-act step does not know these lines, and the markers would hide a head from agent-ci-retry.yml.
+    let ci: ReturnType<typeof planCi> | null = null
+    if (act && ciSweep) try {
+      const taken = new Set([...s.actions, ...l.loopActions].map((a) => a.pr))
+      ci = planCi({ openPrs: openPrs.filter((p) => !taken.has(p.number)), comments, owner: OWNER,
+        checks: Object.fromEntries(openPrs.map((p) => [p.head?.sha, ((g) => g && g.headSha === p.head?.sha ? g : headChecks(p.head?.sha))(facts?.get(p.number))])),
+        dispatched: lazy(dispatchedRuns), live: lazy(liveAgentRuns), failedOn: lazy1((sha, n) => failedChecksOn(sha, n)), titleOf: (n) => items.find((i) => i.number === n)?.title ?? '' })
+    } catch (e) { console.log(`CI retry pass skipped: ${String((e as Error)?.message).split('\n')[0].slice(0, 160)}`) }
     for (const line of ci?.log ?? []) console.log(line)
     let body = renderLedger(l, r.duplicates)
     if (body.length > 65000) body = `${((cut) => cut + ((cut.match(/<details>/g) ?? []).length > (cut.match(/<\/details>/g) ?? []).length ? '\n\n</details>' : ''))(body.slice(0, 64000))}\n\n(truncated at GitHub's body limit: run \`npx tsx scripts/issue-sweep.ts --ledger\` for the full list)`
@@ -1093,7 +1105,7 @@ else if (isMain) try {
       // Written only after the ledger holds the marker, so a dispatch is never unrecorded.
       // A CI retry's marker comment goes first: the dispatch is never unrecorded, and a refused comment dispatches nothing for that PR.
       const posted = new Set<number>()
-      for (const c of ci?.posts ?? []) try { ghSend('POST', `repos/${REPO}/issues/${c.pr}/comments`, { body: c.body }); posted.add(c.pr) } catch (e) { if (isLimitError(e)) throw e; console.log(`PR #${c.pr}: CI retry comment not written (${(e as Error).message.split('\n')[0].slice(0, 120)})`) }
+      for (const c of ci?.posts ?? []) try { ghSend('POST', `repos/${REPO}/issues/${c.pr}/comments`, { body: c.body }); posted.add(c.pr) } catch (e) { console.log(`PR #${c.pr}: CI retry comment not written (${(e as Error).message.split('\n')[0].slice(0, 120)})`); if (isLimitError(e)) break }
       const ciActions = (ci?.actions ?? []).filter((a) => a.action === 'rerun' || posted.has(a.pr))
       if (act && process.env.STALE_ACTIONS) writeFileSync(process.env.STALE_ACTIONS, staleActionLines([...s.actions, ...l.loopActions, ...ciActions]))
       // The ledger is written; one refused comment (a locked PR) must not fail the run or skip the rest.

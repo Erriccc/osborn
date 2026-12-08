@@ -1,5 +1,5 @@
-// agent-ci-retry.yml: a red check starts a fix run per head while the fixes make progress (no try cap); green checks start
-// one wrap-up (scripts/issue-sweep.ts wrapupDecision).
+// The sweep (scripts/issue-sweep.ts planCi, #1009): a red check starts a fix run per head while the fixes make progress (no try cap); green checks start
+// one wrap-up (wrapupDecision).
 import assert from 'node:assert/strict'
 import { retryDecision, wrapupDecision } from '../../scripts/issue-sweep.js'
 

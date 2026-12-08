@@ -437,7 +437,7 @@ for (const item of ['wire the API', 'tests', 'agent-review did not run', 'checks
   const run = (name: string, conclusion: string) => ({ id: 1, name, status: 'completed', conclusion })
   const red = { checkRuns: [run('typecheck (agent)', 'failure')], statuses: [] }
   const green = { checkRuns: [run('typecheck (agent)', 'success')], statuses: [{ context: 'agent-review', state: 'success', description: 'steward and pre-PR review passed' }] }
-  const failed = (names: string[]) => (sha: string) => ({ names: sha === HEAD ? names : ['typecheck'], runs: Object.fromEntries(names.map((n) => [n, { id: 7, url: 'u', attempt: 1 }])) })
+  const failed = (names: string[]) => (sha: string) => ({ names: sha === HEAD ? names : ['typecheck'], runs: Object.fromEntries(names.map((n) => [n, { id: 7, url: 'u', attempt: 1, at: 0 }])) })
   const base = { dispatched: () => [] as any[], live: () => [] as any[], limited: () => false, owner: 'Erriccc' }
   const bot = (body: string, i = 0) => ({ user: { login: 'github-actions[bot]' }, body, created_at: new Date(now - (60 - i) * 6e4).toISOString() })
   // A failed PR: one retry dispatched, the retry marker comment written.
@@ -451,9 +451,9 @@ for (const item of ['wire the API', 'tests', 'agent-review did not run', 'checks
   // A green PR: a wrap-up (and its marker), no retry.
   p = planCi({ ...base, openPrs: [pr()], checks: { [HEAD]: green }, comments: {}, failedOn: failed([]) })
   assert.deepEqual(p.actions, [{ action: 'wrapup', pr: 40, sha: HEAD, attempt: 1 }])
-  assert.match(p.posts[0].body, new RegExp(`<!-- agent-ci-retry:wrapup sha=${HEAD} -->`))
-  assert.deepEqual(planCi({ ...base, openPrs: [pr()], checks: { [HEAD]: green }, comments: { 40: [bot(p.posts[0].body)] }, failedOn: failed([]) }).actions, [], 'one wrap-up per head')
-  assert.deepEqual(planCi({ ...base, openPrs: [pr({ draft: false })], checks: { [HEAD]: green }, comments: {}, failedOn: failed([]) }).actions, [], 'a ready PR has nothing to wrap up')
+  assert.deepEqual(p.posts, [], 'a wrap-up posts nothing')
+  assert.deepEqual(planCi({ ...base, dispatched: () => [{ display_title: `Wrap-up pr-40 ${HEAD}` }], openPrs: [pr()], checks: { [HEAD]: green }, comments: {}, failedOn: failed([]) }).actions, [], 'one wrap-up per head')
+  assert.equal(planCi({ ...base, openPrs: [pr({ draft: false })], checks: { [HEAD]: green }, comments: {}, failedOn: failed([]) }).actions.length, 1, 'a ready PR is wrapped up too')
   // A repeat failure: the check that failed on the last retry's head fails again on the fix's head -> the stop question, no dispatch.
   const prior = bot(`<!-- agent-ci-retry:retry sha=${OLD} n=1 wf=typecheck -->`)
   p = planCi({ ...base, openPrs: [pr()], checks: { [HEAD]: red }, comments: { 40: [prior] }, failedOn: failed(['typecheck']) })
@@ -466,6 +466,15 @@ for (const item of ['wire the API', 'tests', 'agent-review did not run', 'checks
   // A rate-limit-only failure is no try: its jobs are rerun, nothing is posted.
   p = planCi({ ...base, limited: () => true, openPrs: [pr()], checks: { [HEAD]: red }, comments: {}, failedOn: failed(['typecheck']) })
   assert.deepEqual(p.actions, [{ action: 'rerun', pr: 40, sha: HEAD, attempt: 1, run: 7, wf: 'typecheck' }]); assert.deepEqual(p.posts, [])
+  // The cheap comment checks run before any run list is read: a handled head or a stop reads none.
+  let reads = 0
+  const counted = (sha: string, n: number) => (reads++, failed(['typecheck'])(sha))
+  planCi({ ...base, openPrs: [pr()], checks: { [HEAD]: red }, comments: { 40: [bot(`<!-- agent-ci-retry:retry sha=${HEAD} n=1 wf=typecheck -->`)] }, failedOn: counted })
+  planCi({ ...base, openPrs: [pr({ head: { ref: 'feature/x', sha: HEAD, repo: { full_name: 'o/r' } } })], checks: { [HEAD]: red }, comments: {}, failedOn: counted })
+  assert.equal(reads, 0)
+  // A rate-limit failure under 10 minutes old waits for the next pass.
+  p = planCi({ ...base, limited: () => true, openPrs: [pr()], checks: { [HEAD]: red }, comments: {}, failedOn: (sha, n) => { const f = failed(['typecheck'])(sha); f.runs.typecheck.at = Date.now() - 60e3; return f } })
+  assert.deepEqual(p.actions, [])
   // No retried check failed (an iOS build): no fix run. A fork and a non-agent branch get nothing.
   assert.deepEqual(planCi({ ...base, openPrs: [pr()], checks: { [HEAD]: red }, comments: {}, failedOn: failed([]) }).actions, [])
   assert.deepEqual(planCi({ ...base, openPrs: [pr({ head: { ref: 'auto/12-x', sha: HEAD, repo: { full_name: 'f/r' } } })], checks: { [HEAD]: red }, comments: {}, failedOn: failed(['typecheck']) }).actions, [])
