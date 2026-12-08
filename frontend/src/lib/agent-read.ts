@@ -31,9 +31,9 @@ export const awaitingCloudUrl = (agentUrl: string | null | undefined, mode: 'loc
 /** JSON request to a proxied agent route: resolves { ok, status, d } (d = parsed body). */
 export type AgentRequest = (path: string, init?: { method?: 'GET' | 'POST'; body?: unknown }) => Promise<{ ok: boolean; status: number; d: any }>
 
-/** How long the /api/agent proxy waits for the machine: the first catalog read lists three GitHub repos. */
+/** How long the /api/agent proxy waits for the machine: the first catalog read lists three GitHub repos; feed and match/repos read GitHub repo by repo. */
 export const agentTimeoutMs = (path: string, method: 'GET' | 'POST' = 'GET') =>
-  path.replace(/^\//, '').startsWith('store/') ? 90000 : method === 'POST' ? 30000 : 20000
+  /^(store|match|feed)(\/|\?|$)/.test(path.replace(/^\//, '')) ? 90000 : method === 'POST' ? 30000 : 20000
 
 // The browser waits a little longer than the proxy, so the proxy's own 502 arrives first;
 // a hung request rejects (callers show UNREACHABLE) instead of loading forever.

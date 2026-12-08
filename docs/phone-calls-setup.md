@@ -2,6 +2,15 @@
 
 What the owner sets up for #369 (Osborn calls you) and #368 (call Osborn from WhatsApp). The code is in place and stays off until these exist.
 
+## Phase-0 test number: released (#370)
+
+Owner decision (2026-12-08): the free LiveKit test number and its dispatch rule from the Phase-0 ring-time test are released, not kept. Production numbers come from the carrier (Telnyx) through a SIP trunk, not a LiveKit-native number (the 2026-11-19 decision). The number is never the production number.
+
+Owner steps, since the agent has no LiveKit credentials and the IDs are not in the repo:
+1. LiveKit Cloud dashboard → Telephony → Phone numbers: open the Phase-0 test number and release it (CLI: `lk number list`, then `lk number release --id <ID>`).
+2. Telephony → Dispatch rules: delete the rule that number used (CLI: `lk sip dispatch list`, then `lk sip dispatch delete <RULE_ID>`). Delete only the Phase-0 rule: the `individual` rule with room prefix `call-` that the inbound code (`frontend/src/lib/phone.ts`) depends on belongs to the production trunk, so re-point it there first if the test number was its only user.
+3. If `NEXT_PUBLIC_OSBORN_PHONE_NUMBER` still holds the test number, set it to the production number or unset it.
+
 ## Telnyx outbound trunk (#369)
 
 Follow LiveKit's Telnyx guide (docs.livekit.io, SIP, "Telnyx"). Outbound needs an outbound trunk on LiveKit that authenticates to a Telnyx FQDN connection.
