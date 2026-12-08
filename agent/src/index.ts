@@ -3756,7 +3756,7 @@ async function main() {
     } catch (err) { console.warn(`⚠️ Founder queue surfacing failed: ${(err as Error).message}`) }
   }
   setInterval(() => { void surfaceFounderQueue() }, 30_000).unref()
-  const hubTools = () => ({ ...dispatchServers(dispatchByName)(), ...founderServers(founderAnswers)(), ...mailServers(mailDrafts)(), ...reachServers()() })
+  const hubTools = () => ({ ...dispatchServers(dispatchByName)(), ...founderServers(founderAnswers)(), ...mailServers(mailDrafts)(), ...reachServers(undefined, undefined, () => peopleIn(activeRoom) > 0)() })
 
   // Backlog loop (#462), opt-in: OSBORN_BACKLOG_LOOP=on AND approval mode allow-all (the user already let tools run
   // without asking; a dispatch is an MCP call, so ask / auto-review never get here). Sends the next item this process

@@ -1,6 +1,6 @@
 ---
 name: reach-me
-description: Text the user on their own WhatsApp or ring their phone when they are not in the room (a task finished, an approval is waiting) or when they ask to be messaged or called. Use only for the user themself, never for anyone else.
+description: Text the user on their own WhatsApp or ring their phone when they are not in the room (a task finished) or when they ask to be messaged or called. Use only for the user themself, never for anyone else.
 ---
 
 # Skill: Reach the user

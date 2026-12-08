@@ -74,8 +74,8 @@ export default function PhoneCalls({ supabase, user, consentAt, onUser, onConsen
         <SettingsRow label="Phone calls" sublabel={`Calls from ${verified}${SHARED_NUMBER ? ` to ${SHARED_NUMBER}` : ''} reach your Osborn`}>
           <button onClick={() => { setEditing(true); setError(null) }} className={secondaryClass}>Change</button>
         </SettingsRow>
-        <SettingsRow label="Osborn may call me" sublabel={consentAt ? `Agreed ${new Date(consentAt).toLocaleDateString()}. Only covers Osborn calling you` : 'Osborn may call this number with an automated voice. Calling Osborn works either way'}>
-          <input type="checkbox" checked={!!consentAt} disabled={busy} onChange={toggleConsent} aria-label="Osborn may call me" className="h-5 w-5 accent-[var(--accent)]" />
+        <SettingsRow label="Osborn may call or text me" sublabel={consentAt ? `Agreed ${new Date(consentAt).toLocaleDateString()}. Only covers Osborn calling you` : 'Osborn may call this number with an automated voice. Calling Osborn works either way'}>
+          <input type="checkbox" checked={!!consentAt} disabled={busy} onChange={toggleConsent} aria-label="Osborn may call or text me" className="h-5 w-5 accent-[var(--accent)]" />
         </SettingsRow>
         {errorLine && <div className="px-4 pb-3">{errorLine}</div>}
       </>
@@ -90,7 +90,7 @@ export default function PhoneCalls({ supabase, user, consentAt, onUser, onConsen
             onChange={(e) => { setPhone(e.target.value); if (error) setError(null) }} className={inputClass} />
           <label className="flex items-start gap-2 text-[12px] leading-snug text-[var(--text-secondary)]">
             <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--accent)]" />
-            Osborn may call this number with an automated voice. Optional, and only about Osborn calling you: you can call Osborn from this number either way. Change it here any time.
+            Osborn may call or text this number (calls use an automated voice). Optional, and only about Osborn contacting you first: you can call Osborn from this number either way. Change it here any time.
           </label>
           <div className="flex gap-2">
             <button type="submit" disabled={busy} className={primaryClass}>{busy ? 'Sending…' : 'Send code on WhatsApp'}</button>

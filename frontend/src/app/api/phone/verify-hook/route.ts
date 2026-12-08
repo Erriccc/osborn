@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import {
-  graphVersion, metaSendError, META_SEND_FAILED, smsDelivery, whatsappAuthMessage, whatsappMessageId,
+  postWhatsApp, metaSendError, META_SEND_FAILED, smsDelivery, whatsappAuthMessage, whatsappMessageId,
   type SendSmsHookPayload,
 } from '@/lib/phone'
 import { verifyStandardWebhook } from '@/lib/standard-webhook'
@@ -43,12 +43,7 @@ export async function POST(request: Request) {
   if (!token || !phoneId || !template) return hookError(503, 'WhatsApp delivery is not configured')
 
   try {
-    const r = await fetch(`https://graph.facebook.com/${graphVersion()}/${encodeURIComponent(phoneId)}/messages`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify(whatsappAuthMessage(delivery.to, delivery.otp, template, process.env.META_WA_TEMPLATE_LANG || 'en_US')),
-      signal: AbortSignal.timeout(META_TIMEOUT_MS),
-    })
+    const r = await postWhatsApp(phoneId, token, whatsappAuthMessage(delivery.to, delivery.otp, template, process.env.META_WA_TEMPLATE_LANG || 'en_US'), fetch, META_TIMEOUT_MS)
     const reply = await r.json().catch(() => null)
     if (!r.ok) {
       const { code, message } = metaSendError(reply)

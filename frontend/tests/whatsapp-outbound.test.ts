@@ -1,6 +1,7 @@
 // Osborn texts the user (#679): 24-hour window fallback. Run: cd frontend && npx tsx tests/whatsapp-outbound.test.ts
 import assert from 'node:assert'
-import { cleanNotice, isOutsideWindow, noticeTemplateMessage, sendNotice, NOTICE_MAX } from '../src/lib/whatsapp-outbound'
+import { cleanNotice, isOutsideWindow, sendNotice, NOTICE_MAX } from '../src/lib/whatsapp-outbound'
+import { whatsappAuthMessage } from '../src/lib/phone'
 
 assert.equal(cleanNotice('a\n\tb   c\u0007'), 'a b c')
 assert.equal(cleanNotice('x'.repeat(2000)).length, NOTICE_MAX)
@@ -8,7 +9,7 @@ assert.equal(cleanNotice(null), '')
 assert(isOutsideWindow({ error: { code: 131047 } }))
 assert(!isOutsideWindow({ error: { code: 131026 } }))
 assert(!isOutsideWindow(null))
-assert.deepEqual(noticeTemplateMessage('15551230000', 'hi', 'osborn_update', 'en_US').template.components[0].parameters, [{ type: 'text', text: 'hi' }])
+assert.deepEqual(whatsappAuthMessage('15551230000', 'hi', 'osborn_update', 'en_US', false).template.components, [{ type: 'body', parameters: [{ type: 'text', text: 'hi' }] }])
 
 const cfg = { phoneNumberId: 'P1', token: 'T', template: 'osborn_update' }
 const script = (...answers: { ok: boolean; json: unknown }[]) => {

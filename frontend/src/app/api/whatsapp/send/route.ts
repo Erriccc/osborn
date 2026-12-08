@@ -10,7 +10,7 @@ import { cleanNotice, sendNotice } from '@/lib/whatsapp-outbound'
  * token, `{ text }`. The text goes only to the account's own verified US number (there is no
  * recipient field), as free-form text inside Meta's 24-hour window and as the approved template
  * (META_WA_NOTIFY_TEMPLATE) outside it. Answers 200 `{ ok, via }` or 200 `{ ok:false, reason }`:
- * `not-configured`, `no-number`, `rate-limited`, `window` (closed, no template), `refused`, `error`.
+ * `not-configured`, `no-number`, `no-consent`, `rate-limited`, `window` (closed, no template), `refused`, `error`.
  */
 const perHour = createRateLimiter({ limit: 20, windowMs: 3_600_000, maxKeys: 2000 })
 
@@ -36,6 +36,9 @@ export async function POST(request: Request) {
   // The number must resolve back to this account's own machine, as an inbound text or call does.
   const owner = to ? await machineForPhone(admin, to) : null
   if (!to || !owner || owner.userId !== userId) return refuse('no-number')
+  // The same consent box as calls (instances.call_consent_at): no agreement, no first-contact text.
+  const { data: inst } = await admin.from('instances').select('call_consent_at').eq('user_id', userId).single()
+  if (!inst?.call_consent_at) return refuse('no-consent')
   if (perHour.limited(userId)) return refuse('rate-limited')
   const r = await sendNotice(
     { phoneNumberId, token: metaToken, template: process.env.META_WA_NOTIFY_TEMPLATE || undefined, language: process.env.META_WA_TEMPLATE_LANG || 'en_US' },
