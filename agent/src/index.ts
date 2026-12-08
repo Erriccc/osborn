@@ -1095,7 +1095,7 @@ function startApiServer(workingDir: string, port: number): void {
       // Open issues and PRs of the focused project's repo (the folder's own github.com origin, else its local link) plus any `repo` in the query, matching the query's subscription (#568): topic, repo, language; streamer and order=funded match nothing until #563 and #570 supply the data. Read from GitHub on each call, nothing stored. Same gate as /match/repos.
       if (unauthorized() || storeRefused(true)) return
       const feedDir = projectDirHook?.() ?? workingDir
-      const repos = parseFeedRepos([suggestedRepo(feedDir).repo ?? '', ...url.searchParams.getAll('repo')])
+      const repos = parseFeedRepos([(await linkedFilingState(feedDir)).repo ?? suggestedRepo(feedDir).repo ?? '', ...url.searchParams.getAll('repo')])
       if (!repos.length) return reply(200, { entries: [], repos, errors: ['this project has no GitHub repo (no github.com origin, none linked)'] })
       const sub = parseSubscription(url.searchParams)
       if (!sub.topics.length && !sub.repos.length && !sub.languages.length && !sub.streamers.length) return reply(200, { entries: [], repos, errors: [] }) // an empty subscription matches nothing: spare the GitHub calls
@@ -9022,7 +9022,7 @@ async function main() {
       // The last day only, so a restart does not repeat an old notice forever.
       const after = new Date(Date.now() - 24 * 60 * 60_000).toISOString()
       const fresh = new Set<string>()
-      for (const l of projectLedgers(dir)) {
+      for (const l of projectLedgers(dir).slice(0, 40)) {  // newest 40, as the project backlog reads
         for (const r of readLoopRecordsAt(l.path)) if (r.kind === 'held' && r.why === 'security' && r.id && r.at >= after && !heldTold.has(r.id)) fresh.add(r.id)
       }
       if (!fresh.size) return

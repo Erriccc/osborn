@@ -451,7 +451,6 @@ export async function listPushableRepos(): Promise<PushableRepo[] | null> {
     if (!Array.isArray(rows)) return null
     return rows
       .filter((r) => typeof r?.full_name === 'string' && r.permissions?.push === true)
-      .slice(0, 100)
       .map((r) => ({ repo: r.full_name as string, private: r.private === true }))
   } catch {
     return null

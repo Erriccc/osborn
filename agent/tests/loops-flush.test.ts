@@ -159,8 +159,9 @@ await t('a locally confirmed repo (#685) is never sent: the body carries the pro
   assert.deepEqual([sent[0].projectId, 'repo' in sent[0], r.projectId], [P, false, P])
 })
 
-await t('suggestedRepo (#653): origin, then link; none is empty, whatever the env says', () => {
-  assert.deepEqual(suggestedRepo(cwd, { repoFor: () => 'o/r', linkedRepo: () => 'o/l' }), { repo: 'o/r', via: 'origin' })
+await t('suggestedRepo (#653): the saved link, then origin; none is empty, whatever the env says', () => {
+  assert.deepEqual(suggestedRepo(cwd, { repoFor: () => 'o/r', linkedRepo: () => 'o/l' }), { repo: 'o/l', via: 'link' })
+  assert.deepEqual(suggestedRepo(cwd, { repoFor: () => 'o/r', linkedRepo: () => undefined }), { repo: 'o/r', via: 'origin' })
   assert.deepEqual(suggestedRepo(cwd, { repoFor: () => undefined, linkedRepo: () => 'o/l' }), { repo: 'o/l', via: 'link' })
   process.env.OSBORN_FOLLOW_THROUGH_DEFAULT_REPO = 'o/d'
   try {

@@ -40,7 +40,6 @@ export function rankCandidates(repos: PushableRepo[], name?: string, originRepo?
   if (want) {
     const short = (r: PushableRepo) => norm(r.repo.split('/').pop() ?? '')
     for (const r of repos) if (short(r) === want) add(r, 'name')
-    for (const r of repos) if (short(r).includes(want)) add(r, 'name')
   }
   return out
 }

@@ -22,11 +22,11 @@ export function itemStrings(item: FollowUpItem): string[] {
   ].filter((x) => typeof x === 'string' && x.length > 0)
 }
 
+/** True when the keyword screen alone holds this text. */
+export const textHolds = (text: string): boolean => SECURITY_RE.test(text) || WIDE_RE.test(text) || DOT_ENV_RE.test(text)
+
 /** True when the keyword screen alone holds the item. */
-export function screenHolds(item: FollowUpItem): boolean {
-  const all = itemStrings(item).join('\n')
-  return SECURITY_RE.test(all) || WIDE_RE.test(all) || DOT_ENV_RE.test(all)
-}
+export const screenHolds = (item: FollowUpItem): boolean => textHolds(itemStrings(item).join('\n'))
 
 export const CLASSIFIER_SYSTEM = [
   'You screen short work items before they are posted as PUBLIC GitHub issues.',

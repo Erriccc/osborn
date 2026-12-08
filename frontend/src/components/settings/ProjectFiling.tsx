@@ -8,7 +8,7 @@ import type { AgentRequest } from '@/lib/agent-read'
 // The focused project's GitHub filing (#685, #663): on/off and the repo it files to. The first "on" with no
 // repo is the one-time confirmation, which also turns filing on. What a public repo may receive is the
 // follow-through route's rule (`mayFile`); nothing here changes the repo's own visibility.
-export interface ProjectFilingState { on: boolean; repo?: string; offer?: string; via?: 'origin' | 'link'; dir?: string; blocked?: 'no-key' }
+export interface ProjectFilingState { on: boolean; repo?: string; offer?: string; dir?: string; blocked?: 'no-key' }
 
 const projectName = (dir?: string) => dir?.split('/').filter(Boolean).pop() || 'this project'
 
@@ -33,7 +33,7 @@ export default function ProjectFiling({ request, ready = true }: { request: Agen
         {(state.repo || state.on) && <Switch checked={state.on} disabled={busy} label={`File ${name} items to GitHub`} onChange={() => void apply({ mode: state.on ? 'incognito' : 'public' })} />}
       </SettingsRow>
       {!state.repo && (
-        <SettingsRow stacked label="Confirm a repo" sublabel={`${state.offer ? `This folder was cloned from ${state.offer}. Confirm it, or enter another repo, to file ${name}'s items there. ` : `File ${name}'s items to this GitHub repo. `}Confirming turns filing on; you can turn it off here at any time.`}>
+        <SettingsRow stacked label="Confirm a repo" sublabel={`${state.offer ? `This folder points to ${state.offer}. Confirm it, or enter another repo, to file ${name}'s items there. ` : `File ${name}'s items to this GitHub repo. `}Confirming turns filing on; you can turn it off here at any time.`}>
           <div className="flex gap-2">
             <input value={repoInput} onChange={(e) => setRepoInput(e.target.value)} placeholder={state.offer ?? 'owner/name'} aria-label="GitHub repo, owner/name"
               className={`${inputClass} min-w-0 flex-1`} />

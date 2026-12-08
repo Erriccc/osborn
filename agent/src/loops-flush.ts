@@ -67,14 +67,15 @@ export interface FlushDeps {
 const MAX_BATCH = 10
 
 /**
- * The repo to SUGGEST when offering a server link (#653): the cwd's github.com origin, else the repo the user
- * confirmed locally (#685). Never a filing target: the server files only into the project's confirmed link.
+ * The repo to SUGGEST when offering a server link (#653): the repo the user confirmed locally (#685, it won over the
+ * origin on main, #841), else the cwd's github.com origin. Never a filing target: the server files only into the
+ * project's confirmed link.
  */
 export function suggestedRepo(cwd: string, seams: { repoFor?: (cwd: string) => string | undefined; linkedRepo?: (cwd: string) => string | undefined } = {}): { repo?: string; via?: 'origin' | 'link' } {
-  const origin = (seams.repoFor ?? repoFromCwd)(cwd)
-  if (origin) return { repo: origin, via: 'origin' }
   const linked = (seams.linkedRepo ?? readProjectLink)(cwd)
-  return linked ? { repo: linked, via: 'link' } : {}
+  if (linked) return { repo: linked, via: 'link' }
+  const origin = (seams.repoFor ?? repoFromCwd)(cwd)
+  return origin ? { repo: origin, via: 'origin' } : {}
 }
 
 /**
