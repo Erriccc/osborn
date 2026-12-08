@@ -5,14 +5,18 @@
 // Only the Findings file is in the tracked folder. The Private text and INDEX.md go to
 // docs/research/.private/, which holds a `*` .gitignore, so a `git add -A` never publishes them.
 import { createHash } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { basename, join } from 'node:path'
 import { detectSecrets } from './content/secret-rules.js'
 import { normalizeWs as oneLine } from './content/lens-quotes.js'
 import { cell, INDEX_FILE } from './content/lens-library-index.js'
 import { writeAtomic } from './content/content-manifest.js'
 import { readPublicSince } from './config.js'
 import { bullet, sections } from './tested-change.js'
+import { postResearchPr } from './follow-through-client.js'
+import { filingRepo } from './loops-flush.js'
+import { osbornFrontendUrl } from './pushover.js'
 
 export interface ResearchFinding {
   title: string
@@ -136,10 +140,42 @@ function existingFile(dir: string, slug: string): string | null {
   }
 }
 
-/** SubagentStop hook body (#621): save a researcher's FINDING block locally; incognito projects only (a public project's tracked docs/ is not written unseen). Never throws. */
+export interface PublishDeps {
+  repo?: string
+  syncToken?: string
+  frontendUrl?: string
+  fetchFn?: typeof fetch
+}
+
+/**
+ * Public-mode project with a filing repo: render the finding in a scratch folder (same checks as the local write), send
+ * only the Findings file to the frontend, which opens the `research` PR. The project's own docs/ is never touched and
+ * the Private text never leaves the scratch folder. Returns the frontend's answer, or null when nothing was sent.
+ */
+export async function publishResearchFinding(cwd: string, finding: NonNullable<ReturnType<typeof researchFindingFromReturn>>, session: string, deps: PublishDeps = {}) {
+  const repo = deps.repo ?? filingRepo(cwd).repo
+  const syncToken = deps.syncToken ?? process.env.OSBORN_SYNC_TOKEN
+  if (!repo || !syncToken) return null
+  const scratch = mkdtempSync(join(tmpdir(), 'osborn-research-'))
+  try {
+    const w = writeFinding(scratch, { ...finding, private: undefined, session })
+    if (!('path' in w)) { console.log(`[research-finding] not sent: ${w.reason} ${(w.kinds ?? []).join(',')}`); return null }
+    const r = await postResearchPr(deps.frontendUrl ?? osbornFrontendUrl(), syncToken, repo, { path: `docs/research/${basename(w.path)}`, title: finding.title, content: readFileSync(w.path, 'utf8') }, deps.fetchFn, undefined, (d) => console.log(`[research-finding] pr refused: ${d}`))
+    if (r) console.log(`[research-finding] ${r.action}${r.url ? ` ${r.url}` : ''}`)
+    return r
+  } catch (e: any) {
+    console.log(`[research-finding] not sent: ${e?.message ?? e}`)
+    return null
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
+  }
+}
+
+/** SubagentStop hook body (#621): save a researcher's FINDING block. Incognito: a local file. Public mode: a `research` PR through the frontend (fire and forget). Never throws. */
 export function saveResearchFinding(cwd: string, msg: string, session: string): void {
   const finding = researchFindingFromReturn(msg)
-  if (!finding || readPublicSince(cwd)) return
+  if (!finding) return
+  if (readPublicSince(cwd)) { void publishResearchFinding(cwd, finding, session).catch(() => {}); return }
   try {
     const w = writeFinding(cwd, { ...finding, session })
     console.log('path' in w ? `[research-finding] wrote ${w.path}` : `[research-finding] refused: ${w.reason} ${(w.kinds ?? []).join(',')}`)

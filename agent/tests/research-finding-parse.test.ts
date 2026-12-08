@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import http from 'node:http'
 import https from 'node:https'
-import { researchFindingFromReturn, saveResearchFinding, writeFinding } from '../src/research-finding.js'
+import { publishResearchFinding, researchFindingFromReturn, saveResearchFinding, writeFinding } from '../src/research-finding.js'
 
 let netCalls = 0
 const realFetch = globalThis.fetch
@@ -134,6 +134,31 @@ try {
     saveResearchFinding(dir, 'Body text here.\n\nFINDING: Saved by hook\nSOURCES:\n- https://example.com/x', 'sess-9')
     assert.ok(readdirSync(join(dir, 'docs', 'research')).some((n) => /^\d{4}-\d{2}-\d{2}-saved-by-hook\.md$/.test(n)))
     saveResearchFinding(join(dir, 'missing', 'x'), 'Body.\n\nFINDING: Nowhere', 'sess-9')
+  }
+
+  // publishResearchFinding (public mode, #621): sends only the Findings file to the frontend; the project's docs/ stays untouched
+  {
+    const dir = tmp()
+    const sent: any[] = []
+    const fetchFn = (async (url: any, init: any) => { sent.push({ url: String(url), auth: init.headers.Authorization, body: JSON.parse(init.body) }); return new Response(JSON.stringify({ action: 'created', url: 'https://github.com/o/r/pull/1' }), { status: 200 }) }) as any
+    const f = researchFindingFromReturn('Body text.\n\nFINDING: Public one\nSOURCES:\n- https://example.com/s\nPRIVATE:\nmargin plan')!
+    const r = await publishResearchFinding(dir, f, 'sess-p', { repo: 'o/r', syncToken: 'sync-token-0123456789', frontendUrl: 'https://fe.test', fetchFn })
+    assert.deepEqual(r, { action: 'created', url: 'https://github.com/o/r/pull/1' })
+    assert.equal(sent.length, 1)
+    assert.equal(sent[0].url, 'https://fe.test/api/follow-through/research')
+    assert.equal(sent[0].auth, 'Bearer sync-token-0123456789')
+    assert.equal(sent[0].body.repo, 'o/r')
+    assert.match(sent[0].body.path, /^docs\/research\/\d{4}-\d{2}-\d{2}-public-one\.md$/)
+    assert.ok(sent[0].body.content.includes('## Findings') && !sent[0].body.content.includes('margin plan'), 'no Private text sent')
+    assert.equal(existsSync(join(dir, 'docs')), false, 'project docs untouched')
+    // no token: nothing sent
+    assert.equal(await publishResearchFinding(dir, f, 'sess-p', { repo: 'o/r', syncToken: '', fetchFn }), null)
+    assert.equal(sent.length, 1)
+    // a secret in the finding is never sent
+    const bad = researchFindingFromReturn('Body.\n\nFINDING: Leaky\nSOURCES:\n- https://example.com/?k=sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789')!
+    const before = sent.length
+    assert.equal(await publishResearchFinding(dir, bad, 'sess-p', { repo: 'o/r', syncToken: 'sync-token-0123456789', frontendUrl: 'https://fe.test', fetchFn }), null)
+    assert.equal(sent.length, before)
   }
 
   assert.equal(netCalls, 0, 'no network call')
