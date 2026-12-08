@@ -23,6 +23,10 @@ on:
         description: 'Gates approved for this run: confirm, or confirm,cutover'
         required: false
         default: ''
+      deploy_live:
+        description: 'yes once the new Railway deploy is serving; the cutover refuses to flip without it'
+        required: false
+        default: ''
       only:
         description: 'Comma list of source apps (default: the whole fleet); name at least one user app, a pool-only run has no row to flip'
         required: false
@@ -65,6 +69,7 @@ jobs:
           SRC_ORG: ${{ inputs.src_org }}
           ISSUE: ${{ inputs.issue }}
           APPROVE: ${{ inputs.approve }}
+          DEPLOY_LIVE: ${{ inputs.deploy_live }}
           ONLY: ${{ inputs.only }}
           NAMEMAP: ${{ inputs.namemap }}
         run: cd frontend && npx --yes tsx@4.23.15 scripts/org-migration-runner.ts

@@ -101,7 +101,7 @@ function must(r: { status: number; data: any }, what: string, tolerate?: RegExp)
   throw new Error(`${what} failed (HTTP ${r.status})`)
 }
 
-export async function listMachines(d: MigrationDeps, app: string, token: string): Promise<any[]> {
+async function listMachines(d: MigrationDeps, app: string, token: string): Promise<any[]> {
   const ms = await dstMachines(d, app, token)
   if (!ms) throw new Error(`list machines for ${app} failed (HTTP 404)`)
   return ms

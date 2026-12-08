@@ -160,6 +160,10 @@ async function ensureLabel(tok: string, repo: string, label: { name: string; col
 type IssueHit = { number: number; url: string; body?: string }
 type IssueRow = { number: number; title?: string; html_url?: string; body?: string; pull_request?: unknown; state?: string; state_reason?: string | null }
 const withTimeout = (ms?: number): { signal?: AbortSignal } => (ms ? { signal: AbortSignal.timeout(ms) } : {})
+
+/** POST one comment on an issue or PR. */
+export const postIssueComment = (repo: string, number: number | string, body: string, tok: string, timeoutMs?: number): Promise<Response> =>
+  fetch(`${GITHUB_API}/repos/${repo}/issues/${number}/comments`, { method: 'POST', headers: ghJson(tok), body: JSON.stringify({ body }), ...withTimeout(timeoutMs) })
 const hitOf = (repo: string, it: IssueRow): IssueHit => ({ number: it.number, url: it.html_url || `https://github.com/${repo}/issues/${it.number}`, body: it.body })
 
 // Find an issue already tracking `tokenStr`: OPEN only ('open'), or open or closed as not planned
@@ -201,11 +205,7 @@ export async function mirrorReportToGitHub(report: MirrorReport): Promise<Mirror
     // Dedup: comment on the existing open issue instead of opening a duplicate.
     const dup = await findOpenDuplicate(tok, fp)
     if (dup != null) {
-      const res = await fetch(`${GITHUB_API}/repos/${REPO}/issues/${dup}/comments`, {
-        method: 'POST',
-        headers: ghJson(tok),
-        body: JSON.stringify({ body: buildDuplicateComment(report) }),
-      })
+      const res = await postIssueComment(REPO, dup, buildDuplicateComment(report), tok)
       if (!res.ok) return { ok: false, error: `comment failed: ${res.status} ${await safeText(res)}` }
       return { ok: true, action: 'commented', issueNumber: dup, url: `https://github.com/${REPO}/issues/${dup}` }
     }
@@ -540,9 +540,7 @@ export async function postFounderAnswer(repo: string, number: number, text: stri
   const tok = explicit ?? (await githubToken(repo))
   if (!tok) return { ok: false, error: 'no GitHub token (set GITHUB_TOKEN, or LOOP_APP_CLIENT_ID and LOOP_APP_PRIVATE_KEY)' }
   try {
-    const res = await fetch(`${GITHUB_API}/repos/${repo}/issues/${number}/comments`, {
-      method: 'POST', headers: ghJson(tok), body: JSON.stringify({ body: `/agent ${text}` }), ...withTimeout(FOLLOW_UP_FETCH_MS),
-    })
+    const res = await postIssueComment(repo, number, `/agent ${text}`, tok, FOLLOW_UP_FETCH_MS)
     if (!res.ok) return { ok: false, error: `github ${res.status}` }
     const posted = (await res.json()) as { html_url?: string }
     let labelRemoved = false

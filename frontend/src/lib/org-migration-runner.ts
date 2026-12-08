@@ -72,7 +72,7 @@ export async function runMigration(o: RunnerOptions): Promise<RunnerResult> {
     // The rows are read before replicating and pulling: the new deploy may clear a row whose machine it cannot find, and the backup must still hold it.
     const [rows0, pool0] = [await o.cutover.store.listInstances(), await o.cutover.store.listPool()]
     const flipped = rows0.filter((r) => r.sandbox_id && planned.has(r.sandbox_id)).length + pool0.filter((r) => planned.has(r.app_name)).length
-    if (flipped) return fail('enumerate', `${flipped} row(s) already point at the new org, so the cutover has run; not replicating or pulling again, which would overwrite the new machines' data`)
+    if (flipped) return fail('already-flipped', `${flipped} row(s) already point at the new org, so the cutover has run; not replicating or pulling again, which would overwrite the new machines' data`)
 
     const pairs: Pair[] = []
     if (cutoverRun) {
@@ -120,7 +120,7 @@ export async function runMigration(o: RunnerOptions): Promise<RunnerResult> {
       const summary = `Parity holds for ${pulls.filter((p) => p.status === 'ok').length} machine(s).`
 
       if (!o.approved.has('confirm')) return await gate('confirm', `${summary} Confirm every migrated user is fine before the flip.`)
-      return await gate('cutover', `${summary} Cutover backs up the instances and machine_pool rows, then flips the pointers. It does not replicate or pull again: deploy the new Railway env (FLY_API_TOKEN, FLY_ORG_SLUG, FLY_SANDBOX_APP, FLY_SANDBOX_IMAGE, FLY_HARNESS_APP, BROWSER_ENGINE_HOST), then dispatch at once; the runner cannot see the deploy.`)
+      return await gate('cutover', `${summary} Cutover backs up the instances and machine_pool rows, then flips the pointers. It does not replicate or pull again: deploy the new Railway env (FLY_API_TOKEN, FLY_ORG_SLUG, FLY_SANDBOX_APP, FLY_SANDBOX_IMAGE, FLY_HARNESS_APP, BROWSER_ENGINE_HOST), then dispatch at once with deploy_live=yes (the runner cannot see the deploy, so that input is your word it is serving). Rows written in the old org after this run's pull are not carried over: if users are active, dispatch with approve=confirm again right before the deploy.`)
     }
 
     step = 'cutover'
@@ -135,7 +135,7 @@ export async function runMigration(o: RunnerOptions): Promise<RunnerResult> {
       listInstances: async () => (await o.cutover.store.listInstances()).filter((r) => r.sandbox_id && (mine.has(r.sandbox_id) || newNames.has(r.sandbox_id))),
       listPool: async () => (await o.cutover.store.listPool()).filter((r) => mine.has(r.app_name) || newNames.has(r.app_name)),
     }
-    // From the rows read before the pull, so a row cleared since is still backed up; commitCutover refuses if the table has moved on.
+    // From the rows read at the start of this run, so a row cleared since is still backed up; commitCutover refuses if the table has moved on.
     const backup = makeBackup(rows0.filter((r) => r.sandbox_id && mine.has(r.sandbox_id)), pool0.filter((r) => mine.has(r.app_name)), secret, o.now?.())
     const namemap: NameMap = {}
     for (const p of pairs) namemap[p.src] = p.dst // the names the check found
@@ -163,7 +163,7 @@ export async function runMigration(o: RunnerOptions): Promise<RunnerResult> {
   async function fail(at: string, reason: string): Promise<RunnerResult> {
     const text = scrub(reason, secrets)
     // The full reason (with app names) is the result, for the workflow log; the notice and the script's log go through publicText.
-    await say('failed', `Failed at ${at}: ${text}. ${at !== 'cutover' ? 'Dispatch again to resume (every step before the cutover is safe to repeat).' : wrote ? 'Rows may be partly flipped: check the instance rows before dispatching again.' : 'No row was changed: dispatch again with approve=confirm,cutover once the new deploy is live.'}`).catch(() => {})
+    await say('failed', `Failed at ${at}: ${text}. ${at === 'already-flipped' ? 'Nothing to resume: restore the row backup first if the flip must be redone.' : at !== 'cutover' ? 'Dispatch again to resume (every step before the cutover is safe to repeat).' : wrote ? 'Rows may be partly flipped: check the instance rows before dispatching again.' : 'No row was changed: dispatch again with approve=confirm,cutover once the new deploy is live.'}`).catch(() => {})
     return { status: 'failed', at, reason: text }
   }
 }
