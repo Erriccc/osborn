@@ -26,7 +26,7 @@ export function flipsInPr(commits: Commit[]): Flip[] {
 }
 
 const sh = (cmd: string, args: string[]) => execFileSync(cmd, args, { encoding: 'utf8', maxBuffer: 1 << 28 })
-const OWNER = (process.env.OWNER || 'Erriccc').trim() // as issue-sweep.ts
+import { OWNER } from './issue-sweep.js'
 
 function readCommit(sha: string): Commit {
   const out = sh('git', ['show', '--no-color', '--format=%s', '--unified=0', sha]).split('\n')

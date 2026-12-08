@@ -28,7 +28,7 @@ Rules:
 - No praise, no style nits, no restating the diff.
 
 Output, as long as the findings need (no word cap for findings; no padding):
-- **Verdict:** ship / fix first / do not ship, in one line, followed by `OPEN: <n> BLOCKER, <n> MAJOR, <n> MINOR` (the orchestrator reads this line to decide whether to push).
+- **Verdict:** ship / fix first / do not ship, in one line, followed by `OPEN: <n> BLOCKER, <n> MAJOR, <n> MINOR` (NIT and SETTLED items are not counted) (the orchestrator reads this line to decide whether to push).
 - **Findings:** ranked list as above.
 - **Shrink:** the specific cuts (file, what to delete or fold, approximate lines saved).
 - **Unconfirmed:** up to 3.

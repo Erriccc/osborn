@@ -8,7 +8,7 @@ import { CLAIMED_LABEL, claimState, refs, branchIssue, labelNames, openPrRefs, l
 import { FOLLOW_THROUGH_LABEL, REPO } from '../frontend/src/lib/github-issue-mirror.js'
 import { planReads, readSeen, seenMarker, recordSeen, countCall, callsSpent, overCap, batchLine } from './batch-window.js'
 import { fromNode, readPrFacts, etagGet, fileStore, ghExec, jsonMarker, readJsonMarker } from './gh-batch.js'
-import { planReady, planMergeMain, readMergeMainMarker, mergeMainMarker, migrationClashes, planRenumber, orderAfter, reviewPassedClean, MIGRATION_DIR } from './merge-loop.js'
+import { planReady, planMergeMain, readMergeMainMarker, mergeMainMarker, migrationClashes, planRenumber, orderAfter, MIGRATION_DIR } from './merge-loop.js'
 import { RateLimitError, isLimitError, withBackoff, readBudget, budgetLine, lowBudget, floorBudget, MAX_STALE_DISPATCH } from './gh-limit.js'
 
 export const DAY = 864e5
@@ -88,7 +88,7 @@ export const LEDGER_MARKER = '<!-- backlog-ledger -->'
 export const APP_BOT = 'osborn-voice-native[bot]'
 export const BOTS = ['github-actions[bot]', APP_BOT]
 export const isBot = (login: unknown) => BOTS.includes(String(login))
-const OWNER = (process.env.OWNER || 'Erriccc').trim()
+export const OWNER = (process.env.OWNER || 'Erriccc').trim()
 const QUESTION = 'Question for owner:'
 
 /** Quoted issue text is data: no @mentions (zero-width space after @), no HTML, no links, images or code spans, one line. */
@@ -642,8 +642,8 @@ export const failingChecks = (st: Record<string, string>) => Object.keys(st).fil
 /** The main ruleset's required checks all pass; with none required, every check passes (no checks at all counts as green). */
 export const checksGreen = (st: Record<string, string>, required: string[] = []) =>
   required.length ? required.every((c) => st[c] === 'pass') : Object.values(st).every((v) => v === 'pass')
-/** agent-review passed as a clean review (merge-loop's `reviewPassedClean`: not "not an agent PR", no non-blocking findings listed). A run with only a check run and no status counts as before. */
-const reviewedAsAgentPr = (statuses: any[] = []) => !statuses.some((s) => s.context === 'agent-review') || reviewPassedClean(statuses)
+/** agent-review reviewed it as an agent PR (not the "not an agent PR" pass); MINOR-only findings still count, the PR stays a draft. */
+const reviewedAsAgentPr = (statuses: any[] = []) => !statuses.some((s) => s.context === 'agent-review' && s.description === 'not an agent PR')
 /** agent-review passed as a review on the head and every other check passed (the wrap-up's bar). */
 const reviewedGreen = (checkRuns: any[] = [], statuses: any[] = []) => {
   const st = checkStates(checkRuns, statuses)
