@@ -126,7 +126,9 @@ jobs:
           bot_id: '97201349'
           bot_name: Erriccc
           show_full_output: false
-          settings: '{"env":{"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS":"1"}}'
+          # No credit lines (#1038): a worker repo has none of Osborn's .claude/settings.json, so the action would add a
+          # Co-Authored-By trailer and a "Generated with Claude Code" footer. Empty attribution turns both off.
+          settings: '{"attribution":{"commit":"","pr":""},"includeCoAuthoredBy":false,"env":{"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS":"1"}}'
           # Explicit prompt: only the issue number and comment link are passed, never their text.
           prompt: |
             Work on issue #${{ github.event.issue.number }} of ${{ github.repository }}.
@@ -140,3 +142,27 @@ jobs:
         # The worker's whole secret list: CLAUDE_CODE_OAUTH_TOKEN, the optional
         # App key, and the job's own GITHUB_TOKEN. Never Osborn's Railway/Fly/
         # Supabase tokens, LiveKit keys or OSBORN_ENGINE_TOKEN.
+      # Fails the run when a commit the worker made or a PR body it wrote carries an AI credit line (#1038). Same whole-line
+      # rules as .githooks/commit-msg and strip-pr-footer.yml. No text from commits or bodies reaches a command.
+      - name: Fail on AI attribution in commits and PR bodies
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BASE: ${{ github.event.repository.default_branch }}
+        run: |
+          pat='^[[:space:]]*(co-authored-by[[:space:]]*:.*(claude|anthropic)|claude-session[[:space:]]*:|.*generated (with|by) \[?claude)|claude\.ai/code/session_'
+          git fetch --quiet origin "$BASE" || true
+          bad=0
+          if git log --branches --not "origin/$BASE" --format='%B' | grep -Eiq "$pat"; then
+            echo "::error::A commit the worker made carries an AI attribution line."
+            bad=1
+          fi
+          for b in $(git for-each-ref --format='%(refname:short)' refs/heads); do
+            [ "$b" = "$BASE" ] && continue
+            if gh pr list --head "$b" --state all --json body --jq '.[].body // ""' | grep -Eiq "$pat"; then
+              echo "::error::The PR for branch $b has an AI attribution line in its body."
+              bad=1
+            fi
+          done
+          exit $bad
