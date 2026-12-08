@@ -13,11 +13,15 @@ create table if not exists public.feed_subscriptions (
 
 alter table public.feed_subscriptions enable row level security;
 
+drop policy if exists "feed_subscriptions_select_own" on public.feed_subscriptions;
 create policy "feed_subscriptions_select_own" on public.feed_subscriptions
   for select using (auth.uid() = user_id);
+drop policy if exists "feed_subscriptions_insert_own" on public.feed_subscriptions;
 create policy "feed_subscriptions_insert_own" on public.feed_subscriptions
   for insert with check (auth.uid() = user_id);
+drop policy if exists "feed_subscriptions_update_own" on public.feed_subscriptions;
 create policy "feed_subscriptions_update_own" on public.feed_subscriptions
   for update using (auth.uid() = user_id) with check (auth.uid() = user_id);
+drop policy if exists "feed_subscriptions_delete_own" on public.feed_subscriptions;
 create policy "feed_subscriptions_delete_own" on public.feed_subscriptions
   for delete using (auth.uid() = user_id);
