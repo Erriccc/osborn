@@ -16,7 +16,7 @@ Choice: **a merchant-of-record checkout (Polar first; Stripe Checkout as the fal
 ## Next
 1. Webhook route that appends `donate` (needs the provider account and signing secret: owner action).
 2. A run (task packet, #571) folds the log with its spend appended to check it before it starts (a refused spend shows in `errors`), and appends `spend` when done.
-3. Frontend ledger view for donors and the project.
+3. Frontend ledger view for donors and the project: built as Settings → Preferences "Donation credits" (`DonationCredits.tsx`): balance, set-aside by route, each donation's split, and "Set aside" (`POST /credits {donation, route|split, cents?}`; a set-aside is final, so the button confirms first, entries from `planAllocation`, refusals are the fold's own). No route writes `donate`; a sponsor's pledge screen waits for the webhook (1).
 
 ## Maintainer top-up (#567, built as a gate and ledger)
 `agent/src/maintainer-optin.ts`: sponsor credit may pay for an upstream repo's own agent workflow runs only where its maintainers opted in. Log at `$OSBORN_HOME/maintainer/<project hash>.jsonl` (`optin|offer|decline|pause|resume|run_start|run_end|run_outcome`); `GET /maintainer-runs` returns the fold.

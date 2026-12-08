@@ -237,8 +237,12 @@ export class PipelineDirectLLM extends llm.LLM {
   // to #claudeLLM. swapInner() hot-swaps the inner ClaudeLLM so the voice can move
   // to an already-running subprocess without tearing down the AgentSession. The
   // caller owns moving voice event listeners between the old and new inner's emitter.
-  // Not wired by any caller yet (swap port step 1: guards + surface only).
+  // Used by the switch executor's demote and re-attach (#832, index.ts handOverInner).
   get inner(): ClaudeLLM { return this.#claudeLLM }
+  /** A fresh inner built like the constructor's (compaction chaining included), for the voice to move onto. */
+  newInner(overrides: Partial<ClaudeLLMOptions> = {}): ClaudeLLM {
+    return new ClaudeLLM({ ...this.#opts, ...overrides, turnTiming: true })
+  }
   swapInner(newInner: ClaudeLLM): ClaudeLLM {
     const prev = this.#claudeLLM
     // Cancel any in-flight fast-brain turn bound to the OLD inner so its agentControl
