@@ -97,6 +97,7 @@ import { getRecallClient } from './recall-client.js'
 import { synthMeetingAudio, selectMeetingTtsProviders, isSonioxLimit } from './meeting-tts.js'
 import { MeetingTranscriptPoller } from './meeting-transcript-poller.js'
 import { envFlagOn, envWholeNumber, missingRequiredEnv, parseAecWarmupMs, parseInterruptionMode } from './env-keys.js'
+import { requestPhoneCall } from './phone-call-out.js'
 import { armPermissionPush, handleWatchAck, setWatchResultHandler, osbornFrontendUrl, notifyPhone, isWatchBridgeEnabled, phonePushPending, settlePermissionPush } from './pushover.js'
 import { startWatchGateway } from './watch-gateway.js'
 import { noiseGate, isShhCue } from './noise-gate.js'
@@ -3103,6 +3104,8 @@ async function main() {
       const mins = Math.max(1, Math.round((Date.now() - started) / 60000))
       console.log(`🏁 [KEEP-WORKING] finished after ~${mins} min — normal re-attach grace from here`)
       void notifyPhone(`Osborn finished the work you left running (${mins} min). Open Voice Native to see the result.`)
+      // Osborn rings the user (#369; the frontend checks consent and the number).
+      void requestPhoneCall('done')
       warmExpiry = Date.now() + REATTACH_GRACE_MS
       armWarmTimers()
     }, 15_000)
