@@ -69,7 +69,31 @@ if not CI and tool == "Bash" and re.search(r"\bGITHUB_ACTIONS\s*=", cmd):
     deny("Refused: GITHUB_ACTIONS is set only by GitHub Actions (.githooks/pre-push trusts it for auto/* pushes).")
 if tool == "Bash" and re.search(r"\bOSBORN_AGENT_BRANCH\s*=", cmd):
     deny("Refused: OSBORN_AGENT_BRANCH is set only by issue-agent.yml (.githooks/pre-push trusts it).")
+if tool == "Bash" and re.search(r"\bOSBORN_AGENT_ISSUE\s*=", cmd):
+    deny("Refused: OSBORN_AGENT_ISSUE is set only by issue-agent.yml (.githooks/pre-push trusts it).")
 AGENT_BRANCH = os.environ.get("OSBORN_AGENT_BRANCH", "")
+AGENT_ISSUE = os.environ.get("OSBORN_AGENT_ISSUE", "")
+def own_auto_branch(h):
+    """auto/<n>-* for THIS run's issue (issue-agent.yml's OSBORN_AGENT_ISSUE); any auto/* only while the workflow does not pass it yet."""
+    return h.startswith(f"auto/{AGENT_ISSUE}-") if AGENT_ISSUE.isdigit() else h.startswith("auto/")
+# In CI the agent may not rewrite the guards it runs under (#1033): hooks come from the default branch (.claude/hooks/ci-hooks.sh).
+PROTECTED = re.compile(r"(^|/)(\.git|\.githooks|\.claude)(/|$)")
+WRITE_VERB = r"(>|\bsed\s+(-\S+\s+)*-i|\btee\b|\b(cp|mv|rm|ln|chmod|install|truncate|dd|patch|python3?|node|perl|ruby)\b|\bgit\s+(-\S+\s+)*(config|checkout|restore|reset|apply|update-ref)\b)"
+def ci_guard_files():
+    if tool in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
+        raw = str(inp.get("file_path") or inp.get("notebook_path") or "")
+        path = os.path.realpath(os.path.join(PROJECT, raw))
+        rel = os.path.relpath(path, os.path.realpath(PROJECT))
+        if raw and PROTECTED.search(rel.replace(os.sep, "/")):
+            deny(f"Refused in CI: {rel} is a guard file (.git, .githooks, .claude); the hooks run from the default branch and a change to them goes through the owner (#1033).")
+    elif tool == "Bash":
+        if re.search(r"core\.hooksPath|--no-verify|GIT_CONFIG|GIT_DIR\s*=", cmd):
+            deny("Refused in CI: do not change or skip git hooks (core.hooksPath, --no-verify, GIT_CONFIG*); they run from the default branch (#1033).")
+        if re.search(r"(^|[\s\"'=/])\.?/?(\.git|\.githooks|\.claude/(hooks|settings))(/|\b)", cmd) and re.search(WRITE_VERB, cmd) \
+                and not re.fullmatch(r"\.claude/hooks/record-review\.sh [\w-]+( \d+)?", cmd.strip()) and not re.match(r"\s*(git\s+(-\S+\s+)*(log|show|diff|status|blame|rev-parse|grep|ls-files)|grep|rg|cat|ls|head|tail|sed -n)\b", cmd):
+            deny("Refused in CI: a command that writes under .git, .githooks or .claude/hooks (#1033). Read with the Read or Grep tool; change a guard only through the owner.")
+if CI:
+    ci_guard_files()
 if tool == "mcp__github__create_pull_request":
     ref, draft = str(inp.get("head") or "HEAD").split(":")[-1], inp.get("draft") is True
 elif tool == "Bash" and re.search(RUNS + r"gh\s+pr\s+create\b", cmd):
@@ -122,7 +146,7 @@ if bodycheck:
         deny("Fill every PR template section (.github/pull_request_template.md) — empty or missing: " + ", ".join(missing) +
              ". Net-new and Removed come from the steward's lists; Steward is its verdict line; History is its HISTORY lines; User time is its USER TIME line. "
              "(Not inspected: a `gh pr create --body` text.)")
-if CI and ((h := git("rev-parse", "--abbrev-ref", "HEAD")).startswith("auto/") or (AGENT_BRANCH and h == AGENT_BRANCH)):
+if CI and (own_auto_branch(h := git("rev-parse", "--abbrev-ref", "HEAD")) or (AGENT_BRANCH and h == AGENT_BRANCH)):
     ci_gate()
 
 if tool == "push":

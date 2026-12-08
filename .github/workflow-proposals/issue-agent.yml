@@ -281,6 +281,8 @@ jobs:
         # Read by .claude/hooks/pre-pr-gate.py and .githooks/pre-push: this PR's branch counts as the agent's own.
         env:
           OSBORN_AGENT_BRANCH: ${{ needs.target.outputs.branch }}
+          # The run's issue: auto/<this>-* is the agent's own branch, no other auto/* (#1033).
+          OSBORN_AGENT_ISSUE: ${{ needs.target.outputs.issue }}
           ANTHROPIC_BASE_URL: ${{ inputs.limit != '' && 'https://openrouter.ai/api' || '' }}
           ANTHROPIC_AUTH_TOKEN: ${{ inputs.limit != '' && secrets.OPENROUTER_API_KEY || '' }}
         with:
