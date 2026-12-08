@@ -539,7 +539,7 @@ export type ResearchPrResult = { ok: true; url: string; updated: boolean } | { o
  * is reused (the file is rewritten on it), so a rewritten finding updates its PR.
  */
 export async function openResearchPr(repo: string, path: string, content: string, title: string): Promise<ResearchPrResult> {
-  const tok = token()
+  const tok = await token(repo)
   if (!tok) return { ok: false, error: 'GITHUB_TOKEN not configured' }
   if (!RESEARCH_FILE_RE.test(path)) return { ok: false, error: 'bad path' }
   const slug = path.slice('docs/research/'.length + 11, -3)
