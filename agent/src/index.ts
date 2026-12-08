@@ -118,6 +118,7 @@ import { z } from 'zod'
 import { closeSessionBounded } from './lib/settle-within.js'
 import { markTranscript, markReplay, markUserState, markSay, markAudio } from './turn-timing.js'
 import { rambleDelayMs, speechTimeline, speechTimelineHold } from './speech-timeline.js'
+import { attention, parseAttention, ATTENTION_TTL_MS } from './attention.js'
 
 // ============================================================
 // PIPELINE MODE: STT (Deepgram) → Claude Agent SDK → TTS
@@ -3597,7 +3598,9 @@ async function main() {
           const ctx = new llm.ChatContext()
           // The offer rides in the same notification turn, and only when the freed seat left the hub idle beforehand.
           const offer = !gone && !timedOut && spawned ? queuedOfferer.onSlotFree() : null
-          ctx.addMessage({ role: 'user', content: getSpokeReport({ project, sessionId: slot.id, status, summary: last, offer }) })
+          // The thread the dispatch opened under (#612): recordWork stamped it on the work_opened row.
+          const thread = workId && hub && workLedgerEnabled() ? readLoopRecords(hub.sid, hub.cwd).find((r) => r.kind === 'work_opened' && r.id === workId)?.thread : undefined
+          ctx.addMessage({ role: 'user', content: getSpokeReport({ project, sessionId: slot.id, status, summary: last, thread, offer }) })
           currentLLM!.chat({ chatCtx: ctx })
           if (workId) workSpoken.set(workId, Date.now())
         } catch (err) { console.warn(`⚠️ Spoke report failed: ${(err as Error).message}`) }
@@ -3630,7 +3633,7 @@ async function main() {
   const hubQuiet = (): boolean =>
     !!currentLLM && !!activeRoom && peopleIn(activeRoom) > 0 && !activeMeetingBotId
     && agentState === 'listening' && userState !== 'speaking' && !haikuInFlight && !isProcessingQueue && voiceQueue.length === 0
-  const hubIdle = (): boolean => hubQuiet() && ((currentLLM as any).busyState?.()?.idle ?? false)
+  const hubIdle = (): boolean => hubQuiet() && !attention.holding() && ((currentLLM as any).busyState?.()?.idle ?? false)
   function surfaceUndelivered(): void {
     try {
       if (!workLedgerEnabled() || !hubIdle()) return
@@ -3743,7 +3746,7 @@ async function main() {
       founderRead = new Date(now).toISOString()
       founderItems = items
       const fresh = unreadItems(items, founderTold)
-      if (!fresh.length || !hubIdle()) return  // the user started talking during the read: next gap
+      if (!fresh.length || !hubIdle()) return  // the user started talking, or a video started, during the read: next gap
       for (const i of items) founderTold.set(i.number, founderRead)
       noticeTimes.push(Date.now())
       const ctx = new llm.ChatContext()
@@ -4646,7 +4649,7 @@ async function main() {
    * next chunk's turn carries it, else the replay speaks it. Unsent queued chunks go first, so order is kept (#539 B).
    */
   function holdSay(d?: SayItem): boolean {
-    if (userState !== 'speaking' && !speechTimeline.shouldHold()) return false
+    if (userState !== 'speaking' && !speechTimeline.shouldHold() && !attention.holding()) return false
     parkUnsentSpeech()
     if (d) appendSuppressedText(d.text, d.messageId)
     if (userState !== 'speaking') replayTimer.arm()
@@ -4844,6 +4847,16 @@ async function main() {
     }
   }
 
+  let attentionLapse: ReturnType<typeof setTimeout> | null = null
+  // Held text ages as if the hold had not happened (its age is shifted by the hold time), so a long video never cuts the reply short and never revives old text (#549).
+  const releaseHeldText = (): void => {
+    if (attentionLapse) { clearTimeout(attentionLapse); attentionLapse = null }
+    if (attention.holding()) return
+    const heldMs = attention.takeHeldMs()
+    const now = Date.now()
+    for (const b of lastInterruption?.suppressedBlocks ?? []) b.at = Math.min(now, b.at + heldMs)
+    replayTimer.arm()
+  }
   // Quiet for 1.2s with no new turn: speak the buffered text (#539 A).
   const replayTimer = new ReplayScheduler({
     current: () => lastInterruption,
@@ -4853,10 +4866,11 @@ async function main() {
       sameInterruption: lastInterruption === captured,
       hasText: !!lastInterruption?.suppressedBlocks.length,
       agentSpeaking: agentSpeaking(),
-      gateTriaging: noiseGate.triaging || speechTimeline.shouldHold() || speechTimeline.interimRecent(),  // or the user's next chunk will take the text (#581)
+      gateTriaging: noiseGate.triaging || speechTimeline.shouldHold() || speechTimeline.interimRecent() || attention.holding(),  // or the user's next chunk will take the text (#581)
     }),
     speak: () => speakBuffered('user quiet, no new turn'),
     expire: () => {
+      if (attention.holding()) return  // a long video: releaseHeldText shifts the blocks by the hold time when it stops (#836)
       const d = expireDecision(lastInterruption, Date.now())
       if (d === 'clear') clearInterruption('expired')
       else if (d === 'drop-blocks') {
@@ -4873,6 +4887,8 @@ async function main() {
     if (reset) {
       for (const b of lastInterruption?.suppressedBlocks ?? []) recordSpeech('stale', { messageId: b.turnId, unheard: b.text })
       droppedUnspokenChars = 0; bargeInPausedAt = null; unheardGap.clear()
+      if (attentionLapse) { clearTimeout(attentionLapse); attentionLapse = null }
+      attention.reset()
     }
     else if (lastInterruption?.suppressedBlocks.length) dropExpired(lastInterruption.suppressedBlocks, Date.now())
     if (lastInterruption?.suppressedBlocks.length) console.warn(`🤐 [suppressed] DISCARDED ${totalChars(lastInterruption.suppressedBlocks)} chars unspoken (${why}, agent: ${agentState}, user: ${userState})`)
@@ -4901,7 +4917,8 @@ async function main() {
     if (!lastInterruption) return null
     // Expire per block from its first-buffered time (#549); the heard context expires from its own time.
     // Every live block is folded in, retired or stale turns too: the agent should know the user never heard them (they are never spoken, see speakBuffered).
-    const now = Date.now()
+    // While a video holds speech, time stands still by the hold length, as releaseHeldText ages the blocks (#836, #549).
+    const now = Date.now() - (attention.holding() ? attention.heldMs() : 0)
     const live = liveBlocks(lastInterruption.suppressedBlocks, now)
     const heard = !isHeardExpired(lastInterruption.timestamp, now)
     if (!heard && !live.length) {
@@ -8408,6 +8425,15 @@ async function main() {
         const name = String(data.name || '')
         await sendToFrontend({ type: STORE_REPLY_TYPES.get_agent_prompt, name, prompt: coreRole(name, NAMED_AGENTS) ? (NAMED_AGENTS as Record<string, { prompt: string }>)[name].prompt : null })
       }
+      // What the user is watching (#836): hold spoken replies while media plays; the held text replays when it stops.
+      else if (data.type === 'user_attention' && speechTimelineHold()) {  // kill switch off: behaviour unchanged
+        if (attention.set(parseAttention(data))) releaseHeldText()
+        else if (attention.holding()) {
+          // A report that stops coming (dropped connection) lapses after the TTL: replay then.
+          if (attentionLapse) clearTimeout(attentionLapse)
+          attentionLapse = setTimeout(releaseHeldText, ATTENTION_TTL_MS + 250)
+        }
+      }
       // Noise cancellation (noise gate) — UI toggle. Meeting chunks auto-engage
       // it pipeline-side; this is the explicit button next to mute.
       // FORWARD COUPLING: the agent's loaded meeting skill already knows how to
@@ -8874,7 +8900,7 @@ async function main() {
   function tellNoRepoOnce(): void {
     try {
       // Only into a quiet room, never on a call (the link command is refused there); the 15 s tick tries again.
-      if (!hubQuiet() || inPhoneRoom()) return
+      if (!hubQuiet() || attention.holding() || inPhoneRoom()) return
       const dir = workingDir
       if (noRepoToldFor.has(dir) || projectModeOf(dir) !== 'public') return
       const st = filingState(dir)
