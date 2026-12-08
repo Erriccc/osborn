@@ -8,6 +8,7 @@ import { CLAIMED_LABEL, claimState, refs, branchIssue, labelNames, openPrRefs, l
 import { FOLLOW_THROUGH_LABEL, REPO } from '../frontend/src/lib/github-issue-mirror.js'
 import { planReads, readSeen, seenMarker, recordSeen, countCall, callsSpent, overCap, batchLine } from './batch-window.js'
 import { fromNode, readPrFacts, etagGet, fileStore, ghExec, jsonMarker, readJsonMarker } from './gh-batch.js'
+import { planReady, planMergeMain, readMergeMainMarker, mergeMainMarker, migrationClashes, planRenumber, orderAfter, MIGRATION_DIR } from './merge-loop.js'
 import { RateLimitError, isLimitError, withBackoff, readBudget, budgetLine, lowBudget, floorBudget, MAX_STALE_DISPATCH } from './gh-limit.js'
 
 export const DAY = 864e5
@@ -196,7 +197,7 @@ const plainLine = (p: { title: string; body?: string }, max = 140) => {
  * Order: ready (not draft, CI green, steward signed off) before still-checking before the rest; inside a group, the PR that
  * unblocks more (PRs built on it, issues it closes) first, then the oldest; a PR never precedes an open PR it depends on.
  */
-export function mergeOrder({ openPrs, items = [] as any[], comments = {} as Record<number, any[]>, checks = {} as Record<string, Record<string, string> | null>, closing = new Map<number, number[]>(), owner = OWNER }: { openPrs: any[]; items?: any[]; comments?: Record<number, any[]>; checks?: Record<string, Record<string, string> | null>; closing?: Map<number, number[]>; owner?: string }) {
+export function mergeOrder({ openPrs, items = [] as any[], comments = {} as Record<number, any[]>, checks = {} as Record<string, Record<string, string> | null>, closing = new Map<number, number[]>(), owner = OWNER, after = {} as Record<number, number[]> }: { openPrs: any[]; items?: any[]; comments?: Record<number, any[]>; checks?: Record<string, Record<string, string> | null>; closing?: Map<number, number[]>; owner?: string; after?: Record<number, number[]> }) {
   const open = new Set(openPrs.map((p) => p.number))
   // A fork's branch names (its `main` too) are not this repo's: only a same-repo head can be stacked on or get a note.
   const headOf = new Map<string, number>(openPrs.filter((p) => p.head?.ref && sameRepo(p)).map((p) => [p.head.ref, p.number]))
@@ -206,6 +207,8 @@ export function mergeOrder({ openPrs, items = [] as any[], comments = {} as Reco
     if (stacked) deps.add(stacked)
     const blockedBy = [...deps].filter((n) => n !== p.number && open.has(n)).sort((a, b) => a - b)
     const agent = isAgentPr(p)
+    // Shared files and migration numbers (#999): an ordering rule only, never a status.
+    const goesAfter = (after[p.number] ?? []).filter((n) => n !== p.number && open.has(n) && !blockedBy.includes(n))
     // No checks at all on a non-agent PR means no CI workflow covers its paths; on an agent PR the head was just pushed and CI has not started.
     const ci = ((s) => s === 'none' && agent ? 'pending' : s)(ciState(checks[p.head?.sha]))
     // A fork's own description is not a sign-off: it always needs the owner's review.
@@ -225,7 +228,7 @@ export function mergeOrder({ openPrs, items = [] as any[], comments = {} as Reco
     const group = mark === 'ready' ? 0 : /CI red|blocked|waiting|findings/.test(mark) ? 2 : 1
     const closes = [...new Set(closing.get(p.number) ?? [])]
     return { number: p.number, title: p.title, line: plainLine(p), draft: !!p.draft, agent, ci,
-      created_at: p.created_at, mark, ready: mark === 'ready', group, blockedBy, closes, worksOn: issue && !closes.includes(issue) ? [issue] : [], unblocks: [] as number[] }
+      created_at: p.created_at, mark, ready: mark === 'ready', group, blockedBy, goesAfter, closes, worksOn: issue && !closes.includes(issue) ? [issue] : [], unblocks: [] as number[] }
   })
   const byNum = new Map(entries.map((e) => [e.number, e]))
   // PRs that wait on this one, directly or through others.
@@ -235,7 +238,7 @@ export function mergeOrder({ openPrs, items = [] as any[], comments = {} as Reco
   const better = (a, b) => a.group - b.group || weight.get(b.number)! - weight.get(a.number)! || Date.parse(a.created_at) - Date.parse(b.created_at) || a.number - b.number
   const left = [...entries], order = []
   while (left.length) {
-    const free = left.filter((e) => e.blockedBy.every((n) => !left.some((x) => x.number === n)))
+    const free = left.filter((e) => [...e.blockedBy, ...e.goesAfter].every((n) => !left.some((x) => x.number === n)))
     const next = (free.length ? free : left).sort(better)[0]
     left.splice(left.indexOf(next), 1)
     order.push(next)
@@ -243,11 +246,12 @@ export function mergeOrder({ openPrs, items = [] as any[], comments = {} as Reco
   return order.map((e, i) => ({ ...e, position: i + 1, total: order.length, why: whyHere(e, reach(e.number).size) }))
 }
 const refList = (a: number[]) => a.map((n) => `#${n}`).join(', ')
-const whyHere = (e: { ci?: string; ready: boolean; mark: string; blockedBy: number[]; unblocks: number[]; closes: number[]; worksOn: number[] }, reach: number) => {
+const whyHere = (e: { ci?: string; ready: boolean; mark: string; blockedBy: number[]; goesAfter?: number[]; unblocks: number[]; closes: number[]; worksOn: number[] }, reach: number) => {
   const parts = [] as string[]
   if (e.blockedBy.length) parts.push(`merges after ${refList(e.blockedBy)}`)
   else if (e.ready) parts.push(`${e.ci === 'green' ? 'CI green' : 'no CI ran'} and steward verdict in the PR body or agent-review passed`)
   else parts.push(e.mark.replace('not ready: ', ''))
+  if (e.goesAfter?.length) parts.push(`after ${refList(e.goesAfter)} (same files)`)
   if (e.unblocks.length) parts.push(`unblocks ${refList(e.unblocks)}${reach > e.unblocks.length ? ` and ${reach - e.unblocks.length} more` : ''}`)
   if (e.closes.length) parts.push(`closes ${refList(e.closes)}`)
   if (e.worksOn.length) parts.push(`works on ${refList(e.worksOn)}`)
@@ -323,7 +327,7 @@ export const closeNow = (close: any[] = [], leftovers: any[] = [], order: any[] 
  * comments: {[number]: [{user:{login},body,created_at}]}; checks: {[head sha]: checkStates}.
  * Waiting on you: openQuestion(), plus `needs:founder`.
  */
-export function ledger({ items, openPrs = [] as any[], mergedPrs = [] as any[], comments = {} as Record<number, any[]>, checks = {} as Record<string, Record<string, string> | null>, closing = new Map<number, number[]>(), owner = OWNER, skip = [] as number[], decided = new Set<number>() }) {
+export function ledger({ items, openPrs = [] as any[], mergedPrs = [] as any[], comments = {} as Record<number, any[]>, checks = {} as Record<string, Record<string, string> | null>, closing = new Map<number, number[]>(), owner = OWNER, skip = [] as number[], decided = new Set<number>(), after = {} as Record<number, number[]> }) {
   const own = new Set(skip)
   const live = items.filter((i) => !own.has(i.number))
   const waiting = []
@@ -348,7 +352,7 @@ export function ledger({ items, openPrs = [] as any[], mergedPrs = [] as any[], 
   }
   const bySince = (a, b) => Date.parse(a.since) - Date.parse(b.since)
   notices.sort(bySince)
-  const order = mergeOrder({ openPrs, items, comments, checks, closing, owner })
+  const order = mergeOrder({ openPrs, items, comments, checks, closing, owner, after })
   for (const w of waiting) { w.kind = askKind(w); w.unlocks = unlocksOf(w.number, { order, openPrs, items: live }) }
   waiting.sort(byUnlock)
   const inPr = new Map<number, number>()
@@ -394,7 +398,7 @@ export function renderLedger(l, duplicates: number[][], url = `https://github.co
     ? `<details>\n<summary><b>${h} (${a.length})</b></summary>\n\n${a.join('\n')}\n\n</details>`
     : `## ${h} (${a.length})\n${a.length ? a.join('\n') : 'none'}`
   return [
-    l.staleMarker ? `${LEDGER_MARKER}\n${l.staleMarker}${l.seenMarker ? `\n${l.seenMarker}` : ''}` : LEDGER_MARKER,
+    l.staleMarker ? `${LEDGER_MARKER}\n${l.staleMarker}${l.seenMarker ? `\n${l.seenMarker}` : ''}${l.mergeMainMarker ? `\n${l.mergeMainMarker}` : ''}` : LEDGER_MARKER,
     ...(l.budget ? [l.budget] : []),
     ...(l.batch ? [l.batch] : []),
     sec('Merge now', now_),
@@ -918,7 +922,11 @@ else if (isMain) try {
       checks[p.head?.sha] = g && g.headSha === p.head?.sha ? checkStates(g.checkRuns, g.statuses) : headStates(p.head?.sha)
     }
     const docs = (() => { try { return readdirSync(new URL('../docs/design/', import.meta.url)).filter((f) => f.endsWith('.md')) } catch { return [] } })().map((f) => readFileSync(new URL(`../docs/design/${f}`, import.meta.url), 'utf8'))
-    const l: any = ledger({ items, openPrs, mergedPrs: prs, comments, checks, closing: closingRefs('OPEN'), skip, decided: decidedByDocs(docs) })
+    // The files each open PR touches (one call per PR, skipped past the call cap): shared files order PRs, new migrations are checked for number clashes.
+    const files: Record<number, string[]> = {}
+    for (const p of openPrs) if (sameRepo(p) && !overCap()) files[p.number] = tryGh(() => gh(`repos/${REPO}/pulls/${p.number}/files?per_page=100`).map((f) => String(f.filename)), [])
+    const created = Object.fromEntries(openPrs.map((p) => [p.number, p.created_at]))
+    const l: any = ledger({ items, openPrs, mergedPrs: prs, comments, checks, closing: closingRefs('OPEN'), skip, decided: decidedByDocs(docs), after: orderAfter(files, created) })
     const closing = closingRefs()
     l.close = linkedByMergedPrs(items.filter((i) => !skip.includes(i.number)), prs.map((p) => ({ number: p.number, body: p.body, closing: closing.get(p.number) ?? [] })), comments)
     l.mergeNow = mergeNow(l.order)
@@ -930,13 +938,29 @@ else if (isMain) try {
     const agentPrs = openPrs.filter((p) => isBot(p.user?.login) && isAgentPr(p))
     const plan = planReads({ prs: agentPrs.map((p) => ({ number: p.number, headSha: p.head?.sha, updated_at: p.updated_at })), seen })
     const readDone: number[] = []
+    const sf = paused ? [] : staleFacts(openPrs, checks, new Set(plan.read), readDone, facts)
     const s = paused
       ? { actions: [], acted: [], deferred: [], waiting: [], marker: readStaleMarker(self?.body) }
-      : planStale({ prs: staleFacts(openPrs, checks, new Set(plan.read), readDone, facts), marker: readStaleMarker(self?.body), comments, waiting: new Set([...l.waiting, ...l.notices].map((w) => w.number).concat(l.retired)), act: process.argv.includes('--act'), max: MAX_STALE_DISPATCH })
+      : planStale({ prs: sf, marker: readStaleMarker(self?.body), comments, waiting: new Set([...l.waiting, ...l.notices].map((w) => w.number).concat(l.retired)), act: process.argv.includes('--act'), max: MAX_STALE_DISPATCH })
     const act = process.argv.includes('--act') && !paused
     l.budget = budgetLine(budget, paused)
     l.batch = batchLine({ read: readDone.length, skipped: plan.skipped.length, deferred: plan.deferred.length + plan.read.length - readDone.length, calls: callsSpent(), notModified: notModifiedCount() })
     l.seenMarker = seenMarker(paused ? seen : recordSeen({ prs: agentPrs.map((p) => ({ number: p.number, headSha: p.head?.sha, updated_at: p.updated_at })), read: readDone, seen }))
+    // The merge loop (#999). Ready flip, merge-main after a merge and migration renumbers; the owner still merges.
+    const mainSha = tryGh(() => ghOne(`repos/${REPO}/commits/main`).sha ?? '', '')
+    const mm = readMergeMainMarker(self?.body)
+    const byPr = new Map<number, any>(sf.map((x) => [x.number, x]))
+    const mergeMain = planMergeMain({ prs: openPrs.filter((p) => isBot(p.user?.login) && isAgentPr(p)).map((p) => ({ number: p.number, agent: true, headSha: p.head?.sha, conflict: byPr.get(p.number)?.conflict ?? null, busy: false })),
+      order: l.order.map((e) => e.number), mainSha, marker: mm, skip: new Set(s.actions.map((a) => a.pr)), act })
+    const mainNumbers = tryGh(() => ghOne(`repos/${REPO}/contents/${MIGRATION_DIR}`), [] as any[]).map((f: any) => +String(f.name).split('_')[0]).filter(Number.isInteger)
+    const added = Object.fromEntries(Object.entries(files).map(([n, fs]) => [n, fs.filter((f) => f.startsWith(MIGRATION_DIR))]).filter(([, fs]) => (fs as string[]).length))
+    // A migration already on main is not a clash with itself: only files a PR adds count, and main's own are the taken set.
+    const clashes = migrationClashes({ files: added as Record<number, string[]>, mainNumbers, order: l.order.map((e) => e.number) })
+    const renumber = planRenumber({ clashes: act ? clashes : [], heads: Object.fromEntries(openPrs.map((p) => [p.number, p.head?.sha])), marker: mergeMain.marker })
+    l.migrationClashes = clashes
+    const ready = act ? planReady(openPrs.filter((p) => p.draft).map((p) => ({ number: p.number, draft: true, agent: isBot(p.user?.login) && isAgentPr(p), sameRepo: sameRepo(p), baseRef: p.base?.ref, headSha: p.head?.sha, conflict: byPr.get(p.number)?.conflict ?? null, behindBy: byPr.get(p.number) && !byPr.get(p.number).unread ? byPr.get(p.number).behindBy ?? -1 : -1, checkRuns: facts?.get(p.number)?.checkRuns ?? [], statuses: facts?.get(p.number)?.statuses ?? [] }))) : []
+    l.mergeMainMarker = mergeMainMarker(renumber.marker)
+    l.loopActions = [...ready.map((r) => ({ action: 'ready', pr: r.pr, sha: r.sha, attempt: 1 })), ...mergeMain.actions, ...renumber.actions]
     l.rateLimited = s.deferred
     l.waiting = [...l.waiting, ...s.waiting].sort(byUnlock)
     l.acted = s.acted
@@ -947,7 +971,7 @@ else if (isMain) try {
     else {
       console.log(writeLedger(self, body))
       // Written only after the ledger holds the marker, so a dispatch is never unrecorded.
-      if (act && process.env.STALE_ACTIONS) writeFileSync(process.env.STALE_ACTIONS, staleActionLines(s.actions))
+      if (act && process.env.STALE_ACTIONS) writeFileSync(process.env.STALE_ACTIONS, staleActionLines([...s.actions, ...l.loopActions]))
       // The ledger is written; one refused comment (a locked PR) must not fail the run or skip the rest.
       for (const n of planNotes(l.order, comments)) try { console.log(writeNotes([n])) } catch (e) { console.log(`PR #${n.pr}: merge-order note not written (${(e as Error).message.split('\n')[0].slice(0, 120)})`) }
     }

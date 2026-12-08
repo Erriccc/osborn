@@ -65,9 +65,12 @@ export function currentIdOnPush(retired: Set<string>, current: string | null): s
   return current && retired.has(current) ? null : current
 }
 
-/** Buffered reply text and the interruption context both expire after this (#539 A). */
-const SUPPRESSED_MAX_AGE_MS = 60_000
+/** Buffered reply text expires after this (#539 A, #664). */
+export const SUPPRESSED_MAX_AGE_MS = 5 * 60_000
+/** The heard interruption context expires after this, unchanged by #664. */
+export const HEARD_MAX_AGE_MS = 60_000
 export const isExpired = (timestamp: number, now: number): boolean => now - timestamp > SUPPRESSED_MAX_AGE_MS
+export const isHeardExpired = (timestamp: number, now: number): boolean => now - timestamp > HEARD_MAX_AGE_MS
 const MAX_REPLAY_REARMS = 5
 
 type ReplayInput = {
@@ -183,11 +186,11 @@ export class ReplayScheduler<C extends Pending> {
 
 /**
  * The replay timer found every buffered block expired (#549): drop only the blocks
- * while a heard context under 60s old waits for the turn that consumes it, else clear.
+ * while a heard context under its max age waits for the turn that consumes it, else clear.
  */
 export function expireDecision(li: Buffered | null, now: number): 'clear' | 'drop-blocks' | 'keep' {
   if (!li || liveBlocks(li.suppressedBlocks, now).length) return 'keep'
-  return wasCut(li) && !isExpired(li.timestamp, now) ? 'drop-blocks' : 'clear'
+  return wasCut(li) && !isHeardExpired(li.timestamp, now) ? 'drop-blocks' : 'clear'
 }
 
 /** Pending blocks to speak ahead of a newer block (#539 B), and the context left once they are taken. */
@@ -249,4 +252,10 @@ export class UnheardGap {
     this.#lastTakeAt = now
     return text
   }
+}
+
+/** A reply that is only a stage direction for "nothing to say" ("(Quiet.)", "(silence)", "[no response]"), which a model writes instead of an empty reply (#778). Never spoken or streamed live (the JSONL keeps it). */
+export function isSilencePlaceholder(text: string): boolean {
+  const m = /^\s*[(\[]\s*([a-z' -]{2,30}?)\s*[.!]?\s*[)\]]\s*$/i.exec(text ?? '')
+  return !!m && /^(quiet|silence|silent|no (?:response|reply|text|output)|nothing(?: to say)?|says? nothing|staying (?:quiet|silent)|stays? (?:quiet|silent)|no comment)$/i.test(m[1].trim())
 }

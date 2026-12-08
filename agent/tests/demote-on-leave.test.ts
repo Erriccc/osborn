@@ -168,7 +168,7 @@ console.log(`\n${pass} passed`)
 
 t('the executor guards a demoted session: hub tools never auto-approved, join stops it, seat re-checked', () => {
   const src = readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8')
-  assert.ok(/mcp__\(dispatch\|founder\)__/.test(src) && /isAlwaysAllowed\(sessionAllows, d\.toolName/.test(src))
+  assert.ok(/mcp__\(dispatch\|founder\|mail\)__/.test(src) && /isAlwaysAllowed\(sessionAllows, d\.toolName/.test(src))
   assert.ok(/Join resumes demoted session/.test(src))
   assert.ok(/demoteSeatHeld\(target, plan, warmParkKey\(llmAny\)\)/.test(src))
 })

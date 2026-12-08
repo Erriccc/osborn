@@ -32,10 +32,13 @@ let warnedBadSharedNumber = false
  * a room the inbound dispatch rule did not make, or a call to another number).
  * `sharedNumber` (default NEXT_PUBLIC_OSBORN_PHONE_NUMBER), when set, must be
  * the number that was dialled; set but not a US number refuses every call.
+ * `whatsappNumber` (NEXT_PUBLIC_OSBORN_WHATSAPP_NUMBER, #368) is the business number Meta's
+ * WhatsApp calling forwards to the same inbound trunk: a call to it passes the same checks.
  */
 export function phoneCallFromEvent(
   ev: JoinEventLike,
   sharedNumber: string | undefined = process.env.NEXT_PUBLIC_OSBORN_PHONE_NUMBER,
+  whatsappNumber: string | undefined = process.env.NEXT_PUBLIC_OSBORN_WHATSAPP_NUMBER,
 ): { roomName: string; identity: string; callerE164: string } | null {
   if (ev.event !== 'participant_joined') return null
   const p = ev.participant
@@ -49,16 +52,17 @@ export function phoneCallFromEvent(
   const attrs = p?.attributes ?? {}
   const callerE164 = toUsE164(attrs.sipPhoneNumber || attrs['sip.phoneNumber'])
   if (!identity || !callerE164) return null
-  const shared = toUsE164(sharedNumber)
+  const dialled = toUsE164(attrs.sipTrunkPhoneNumber || attrs['sip.trunkPhoneNumber'])
+  const accepted = [sharedNumber, whatsappNumber].filter((n) => String(n ?? '').trim()).map((n) => toUsE164(n))
   // Set but unreadable: fail closed rather than accept calls to any number.
-  if (!shared && String(sharedNumber ?? '').trim()) {
+  if (accepted.some((n) => !n)) {
     if (!warnedBadSharedNumber) {
       warnedBadSharedNumber = true
-      console.warn('[phone] NEXT_PUBLIC_OSBORN_PHONE_NUMBER is set but is not a US number; refusing calls until it is fixed')
+      console.warn('[phone] NEXT_PUBLIC_OSBORN_PHONE_NUMBER or NEXT_PUBLIC_OSBORN_WHATSAPP_NUMBER is set but is not a US number; refusing calls until it is fixed')
     }
     return null
   }
-  if (shared && toUsE164(attrs.sipTrunkPhoneNumber || attrs['sip.trunkPhoneNumber']) !== shared) return null
+  if (accepted.length && (!dialled || !accepted.includes(dialled))) return null
   return { roomName, identity, callerE164 }
 }
 

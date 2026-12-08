@@ -14,7 +14,7 @@ export interface FounderItem { number: number; kind: 'issue' | 'pr'; title: stri
 /** What the queue needs from GitHub; the real one is `frontendFounderClient`, tests pass a fake. */
 export interface FounderClient {
   list(since: string | null): Promise<FounderItem[] | null>
-  answer(number: number, text: string): Promise<{ url: string; labelRemoved: boolean } | null>
+  answer(number: number, text: string): Promise<{ url: string; labelRemoved: boolean; asBot?: boolean } | null>
 }
 
 export const FOUNDER_SERVER = 'founder'
@@ -53,14 +53,14 @@ export function frontendFounderClient(frontendUrl: string, syncToken: string | u
     },
     async answer(number, text) {
       const json = await call({ action: 'answer', number, text })
-      return typeof json?.url === 'string' && URL_RE.test(json.url) ? { url: json.url, labelRemoved: json.labelRemoved === true } : null
+      return typeof json?.url === 'string' && URL_RE.test(json.url) ? { url: json.url, labelRemoved: json.labelRemoved === true, asBot: json.asBot === true } : null
     },
   }
 }
 
 // ── queue to notice ─────────────────────────────────────────────────────────
 
-const HIDDEN = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\u{e0000}-\u{e007f}]/gu
+export const HIDDEN = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\u{e0000}-\u{e007f}]/gu
 /** GitHub text is data: no control, bidi or tag characters, one line, secrets redacted, short, quoted. */
 export const quoteData = (t: unknown, max = 120): string => JSON.stringify(redactSecrets(String(t || '').replace(/\s+/g, ' ').replace(HIDDEN, '').trim()).slice(0, max))
 
@@ -97,6 +97,20 @@ export function isSpokenYes(text: string): boolean {
     || /^(post it|send it|post that|send that)( please)?$/.test(t)
 }
 
+/** Counts spoken user turns and remembers the last one that was a whole yes: a draft is confirmed only by the very next turn (shared by the founder and mail drafts). */
+export class SpokenYesGate {
+  #turn = 0
+  #yesTurn = -1
+  noteUserTurn(text: string): void {
+    this.#turn++
+    if (isSpokenYes(text)) this.#yesTurn = this.#turn
+  }
+  /** The turn count to store with a draft. */
+  get turn(): number { return this.#turn }
+  /** True while the user's latest turn is the one right after `draftTurn` and was a yes. */
+  confirms(draftTurn: number): boolean { return this.#turn === draftTurn + 1 && this.#yesTurn === this.#turn }
+}
+
 interface Draft { number: number; title: string; text: string; turn: number }
 
 /**
@@ -105,14 +119,9 @@ interface Draft { number: number; title: string; text: string; turn: number }
  */
 export class FounderAnswers {
   #draft: Draft | null = null
-  #turn = 0
-  #yesTurn = -1
-  constructor(private readonly client: FounderClient, private readonly known: () => FounderItem[]) {}
+  constructor(private readonly client: FounderClient, private readonly known: () => FounderItem[], private readonly gate = new SpokenYesGate()) {}
 
-  noteUserTurn(text: string): void {
-    this.#turn++
-    if (isSpokenYes(text)) this.#yesTurn = this.#turn
-  }
+  noteUserTurn(text: string): void { this.gate.noteUserTurn(text) }
 
   /** Stores the draft (nothing is sent) and returns what the model is told. */
   draft(number: number, text: string): string {
@@ -120,7 +129,7 @@ export class FounderAnswers {
     if (!item) return `Not drafted: #${number} is not in the needs:founder queue.`
     const clean = redactSecrets(String(text || '')).replace(/\s+/g, ' ').replace(HIDDEN, '').trim().slice(0, ANSWER_MAX)
     if (!clean) return 'Not drafted: the answer is empty.'
-    this.#draft = { number, title: item.title, text: clean, turn: this.#turn }
+    this.#draft = { number, title: item.title, text: clean, turn: this.gate.turn }
     return getFounderReadBack(number, item.title, clean)
   }
 
@@ -128,10 +137,10 @@ export class FounderAnswers {
   async confirm(number: number): Promise<string> {
     const d = this.#draft
     if (!d || d.number !== number) return `Not posted: there is no drafted answer for #${number}. Draft it with mcp__founder__answer first.`
-    if (this.#turn !== d.turn + 1 || this.#yesTurn !== this.#turn) return 'Not posted: the user has not said yes since the read-back. Ask them again and wait for their answer.'
+    if (!this.gate.confirms(d.turn)) return 'Not posted: the user has not said yes since the read-back. Ask them again and wait for their answer.'
     this.#draft = null
     const r = await this.client.answer(d.number, d.text)
     if (!r) { this.#draft = d; return 'Not posted: GitHub could not be reached. The draft is kept; tell the user and try again.' }
-    return `Posted to #${d.number}${r.labelRemoved ? '' : ' (the needs:founder label could not be removed; tell the user)'}. The worker restarts on the new comment. Tell the user in one short sentence.`
+    return `Posted to #${d.number}${r.labelRemoved ? '' : ' (the needs:founder label could not be removed; tell the user)'}. ${r.asBot ? 'It was posted as the bot, so the worker does not restart by itself; tell the user the owner must comment /agent to restart it.' : 'The worker restarts on the new comment.'} Tell the user in one short sentence.`
   }
 }

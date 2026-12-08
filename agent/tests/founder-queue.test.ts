@@ -92,6 +92,13 @@ await t('a failed post keeps the draft for a retry in the same turn', async () =
   assert.match(await answers.confirm(7), /label could not be removed/)
 })
 
+await t('a bot-posted answer tells the model the worker does not restart (#1003)', async () => {
+  const items = [item(7)]
+  const answers = new FounderAnswers({ list: async () => items, answer: async () => ({ url: 'https://github.com/o/r/issues/7#c', labelRemoved: true, asBot: true }) }, () => items)
+  answers.noteUserTurn('a'); answers.draft(7, 'a'); answers.noteUserTurn('yes')
+  assert.match(await answers.confirm(7), /does not restart by itself/)
+})
+
 await t('sub-agents cannot call the founder tools', () => {
   assert.ok(founderCallRefusal('mcp__founder__confirm', 'writer'))
   assert.equal(founderCallRefusal('mcp__founder__confirm', null), null)

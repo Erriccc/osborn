@@ -689,7 +689,7 @@ export async function POST(request: Request) {
       }
       const timestamp = new Date().toISOString().replace(/:/g, '-')
       const sessionSuffix = sessionId ? `_${sessionId}` : ''
-      const storagePath = `logs/${spriteName}/${timestamp}${sessionSuffix}.log`
+      const storagePath = `${user.id}/logs/${spriteName}/${timestamp}${sessionSuffix}.log`
       const { error: uploadError } = await supabase.storage
         .from('osborn-storage')
         .upload(storagePath, logContent, {
