@@ -472,6 +472,10 @@ for (const item of ['wire the API', 'tests', 'agent-review did not run', 'checks
   planCi({ ...base, openPrs: [pr()], checks: { [HEAD]: red }, comments: { 40: [bot(`<!-- agent-ci-retry:retry sha=${HEAD} n=1 wf=typecheck -->`)] }, failedOn: counted })
   planCi({ ...base, openPrs: [pr({ head: { ref: 'feature/x', sha: HEAD, repo: { full_name: 'o/r' } } })], checks: { [HEAD]: red }, comments: {}, failedOn: counted })
   assert.equal(reads, 0)
+  // An iOS or watchOS build is named `build` (all three workflows): skipped before any run list is read.
+  reads = 0
+  planCi({ ...base, openPrs: [pr()], checks: { [HEAD]: { checkRuns: [run('build', 'failure')], statuses: [] } }, comments: {}, failedOn: counted })
+  assert.equal(reads, 0, 'a red `build` reads no run list')
   // A rate-limit failure under 10 minutes old waits for the next pass.
   p = planCi({ ...base, limited: () => true, openPrs: [pr()], checks: { [HEAD]: red }, comments: {}, failedOn: (sha, n) => { const f = failed(['typecheck'])(sha); f.runs.typecheck.at = Date.now() - 60e3; return f } })
   assert.deepEqual(p.actions, [])
@@ -479,6 +483,14 @@ for (const item of ['wire the API', 'tests', 'agent-review did not run', 'checks
   assert.deepEqual(planCi({ ...base, openPrs: [pr()], checks: { [HEAD]: red }, comments: {}, failedOn: failed([]) }).actions, [])
   assert.deepEqual(planCi({ ...base, openPrs: [pr({ head: { ref: 'auto/12-x', sha: HEAD, repo: { full_name: 'f/r' } } })], checks: { [HEAD]: red }, comments: {}, failedOn: failed(['typecheck']) }).actions, [])
   assert.deepEqual(planCi({ ...base, openPrs: [pr({ head: { ref: 'feature/x', sha: HEAD, repo: { full_name: 'o/r' } } })], checks: { [HEAD]: red }, comments: {}, failedOn: failed(['typecheck']) }).actions, [])
+  // The stale pass acts once 55 minutes have passed since the last one, however late the cron run starts.
+  const { staleDue, readStaleAt, staleAtMarker } = await import('../../scripts/issue-sweep.js')
+  const T = Date.parse('2026-12-08T10:00:00Z')
+  assert.equal(readStaleAt(`x\n${staleAtMarker(T)}`), T); assert.equal(readStaleAt('no marker'), 0)
+  assert.equal(staleDue(0, T), true, 'no marker: act')
+  assert.equal(staleDue(T, T + 5 * 60e3), false); assert.equal(staleDue(T, T + 54 * 60e3), false)
+  assert.equal(staleDue(T, T + 61 * 60e3), true, 'a late run still acts once')
+  assert.ok(renderLedger({ ...ledger({ items: [], openPrs: [], mergedPrs: [], comments: {}, checks: {}, closing: new Map(), skip: [], decided: [], after: () => [] } as any), staleMarker: '<!-- stale-sweep {} -->', staleAtMarker: staleAtMarker(T) } as any, []).includes('stale-at'), 'the ledger body keeps the marker')
 }
 
 console.log('issue-sweep ok')
