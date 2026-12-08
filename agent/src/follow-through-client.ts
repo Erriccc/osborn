@@ -6,6 +6,7 @@
  * 'error'. The GitHub token never lives on this machine. Items stay open on
  * anything but a clean reply.
  */
+import { HIDDEN_CHARS } from './lib/validate.js'
 import { redactSecrets } from './content/secret-rules.js'
 import { MAX_ITEM_CHARS, MAX_PLAN_BODY, type LoopOrigin, type LoopSource } from './loops-ledger.js'
 import type { TangentSnapshot } from './tangent-snapshot.js'
@@ -47,8 +48,8 @@ export function outboundText(text: string): string {
 }
 
 /** A plan excerpt as it may leave the machine: secrets redacted, line breaks kept, control characters dropped, short. */
-const outboundBody =(text: string): string =>
-  redactSecrets(String(text || '')).replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').trim().slice(0, MAX_PLAN_BODY)
+const outboundBody = (text: string): string =>
+  redactSecrets(String(text || '')).replace(HIDDEN_CHARS, '').trim().slice(0, MAX_PLAN_BODY)
 
 /** A tested change's sections, each string redacted and clipped like the item text; test paths pass as they are (the route checks them). */
 export const outboundDetail = (d: TestedChangeDetail): TestedChangeDetail => ({
