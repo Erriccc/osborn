@@ -89,7 +89,7 @@ assert.ok(ROLES.writer.historyFirst && ROLES.steward.verdict)
 for (const role of ROLE_NAMES) assert.equal(!!ROLES[role].resultCard, role !== 'steward', `#837: ${role}: every role but the steward posts a result card`)
 for (const role of ROLE_NAMES) assert.equal(!!getChainReminder(role), !!ROLES[role].chain, `${role}: a chain needs a prompt file and only a chain has one`)
 const fork = getChainReminder('writer', 'my-writer')!
-assert.ok(fork.includes('`my-writer`') && !fork.includes('{{agent}}') && fork.includes('`steward`'), 'the reminder names the agent that finished')
+assert.ok(fork.includes('`my-writer`') && !fork.includes('{{agent}}') && fork.includes('`osborn:steward`'), 'the reminder names the agent that finished')
 assert.ok(getChainReminder('writer')!.includes('`writer`'))
 assert.ok(!ROLES.reviewer.chain && !ROLES.tester.chain && !ROLES.steward.chain, 'verifiers never re-chain')
 const meta = describeRoles()
