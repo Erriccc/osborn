@@ -2,6 +2,7 @@
 // Self-contained on purpose: issue-agent.yml copies this file out of origin/main (never the agent's own tree) and runs it
 // after the agent step, so it imports nothing. A GitHub API rate limit (#980, scripts/gh-limit.ts) is a different limit and
 // never counts: Claude's phrases are matched, GitHub's are not.
+import { readFileSync } from 'node:fs'
 
 /** The pinned OpenRouter preset the fallback runs on (owner decision: never an unpinned model id). */
 export const FALLBACK_MODEL = '@preset/ds-flex'
@@ -59,7 +60,6 @@ export function planFallback(run: RunInfo, verdict: LimitVerdict): Dispatch | nu
 // CLI (the workflow step): `tsx claude-limit.ts <execution-file>` prints `limited <reason>` or `ok`.
 const isMain = typeof process !== 'undefined' && process.argv[1] && /claude-limit\.[tj]s$/.test(process.argv[1])
 if (isMain) {
-  const { readFileSync } = await import('node:fs')
   let raw = ''
   try { raw = readFileSync(process.argv[2], 'utf8') } catch { /* no file: no verdict */ }
   const v = detectClaudeLimit(finalResultText(raw))
