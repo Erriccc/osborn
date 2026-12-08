@@ -80,7 +80,8 @@ def handle(event, data):
     st = load(session)
     if event == "post-tool":
         tin = data.get("tool_input") or {}
-        agent = (tin.get("subagent_type") or "").removeprefix("osborn:")
+        raw = tin.get("subagent_type") or ""
+        agent = raw.removeprefix("osborn:")
         agent = ALIASES.get(agent, agent)
         st["owed"] = [s for s in st["owed"] if s != agent]
         if tin.get("run_in_background"):
@@ -93,7 +94,7 @@ def handle(event, data):
             for s in steps:
                 if s not in st["owed"]:
                     st["owed"].append(s)
-            out = body.replace("{{agent}}", agent)
+            out = body.replace("{{agent}}", raw if raw.startswith("osborn:") else agent)
         if not st["owed"]:
             st["blocks"] = 0
         save(session, st)
@@ -104,7 +105,7 @@ def handle(event, data):
         if st["owed"] and st["blocks"] < MAX_BLOCKS:
             st["blocks"] += 1
             save(session, st)
-            msg = prompt_text("chain-stop-gate.md").replace("{{owed}}", ", ".join(st["owed"]))
+            msg = prompt_text("chain-stop-gate.md").replace("{{owed}}", ", ".join("osborn:" + o for o in st["owed"]))
             return 2, "", msg.replace("{{block}}", str(st["blocks"])).replace("{{max}}", str(MAX_BLOCKS))
     return 0, "", ""
 

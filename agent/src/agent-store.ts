@@ -111,7 +111,7 @@ export const draftRole = (tools?: string[] | null): Role =>
 export const PLUGIN_PREFIX = 'osborn:'
 
 /** An agent name without the plugin namespace: what the user hears and the UI matches on. */
-export const bareAgentName = (name: string): string => (name.startsWith(PLUGIN_PREFIX) ? name.slice(PLUGIN_PREFIX.length) : name)
+export const bareAgentName = <T>(name: T): T => (typeof name === 'string' && name.startsWith(PLUGIN_PREFIX) ? (name.slice(PLUGIN_PREFIX.length) as unknown as T) : name)
 
 /** The role of a built-in agent, bare or `osborn:<name>` (null for any other name). Own keys only. */
 export const coreRole = (name: unknown, core: CoreAgents): Role | null => {
@@ -276,7 +276,7 @@ export const taskTypeName = (name: string, core: CoreAgents): string => (coreRol
  */
 export function pluginKeyed<T>(roster: Record<string, T>, core: CoreAgents): Record<string, T> {
   const out: Record<string, T> = {}
-  for (const [name, a] of Object.entries(roster)) out[!name.startsWith(PLUGIN_PREFIX) && coreRole(name, core) ? PLUGIN_PREFIX + name : name] = a
+  for (const [name, a] of Object.entries(roster)) out[taskTypeName(name, core)] = a
   return out
 }
 

@@ -1795,16 +1795,18 @@ export class ClaudeLLM extends llm.LLM {
   /** PreToolUse(Task) capture: remember the dispatching tool_use_id per type (FIFO). */
   noteTaskDispatch(toolUseId: string | undefined, subagentType: string | undefined): void {
     if (!toolUseId || !subagentType) return
-    const q = this.#pendingToolUseByType.get(subagentType) || []
+    const key = bareAgentName(subagentType)
+    const q = this.#pendingToolUseByType.get(key) || []
     q.push(toolUseId)
-    this.#pendingToolUseByType.set(subagentType, q)
+    this.#pendingToolUseByType.set(key, q)
   }
 
   /** SubagentStart claim: pair this agent_id with the oldest unclaimed dispatch of its type. */
   claimTaskDispatch(agentId: string | undefined, subagentType: string | undefined): void {
     if (!agentId || !subagentType) return
-    this.#typeByAgentId.set(agentId, subagentType)
-    const q = this.#pendingToolUseByType.get(subagentType)
+    const key = bareAgentName(subagentType)
+    this.#typeByAgentId.set(agentId, key)
+    const q = this.#pendingToolUseByType.get(key)
     if (q?.length) {
       // Prefer the oldest dispatch the registry has seen START (task_started
       // already mapped its tool_use_id): a denied/errored Task never starts,
@@ -1838,7 +1840,7 @@ export class ClaudeLLM extends llm.LLM {
     if (msg.subtype === 'task_started') {
       this.#tasksById.set(msg.task_id, {
         toolUseId: msg.tool_use_id,
-        subagentType: msg.subagent_type ? bareAgentName(String(msg.subagent_type)) : msg.subagent_type,
+        subagentType: bareAgentName(msg.subagent_type),
         description: msg.description,
         status: 'running',
         startedAt: Date.now(),
@@ -2634,7 +2636,7 @@ class ClaudeLLMStream extends llm.LLMStream {
           // Auto-approve writes to session workspace (but block spec.md and library/ — fast brain manages those)
           if (toolName === 'Write' || toolName === 'Edit') {
             const filePath = String(input?.file_path || '')
-            const agentType = input?.agent_type || null
+            const agentType = bareAgentName(input?.agent_type) || null
             const toolUseId = (_options as any)?.toolUseID
               const toolInput = input?.tool_input || {}
               console.log('input,', input, 'input.file_path', filePath, 'agent_type', agentType)
@@ -2709,7 +2711,7 @@ class ClaudeLLMStream extends llm.LLMStream {
             hooks: [async (input: any) => {
               const toolName = input?.tool_name || 'unknown'
               const toolInput = input?.tool_input || {}
-              const agentType = input?.agent_type || null
+              const agentType = bareAgentName(input?.agent_type) || null
               console.log(`🔍 PreToolUse: toolName=${toolName} agent_type=${agentType} agent_id=${(input as any)?.agent_id || 'none'} all_keys=[${Object.keys(input || {}).join(', ')}]`)
 
               // Phone call: talk-only. Runs before allowedTools, so it also stops the
@@ -2826,7 +2828,7 @@ class ClaudeLLMStream extends llm.LLMStream {
               // Capture the dispatch description/prompt per subagent_type so SubagentStart
               // can show WHAT a sub-agent is working on (see #pendingTaskByType).
               if (toolName === 'Task' || toolName === 'Agent') {
-                const st = String((toolInput as any)?.subagent_type || (toolInput as any)?.agent_type || '')
+                const st = bareAgentName(String((toolInput as any)?.subagent_type || (toolInput as any)?.agent_type || ''))
                 const d = String((toolInput as any)?.description || (toolInput as any)?.prompt || '')
                 if (st && d) this.#pendingTaskByType.set(st, d)
                 // Per-flow stop correlation: remember the dispatching tool_use_id so
@@ -2854,7 +2856,7 @@ class ClaudeLLMStream extends llm.LLMStream {
               const toolName = input?.tool_name || 'unknown'
               const toolInput = input?.tool_input || {}
               const toolResponse = input?.tool_response  // Capture actual tool output for fast brain processing
-              const agentTypePost = input?.agent_type || null
+              const agentTypePost = bareAgentName(input?.agent_type) || null
               console.log(`✅ Done: ${toolName}`)
               if (toolName === 'Task' || toolName === 'Agent') {
                 const agentId = input?.tool_input?.agent_id ?? input?.tool_input?.id ?? undefined
@@ -3319,13 +3321,13 @@ class ClaudeLLMStream extends llm.LLMStream {
               // Running panel shows the task while it's in flight, before any result lands.
               // The SDK hook may carry the initial prompt/description; fall back to the last
               // Task/Agent dispatch of this type captured at PreToolUse. Best-effort.
-              const at0 = input?.agent_type
+              const at0 = bareAgentName(input?.agent_type)
               const rawTask = input?.prompt ?? input?.description ?? (at0 ? this.#pendingTaskByType.get(String(at0)) : undefined)
               if (at0) this.#pendingTaskByType.delete(String(at0))
               const task = rawTask ? String(rawTask).replace(/\s+/g, ' ').trim().slice(0, 160) : undefined
               // Pair this agent_id with its dispatching tool_use_id (per-flow stop chain).
               this.#llmRef.claimTaskDispatch(input?.agent_id, at0 ? String(at0) : undefined)
-              this.#eventEmitter.emit('agent_started', { agent_type: at0 ? bareAgentName(String(at0)) : input?.agent_type, agent_id: input?.agent_id, task })
+              this.#eventEmitter.emit('agent_started', { agent_type: at0, agent_id: input?.agent_id, task })
               if (input?.agent_id) {
                 // Work ledger: the delegation and its owner.
                 const wr = at0 ? roleOf(String(at0), this.#opts.agentRoles, NAMED_AGENTS) : undefined
@@ -3339,7 +3341,7 @@ class ClaudeLLMStream extends llm.LLMStream {
               // start-time entry the manager only knew about dispatches at completion,
               // so a reconcile had no authoritative live set to diff against.
               if (input?.agent_id) {
-                try { statusManager.upsertDispatch(input.agent_id, { subagentType: input?.agent_type ? bareAgentName(String(input.agent_type)) : input?.agent_type, dispatchState: 'running' }) } catch {}
+                try { statusManager.upsertDispatch(input.agent_id, { subagentType: at0, dispatchState: 'running' }) } catch {}
               }
               return {}
             }]
@@ -3348,13 +3350,13 @@ class ClaudeLLMStream extends llm.LLMStream {
             matcher: '.*',
             hooks: [async (input: any) => {
               console.log('[LIFECYCLE-PROBE] SubagentStop', JSON.stringify(input))
-              const at = input?.agent_type
+              const at = bareAgentName(input?.agent_type)
               const msg = String(input?.last_assistant_message ?? '')
               const aid = input?.agent_id ?? ('sa-' + Date.now())
-              statusManager.upsertDispatch(aid, { subagentType: at ? bareAgentName(String(at)) : at, dispatchState: 'completed', artifact: msg })
+              statusManager.upsertDispatch(aid, { subagentType: at, dispatchState: 'completed', artifact: msg })
               if (input?.agent_id) this.#llmRef.recordLoop({ kind: 'dispatch_stopped', id: loopIds.dispatch(String(input.agent_id)) }, input?.session_id)
               if (input?.agent_id) this.#llmRef.noteWorkResult(loopIds.work(String(input.agent_id)), msg, input?.session_id)
-              this.#eventEmitter.emit('task_completed', { agent_type: at ? bareAgentName(String(at)) : at, agent_id: aid, last_assistant_message: String(msg).slice(0, 400) })
+              this.#eventEmitter.emit('task_completed', { agent_type: at, agent_id: aid, last_assistant_message: String(msg).slice(0, 400) })
               // Steward verdict card (#221): parsed, kept in the session's sidecar, sent to the chat.
               const atRole = roleOf(at, this.#opts.agentRoles, NAMED_AGENTS)
               const verdict = atRole && ROLES[atRole].verdict

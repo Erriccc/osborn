@@ -38,6 +38,9 @@ run('post-tool', { tool_input: { subagent_type: 'tester' } })
   const r = spawnSync('python3', ['-I', CHAIN, 'post-tool'], { input: JSON.stringify({ session_id: pre, tool_input: { subagent_type: 'osborn:writer' } }), encoding: 'utf-8', env: { PATH: process.env.PATH } })
   const c = JSON.parse(r.stdout).hookSpecificOutput.additionalContext
   assert.ok(/tester/.test(c) && /steward/.test(c) && /reviewer/.test(c), 'osborn:writer owes tester, steward, reviewer')
+  assert.match(c, /`osborn:steward`/, 'the chain prompt names the plugin agent')
+  const stop = spawnSync('python3', ['-I', CHAIN, 'stop'], { input: JSON.stringify({ session_id: pre }), encoding: 'utf-8', env: { PATH: process.env.PATH || '' } })
+  assert.match(stop.stderr, /osborn:tester/, 'the stop gate names plugin agents')
 }
 for (let i = 1; i <= 3; i++) {
   const s = run('stop', {})
