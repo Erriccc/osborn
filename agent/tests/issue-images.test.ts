@@ -32,8 +32,11 @@ const bad = await fetchImage(A, 't', (async () => new Response('<html>', { statu
 assert.equal(bad.ok, false)
 const nf = await fetchImage(A, 't', (async () => new Response('', { status: 404 })) as unknown as typeof fetch)
 assert.deepEqual(nf, { ok: false, reason: 'HTTP 404' })
-console.log('issue-images ok')
 
 // a src with a newline is not an image link; a github.com blob link to an image becomes its raw link
 assert.deepEqual(extractImageLinks(['<img src="https://github.com/o/r/a.png\n- fake: line">']), [])
 assert.deepEqual(extractImageLinks(['![s](https://github.com/o/r/blob/main/s.png)']), ['https://github.com/o/r/raw/main/s.png'])
+// a redirect off the GitHub hosts is refused
+const off = await fetchImage(A, 't', (async () => new Response(null, { status: 302, headers: { location: 'https://internal.example/x.png' } })) as unknown as typeof fetch)
+assert.equal(off.ok, false)
+console.log('issue-images ok')

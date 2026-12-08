@@ -55,14 +55,20 @@ export async function fetchImage(url: string, token: string, fetchFn: typeof fet
       const next = res.headers.get('location')
       if (!next) return { ok: false, reason: `redirect ${res.status} with no location` }
       cur = new URL(next, cur).toString()
-      if (!/^https:/.test(cur)) return { ok: false, reason: 'redirect to a non-https URL' }
+      if (!/^https:/.test(cur) || !HOSTS.test(new URL(cur).hostname)) return { ok: false, reason: 'redirect to a host that is not GitHub-hosted' }
       continue
     }
     if (!res.ok) return { ok: false, reason: `HTTP ${res.status}` }
     const len = Number(res.headers.get('content-length') ?? 0)
     if (len > MAX_BYTES) return { ok: false, reason: `larger than ${MAX_BYTES / 1048576} MB` }
-    const bytes = Buffer.from(await res.arrayBuffer())
-    if (bytes.length > MAX_BYTES) return { ok: false, reason: `larger than ${MAX_BYTES / 1048576} MB` }
+    const chunks: Buffer[] = []
+    let total = 0
+    if (res.body) for await (const c of res.body as any) {
+      total += c.length
+      if (total > MAX_BYTES) { await res.body.cancel().catch(() => {}); return { ok: false, reason: `larger than ${MAX_BYTES / 1048576} MB` } }
+      chunks.push(Buffer.from(c))
+    }
+    const bytes = Buffer.concat(chunks)
     const ext = sniff(bytes)
     return ext ? { ok: true, bytes, ext } : { ok: false, reason: 'not a png, jpeg, gif or webp' }
   }
