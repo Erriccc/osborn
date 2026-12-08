@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { agentRunItems, failingPrs, orderQueue } from '../src/lib/work-queue'
+import { agentRunItems, failingPrs, orderQueue, readWorkSnapshot, waitingOnOwner } from '../src/lib/work-queue'
 
 const pr = (number: number, updatedAt: string, ctx: any[]) => ({ number, title: `PR ${number}`, url: `https://github.com/o/r/pull/${number}`, updatedAt, commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { nodes: ctx } } } }] } })
 const items = failingPrs([
@@ -29,4 +29,37 @@ assert.equal(r[1].number, 6)
 const q = orderQueue([...items, ...r])
 assert.deepEqual(q.map((i) => i.since), [...q.map((i) => i.since)].sort(), 'oldest first')
 assert.equal(orderQueue(Array.from({ length: 30 }, (_, i) => ({ ...items[0], number: i }))).length, 20)
+
+// Questions (#993): the ledger's rules, read from one GraphQL snapshot, no label needed.
+const cm = (login: string, body: string, at: string, bot = false, updatedAt = at) => ({ author: { login, __typename: bot ? 'Bot' : 'User' }, body, createdAt: at, updatedAt })
+const node = (number: number, createdAt: string, comments: any[], labels: string[] = []) => ({ number, title: `Item ${number}`, url: `https://github.com/o/r/issues/${number}`, createdAt, updatedAt: createdAt, labels: { nodes: labels.map((name) => ({ name })) }, comments: { nodes: comments } })
+const Q = (at: string) => cm('osborn-voice-native', 'Hand-off\n\nQuestion for owner: pick A or B?', at, true)
+const issuesN = [
+  node(10, '2026-12-01T00:00:00Z', [Q('2026-12-02T00:00:00Z')]),                                           // open question, no label
+  node(11, '2026-12-01T00:00:00Z', [Q('2026-12-02T00:00:00Z'), cm('o', 'use A', '2026-12-03T00:00:00Z')]),   // owner answered
+  node(12, '2026-12-01T00:00:00Z', [Q('2026-12-02T00:00:00Z')]),                                           // answered on #13
+  node(13, '2026-12-01T00:00:00Z', [cm('o', 'This answers #12: use B', '2026-12-03T00:00:00Z')]),
+  node(14, '2026-12-01T00:00:00Z', [], ['needs:founder']),                                                  // label only
+  node(15, '2026-12-01T00:00:00Z', [cm('stranger', 'Question for owner: spam?', '2026-12-02T00:00:00Z')]),  // not the agent's
+  node(16, '2026-12-01T00:00:00Z', [cm('github-actions', '<!-- agent-continue:stop -->\nQuestion for owner: stopped', '2026-12-02T00:00:00Z', true)]), // notice, not a question
+  node(17, '2026-12-01T00:00:00Z', [Q('2026-12-02T00:00:00Z')]),                                           // decided by a design doc
+]
+const prsN = [node(20, '2026-12-01T00:00:00Z', [Q('2026-12-01T12:00:00Z')])]
+const w = waitingOnOwner(issuesN, prsN, ['Pick for #99.\n\n(d) Hybrid (chosen) for #17'], 'o', null)
+assert.deepEqual(w.map((i) => i.number), [14, 20, 10], 'open question on a PR and an issue, plus the label; oldest first')
+assert.equal(w[1].kind, 'pr')
+assert.equal(w[2].question, 'pick A or B?')
+assert.equal(w[0].question, undefined)
+assert.equal(waitingOnOwner(issuesN, prsN, [], 'o', '2026-12-02T00:00:00Z').find((i) => i.number === 10)!.comments.length, 0, 'since drops older comments')
+
+// Cost: one GraphQL call for the questions, plus one Actions call for the queue; nothing per item.
+const calls: string[] = []
+const fake: any = async (url: string) => { calls.push(String(url)); return String(url).endsWith('/graphql') ? { ok: true, json: async () => ({ data: { repository: { issues: { nodes: issuesN }, pullRequests: { nodes: prsN }, design: null } } }) } : { ok: true, json: async () => ({ workflow_runs: [] }) } }
+process.env.GITHUB_TOKEN = 'ghp_testtesttesttesttesttesttesttest1234'
+const snap = await readWorkSnapshot('o/r', { since: null }, fake)
+assert.equal(snap?.questions.length, 3)
+assert.equal(calls.length, 2, 'one GraphQL call and one Actions list call')
+calls.length = 0
+await readWorkSnapshot('o/r', { runs: false }, fake)
+assert.equal(calls.length, 1, 'questions only: one call')
 console.log('work-queue: ok')

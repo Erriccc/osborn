@@ -1,8 +1,10 @@
-// The repo's work queue for the live call (#993): failing PRs, queued agent runs and runs that stopped without a
-// hand-off, read with one GraphQL call and one Actions list call; plus the "taken locally" marker comments that
+// The repo's work queue for the live call (#993): the owner's open questions, failing PRs, queued agent runs and runs
+// that stopped without a hand-off, read with one GraphQL call and one Actions list call; plus the "taken locally" marker comments that
 // make cloud agents skip an item (the issue-agent workflow looks for TAKEN_MARKER). SERVER ONLY. Never throws.
 import { GITHUB_API, explicitToken, ghHeaders, githubToken } from './github-app-token'
 import { redactSecrets } from './redactSecrets'
+import { FOUNDER_LABEL_NAME, answeredElsewhere, decidedByDocs, isNotice, openQuestion, questionLine, type CommentLike } from './owner-questions'
+import type { FounderItem } from './github-issue-mirror'
 
 export const TAKEN_MARKER = '<!-- osborn-local:taken -->'
 export const RELEASED_MARKER = '<!-- osborn-local:released -->'
@@ -29,7 +31,12 @@ const clean = (t: unknown, max: number) => redactSecrets(String(t ?? '').replace
 const FAILED_CONCLUSIONS = new Set(['FAILURE', 'TIMED_OUT', 'STARTUP_FAILURE', 'ACTION_REQUIRED'])
 const FAILED_STATES = new Set(['FAILURE', 'ERROR'])
 
-const QUERY = `query($o:String!,$n:String!){repository(owner:$o,name:$n){pullRequests(states:OPEN,first:50,orderBy:{field:UPDATED_AT,direction:ASC}){nodes{number title url updatedAt isDraft commits(last:1){nodes{commit{statusCheckRollup{contexts(first:50){nodes{__typename ... on CheckRun{name conclusion} ... on StatusContext{context state}}}}}}}}}}}`
+const COMMENTS = 'comments(last:15){nodes{author{login __typename} body createdAt updatedAt}}'
+const ITEM = `number title url createdAt updatedAt labels(first:20){nodes{name}} ${COMMENTS}`
+const QUERY = `query($o:String!,$n:String!){repository(owner:$o,name:$n){` +
+  `pullRequests(states:OPEN,first:50,orderBy:{field:UPDATED_AT,direction:ASC}){nodes{${ITEM} isDraft commits(last:1){nodes{commit{statusCheckRollup{contexts(first:50){nodes{__typename ... on CheckRun{name conclusion} ... on StatusContext{context state}}}}}}}}}` +
+  ` issues(states:OPEN,first:100,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{${ITEM}}}` +
+  ` design:object(expression:"HEAD:docs/design"){... on Tree{entries{name object{... on Blob{text}}}}}}}`
 
 /** Pure: GraphQL PR nodes -> one item per PR with at least one failing check (named), oldest first. */
 export function failingPrs(nodes: any[]): WorkQueueItem[] {
@@ -65,21 +72,68 @@ export function agentRunItems(runs: any[], nowMs: number): WorkQueueItem[] {
 export const orderQueue = (items: WorkQueueItem[]): WorkQueueItem[] =>
   [...items].sort((a, b) => (Date.parse(a.since) || 0) - (Date.parse(b.since) || 0)).slice(0, WORK_QUEUE_MAX)
 
-/** The queue, or null when GitHub cannot be read. One GraphQL call and one Actions list call. */
-export async function listWorkQueue(repo: string, fetchFn: typeof fetch = fetch, nowMs = Date.now()): Promise<WorkQueueItem[] | null> {
+const COMMENT_MAX = 600
+
+/** GraphQL comment nodes -> the REST shape the shared question rules read (a bot's login gets its `[bot]` suffix). */
+const restComments = (node: any): CommentLike[] => (node?.comments?.nodes ?? []).filter((c: any) => c && typeof c.createdAt === 'string')
+  .map((c: any) => ({ user: { login: c.author?.login ? `${c.author.login}${c.author.__typename === 'Bot' ? '[bot]' : ''}` : '' }, body: String(c.body ?? ''), created_at: c.createdAt, updated_at: c.updatedAt ?? c.createdAt }))
+
+/**
+ * Pure: the items waiting on the owner, from the GraphQL snapshot: an unanswered "Question for owner:" comment (the
+ * ledger's rules, lib/owner-questions.ts, including #946's answered-elsewhere check) or the needs:founder label, on open
+ * issues AND PRs, oldest first. `since` limits each item's returned comments to newer ones (at most 3).
+ */
+export function waitingOnOwner(issueNodes: any[], prNodes: any[], docs: string[], owner: string, since: string | null): FounderItem[] {
+  const nodes = [...(Array.isArray(issueNodes) ? issueNodes : []).map((n) => ({ n, pr: false })), ...(Array.isArray(prNodes) ? prNodes : []).map((n) => ({ n, pr: true }))]
+    .filter((x) => Number.isInteger(x.n?.number) && typeof x.n.title === 'string')
+  const comments: Record<number, CommentLike[]> = {}
+  for (const { n } of nodes) comments[n.number] = restComments(n)
+  const decided = decidedByDocs(docs)
+  const rows: Array<{ at: string; item: FounderItem }> = []
+  for (const { n, pr } of nodes) {
+    const q = openQuestion(comments[n.number], owner)
+    const asked = !!q && !isNotice(q) && !answeredElsewhere(n.number, q, { comments, decided, owner })
+    const labelled = (n.labels?.nodes ?? []).some((l: any) => l?.name === FOUNDER_LABEL_NAME)
+    if (!asked && !labelled) continue
+    const fresh = comments[n.number].filter((c) => !since || Date.parse(c.created_at) > Date.parse(since)).slice(-3)
+      .map((c) => ({ author: String(c.user?.login ?? '').slice(0, 60), at: c.created_at, text: clean(c.body, COMMENT_MAX) }))
+    const item: FounderItem = { number: n.number, kind: pr ? 'pr' : 'issue', title: clean(n.title, 200), url: String(n.url), updatedAt: String(n.updatedAt ?? ''), comments: fresh, ...(asked ? { question: clean(questionLine(q!), COMMENT_MAX) } : {}) }
+    rows.push({ at: asked ? q!.created_at : String(n.createdAt ?? ''), item })
+  }
+  return rows.sort((a, b) => (Date.parse(a.at) || 0) - (Date.parse(b.at) || 0)).map((r) => r.item)
+}
+
+export interface WorkSnapshot { questions: FounderItem[]; queue: WorkQueueItem[] }
+
+/**
+ * Everything the pause read-out needs from one pass: the owner's open questions and the work queue. One GraphQL call,
+ * plus one Actions list call when `runs` (the questions-only read skips it). Null when GitHub cannot be read.
+ */
+export async function readWorkSnapshot(repo: string, { since = null, runs = true }: { since?: string | null; runs?: boolean } = {}, fetchFn: typeof fetch = fetch, nowMs = Date.now()): Promise<WorkSnapshot | null> {
   const tok = await githubToken(repo)
   if (!tok) return null
   const [owner, name] = repo.split('/')
   try {
-    const [gql, runs] = await Promise.all([
+    const [gql, runRes] = await Promise.all([
       fetchFn(`${GITHUB_API}/graphql`, { method: 'POST', headers: { ...ghHeaders(tok), 'Content-Type': 'application/json' }, body: JSON.stringify({ query: QUERY, variables: { o: owner, n: name } }), signal: AbortSignal.timeout(TIMEOUT_MS) }),
-      fetchFn(`${GITHUB_API}/repos/${repo}/actions/workflows/issue-agent.yml/runs?per_page=50`, { headers: ghHeaders(tok), signal: AbortSignal.timeout(TIMEOUT_MS) }),
+      runs ? fetchFn(`${GITHUB_API}/repos/${repo}/actions/workflows/issue-agent.yml/runs?per_page=50`, { headers: ghHeaders(tok), signal: AbortSignal.timeout(TIMEOUT_MS) }) : Promise.resolve(null),
     ])
-    if (!gql.ok || !runs.ok) return null
+    if (!gql.ok || (runRes && !runRes.ok)) return null
     const g: any = await gql.json()
-    const r: any = await runs.json()
-    return orderQueue([...failingPrs(g?.data?.repository?.pullRequests?.nodes), ...agentRunItems(r?.workflow_runs, nowMs)])
+    const repoNode = g?.data?.repository
+    if (!repoNode) return null
+    const r: any = runRes ? await runRes.json() : null
+    const docs = (repoNode.design?.entries ?? []).filter((e: any) => /\.md$/.test(String(e?.name)) && typeof e?.object?.text === 'string').map((e: any) => e.object.text as string)
+    return {
+      questions: waitingOnOwner(repoNode.issues?.nodes, repoNode.pullRequests?.nodes, docs, owner, since),
+      queue: runs ? orderQueue([...failingPrs(repoNode.pullRequests?.nodes), ...agentRunItems(r?.workflow_runs, nowMs)]) : [],
+    }
   } catch { return null }
+}
+
+/** The queue, or null when GitHub cannot be read. */
+export async function listWorkQueue(repo: string, fetchFn: typeof fetch = fetch, nowMs = Date.now()): Promise<WorkQueueItem[] | null> {
+  return (await readWorkSnapshot(repo, {}, fetchFn, nowMs))?.queue ?? null
 }
 
 export type TakeResult = { ok: true; cancelled: boolean; commented: boolean } | { ok: false; error: string }

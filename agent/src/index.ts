@@ -3763,7 +3763,9 @@ async function main() {
       const client = founderClient()
       if (!client) return
       founderLastAt = now  // a failed read waits out the gap too
-      const [items, queue] = await Promise.all([client.list(founderRead), client.queue?.() ?? Promise.resolve(null)])
+      // One snapshot when the client has it (#993), else the two separate reads.
+      const snap = client.read ? await client.read(founderRead) : null
+      const [items, queue] = snap ? [snap.items, snap.queue] : await Promise.all([client.list(founderRead), client.queue?.() ?? Promise.resolve(null)])
       if (!items) return
       founderRead = new Date(now).toISOString()
       founderItems = items

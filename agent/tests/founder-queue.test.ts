@@ -156,4 +156,20 @@ await t('client.queue reads items, drops non-github urls and unknown kinds', asy
   assert.equal(q!.length, 1)
 })
 
+await t('client.read returns items (with the question) and the queue from one call', async () => {
+  const calls: any[] = []
+  const f: any = async (_u: string, init: any) => { calls.push(JSON.parse(init.body)); return { status: 200, json: async () => ({ items: [{ ...item(7), question: 'pick A or B?' }], queue: [w()] }) } }
+  const r = await frontendFounderClient('https://x', 'tok', 'o/r', f).read!(null)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].action, 'read')
+  assert.equal(r!.items[0].question, 'pick A or B?')
+  assert.equal(r!.queue.length, 1)
+})
+
+await t('the notice carries an open question and says it needs no label', () => {
+  const note = getFounderQueueNote([{ ...item(7), question: 'pick A or B?' }])
+  assert.match(note, /pick A or B\?/)
+  assert.match(note, /Question for owner/)
+})
+
 console.log(`${pass} passed`)
