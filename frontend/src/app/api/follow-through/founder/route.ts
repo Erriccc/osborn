@@ -1,12 +1,16 @@
 import { NextResponse } from 'next/server'
 import { FOUNDER_ANSWER_MAX, listFounderQueue, postFounderAnswer } from '@/lib/github-issue-mirror'
 import { authorizeFollowThrough } from '@/lib/follow-through-auth'
+import { listWorkQueue, releaseItem, takeItem } from '@/lib/work-queue'
 import { bearerToken } from '@/lib/sync-token-auth'
 
 /**
  * POST /api/follow-through/founder — the needs:founder queue for the voice conversation (#885). Same auth as
  * /api/follow-through (an admin account's machine, a repo the server's token can push to).
  *   `{ repo, action: 'list', since? }`  -> `{ items: FounderItem[] }`, or 503 when GitHub cannot be read.
+ *   `{ repo, action: 'queue' }` -> `{ items: WorkQueueItem[] }`: failing PRs, queued agent runs and runs stopped without a hand-off (#993).
+ *   `{ repo, action: 'take', number?, runId? }` -> `{ commented, cancelled }`: the "taken locally" comment, and a queued run cancelled.
+ *   `{ repo, action: 'release', number, text }` -> `{ ok }`: the hand-off comment.
  *   `{ repo, action: 'answer', number, text }` -> `{ url, labelRemoved, asBot }`: posts the spoken answer as a comment
  *   (the new comment re-triggers the worker) and removes the label. The agent calls it only after a spoken yes.
  */
@@ -15,12 +19,29 @@ export async function POST(request: Request) {
   if (token.length < 16) return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
   const raw = await request.text()
   if (raw.length > 8192) return NextResponse.json({ error: 'body too large' }, { status: 413 })
-  let body: { repo?: unknown; action?: unknown; since?: unknown; number?: unknown; text?: unknown } = {}
+  let body: { repo?: unknown; action?: unknown; since?: unknown; number?: unknown; text?: unknown; runId?: unknown } = {}
   try { body = JSON.parse(raw) } catch {}
   const { repo, action } = body
-  if (typeof repo !== 'string' || repo.length > 140 || (action !== 'list' && action !== 'answer')) return NextResponse.json({ error: 'invalid request' }, { status: 400 })
+  if (typeof repo !== 'string' || repo.length > 140 || !['list', 'answer', 'queue', 'take', 'release'].includes(action as string)) return NextResponse.json({ error: 'invalid request' }, { status: 400 })
   const auth = await authorizeFollowThrough(token, repo)
   if ('refusal' in auth) return auth.refusal
+  const posInt = (v: unknown): number | undefined => (Number.isInteger(v) && (v as number) > 0 ? (v as number) : undefined)
+  if (action === 'queue') {
+    const items = await listWorkQueue(repo)
+    return items ? NextResponse.json({ items }) : NextResponse.json({ error: 'github unavailable' }, { status: 503 })
+  }
+  if (action === 'take') {
+    const number = posInt(body.number), runId = posInt(body.runId)
+    if (!number && !runId) return NextResponse.json({ error: 'invalid request' }, { status: 400 })
+    const r = await takeItem(repo, { number, runId })
+    return r.ok ? NextResponse.json({ commented: r.commented, cancelled: r.cancelled }) : NextResponse.json({ error: r.error }, { status: 502 })
+  }
+  if (action === 'release') {
+    const number = posInt(body.number)
+    if (!number || typeof body.text !== 'string' || body.text.length > 1000) return NextResponse.json({ error: 'invalid request' }, { status: 400 })
+    const r = await releaseItem(repo, number, body.text)
+    return r.ok ? NextResponse.json({ ok: true }) : NextResponse.json({ error: r.error }, { status: 502 })
+  }
   if (action === 'list') {
     const items = await listFounderQueue(repo, typeof body.since === 'string' ? body.since : null)
     if (!items) return NextResponse.json({ error: 'github unavailable' }, { status: 503 })

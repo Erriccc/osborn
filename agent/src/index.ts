@@ -41,7 +41,7 @@ import { dispatchServers } from './dispatch-tool.js'
 import { founderServers } from './founder-tool.js'
 import { MailDrafts, mailBackendFromEnv } from './mail.js'
 import { mailServers } from './mail-tool.js'
-import { FounderAnswers, frontendFounderClient, unreadItems, getFounderQueueNote, type FounderItem } from './founder-queue.js'
+import { FounderAnswers, WorkTaking, frontendFounderClient, unreadItems, unreadWork, workKey, getFounderQueueNote, getWorkQueueNote, getAdoptionNote, type FounderItem } from './founder-queue.js'
 import { newCanvasKey, secretMatches, withCanvasKey, canvasRouteAllowed, ttsLineSig } from './canvas-key.js'
 import httpProxy from 'http-proxy'
 import { createRequire } from 'node:module'
@@ -3748,6 +3748,10 @@ async function main() {
   const founderAnswers = new FounderAnswers(
     { list: async (s) => founderClient()?.list(s) ?? null, answer: async (n, t) => founderClient()?.answer(n, t) ?? null },
     () => founderItems)
+  const workTaking = new WorkTaking(() => founderClient())  // #993: items this call took locally ("taken locally" comment)
+  const adoptedWork = new Set<number>()  // taken by the idle adoption below (released when the user speaks), not by an ask
+  const workTold = new Set<string>()
+  let lastUserSpeechAt = Date.now()
   const mailDrafts = new MailDrafts(() => mailBackendFromEnv())  // #469: draft, read-back, send only on the very next spoken yes
   // `nudged` (a webhook ping, #993) skips the 10-minute gap only; every other gate stays.
   async function surfaceFounderQueue(nudged = false): Promise<void> {
@@ -3759,27 +3763,62 @@ async function main() {
       const client = founderClient()
       if (!client) return
       founderLastAt = now  // a failed read waits out the gap too
-      const items = await client.list(founderRead)
+      const [items, queue] = await Promise.all([client.list(founderRead), client.queue?.() ?? Promise.resolve(null)])
       if (!items) return
       founderRead = new Date(now).toISOString()
       founderItems = items
       const fresh = unreadItems(items, founderTold)
-      if (!fresh.length || !hubIdle()) return  // the user started talking, or a video started, during the read: next gap
+      const work = queue ? unreadWork(queue.filter((w) => !(w.number && workTaking.taken.has(w.number))), workTold) : []  // #993: the same pause read-out carries the work queue
+      if ((!fresh.length && !work.length) || !hubIdle()) return  // the user started talking, or a video started, during the read: next gap
       for (const i of items) founderTold.set(i.number, founderRead)
+      for (const w of work) workTold.add(workKey(w))
       noticeTimes.push(Date.now())
       const ctx = new llm.ChatContext()
-      ctx.addMessage({ role: 'user', content: getFounderQueueNote(fresh) })
+      ctx.addMessage({ role: 'user', content: [fresh.length ? getFounderQueueNote(fresh) : '[NOTIFICATION] Nothing needs an owner answer, but the repo has unhandled work.', work.length ? getWorkQueueNote(work) : ''].filter(Boolean).join('\n') })
       currentLLM.chat({ chatCtx: ctx })
     } catch (err) { console.warn(`⚠️ Founder queue surfacing failed: ${(err as Error).message}`) }
   }
   setInterval(() => { void surfaceFounderQueue() }, 30_000).unref()
+  // Idle adoption (#993): a silent call with nothing running takes the oldest unhandled queue item (a stalled run first),
+  // posts "taken locally", cancels its queued run (never a running one) and works it; the user speaking releases it.
+  const ADOPT_SILENCE_MS = 2 * 60_000
+  const ADOPT_GAP_MS = 10 * 60_000
+  let lastAdoptAt = 0
+  const adoptedEver = new Set<string>()
+  async function adoptIdleWork(): Promise<void> {
+    try {
+      const now = Date.now()
+      if (process.env.OSBORN_IDLE_ADOPT === 'off' || process.env.OSBORN_FOUNDER_QUEUE === 'off') return
+      if (!hubIdle() || inPhoneRoom() || adoptedWork.size || workTaking.taken.size || now - lastUserSpeechAt < ADOPT_SILENCE_MS || now - lastAdoptAt < ADOPT_GAP_MS) return
+      const client = founderClient()
+      if (!client?.queue) return
+      lastAdoptAt = now  // a failed read waits out the gap too
+      const queue = (await client.queue())?.filter((w) => !adoptedEver.has(workKey(w)) && (w.number || w.runId))
+      if (!queue?.length) return
+      const pick = queue.find((w) => w.kind === 'stopped-run') ?? queue[0]
+      if (!hubIdle() || Date.now() - lastUserSpeechAt < ADOPT_SILENCE_MS) return  // the user spoke during the read
+      adoptedEver.add(workKey(pick))
+      const res = await workTaking.take({ number: pick.number, runId: pick.runId })
+      if (!res.startsWith('Taken')) return
+      if (pick.number) adoptedWork.add(pick.number)
+      if (!hubIdle()) { await releaseAdopted('The owner spoke before work started; released untouched.'); return }
+      noticeTimes.push(Date.now())
+      const ctx = new llm.ChatContext()
+      ctx.addMessage({ role: 'user', content: getAdoptionNote(pick) })
+      currentLLM.chat({ chatCtx: ctx })
+    } catch (err) { console.warn(`⚠️ Idle adoption failed: ${(err as Error).message}`) }
+  }
+  async function releaseAdopted(note: string): Promise<void> {
+    for (const n of [...adoptedWork]) { adoptedWork.delete(n); await workTaking.release(n, note) }
+  }
+  setInterval(() => { void adoptIdleWork() }, 30_000).unref()
   founderNudgeHook = (repo) => {
     const cwd = (currentLLM as any)?.workingDirectory as string | undefined
     if (!cwd || process.env.OSBORN_FOUNDER_QUEUE === 'off' || projectRepo(cwd)?.toLowerCase() !== repo.toLowerCase()) return false
     void surfaceFounderQueue(true)
     return true
   }
-  const hubTools = () => ({ ...dispatchServers(dispatchByName)(), ...founderServers(founderAnswers)(), ...mailServers(mailDrafts)() })
+  const hubTools = () => ({ ...dispatchServers(dispatchByName)(), ...founderServers(founderAnswers, workTaking)(), ...mailServers(mailDrafts)() })
 
   // Backlog loop (#462), opt-in: OSBORN_BACKLOG_LOOP=on AND approval mode allow-all (the user already let tools run
   // without asking; a dispatch is an MCP call, so ask / auto-review never get here). Sends the next item this process
@@ -8942,6 +8981,8 @@ async function main() {
   /** Spoken commands handled before the model turn: the phone actions, then "shh" (#587, any room; the gate's 'state' event tells the frontend). */
   function takeVoiceCommand(text: string): boolean {
     mailDrafts.noteUserTurn(text)
+    lastUserSpeechAt = Date.now()
+    if (adoptedWork.size) void releaseAdopted('The owner spoke, so the live call released it. Check this thread for what was done locally.')
     founderAnswers.noteUserTurn(text)  // #885: the confirm tool posts only after a yes that is the very next turn
     if (takePhoneVoiceAction(text)) return true
     if (isFilingQuestion(text)) {

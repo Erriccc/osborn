@@ -123,6 +123,14 @@ jobs:
               [ "$first" = "$GITHUB_RUN_ID" ] || { echo "Another wrap-up run ($first) has $SHA, so no run."; exit 0; }
             fi
           fi
+          # Taken by a live call (#993): while its newest marker comment on this issue or PR says "taken" (and is under 6 hours
+          # old), no cloud run starts; the call's hand-off comment ("released") or the 6 hour limit frees it.
+          last=$(gh api --paginate "repos/$GH_REPO/issues/$NUM/comments?per_page=100" \
+            --jq '.[] | select(.body | startswith("<!-- osborn-local:")) | [.created_at, (.body | split("\n")[0])] | @tsv' | tail -1)
+          if [[ "$last" == *"osborn-local:taken"* ]]; then
+            age=$(( $(date +%s) - $(date -d "${last%%$'\t'*}" +%s) ))
+            if [ "$age" -lt 21600 ]; then echo "#$NUM is taken locally by a live call, so no run."; exit 0; fi
+          fi
           issue="$NUM"; pr=""
           if [ "$IS_PR" = true ]; then
             out=$(gh pr view "$NUM" --json isCrossRepository,headRefName,body --jq '[.isCrossRepository,
