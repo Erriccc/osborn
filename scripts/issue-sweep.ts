@@ -392,7 +392,9 @@ export function ledger({ items, openPrs = [] as any[], mergedPrs = [] as any[], 
   const fromComment = (c: any) => (c ? notDone(c.body) : [])
   const inWindow = (p: any) => !orphanSince || Date.parse(p.merged_at) >= Date.parse(orphanSince)
   for (const [n, prNums] of byIssue) {
-    const lines = mergeItems(fromComment(newestNotDone(comments[n])), fromComment(newestCarried(comments[n], owner)), ...prNums.filter((m) => inWindow(byNum.get(m))).map((m) => prLeftovers(byNum.get(m), comments)))
+    // Only the newest merged PR speaks for the PR side: its Not done list says what is still open after the earlier ones.
+    const latest = prNums.filter((m) => inWindow(byNum.get(m))).slice(-1)
+    const lines = mergeItems(fromComment(newestNotDone(comments[n])), fromComment(newestCarried(comments[n], owner)), ...latest.map((m) => prLeftovers(byNum.get(m), comments)))
       .map((t) => quote(t, 500))
     if (lines.length) leftovers.push({ number: n, title: openIssues.get(n).title, prs: prNums, items: lines, openPr: inPr.get(n) ?? null })
   }
@@ -1022,7 +1024,7 @@ else if (isMain) try {
       return agentRunLive({ pr: p.number, issue, liveTitles: live.map((x) => x.display_title), liveEventTitles: live.filter((x) => x.event !== 'workflow_dispatch').map((x) => x.display_title),
         targetTitles: [p.title, issue ? titleOf.get(issue) ?? '' : ''], comments: [...(comments[p.number] ?? []), ...(issue && issue !== p.number ? comments[issue] ?? [] : [])] })
     }
-    const loopPrs = agentPrs.map((p) => ({ number: p.number, agent: true, headSha: p.head?.sha, busy: loopAct && busy(p),
+    const loopPrs = agentPrs.map((p) => ({ number: p.number, agent: true, headSha: p.head?.sha, busy: loopAct && (busy(p) || !!humanTouch({ commits: byPr.get(p.number)?.commits, runs: byPr.get(p.number)?.runs })),
       conflict: conflicts.has(p.number) ? true : typeof facts?.get(p.number)?.mergeable === 'boolean' ? false : byPr.get(p.number)?.conflict ?? null }))
     const order = l.order.map((e) => e.number)
     const taken = new Set<number>(s.actions.map((a) => a.pr))

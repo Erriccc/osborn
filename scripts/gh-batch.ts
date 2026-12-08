@@ -1,5 +1,5 @@
 // Fewer API calls per ledger run (#980). A sweep used to read each open PR's checks with 2 REST calls and each agent PR
-// with 2 more (pull, commits): about 4 to 6 per PR. `prFactsQuery` reads head, mergeability, commits and every check and
+// with 2 more (pull, commits): about 4 to 6 per PR. `prFactsQuery` reads head, mergeability, commits, the first 100 changed files and every check and
 // status of up to PR_CHUNK PRs in one GraphQL call; `fromNode` gives back the REST shapes the planners already take.
 // `etagGet` makes a repeat read of an unchanged list or object free: a 304 answer does not count against the rate limit.
 // The same 304 rule as agent/src/repo-match.ts `makeGh`, over the `gh` CLI (its transport is `fetch`, so the code is not shared).
