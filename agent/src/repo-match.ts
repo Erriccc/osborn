@@ -19,7 +19,7 @@ const ENRICH_MAX = 16  // repos read in full per request: each costs ~8 API call
 
 /** One GitHub read: parsed JSON, or the raw text with `raw`; null when it does not exist. Throws RateLimited at the limit. */
 export type GhGet = (path: string, raw?: boolean) => Promise<any | null>
-export class RateLimited extends Error { constructor() { super('GitHub rate limit reached') } }
+export class RateLimited extends Error { constructor() { super('GitHub rate limit reached; set GITHUB_TOKEN for more') } }
 
 export interface RepoFacts {
   fullName: string
@@ -327,7 +327,7 @@ export async function matchRepos(topic: string, opts: { stack?: string; limit?: 
     }
   } catch (e) {
     if (!(e instanceof RateLimited)) throw e
-    notes.push('GitHub rate limit reached while searching; set GITHUB_TOKEN for more.')
+    notes.push(`${(e as Error).message} (while searching)`)
   }
   // Read the most promising first: the search's own topic words and stars decide the order of reads, not the final rank.
   const pool = [...seen.values()].sort((a, b) => (b.stargazers_count || 0) - (a.stargazers_count || 0))
@@ -339,7 +339,7 @@ export async function matchRepos(topic: string, opts: { stack?: string; limit?: 
     if (hit) { facts.push(hit); continue }
     if (limited) continue
     try { const f = await readFacts(gh, item, now); writeCached(dir, f); facts.push(f) } catch (e) {
-      if (e instanceof RateLimited) { limited = true; notes.push('GitHub rate limit reached; results are partial. Set GITHUB_TOKEN for more.') } else notes.push(`${item.full_name}: ${(e as Error).message}`)
+      if (e instanceof RateLimited) { limited = true; notes.push(`${(e as Error).message}; results are partial`) } else notes.push(`${item.full_name}: ${(e as Error).message}`)
     }
   }
   const { matches, excluded } = rank(topic, stack, facts, now)

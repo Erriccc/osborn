@@ -183,12 +183,23 @@ await t('S4 performSessionSwitch: resets in the scoped order (4.17)', () => {
   }
 })
 
-await t('S4 requestSessionSwitch uses the pure decider + plan with demoteSupported:false', () => {
+await t('S4 requestSessionSwitch uses the pure decider + plan; demote only through canDemote (#832)', () => {
   const b = body('async function requestSessionSwitch(')
   assert.ok(/decideNextSession\(/.test(b) && /planSwitch\(/.test(b))
-  assert.ok(/demoteSupported: false/.test(b))
+  assert.ok(/const demote = canDemote\(/.test(b) && /demoteSupported: demote,/.test(b))
   assert.ok(/meetingActive: !!activeMeetingBotId/.test(b))
   assert.ok(/session_switch_pending/.test(b))
+})
+
+await t('S4 handOverInner (#832): re-attach detaches the slot before the swap without killing it; demote parks the left brain as a demoted slot', () => {
+  const b = body('function handOverInner(', 6000)
+  const iDetach = b.indexOf('slots.detach('), iSwap = b.indexOf('wrapper.swapInner(next)'), iAdd = b.indexOf('slots.add(')
+  assert.ok(iDetach >= 0 && iDetach < iSwap, 'detach (no abort) before the swap')
+  assert.ok(iSwap >= 0 && iSwap < iAdd && /demoted: true/.test(b), 'the left brain becomes a demoted slot after the swap')
+  assert.ok(/if \(!back\?\.demoted\) return false/.test(b), 'only a demoted slot is adopted live')
+  assert.ok(/slots\.admit\(leftId!, \{ leaving: true, freeing:/.test(body('async function requestSessionSwitch(', 9000)), 'the seat is re-checked')
+  assert.ok(!/abortQuery|closeSession/.test(b.slice(iDetach, iSwap)), 'the live subprocess is not closed on re-attach')
+  assert.ok(/reportSlotWhenIdle\(slot, project, true, workId, hub\)/.test(b), 'the result is reported and ledgered')
 })
 
 await t('S4 a pending switch is cancelled on disconnect, room destroy and meeting end', () => {

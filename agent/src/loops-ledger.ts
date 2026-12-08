@@ -72,7 +72,7 @@ export type LoopKind =
   | 'question' | 'question_answered'
   | 'permission_pending' | 'permission_settled'
   | 'slot_refused' | 'budget_denied' | 'open_loop' | 'queued' | 'started'
-  | 'plan_file' | 'tested_change' | 'tangent'
+  | 'plan_file' | 'tested_change' | 'tangent' | 'correction'
   | 'filed' | 'recapped' | 'held' | 'judged' | 'backlog_state'
   | 'work_opened' | 'work_result' | 'work_surfaced' | 'work_delivered' | 'work_dropped'
 
@@ -234,6 +234,8 @@ const OPENS: Partial<Record<LoopKind, (r: LoopRecord) => boolean>> = {
   plan_file: () => true,
   // A change the tester tested (#373): open until filed as a user-facing issue (an unfinished one stays open there).
   tested_change: () => true,
+  // A user correction repeated across sessions (#845): open until filed as an issue.
+  correction: () => true,
   // A parked thread with its snapshot (#884): open until filed as an issue.
   tangent: () => true,
   // An instruction that found no free background slot: startable later, open until filed.
@@ -255,7 +257,11 @@ const WORK_STATE: Partial<Record<LoopKind, WorkState>> = {
 export const isWorkKind = (k: string): boolean => k.startsWith('work_')
 
 /** Kinds carrying their own sections: a rewrite keeps the newest text until filed, and the recap never lists them unfiled. */
-export const SECTIONED_KINDS: ReadonlySet<string> = new Set(['plan_file', 'tested_change', 'tangent'])
+export const SECTIONED_KINDS: ReadonlySet<string> = new Set(['plan_file', 'tested_change', 'tangent', 'correction'])
+/** Kinds the user's Backlog close or a filing settles for good: a rewrite never reopens them, and incognito keeps them out of the Backlog until filed. */
+export const LOCAL_UNTIL_FILED_KINDS: ReadonlySet<string> = new Set(['plan_file', 'tangent', 'correction'])
+/** Inferred kinds a public-mode flush files although they are not the user's own words. */
+export const FILEABLE_INFERRED_KINDS: ReadonlySet<string> = new Set(['tested_change', 'tangent', 'correction'])
 const WORK_END: WorkState[] = ['delivered', 'dropped']
 
 function applyWork(item: LoopItem, r: LoopRecord): void {
@@ -313,8 +319,8 @@ export function foldLoops(records: LoopRecord[]): Map<string, LoopItem> {
       item.fg = r.fg === true
       if (typeof r.turn === 'number') item.turn = r.turn
     }
-    // A plan file or tangent the user closed (Backlog) or that was filed stays closed when it is rewritten.
-    item.open = (r.kind === 'plan_file' || r.kind === 'tangent') && prev ? prev.open : opens(r)
+    // A plan file, tangent or correction the user closed (Backlog) or that was filed stays closed when it is rewritten.
+    item.open = LOCAL_UNTIL_FILED_KINDS.has(r.kind) && prev ? prev.open : opens(r)
     if (isWorkKind(r.kind)) applyWork(item, r)
     else if (r.kind === 'point_surfaced') item.surfaced = (item.surfaced ?? 0) + 1
     items.set(r.id, item)
@@ -379,6 +385,8 @@ export const loopIds = {
   queued: (project: string, instruction: string) => `queued:${loopKey('queued', `${project} ${instruction}`)}`,
   /** Keyed by the parked thread, so parking it again updates one issue. */
   tangent: (thread: string) => `tangent:${loopKey('tangent', thread)}`,
+  /** Keyed by the correction's own key, so every session that repeats it folds onto one issue. */
+  correction: (key: string) => `correction:${key}`,
   /** Keyed by the experience sentence, so a retest of the same change updates one issue. */
   tested: (experience: string) => `tested:${loopKey('tested_change', experience)}`,
   steward: () => 'steward',
