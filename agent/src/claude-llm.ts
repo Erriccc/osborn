@@ -17,6 +17,7 @@ import { getResearchSystemPrompt, getDirectModeResearchPrompt, getTurnShapeRemin
 import { dispatchCallRefusal, DISPATCH_TOOL, DELEGATION_CALLS } from './dispatch.js'
 import { founderCallRefusal } from './founder-queue.js'
 import { mailCallRefusal } from './mail.js'
+import { captureCallRefusal, activeCaptureRefusal } from './osborn-capture.js'
 import { steersTurn, cleanTurnText, cutAttachments } from './content/transcript-sanitizer.js'
 import { userEchoText } from './transcript-wiring.js'
 import { phoneToolPolicy } from './data-sender-auth.js'
@@ -44,7 +45,7 @@ import { writeLastSession } from './content/lens-paths.js'
 import { parseStewardVerdict, appendStewardRecord, agentResultRecord, githubIssueBase, type StewardRecord } from './steward-verdict.js'
 import { ROLES, EDIT_TOOLS, roleModelsFromEnv, roleOf, coreRole, installsSkillsSilently, parseFrontMatter, OSBORN_PLUGINS, PLUGIN_DIR, type Role, type WriteRule } from './agent-store.js'
 import { isOwnApiCurl } from './canvas-key.js'
-import { currentIdOnPush } from './stale-turn.js'
+import { currentIdOnPush, isSilencePlaceholder } from './stale-turn.js'
 import { markPush, markHookDone } from './turn-timing.js'
 import { envWholeNumber } from './env-keys.js'
 import { noteCorrections, stripCorrectionsForSkill } from './corrections.js'
@@ -2296,7 +2297,7 @@ export class ClaudeLLM extends llm.LLM {
           }
           const turnMessageId = this.#currentTurnMessageId
           for (const block of msg.message.content) {
-            if (block.type === 'text' && block.text) {
+            if (block.type === 'text' && block.text && !isSilencePlaceholder(block.text)) {
               const chunkIndex = this.#currentTurnChunkIndex
               const { text: cleanText, speed } = extractSpeedMarker(block.text)
               if (speed !== undefined) this.#currentTurnSpeed = speed
@@ -2329,7 +2330,7 @@ export class ClaudeLLM extends llm.LLM {
           const turnChunks = [...this.#currentTurnChunks]
           this.#closeTurnPoints((msg as any).session_id, [...turnChunks, typeof msg.result === 'string' ? msg.result : ''].join('\n'))
           this.deliverTurnResults((msg as any).session_id, turnChunks, this.#turnTextAt)
-          if (msg.result) {
+          if (msg.result && !isSilencePlaceholder(msg.result)) {
             callbacks.eventEmitter.emit('assistant_result', { text: msg.result, messageId: turnMessageId })
           }
           if (turnMessageId && turnChunks.length > 0) {
@@ -2721,10 +2722,16 @@ class ClaudeLLMStream extends llm.LLMStream {
               }
 
               // Sub-agents inherit every tool, but only the main conversation may dispatch.
-              const dispatchRefusal = dispatchCallRefusal(toolName, agentType) ?? founderCallRefusal(toolName, agentType) ?? mailCallRefusal(toolName, agentType)
+              const dispatchRefusal = dispatchCallRefusal(toolName, agentType) ?? founderCallRefusal(toolName, agentType) ?? mailCallRefusal(toolName, agentType) ?? captureCallRefusal(toolName, agentType)
               if (dispatchRefusal) {
                 this.#eventEmitter.emit('tool_blocked', { name: toolName, reason: dispatchRefusal, agent: agentType })
                 return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny' }, reason: dispatchRefusal }
+              }
+              // #583: once this turn filed an Osborn issue, the hub does not go on to research it.
+              const captureRefusal = this.#opts.hubTools ? activeCaptureRefusal(toolName, toolInput, agentType) : null
+              if (captureRefusal) {
+                this.#eventEmitter.emit('tool_blocked', { name: toolName, reason: captureRefusal, agent: agentType ?? 'main' })
+                return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny' }, reason: captureRefusal }
               }
 
               // Spoken-progress cadence + runaway backstop (main orchestrator only).
@@ -3580,7 +3587,7 @@ class ClaudeLLMStream extends llm.LLMStream {
           }
 
           for (const block of (message as any).message.content) {
-            if (block.type === 'text' && block.text) {
+            if (block.type === 'text' && block.text && !isSilencePlaceholder(block.text)) {
               hasOutput = true
               // Strip [SPEED:X.X] marker before emitting to frontend or TTS
               const { text: cleanText, speed } = extractSpeedMarker(block.text)
@@ -3620,7 +3627,7 @@ class ClaudeLLMStream extends llm.LLMStream {
           const rawResult = (message as any).result
 
           // Emit RAW result to frontend
-          this.#eventEmitter.emit('assistant_result', { text: rawResult, messageId: streamTurnMessageId })
+          if (!isSilencePlaceholder(rawResult)) this.#eventEmitter.emit('assistant_result', { text: rawResult, messageId: streamTurnMessageId })
 
           // Emit ordered chunk list for frontend read-along
           if (streamTurnMessageId && streamTurnChunks.length > 0) {
@@ -3633,7 +3640,7 @@ class ClaudeLLMStream extends llm.LLMStream {
 
           if (!hasOutput) {
             hasOutput = true
-            const ttsText = stripMarkdownForTTS(rawResult)
+            const ttsText = isSilencePlaceholder(rawResult) ? '' : stripMarkdownForTTS(rawResult)
             if (ttsText.trim()) {
               if (this.#opts.skipTTSQueue) {
                 console.log(`🔊 TTS say result (${ttsText.length} chars): "${ttsText}"`)

@@ -142,7 +142,7 @@ jobs:
           for n in "$PR" $issue; do
             gh api "repos/$GH_REPO/issues/$n/comments?per_page=100" --paginate --jq '.[] | {user: .user.login, body: .body}' >> "$RUNNER_TEMP/comments.ndjson" || true
           done
-          python3 -I scripts/agent-review.py settled "$RUNNER_TEMP/pr-body.txt" "$RUNNER_TEMP/comments.ndjson" > "$RUNNER_TEMP/settled.txt"
+          python3 -I scripts/agent-review.py settled "$RUNNER_TEMP/comments.ndjson" > "$RUNNER_TEMP/settled.txt"
           { echo 'list<<SETTLED_EOF'; cat "$RUNNER_TEMP/settled.txt"; echo SETTLED_EOF; } >> "$GITHUB_OUTPUT"
       # A model or quota failure posts an "error" status, not a failed run, so it never starts a CI fix run.
       - id: claude

@@ -24,7 +24,7 @@ export interface FollowThroughItem {
   detail?: TestedChangeDetail
   /** `tangent` only: decisions, open questions and running work (#884). */
   snapshot?: TangentSnapshot
-  /** `plan_file` only: the file's opening lines. The route uses it for a private repo and holds it back from any other (#451). */
+  /** `plan_file`: the file's opening lines, used for a private repo and held back from any other (#451). `osborn_report`: the capture's evidence, kept for Osborn's own repo (#583). */
   body?: string
   /** `plan_file` only: its issue is already filed; edit that issue instead of skipping it. */
   update?: boolean

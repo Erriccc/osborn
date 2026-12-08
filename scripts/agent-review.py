@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """agent-review's decisions, kept out of the workflow file (#1010; the issue agent cannot push workflows).
 
-  settled <pr-body-file> <comments.ndjson>   env OWNER, RUNNER_TEMP: writes $RUNNER_TEMP/verdict/settled.json and prints
+  settled <comments.ndjson>                  env OWNER, RUNNER_TEMP: writes $RUNNER_TEMP/verdict/settled.json and prints
                                              the list for the steward and reviewer prompt.
   post                                       env RUNNER_TEMP, SHA, RUN_URL, FILED: reads verdict/verdict.json (and settled.json),
                                              writes comment.md and status (state, description, retry).
 
 Only a BLOCKER, an untagged finding or a security finding fails the check (and so starts a fix run). MAJOR, MINOR and NIT
 findings are notes: the check passes and the PR stays a draft (pre-pr-gate.py). A finding that re-raises a settled item
-(an owner /agent decision, a `Decisions made:` line or an earlier `SETTLED:` line), which the reviewer tags [SETTLED], is never a finding: it becomes a
-`Question for owner:` line and fails nothing.
+(an owner /agent decision or a `Decisions made:` line in an owner comment), which the reviewer tags [SETTLED], is never a finding: it becomes a
+`Question for owner:` line and fails nothing. Trust: the PR body is agent-written and settles nothing, and the reviewer's [SETTLED] tag counts only
+when an owner-sourced item shares 2+ key terms with the finding (model text, possibly steered by the PR's code, cannot downgrade a BLOCKER by
+itself). Earlier `SETTLED:` lines from our own review comment are shown to the reviewer as context only.
 """
 import json, os, re, sys
 
@@ -23,7 +25,7 @@ def one_line(s, n=MAX_LEN):
     return " ".join(str(s).split())[:n]
 
 
-def collect_settled(body, comments, owner):
+def collect_settled(comments, owner):
     """Settled items as {"src": "owner"|"decision"|"settled", "text": ...}, oldest first, deduplicated, the newest 40."""
     out = []
     def add(src, text):
@@ -35,7 +37,6 @@ def collect_settled(body, comments, owner):
             m = LINE.match(ln)
             if m and trusted:
                 add("settled" if m.group(1).lower() == "settled" else "decision", m.group(2))
-    lines(body, True)
     for c in comments:
         user, text = c.get("user", ""), str(c.get("body", ""))
         if user == owner:
@@ -45,6 +46,19 @@ def collect_settled(body, comments, owner):
         elif user in TRUSTED_BOTS:
             lines(text, True)
     return out[-MAX_SETTLED:]
+
+
+STOP = {"that", "this", "with", "from", "have", "should", "would", "which", "into", "when", "then", "than", "does", "only", "line", "file", "finding", "settled"}
+
+
+def terms(s):
+    return {w for w in re.findall(r"[a-z0-9_./-]{4,}", str(s).lower()) if w not in STOP}
+
+
+def backed(f, settled):
+    """A [SETTLED] tag needs an owner-sourced item (an owner comment or its Decisions made line) sharing 2+ key terms."""
+    ft = terms(TAG.sub("", str(f), count=1))
+    return any(len(ft & terms(x["text"])) >= 2 for x in settled if x["src"] in ("owner", "decision"))
 
 
 def tag(f):
@@ -65,9 +79,9 @@ def decide(v, settled, filed="", short="", url=""):
         return "error", "review did not finish", False, f"agent-review did not finish on {short} ({url}); re-run it."
     blocking, notes, questions = [], [], []
     for f in findings:
-        if tag(f) == "SETTLED":  # the reviewer's own tag for a finding that re-raises a settled item; no guessing by word overlap
+        if tag(f) == "SETTLED" and backed(f, settled):  # the reviewer's tag, checked against an owner-sourced item
             questions.append(f)
-        elif tag(f) == "BLOCKER":
+        elif tag(f) in ("BLOCKER", "SETTLED"):  # an unbacked [SETTLED] blocks: fail-safe
             blocking.append(f)
         else:
             notes.append(f)
@@ -97,14 +111,13 @@ def decide(v, settled, filed="", short="", url=""):
 def main(argv):
     env, tmp = os.environ, os.environ["RUNNER_TEMP"]
     if argv[:1] == ["settled"]:
-        body = open(argv[1]).read() if os.path.exists(argv[1]) else ""
         comments = []
-        for ln in open(argv[2]) if os.path.exists(argv[2]) else []:
+        for ln in open(argv[1]) if os.path.exists(argv[1]) else []:
             try:
                 comments.append(json.loads(ln))
             except ValueError:
                 pass
-        items = collect_settled(body, comments, env["OWNER"])
+        items = collect_settled(comments, env["OWNER"])
         os.makedirs(os.path.join(tmp, "verdict"), exist_ok=True)
         json.dump(items, open(os.path.join(tmp, "verdict", "settled.json"), "w"))
         print("\n".join(f"- {i['text']}" for i in items) or "(none)")
