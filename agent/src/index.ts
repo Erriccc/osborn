@@ -416,11 +416,11 @@ const projectRepo = (body: Record<string, unknown>, timeoutMs?: number) => proje
 /** For "is filing on?": the repo the server has confirmed for the project, best effort (none when it cannot be read). */
 /** A project-repo failure that is the server being out of reach or not for this account, not a refusal of the repo. */
 const SERVER_LINK_UNAVAILABLE = /^(no sync token|no frontend url|request failed|http (401|502|503)|http 403: not allowed)/
-async function linkedFilingState(cwd: string): Promise<{ on: boolean; repo?: string; blocked?: 'no-key' }> {
-  const { on, blocked } = filingState(cwd)
+async function linkedFilingState(cwd: string): Promise<{ on: boolean; repo?: string; offer?: string; blocked?: 'no-key' }> {
+  const { on, blocked, offer } = filingState(cwd)
   const st = await projectRepo({ action: 'status', projectId: projectIdFor(cwd) }, 3000).catch(() => null)
   const repo = st?.ok && st.data.linked === true && typeof st.data.repo === 'string' && isRepoSlug(st.data.repo) ? st.data.repo : undefined
-  return { on, ...(repo ? { repo } : {}), ...(blocked ? { blocked } : {}) }
+  return { on, ...(repo ? { repo } : {}), ...(!repo && offer ? { offer } : {}), ...(blocked ? { blocked } : {}) }
 }
 /**
  * The one writer of a project's filing setting (Settings route, the Privacy picker, voice): a {repo} links and turns
@@ -1095,7 +1095,7 @@ function startApiServer(workingDir: string, port: number): void {
       // Open issues and PRs of the focused project's repo (the folder's own github.com origin, else its local link) plus any `repo` in the query, matching the query's subscription (#568): topic, repo, language; streamer and order=funded match nothing until #563 and #570 supply the data. Read from GitHub on each call, nothing stored. Same gate as /match/repos.
       if (unauthorized() || storeRefused(true)) return
       const feedDir = projectDirHook?.() ?? workingDir
-      const repos = parseFeedRepos([suggestedRepo(feedDir).repo ?? '',...url.searchParams.getAll('repo')])
+      const repos = parseFeedRepos([suggestedRepo(feedDir).repo ?? '', ...url.searchParams.getAll('repo')])
       if (!repos.length) return reply(200, { entries: [], repos, errors: ['this project has no GitHub repo (no github.com origin, none linked)'] })
       const sub = parseSubscription(url.searchParams)
       if (!sub.topics.length && !sub.repos.length && !sub.languages.length && !sub.streamers.length) return reply(200, { entries: [], repos, errors: [] }) // an empty subscription matches nothing: spare the GitHub calls
@@ -9014,7 +9014,7 @@ async function main() {
   let heldScanAt = 0
   function tellHeldOnce(): void {
     try {
-      if (!hubQuiet() || inPhoneRoom()) return
+      if (!hubQuiet() || inPhoneRoom() || attention.holding()) return
       const dir = workingDir
       if (projectModeOf(dir) !== 'public') return  // an incognito project never files, so nothing is held (and no ledger reads)
       if (Date.now() - heldScanAt < 60_000) return  // the ledgers are files: read them once a minute, not every tick

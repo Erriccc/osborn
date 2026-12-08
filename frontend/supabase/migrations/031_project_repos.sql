@@ -1,4 +1,4 @@
--- 028: one GitHub repo per project, per account (#653).
+-- 031: one GitHub repo per project, per account (#653).
 --
 -- Follow-through files a project's open items only into the repo linked here.
 -- The agent never names the repo: it sends a project id and the server looks the

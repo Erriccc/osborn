@@ -76,7 +76,8 @@ export async function POST(request: Request) {
     else why.set(item.key, 'public')
   }
   if (!repoPrivate) {
-    const screened = await securityScreen(eligible)
+    // An osborn_report (#583) is screened by mayFile alone: the wide screen would hold ordinary captures such as 'auth screen loops'.
+    const screened = await securityScreen(eligible.filter((it) => it.kind !== 'osborn_report'))
     for (const key of screened.held) why.set(key, 'security')
     for (const key of screened.unjudged) unjudged.add(key)
     const securityKeys = [...why].filter(([, w]) => w === 'security').map(([k]) => k)
