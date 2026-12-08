@@ -406,11 +406,13 @@ const filingState = (cwd: string) => {
   return { on: projectModeOf(cwd) === 'public', projectId: projectIdFor(cwd), ...suggestedRepo(cwd), ...(offer ? { offer } : {}), ...(filerDailyCap() && !filerApiKey() ? { blocked: 'no-key' as const } : {}) }
 }
 /** One /api/project-repo call for a project, with this machine's sync token. */
-const projectRepo = (body: Record<string, unknown>) => projectRepoCall(osbornFrontendUrl(), process.env.OSBORN_SYNC_TOKEN, body)
+const projectRepo = (body: Record<string, unknown>, timeoutMs?: number) => projectRepoCall(osbornFrontendUrl(), process.env.OSBORN_SYNC_TOKEN, body, fetch, timeoutMs)
 /** For "is filing on?": the repo the server has confirmed for the project, best effort (none when it cannot be read). */
+/** A project-repo failure that is the server being out of reach or not for this account, not a refusal of the repo. */
+const SERVER_LINK_UNAVAILABLE = /^(no sync token|no frontend url|request failed|http (401|502|503)|http 403: not allowed)/
 async function linkedFilingState(cwd: string): Promise<{ on: boolean; repo?: string; blocked?: 'no-key' }> {
   const { on, blocked } = filingState(cwd)
-  const st = await projectRepo({ action: 'status', projectId: projectIdFor(cwd) }).catch(() => null)
+  const st = await projectRepo({ action: 'status', projectId: projectIdFor(cwd) }, 3000).catch(() => null)
   const repo = st?.ok && st.data.linked === true && typeof st.data.repo === 'string' && isRepoSlug(st.data.repo) ? st.data.repo : undefined
   return { on, ...(repo ? { repo } : {}), ...(blocked ? { blocked } : {}) }
 }
@@ -988,7 +990,8 @@ function startApiServer(workingDir: string, port: number): void {
       if (body?.repo !== undefined) {
         if (!isRepoSlug(body.repo)) return reply(400, { error: 'repo must look like owner/name' })
         const linked = await projectRepo({ action: 'confirm', projectId: projectIdFor(dir), repo: body.repo, confirmed: true })
-        if ('detail' in linked) return reply(409, { error: `could not confirm ${body.repo} on the server: ${linked.detail}` })
+        // Only a real refusal (repo access, a conflict) stops the save; no server, no token or a non-admin account keeps the local link, which is a suggestion until a server link exists.
+        if ('detail' in linked && !SERVER_LINK_UNAVAILABLE.test(linked.detail)) return reply(409, { error: `could not confirm ${body.repo} on the server: ${linked.detail}` })
       }
       const applied = body?.repo !== undefined ? applyProjectFiling(dir, { repo: body.repo })
         : isProjectMode(body?.mode) ? applyProjectFiling(dir, { mode: body.mode }) : null
@@ -8913,7 +8916,7 @@ async function main() {
    */
   async function offerProjectLink(dir: string, o: { andPublic?: boolean; ask?: boolean; force?: boolean; items?: number } = {}): Promise<'linked' | 'offered' | 'unknown'> {
     const projectId = projectIdFor(dir)
-    const st = await projectRepo({ action: 'status', projectId })
+    const st = await projectRepo({ action: 'status', projectId }, 3000)
     if (!st.ok) {
       if (o.ask) sayLine(planFiling({ kind: 'on' }, { on: false }, dir).say)
       return 'unknown'

@@ -15,7 +15,7 @@ import { insertLink, linkedRepo, replaceLink, rankCandidates, validProjectId, va
  * - `suggest` `{ name?, originRepo? }` → `{ linked, repo?, candidates: [{ repo, private, reason }] }`: the link when
  *   there is one, else up to 5 repos the server's token can push to (`rankCandidates`). Never writes.
  * - `confirm` `{ repo, confirmed: true }` → `{ linked: true, repo }`: only after the user's explicit yes; the repo must
- *   take pushes and issues; a project linked to another repo is refused (409 `already linked`).
+ *   take pushes and issues; a project linked to another repo is relinked (`relinked: true`); a lost race is 409 `already linked`.
  * - `create` `{ name, confirmed: true }` → `{ linked: true, repo, created: true }`: a new PRIVATE repo under the
  *   server token's account (visibility is fixed, no field changes it), then linked; refused when already linked.
  * Errors: 400 invalid request / confirmation required, 401, 403, 409, 502 `github failed`, 503. No reply carries a
