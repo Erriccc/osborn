@@ -2,8 +2,7 @@
 // PR matcher (#624): 5+ matches with a URL and a reason; issues the PR may solve and similar PRs elsewhere;
 // own PR never listed; opted-out repos never appear; no @mention in output; read-only.
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { matchPr, renderPrComment } from '../src/pr-match.js'
@@ -43,7 +42,7 @@ const gh: GhGet = async (path, raw) => {
 }
 
 const prIn = { title: 'Fix borrow checker lifetimes panic', body: 'Fixes the panic on nested lifetimes. cc @alice, uses @scope/pkg.', labels: ['bug'], repo: 'own/repo', number: 5 }
-const res = await matchPr(prIn, { gh, dir: mkdtempSync(join(tmpdir(), 'pr-match-')), now: NOW, limit: 10 })
+const res = await matchPr(prIn, { gh, now: NOW, limit: 10 })
 assert.ok(res.matches.length >= 5, `${res.matches.length} matches`)
 for (const m of res.matches) {
   assert.match(m.url, /^https:\/\/github\.com\//, m.url)

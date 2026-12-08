@@ -2,7 +2,7 @@
 // reader and writes ONE markdown comment to stdout. It posts nothing; the workflow edits its marked comment.
 // Usage: tsx src/match-cli.ts <owner/name> <number> <match|reach>
 import { makeGh } from './repo-match.js'
-import { matchIssue, renderComment, noMentions, type Sections } from './issue-match.js'
+import { matchIssue, renderComment, type Sections } from './issue-match.js'
 import { matchPr, renderPrComment } from './pr-match.js'
 import { withMarker } from './match-command.js'
 
@@ -21,7 +21,7 @@ async function main() {
   const input = { title: String(item.title ?? ''), body: String(item.body ?? ''), labels: (item.labels ?? []).map((l: any) => String(l.name ?? l)), repo, number: n }
   const forPr = !!item.pull_request && cmd === 'match'
   const res = forPr ? await matchPr(input, { gh }) : await matchIssue(input, { gh })
-  const md = forPr ? renderPrComment(res) : noMentions(renderComment(res, cmd === 'reach' ? REACH : undefined))
+  const md = forPr ? renderPrComment(res) : renderComment(res, cmd === 'reach' ? REACH : undefined)
   process.stdout.write(withMarker(md) + '\n')
 }
 main().catch((e) => { console.error(String(e?.message ?? e)); process.exit(1) })
