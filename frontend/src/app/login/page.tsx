@@ -9,8 +9,12 @@ import type { User } from '@supabase/supabase-js'
 import SessionBrowser from '@/components/SessionBrowser'
 import SetupWizard from '@/components/SetupWizard'
 import EmailOtpLogin from '@/components/EmailOtpLogin'
+import OAuthSignInButton from '@/components/OAuthSignInButton'
 import { clearSignOutLocalState } from '@/lib/transcript-cache'
 import { nextAfterSignIn } from '@/lib/signin-href'
+import { signInReturnError } from '@/lib/otp-resend'
+// Shown only once the GitHub provider is enabled in Supabase (a click on a disabled provider lands on Supabase's raw JSON error page). Build-time: set NEXT_PUBLIC_GITHUB_SIGNIN=on.
+const GITHUB_SIGNIN = process.env.NEXT_PUBLIC_GITHUB_SIGNIN === 'on'
 
 type Provider = 'gemini' | 'openai'
 type VoiceArch = 'realtime' | 'pipelined' | 'direct' | 'pipeline'
@@ -47,6 +51,17 @@ export default function Home() {
       setUser(session?.user ?? null)
     })
     return () => subscription.unsubscribe()
+  }, [])
+
+  // A failed OAuth return: /auth/callback sends ?error=…&error_description=… here. Shown once, then dropped from the URL.
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search)
+    const msg = signInReturnError(q.get('error'), q.get('error_description'))
+    if (!msg) return
+    setConnectError(msg)
+    q.delete('error'); q.delete('error_description')
+    const rest = q.toString()
+    window.history.replaceState(null, '', window.location.pathname + (rest ? `?${rest}` : ''))
   }, [])
 
   useEffect(() => {
@@ -256,7 +271,7 @@ export default function Home() {
                 </button>
 
                 {connectError && (
-                  <p className="text-red-400 text-xs text-center">{connectError}</p>
+                  <p role="alert" className="text-red-400 text-xs text-center">{connectError}</p>
                 )}
 
                 <div className="flex items-center justify-between pt-1">
@@ -282,10 +297,20 @@ export default function Home() {
                   </div>
                 ) : (
                   <>
-                    <EmailOtpLogin supabase={supabase} />
+                    <EmailOtpLogin supabase={supabase} onOAuthStart={() => setConnectError(null)} />
+                    {GITHUB_SIGNIN && (
+                      <>
+                        <div className="flex items-center gap-3" aria-hidden="true">
+                          <span className="h-px flex-1 bg-[var(--border)]" />
+                          <span className="text-[var(--text-muted)] text-[11px] uppercase tracking-wider">or</span>
+                          <span className="h-px flex-1 bg-[var(--border)]" />
+                        </div>
+                        <OAuthSignInButton supabase={supabase} provider="github" onStart={() => setConnectError(null)} />
+                      </>
+                    )}
 
                     {connectError && (
-                      <p className="text-red-400 text-xs text-center">{connectError}</p>
+                      <p role="alert" className="text-red-400 text-xs text-center">{connectError}</p>
                     )}
 
                     <p className="text-[var(--text-muted)] text-[11px] text-center leading-relaxed pt-1">

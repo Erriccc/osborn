@@ -98,7 +98,7 @@ export type Action = 'offer' | 'issue' | 'pr' | 'run'
  * Whether Osborn may act on an upstream repo. Opened issues, PRs and runs need a standing opt-in that is not paused or
  * declined. The single `offer` (an issue explaining this, the only contact before consent) is allowed once and never
  * after a decline. A run also needs `cents` within the repo's per-run and per-day caps and within what is unreserved
- * of `balance` (the credit ledger's fold).
+ * of `balance` (the credit set aside for this repo: `allocated['upstream:owner/name']` in the credit ledger's fold).
  */
 export function mayAct(st: MaintainerState, repoIn: string, action: Action, ctx: { cents?: number; balance?: number; now?: string } = {}): { ok: boolean; reason?: string } {
   if (!asRepo(repoIn)) return { ok: false, reason: 'not an owner/name repo' }
@@ -121,9 +121,9 @@ export function mayAct(st: MaintainerState, repoIn: string, action: Action, ctx:
   return { ok: true }
 }
 
-/** The finished run as a credit-ledger spend, so the balance falls only by what the run used. Null when it used nothing. */
+/** The finished run as a credit-ledger spend drawn from the credit set aside for its upstream repo, so the balance falls only by what the run used. Null when it used nothing. */
 export function spendEntry(r: RunState, id: string, at: string): CreditEntry | null {
-  return !r.open && r.spentCents > 0 ? { kind: 'spend', id, at, cents: r.spentCents, run: r.run, issue: r.issue } : null
+  return !r.open && r.spentCents > 0 ? { kind: 'spend', id, at, cents: r.spentCents, run: r.run, issue: r.issue, route: `upstream:${r.repo}` } : null
 }
 
 /** What the sponsor sees: each run's issue, spend, outcome and PR link. */
