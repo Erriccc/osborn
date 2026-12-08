@@ -17,13 +17,11 @@ run-name: >-
 # backlog-ledger.yml's stale-act job restarts (continue) or reworks a stale PR, or when
 # the fanout jobs start one run per cluster for an owner "/agent each" (mode start),
 # or for the buildable issues a coordinator run listed (after an owner /agent or a start).
-# The owner applying the agent:go label to any issue, old or new, starts a run
-# too (#668); an issue created with that label runs once, on its labeled event.
-# The user-report label gates a run (owner-filed in-app reports do not start
-# one, #683); no other label starts one.
+# Only the user-report label gates a run (owner-filed in-app reports do not
+# start one, #683); no label starts one.
 on:
   issues:
-    types: [opened, labeled]
+    types: [opened]
   issue_comment:
     types: [created]
   workflow_dispatch:
@@ -72,10 +70,7 @@ jobs:
       (github.event.sender.login == 'Erriccc' && (
         (github.event_name == 'issues' && github.event.action == 'opened' &&
          github.event.issue.user.login == 'Erriccc' &&
-         !contains(github.event.issue.labels.*.name, 'user-report') &&
-         !contains(github.event.issue.labels.*.name, 'agent:go')) ||
-        (github.event_name == 'issues' && github.event.action == 'labeled' &&
-         github.event.label.name == 'agent:go') ||
+         !contains(github.event.issue.labels.*.name, 'user-report')) ||
         (github.event_name == 'issue_comment' && startsWith(github.event.comment.body, '/agent')))) ||
       (github.event_name == 'workflow_dispatch' && github.event.sender.login == 'osborn-voice-native[bot]')
     runs-on: ubuntu-latest
