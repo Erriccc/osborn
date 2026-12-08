@@ -1,6 +1,6 @@
 /**
  * Task packet (#571): one reviewable JSON manifest (`.osborn/packets/*.json`) holding what a donor's agent needs for
- * one piece of work. It is data, never run by itself. `packetHash` is the hash a donor's approval will bind to (nothing enforces it yet: no approval path or runner exists).
+ * one piece of work. It is data, never run by itself. `packetHash` is the hash a donor's approval will bind to (`approvalRefusals`).
  * Agents are stored-agent rows (`parseUserAgents`), so a packet cannot override a built-in agent.
  */
 import { createHash } from 'node:crypto'
@@ -65,19 +65,52 @@ export const packetHash = (p: unknown): string => createHash('sha256').update(st
 
 interface PacketListing { file: string; hash?: string; summary?: string; repo?: string; issues?: number[]; errors: string[] }
 
+/** A packet that passed `validatePacket`: only `readPacket` and `approvePacket` hand one out. */
+export interface ValidPacket {
+  version: 1
+  task: { repo: string; commit: string; issues: number[]; acceptance: string; output: 'pr' | 'report' | 'review' }
+  skills?: { name: string; sha256: string }[]
+  agents: unknown[]
+  workflow: { chain: string[] }
+  budget: { maxTurns: number; maxUsd: number }
+  provenance: { sender: string; project: string; repo: string; summary: string }
+}
+
+/** One packet file under `<dir>/.osborn/packets`: the packet when valid, else every reason it is refused. `file` is a plain name, never a path. */
+export function readPacket(dir: string, file: string, core: CoreAgents): { packet?: ValidPacket; errors: string[] } {
+  if (!/^[\w.-]+\.json$/.test(file) || file.includes('..')) return { errors: ['not a packet file name'] }
+  const path = join(dir, '.osborn', 'packets', file)
+  const refused = readRefusal(path, MAX_BYTES)
+  if (refused) return { errors: [refused === 'too large' ? `larger than ${MAX_BYTES / 1000} KB` : refused] }
+  let p: any
+  try { p = JSON.parse(readFileSync(path, 'utf8')) } catch (e: any) { return { errors: [e instanceof SyntaxError ? 'not valid JSON' : 'unreadable'] } }
+  const errors = validatePacket(p, core)
+  return errors.length ? { errors } : { packet: p as ValidPacket, errors }
+}
+
 /** The packets under `<dir>/.osborn/packets`, each validated, with the hash an approval would be bound to. */
 export function listPackets(dir: string, core: CoreAgents): PacketListing[] {
-  const root = join(dir, '.osborn', 'packets')
   let names: string[]
-  try { names = readdirSync(root) } catch { return [] }  // missing, unreadable or not a folder
+  try { names = readdirSync(join(dir, '.osborn', 'packets')) } catch { return [] }  // missing, unreadable or not a folder
   return names.filter((f) => f.endsWith('.json')).sort().map((file) => {
-    const path = join(root, file)
-    let p: any, raw: string
-    const refused = readRefusal(path, MAX_BYTES)
-    if (refused) return { file, errors: [refused === 'too large' ? `larger than ${MAX_BYTES / 1000} KB` : refused] }
-    try { raw = readFileSync(path, 'utf8') } catch { return { file, errors: ['unreadable'] } }
-    try { p = JSON.parse(raw) } catch { return { file, errors: ['not valid JSON'] } }
-    const errors = validatePacket(p, core)
-    return errors.length ? { file, errors } : { file, hash: packetHash(p), summary: p.provenance.summary, repo: p.task.repo, issues: p.task.issues, errors }
+    const { packet: p, errors } = readPacket(dir, file, core)
+    return p ? { file, hash: packetHash(p), summary: p.provenance.summary, repo: p.task.repo, issues: p.task.issues, errors } : { file, errors }
   })
+}
+
+/** What a donor's approval records: the exact content hash, never a file name. The donor's own agent holds it; nothing is stored centrally. */
+export interface PacketApproval { hash: string; approvedAt: string }
+
+/** An approval for a packet; an invalid packet is refused with its reasons, never approved. */
+export function approvePacket(p: unknown, core: CoreAgents): { approval: PacketApproval } | { errors: string[] } {
+  const errors = validatePacket(p, core)
+  return errors.length ? { errors } : { approval: { hash: packetHash(p), approvedAt: new Date().toISOString() } }
+}
+
+/** Why a run may not start: empty when the packet is valid and equals what the donor approved. */
+export function approvalRefusals(p: unknown, a: PacketApproval | undefined, core: CoreAgents): string[] {
+  const bad = validatePacket(p, core)
+  if (bad.length) return bad
+  if (!a) return ['no approval for this packet']
+  return a.hash === packetHash(p) ? [] : ['packet changed since it was approved']
 }

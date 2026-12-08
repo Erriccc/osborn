@@ -67,7 +67,8 @@ import { loadConfig, getMcpServers, getEnabledMcpServerNames, getVoiceMode, getD
 import { isSafeArtifactPath } from './lib/safe-artifact-path.js'
 import { cleanupHousekeeping } from './housekeeping.js'
 import { createSTT, createTTS, voiceProviderFault } from './voice-io.js'
-import { listPackets } from './task-packet.js'
+import { listPackets, readPacket, approvePacket, approvalRefusals, packetHash } from './task-packet.js'
+import { getPacketBrief } from './prompts.js'
 import { appendCredits, foldCredits, planAllocation, readCredits } from './credit-ledger.js'
 import { createClaudeLLM, NAMED_AGENTS, applyTurbo, requestAuthRestart, NO_CREDIT_SETTINGS } from './claude-llm.js'
 import { matchRepos, makeGh } from './repo-match.js'
@@ -195,7 +196,7 @@ const STORE_REPLY_TYPES: Record<string, string> = {
 // core prompts, the user's skills and the catalog. Neither answers every site's CORS. The
 // room view's token route (#383) is guarded the same way: its token hears every broadcast.
 const STORE_WRITE_PATHS = new Set(['/skills/fork', '/skills/remove', '/store/install'])
-const STORE_PATHS = new Set([...STORE_WRITE_PATHS, '/packets', '/credits', '/maintainer-runs', '/skills', '/skills/content', '/store/catalog', '/store/entry', '/match/repos', '/feed', '/agents', '/view-token', '/project-filing', '/recall-scope', '/backlog', '/slides'])
+const STORE_PATHS = new Set([...STORE_WRITE_PATHS, '/packets', '/packets/approve', '/packets/brief', '/credits', '/maintainer-runs', '/skills', '/skills/content', '/store/catalog', '/store/entry', '/match/repos', '/feed', '/agents', '/view-token', '/project-filing', '/recall-scope', '/backlog', '/slides'])
 
 // Skills shipped with the package (core: maintained by Voice Native).
 const PKG_SKILLS_DIR = join(PLUGIN_DIR, 'skills')
@@ -1140,9 +1141,30 @@ function startApiServer(workingDir: string, port: number): void {
     }
 
     if (req.method === 'GET' && url.pathname === '/packets') {
-      // Task packets (#571) in the focused project's .osborn/packets: each with its refusals, a valid one with the hash an approval will bind to (not enforced yet; no client reads this).
+      // Task packets (#571) in the focused project's .osborn/packets: each with its refusals, a valid one with the hash an approval will bind to (`POST /packets/approve` and `GET /packets/brief` below).
       if (unauthorized() || storeRefused(true)) return
       return reply(200, { packets: listPackets(projectDirHook?.() ?? workingDir, NAMED_AGENTS) })
+    }
+
+    if (req.method === 'POST' && url.pathname === '/packets/approve') {
+      // Shape 1 of #570: the donor approves one packet by file name. Nothing is stored or sent: the approval ({hash, approvedAt}) goes back to the donor's own agent, which presents it at /packets/brief.
+      if (unauthorized() || storeRefused()) return
+      let body: any
+      try { body = JSON.parse((await readBodyCapped(req.iterator({ destroyOnReturn: false }), 1024)) ?? '') } catch { return reply(400, { error: 'bad request' }) }
+      const { packet, errors } = readPacket(projectDirHook?.() ?? workingDir, String(body?.file ?? ''), NAMED_AGENTS)
+      if (!packet) return reply(400, { errors })
+      const out = approvePacket(packet, NAMED_AGENTS)
+      return 'approval' in out ? reply(200, out.approval) : reply(400, { errors: out.errors })
+    }
+
+    if (req.method === 'GET' && url.pathname === '/packets/brief') {
+      // The donor's agent fetches the task: only for a packet that is valid now and still hashes to the approved hash.
+      if (unauthorized() || storeRefused(true)) return
+      const { packet, errors } = readPacket(projectDirHook?.() ?? workingDir, url.searchParams.get('file') ?? '', NAMED_AGENTS)
+      if (!packet) return reply(400, { errors })
+      const approval = { hash: url.searchParams.get('hash') ?? '', approvedAt: '' }
+      const refusals = approvalRefusals(packet, approval.hash ? approval : undefined, NAMED_AGENTS)
+      return refusals.length ? reply(409, { errors: refusals }) : reply(200, { brief: getPacketBrief(packet, packetHash(packet)) })
     }
 
     if (req.method === 'GET' && url.pathname === '/credits') {
