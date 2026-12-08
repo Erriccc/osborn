@@ -389,5 +389,16 @@ await t('#539 phone "stop that": interruptAgent retires the id text buffered dur
   assert.equal(pd.isRetiredTurnId(ids[0]), true, 'index.ts speakBuffered never speaks a buffered block whose turnId is this id')
 })
 
+await t('S2 newInner (#832) builds a separate ClaudeLLM from the wrapper options with overrides; swapInner moves onto it', () => {
+  const pd: any = newPipeline(makeFakeQueryFn())
+  const first = pd.inner
+  const next = pd.newInner({ resumeSessionId: 'abc', workingDirectory: '/tmp/proj-c' })
+  assert.notEqual(next, first, 'a fresh instance, not the live one')
+  assert.equal(next.workingDirectory, '/tmp/proj-c', 'override applied')
+  assert.equal(first.workingDirectory, fakeHome, 'the live inner is untouched')
+  assert.equal(pd.swapInner(next), first, 'swapInner returns the previous inner')
+  assert.equal(pd.inner, next)
+})
+
 console.log(`\n${pass} passed, ${fail} failed`)
 process.exit(fail ? 1 : 0)

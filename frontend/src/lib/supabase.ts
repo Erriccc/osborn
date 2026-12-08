@@ -1,4 +1,6 @@
 import { createClient } from '@supabase/supabase-js'
+import { createSupabaseBrowser, getBrowserUser } from './supabase-browser'
+import { SIGNED_URL_TTL_SECONDS } from './storage-url'
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || ''
 const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || ''
@@ -36,14 +38,19 @@ export async function uploadFile(file: File, folder: string = 'uploads'): Promis
   }
 
   try {
+    // The bucket is private (migration 030): write as the signed-in user, under their id.
+    const session = createSupabaseBrowser()
+    const user = await getBrowserUser(session)
+    if (!user) return { success: false, error: 'Sign in to attach files' }
+
     // Generate unique filename
     const timestamp = Date.now()
     const randomId = Math.random().toString(36).substring(2, 8)
     const ext = file.name.split('.').pop() || 'bin'
-    const fileName = `${folder}/${timestamp}-${randomId}.${ext}`
+    const fileName = `${user.id}/${folder}/${timestamp}-${randomId}.${ext}`
 
     // Upload to Supabase Storage
-    const { data, error } = await supabase.storage
+    const { error } = await session.storage
       .from(BUCKET_NAME)
       .upload(fileName, file, {
         cacheControl: '3600',
@@ -55,14 +62,16 @@ export async function uploadFile(file: File, folder: string = 'uploads'): Promis
       return { success: false, error: error.message }
     }
 
-    // Get public URL
-    const { data: urlData } = supabase.storage
+    const { data: signed, error: signError } = await session.storage
       .from(BUCKET_NAME)
-      .getPublicUrl(fileName)
+      .createSignedUrl(fileName, SIGNED_URL_TTL_SECONDS)
+    if (signError || !signed?.signedUrl) {
+      return { success: false, error: signError?.message || 'Could not sign the uploaded file' }
+    }
 
     return {
       success: true,
-      url: urlData.publicUrl,
+      url: signed.signedUrl,
       fileName: file.name,
       fileType: file.type,
       size: file.size,
@@ -85,7 +94,7 @@ export async function uploadFiles(files: File[], folder: string = 'uploads'): Pr
  */
 export async function deleteFile(filePath: string): Promise<boolean> {
   try {
-    const { error } = await supabase.storage
+    const { error } = await createSupabaseBrowser().storage
       .from(BUCKET_NAME)
       .remove([filePath])
 

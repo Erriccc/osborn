@@ -35,14 +35,15 @@ A live call is tied to one project's chat page (`/chat?session=...`). To see the
 ## Hopping mid-call
 
 1. User says or clicks "go to Kachi". A project-to-session lookup finds the project's newest session. It is not built: extract the folder match from `resolveDispatchTarget` (it refuses the focused session and a full or busy slot, which a hop does not need; `pickSession` matches titles only). Keep its 3-minute live-window check, which guards against a second process resuming a session open elsewhere, and count the session the hop just left as our own write (`ownWriteAt`).
-2. Finish-then-switch: if the current session is busy it is deferred (`session_switch_pending`), with "Switch now" and Cancel.
+2. A busy current session is demoted (step 5). With demote off it is finish-then-switch: deferred (`session_switch_pending`), with "Switch now" and Cancel.
 3. The switch runs through `requestSessionSwitch` / `performSessionSwitch`. Same room, new `query()` with `resume`.
 4. The chip, files, history and recap swap to the new project. Nothing from the old project's context is injected, unless the verbatim pass-through applies (Decisions below, privacy mode permitting).
-5. Leaving a busy session should park it as a background slot (`demoteSupported:false` today). It takes a background-slot seat (`OSBORN_MAX_BG_SLOTS`, default 2, `slot-manager.ts`) and can be refused at the cap. Its result comes back as a `[NOTIFICATION]` turn (`reportSlotWhenIdle` / `getSpokeReport`); the work ledger tracks delivery only when `OSBORN_WORK_LEDGER=on`.
+5. Leaving a busy session parks it as a background slot (demote, #832; `canDemote`, opt-in with `OSBORN_DEMOTE_ON_LEAVE=on`, default off until run live). It takes a background-slot seat (`OSBORN_MAX_BG_SLOTS`, default 2, `slot-manager.ts`); at the cap the switch is deferred until idle (Switch now closes the session instead). A finished demoted session frees its seat. Its result comes back as a `[NOTIFICATION]` turn (`reportSlotWhenIdle` / `getSpokeReport`); the work ledger tracks delivery unless `OSBORN_WORK_LEDGER=off`. Switching back re-attaches the same live subprocess.
 
 ## Already in the code
 
 - Finish-then-switch in place (#74), `session-switch.ts`.
+- Demote on leave and re-attach (#832): `planSwitch` / `canDemote`, `SlotRegistry.admit` (`leaving`) / `detach`, `handOverInner` in `index.ts`.
 - Hub-and-spoke dispatch to another project's session and report back (#376), `dispatch.ts`; the Instances panel for background slots.
 - Keep-working after hang-up and re-attach to the same session.
 - Work ledger for delegated results (`OSBORN_WORK_LEDGER`).
@@ -51,14 +52,14 @@ A live call is tied to one project's chat page (`/chat?session=...`). To see the
 
 1. **Shell outside the chat page.** A provider above `/chat` and `/dashboard` that owns the room, so navigating does not end the call. It connects only when a call starts, so opening the dashboard wakes nothing (#730). (Today `ChatSessionProvider` is mounted in `frontend/src/app/chat/layout.tsx`: it spans the `/chat` pages, not `/dashboard`.)
 2. **Call bar** on every page: chip, mic, End, level meter.
-3. **Demote on leave**, so the session left behind keeps running (`demoteSupported`).
+3. **Demote on leave**: built (#832), pipeline mode only. Unverified live: the hand-over of a running turn and re-attach with a real SDK subprocess.
 4. **Session ownership by user, not project:** a session list that can show one live session as spanning projects, with a title that follows the work.
 5. **Office model (#584):** guest project agents as tiles with floor control. Separate, larger step; it builds on 1 to 3.
 
 ## Suggested order
 
 1. Shell provider plus call bar (frontend only, no agent change). Built (#831): `CallShell` in the root layout mounts `ChatSessionProvider` when /chat starts a call and keeps it while the call is live; `CallBar` (mute, End, Return to call) shows off /chat. Not yet: the level meter (#579) and a chip that follows a hop.
-2. Demote-on-leave in the agent.
+2. Demote-on-leave in the agent. Built (#832).
 3. Hop command by voice and chip.
 4. Retitle and cross-project listing.
 5. #584.
@@ -87,7 +88,7 @@ Rules that follow from it:
 - Approvals stay the owner's: the worker opens drafts, never merges.
 - A slot is never used to wait on a worker.
 
-What this needs (not built): a voice "hand this to the agents" action that files an issue and starts a run on it, a way for the result to reach the user by extending the founder-queue path (`surfaceFounderQueue`, #885) or the work ledger's `surfaceUndelivered` (not `reportSlotWhenIdle`, which polls a slot's `busyState()` and a worker is not a slot),, a rule for which tasks qualify (the bounded #651 rule above), and the stop and override commands. Cost: an automatic run spends time and money the user did not ask for in so many words, which is why the rule is bounded, the one-line notice always names the issue, and the override is one phrase.
+What this needs (not built): a voice "hand this to the agents" action that files an issue and starts a run on it, a way for the result to reach the user by extending the founder-queue path (`surfaceFounderQueue`, #885) or the work ledger's `surfaceUndelivered` (not `reportSlotWhenIdle`, which polls a slot's `busyState()` and a worker is not a slot), a rule for which tasks qualify (the bounded #651 rule above), and the stop and override commands. Cost: an automatic run spends time and money the user did not ask for in so many words, which is why the rule is bounded, the one-line notice always names the issue, and the override is one phrase.
 
 ## First experiment
 

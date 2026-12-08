@@ -64,7 +64,7 @@ export async function POST(request: Request) {
       if (known?.id && known.claim === 'mine') {
         const logResult = await execInSprite(known.id, 'sh', ['-c', 'tail -500 /workspace/osborn.log 2>/dev/null || echo "log unavailable"'], 15)
         if (logResult.output) {
-          const storagePath = `bug-logs/${id}.log`
+          const storagePath = `${user.id}/bug-logs/${id}.log`
           const { error: upErr } = await supabase.storage
             .from('osborn-storage')
             .upload(storagePath, logResult.output, { contentType: 'text/plain', upsert: false })

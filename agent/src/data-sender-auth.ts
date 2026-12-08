@@ -67,6 +67,8 @@ export const CONTROL_MESSAGE_TYPES: ReadonlySet<string> = new Set([
   // The built-in agents' prompts, for Fork (the same data GET /agents keeps behind the token).
   'get_agent_prompt',
   'noise_cancel',
+  // What the user is watching (#836): changes when the agent speaks, so controller-only.
+  'user_attention',
   'gate_send_anyway',
   'stop_dispatch',
   'join_meeting',
@@ -195,12 +197,14 @@ export function canBecomeController(
  * room with this prefix, and only behind the sync-token check.
  */
 const PHONE_ROOM_PREFIX = 'call-'
+/** Rooms of calls Osborn places to a user (#369): the frontend dials, then asks the agent to join. */
+const OUTBOUND_PHONE_ROOM_PREFIX = 'ocall-'
 
 /** A room name POST /connect-room may join for a phone call. */
 export function isPhoneRoomName(name: unknown): name is string {
   return typeof name === 'string'
     && name.length <= 128
-    && name.startsWith(PHONE_ROOM_PREFIX)
+    && (name.startsWith(PHONE_ROOM_PREFIX) || name.startsWith(OUTBOUND_PHONE_ROOM_PREFIX))
     && /^[A-Za-z0-9_+\-]+$/.test(name)
 }
 

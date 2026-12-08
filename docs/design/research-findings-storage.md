@@ -1,6 +1,6 @@
 # Where session research lives: `docs/research/` markdown by PR (#689)
 
-Status: **design; the local write is built (#842, `agent/src/research-finding.ts`, no caller yet), the PR path is not.** Design pass for #621 (with #451, #653, #663, #685).
+Status: **design; the local write is built (#842, `agent/src/research-finding.ts`; a researcher's `FINDING:` return calls it at SubagentStop, local write only), the PR path, link comment and panel link are not.** Design pass for #621 (with #451, #653, #663, #685).
 
 ## Requirement
 
@@ -61,7 +61,7 @@ Take one real finding in a repo that is a clone of a connected repo. Write it as
 
 ## Remote storage (owner decision, #842 comment, 2026-12-03)
 
-No separate store and no separate issue. If findings ever need remote storage (a project with no linked repo, or sharing across machines), extend the existing cloud database (the Supabase Postgres the app already uses, with RLS) rather than adding another service. Not built: it needs a table, a migration and an owner decision on spending and retention.
+No separate store and no separate issue. If findings ever need remote storage (sharing across machines; the table keys on the repo slug, so a project with no linked repo stays local), extend the existing cloud database (the Supabase Postgres the app already uses, with RLS) rather than adding another service. Table: `029_project_memory.sql` (not applied); the writer is not built, and spending and retention still need an owner decision.
 
 ## Open questions
 
