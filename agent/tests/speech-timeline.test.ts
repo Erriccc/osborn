@@ -236,7 +236,7 @@ assert.equal(steersTurn(getNoiseCancelNote(true)), false); assert.equal(steersTu
   assert.equal(rambleDelayMs(500, 0), 500)
   assert.equal(rambleDelayMs(500, 5_000), 500)
   assert.equal(rambleDelayMs(500, 10_000), 500)
-  assert.equal(rambleDelayMs(500, 35_000), 1_100)
+  assert.equal(rambleDelayMs(500, 35_000), 1_500)
   assert.equal(rambleDelayMs(500, 120_000), 2_300)
   const t = new SpeechTimeline()
   assert.equal(t.onUserSpeech(true, 0), 0)
