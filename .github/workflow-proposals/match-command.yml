@@ -1,0 +1,59 @@
+# /match and /reach on an issue or PR comment (#624): one reply, edited in place on a re-run.
+# Only OWNER, MEMBER or COLLABORATOR comments run it. Read-only on other repos: the job posts one comment
+# on the thread it was called on and nothing else. The comment text is data and never reaches a shell.
+name: match-command
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: match-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  match:
+    if: >-
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
+      && (contains(github.event.comment.body, '/match') || contains(github.event.comment.body, '/reach'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: npm ci
+        working-directory: agent
+      - name: Read the command (the comment goes through env and a file, not the shell text)
+        id: cmd
+        env:
+          BODY: ${{ github.event.comment.body }}
+        run: |
+          printf '%s' "$BODY" > "$RUNNER_TEMP/body.txt"
+          cd agent
+          npx tsx -e "import {parseCommand} from './src/match-command.ts'; import {readFileSync} from 'node:fs'; console.log('command=' + (parseCommand(readFileSync(process.env.RUNNER_TEMP + '/body.txt','utf8')) ?? ''))" >> "$GITHUB_OUTPUT"
+      - name: Build the reply
+        if: steps.cmd.outputs.command != ''
+        working-directory: agent
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.issue.number }}
+          COMMAND: ${{ steps.cmd.outputs.command }}
+        run: npx tsx src/match-cli.ts "$REPO" "$NUMBER" "$COMMAND" > "$RUNNER_TEMP/reply.md"
+      - name: Post, or edit the earlier reply in place
+        if: steps.cmd.outputs.command != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.issue.number }}
+        run: |
+          id=$(gh api "repos/$REPO/issues/$NUMBER/comments" --paginate --jq '[.[] | select(.user.type == "Bot" and (.body | startswith("<!-- agent-match -->")))] | last | .id // empty')
+          if [ -n "$id" ]; then gh api --method PATCH "repos/$REPO/issues/comments/$id" -F body=@"$RUNNER_TEMP/reply.md"
+          else gh issue comment "$NUMBER" --repo "$REPO" --body-file "$RUNNER_TEMP/reply.md"; fi

@@ -41,6 +41,8 @@ import { dispatchServers } from './dispatch-tool.js'
 import { founderServers } from './founder-tool.js'
 import { MailDrafts, mailBackendFromEnv } from './mail.js'
 import { mailServers } from './mail-tool.js'
+import { OsbornCapture, captureEnabled, setActiveCapture } from './osborn-capture.js'
+import { captureServers } from './osborn-capture-tool.js'
 import { FounderAnswers, frontendFounderClient, unreadItems, getFounderQueueNote, type FounderItem } from './founder-queue.js'
 import { newCanvasKey, secretMatches, withCanvasKey, canvasRouteAllowed, ttsLineSig } from './canvas-key.js'
 import httpProxy from 'http-proxy'
@@ -3756,7 +3758,10 @@ async function main() {
     } catch (err) { console.warn(`⚠️ Founder queue surfacing failed: ${(err as Error).message}`) }
   }
   setInterval(() => { void surfaceFounderQueue() }, 30_000).unref()
-  const hubTools = () => ({ ...dispatchServers(dispatchByName)(), ...founderServers(founderAnswers)(), ...mailServers(mailDrafts)() })
+  // #583: file an Osborn problem in Osborn's own repo without researching it (OSBORN_CAPTURE=on).
+  const osbornCapture = captureEnabled() ? new OsbornCapture({ frontendUrl: osbornFrontendUrl(), syncToken: () => process.env.OSBORN_SYNC_TOKEN }) : null
+  setActiveCapture(osbornCapture)
+  const hubTools = () => ({ ...dispatchServers(dispatchByName)(), ...founderServers(founderAnswers)(), ...mailServers(mailDrafts)(), ...(osbornCapture ? captureServers(osbornCapture)() : {}) })
 
   // Backlog loop (#462), opt-in: OSBORN_BACKLOG_LOOP=on AND approval mode allow-all (the user already let tools run
   // without asking; a dispatch is an MCP call, so ask / auto-review never get here). Sends the next item this process
@@ -8940,6 +8945,7 @@ async function main() {
   function takeVoiceCommand(text: string): boolean {
     mailDrafts.noteUserTurn(text)
     founderAnswers.noteUserTurn(text)  // #885: the confirm tool posts only after a yes that is the very next turn
+    osbornCapture?.noteUserTurn(text)
     if (takePhoneVoiceAction(text)) return true
     if (isFilingQuestion(text)) {
       void (currentSession as any)?.say?.(sayFiling(filingState(workingDir)))

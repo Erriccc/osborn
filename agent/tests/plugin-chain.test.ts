@@ -59,3 +59,27 @@ for (const role of ROLE_NAMES) {
 }
 rmSync(join(tmpdir(), `osborn-chain-${process.getuid!()}`, `${session}.json`), { force: true })
 console.log('plugin-chain ok')
+
+// tester finishing before the writer (parallel launch) is not owed again
+{
+  const s2 = `p${Date.now()}`
+  const r = (event: string, input: object, env: Record<string, string> = {}) =>
+    spawnSync('python3', ['-I', CHAIN, event], { input: JSON.stringify({ session_id: s2, ...input }), encoding: 'utf-8', env: { PATH: process.env.PATH, ...env } })
+  r('post-tool', { tool_input: { subagent_type: 'tester' } })
+  r('post-tool', { tool_input: { subagent_type: 'writer' } })
+  const st = r('stop', {})
+  assert.equal(st.status, 2)
+  assert.doesNotMatch(st.stderr, /tester/, 'tester already ran')
+}
+
+// OSBORN_CHAIN_DELEGATED removes steps CI runs
+{
+  const s3 = `d${Date.now()}`
+  const env = { OSBORN_CHAIN_DELEGATED: 'steward,reviewer' }
+  const r = (event: string, input: object) =>
+    spawnSync('python3', ['-I', CHAIN, event], { input: JSON.stringify({ session_id: s3, ...input }), encoding: 'utf-8', env: { PATH: process.env.PATH, ...env } })
+  assert.match(r('session-start', {}).stdout, /Delegated to CI here, do not run: reviewer, steward/)
+  r('post-tool', { tool_input: { subagent_type: 'writer' } })
+  r('post-tool', { tool_input: { subagent_type: 'tester' } })
+  assert.equal(r('stop', {}).status, 0, 'nothing owed once steward and reviewer are delegated')
+}
