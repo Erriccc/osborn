@@ -58,7 +58,7 @@ export async function POST(req: Request) {
     )
   }
 
-  // The bucket is private with per-user policies (migration 028): a signed-in
+  // The bucket is private with per-user policies (migration 030): a signed-in
   // caller writes under their own id, taken from the session and never from the
   // form. A caller with no session (the agent, curl) writes through the service
   // role under `guest/`, or is refused when this host has no service key.

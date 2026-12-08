@@ -38,7 +38,7 @@ export async function uploadFile(file: File, folder: string = 'uploads'): Promis
   }
 
   try {
-    // The bucket is private (migration 028): write as the signed-in user, under their id.
+    // The bucket is private (migration 030): write as the signed-in user, under their id.
     const session = createSupabaseBrowser()
     const user = await getBrowserUser(session)
     if (!user) return { success: false, error: 'Sign in to attach files' }
