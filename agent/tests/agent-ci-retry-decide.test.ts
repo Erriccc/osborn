@@ -110,7 +110,7 @@ assert.match(String(job.concurrency.group), /name == 'agent-review' && github\.e
 assert.match(String(job.concurrency.group), /conclusion == 'success' && 'wrapup-' \|\| ''/)
 // The progress rule's failed-check lookup names every retried check: the trigger list less the iOS builds (no retry) and
 // agent-review (looked up by its title).
-const looked = [...run.matchAll(/\.name == "([\w.-]+)"/g)].map((m) => m[1]).sort()
+const looked = [...new Set([...run.matchAll(/\.name == "([\w.-]+)"/g)].map((m) => m[1]))].sort()
 assert.deepEqual(looked, wf.on.workflow_run.workflows.filter((n: string) => !['ios-build', 'rn-ios-build', 'agent-review'].includes(n)).sort())
 
 // The workflow: the TS decision runs from the default branch's code with the repo token, before any App token, and

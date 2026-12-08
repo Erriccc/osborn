@@ -131,3 +131,25 @@ export async function fetchKnownIssues(
     return null
   }
 }
+
+/** Ask the frontend to open the `research` PR for one finding file (#621). `{action, url?}` on a clean reply, null on any failure. */
+export async function postResearchPr(
+  frontendUrl: string,
+  syncToken: string | undefined,
+  repo: string,
+  file: { path: string; title: string; content: string },
+  fetchFn: typeof fetch = fetch,
+  timeoutMs = FOLLOW_THROUGH_TIMEOUT_MS,
+  onFailure?: (detail: string) => void,
+): Promise<{ action: 'created' | 'updated' | 'held'; url?: string } | null> {
+  if (!syncToken || !frontendUrl || !repo) return null
+  try {
+    const r = await postToFrontend(fetchFn, `${frontendUrl}/api/follow-through/research`, syncToken, { repo, ...file }, timeoutMs)
+    const body: any = await r.json().catch(() => null)
+    if (r.status !== 200 || !['created', 'updated', 'held'].includes(body?.action)) { onFailure?.(refusalDetail(r.status, body)); return null }
+    return { action: body.action, ...(typeof body.url === 'string' ? { url: body.url } : {}) }
+  } catch (err) {
+    onFailure?.(`request failed: ${err instanceof Error ? err.message.slice(0, 80) : 'unknown'}`)
+    return null
+  }
+}
