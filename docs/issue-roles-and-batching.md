@@ -39,7 +39,7 @@ Proposed rules for sharing it across repos (#372):
 **Built**: reject means a finding, a failed check or an owner comment on the PR, and the answer is a new run on the same branch.
 
 - Findings are `BLOCKER`, `MAJOR` or `MINOR`. Every open one is copied into Not done verbatim; the PR stays a draft and says `Refs #N` until none is open.
-- A red check starts an automatic fix run (`agent-ci-retry.yml`), which continues while each run pushes a new commit. A run that pushes nothing stops and asks the owner.
+- A red check starts an automatic fix run, decided by the 5-minute ledger sweep (`planCi` in `scripts/issue-sweep.ts`, #1009; `agent-ci-retry.yml` no longer runs a job per check event), which continues while each run pushes a new commit. A run that pushes nothing stops and asks the owner.
 - A reviewer raises a SETTLED finding again only with new evidence. Rounds after the first review only the new commits. Two passes in a row raising the same findings stop the loop and put the disputed point to the owner as a "Question for owner:".
 - Open findings that are only MINOR do not block: the PR is pushed as a draft with them listed.
 - A PR idle 24h and in conflict is redone on fresh main (`Rework`).
