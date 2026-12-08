@@ -31,7 +31,7 @@ export interface FollowThroughResult {
   action: 'created' | 'skipped' | 'held' | 'error'
   url?: string
   /** `held`: why the server kept it off GitHub (#653). */
-  why?: 'security' | 'public'
+  why?: 'security' | 'public' | 'unjudged'
 }
 
 /** The route's results; `repo` is the project's linked repo as the server reports it (informational, logged only). */
@@ -40,7 +40,7 @@ export type FollowThroughResults = FollowThroughResult[] & { repo?: string }
 const KEY_RE = /^[0-9a-f]{12}$/
 const GITHUB_URL_RE = /^https:\/\/github\.com\//
 const ACTIONS = new Set(['created', 'skipped', 'held', 'error'])
-const WHYS = new Set(['security', 'public'])
+const WHYS = new Set(['security', 'public', 'unjudged'])
 const DETAIL_MAX = 200
 const FOLLOW_THROUGH_TIMEOUT_MS = 15_000
 

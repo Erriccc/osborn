@@ -33,7 +33,7 @@ const MAX_BODY = 32 * 1024
 // the rest come back as 'error' and stay open for the next flush.
 const ROUTE_BUDGET_MS = 9_000
 
-type Result = { key: string; action: 'created' | 'skipped' | 'held' | 'error'; url?: string; why?: 'security' | 'public' }
+type Result = { key: string; action: 'created' | 'skipped' | 'held' | 'error'; url?: string; why?: 'security' | 'public' | 'unjudged' }
 
 export async function POST(request: Request) {
   const token = bearerToken(request)
@@ -46,6 +46,7 @@ export async function POST(request: Request) {
   if (!validProjectId(projectId) || !Array.isArray(items) || items.length === 0 || items.length > MAX_ITEMS) {
     return NextResponse.json({ error: 'invalid request' }, { status: 400 })
   }
+  const started = Date.now() // the budget covers the account and repo checks and the classifier too
   const account = await authorizeAccount(token)
   if ('refusal' in account) return account.refusal
   const { userId } = account
@@ -57,7 +58,6 @@ export async function POST(request: Request) {
   const access = await authorizeRepo(repo)
   if ('refusal' in access) return access.refusal
   const { repoPrivate } = access
-  const started = Date.now()
 
   const cleaned = items.map(cleanItem).filter((it): it is FollowUpItem => it !== null)
   const why = new Map<string, 'security' | 'public'>()
@@ -79,7 +79,7 @@ export async function POST(request: Request) {
   let sent = 0
   for (const item of cleaned) {
     if (unjudged.has(item.key)) {
-      results.push({ key: item.key, action: 'error' })
+      results.push({ key: item.key, action: 'error', why: 'unjudged' })
       continue
     }
     const held = why.get(item.key)

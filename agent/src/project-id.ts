@@ -2,10 +2,11 @@
  * project-id.ts — the id a project's server-side repo link is stored under (#653).
  *
  * `git:<owner/repo>` (lowercased) when the folder has a github.com origin, else `dir:<16 hex>` of the folder's
- * resolved absolute path. The frontend checks the same shape (`PROJECT_ID_RE` in frontend/src/lib/project-repo.ts).
+ * real absolute path (symlinks followed, so two paths to one folder share an id). The frontend checks the same shape (`PROJECT_ID_RE` in frontend/src/lib/project-repo.ts).
  * Cached per cwd for the process (the origin read is a git call).
  */
 import { createHash } from 'node:crypto'
+import { realpathSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { repoFromCwd } from './loops-ledger.js'
 
@@ -15,7 +16,11 @@ export function projectIdFor(cwd: string): string {
   const hit = byCwd.get(cwd)
   if (hit) return hit
   const repo = repoFromCwd(cwd)
-  const id = repo ? `git:${repo.toLowerCase()}` : `dir:${createHash('sha256').update(resolve(cwd)).digest('hex').slice(0, 16)}`
+  const id = repo ? `git:${repo.toLowerCase()}` : `dir:${createHash('sha256').update(realDir(cwd)).digest('hex').slice(0, 16)}`
   byCwd.set(cwd, id)
   return id
+}
+
+function realDir(cwd: string): string {
+  try { return realpathSync(cwd) } catch { return resolve(cwd) }
 }

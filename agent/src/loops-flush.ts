@@ -185,6 +185,8 @@ export async function flushSession(sessionId: string, cwd: string, deps: FlushDe
       if (results === 'needs-link') { needsLink.push(projectId); outcomes.push({ projectId, status: 'needs-link', filed: 0 }); continue }
       if (results === 'error') { outcomes.push({ projectId, status: 'error', filed: 0, ...(detail ? { detail } : {}) }); continue }
       let filed = 0
+      const unjudgedN = results.filter((r) => r.action === 'error' && r.why === 'unjudged').length
+      if (unjudgedN) detail = `${unjudgedN} item${unjudgedN === 1 ? '' : 's'} not screened (the security check gave no verdict); nothing posted, the next flush asks again`
       for (const r of results) {
         const id = byKey.get(r.key)
         if (!id) continue
@@ -199,7 +201,7 @@ export async function flushSession(sessionId: string, cwd: string, deps: FlushDe
         // Items the filer merged into this one are covered by its issue.
         for (const [from, into] of merged) if (into === r.key) appendLoopRecord(sessionId, cwd, { kind: 'filed', id: from, url: r.url, projectId })
       }
-      outcomes.push({ projectId, status: 'done', filed, ...(results.repo ? { repo: results.repo } : {}) })
+      outcomes.push({ projectId, status: 'done', filed, ...(results.repo ? { repo: results.repo } : {}), ...(unjudgedN && detail ? { detail } : {}) })
     }
     if (cap) addFiledToday(created, deps.now)
 

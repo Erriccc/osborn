@@ -8970,11 +8970,14 @@ async function main() {
 
   // Told once per process: the server kept security-sounding items off GitHub (#653). They stay local items.
   const heldTold = new Set<string>()
+  let heldScanAt = 0
   function tellHeldOnce(): void {
     try {
       if (!hubQuiet() || inPhoneRoom()) return
       const dir = workingDir
       if (projectModeOf(dir) !== 'public') return  // an incognito project never files, so nothing is held (and no ledger reads)
+      if (Date.now() - heldScanAt < 60_000) return  // the ledgers are files: read them once a minute, not every tick
+      heldScanAt = Date.now()
       // The last day only, so a restart does not repeat an old notice forever.
       const after = new Date(Date.now() - 24 * 60 * 60_000).toISOString()
       const fresh = new Set<string>()
