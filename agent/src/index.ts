@@ -7770,7 +7770,7 @@ async function main() {
           await sendToFrontend({ type: 'approval_mode', mode: approvalMode, error: 'Another device controls this session' }, participant.identity)
         }
         if (data.type === 'attention_suggest' && participant?.identity) {
-          await sendToFrontend({ type: 'attention_cards', ok: false, author: [], review: [], notes: ['Another device controls this session'] }, participant.identity)
+          await sendToFrontend({ type: 'attention_cards', ok: false, author: [], review: [], notes: ['Another device controls this session'], id: data.id }, participant.identity)
         }
         return
       }
@@ -8112,7 +8112,7 @@ async function main() {
       else if (data.type === 'attention_suggest') {
         // Attention funding (#575): only when the streamer asks, never on a timer. The card
         // answers with the text it was sent matched to open issues that need help.
-        const cards = (r: Record<string, unknown>) => sendToFrontend({ type: 'attention_cards', ok: false, author: [], review: [], notes: [], ...r }, opts.sender)
+        const cards = (r: Record<string, unknown>) => sendToFrontend({ type: 'attention_cards', ok: false, author: [], review: [], notes: [], id: data.id, ...r }, opts.sender)
         try {
           const topic = typeof data.topic === 'string' ? data.topic.trim().slice(0, 200) : ''
           const talk = typeof data.text === 'string' ? data.text.slice(0, 4000) : ''

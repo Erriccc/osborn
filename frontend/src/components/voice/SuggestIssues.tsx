@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from 'react'
 import { HEADER_TAP_TARGET } from '../LogsDrawer'
+import { CHIP_CLASS } from './ApprovalPicker'
+import { usePanelExclusive, useViewportClamp } from './shared'
 
 // "Suggest issues" (#575): the streamer picks the moment; the agent matches the recent talk to open
 // issues and PRs that need help. Modelled on the Activity row's mode chips (ApprovalPicker) with a small
@@ -10,18 +12,6 @@ import { HEADER_TAP_TARGET } from '../LogsDrawer'
 // Mirrors AttentionMatch / AttentionResult in agent/src/attention-match.ts (the frontend cannot import the agent).
 export interface AttentionMatch { repo: string; number: number; title: string; evidence: string; topic: string }
 export interface AttentionCards { ok: boolean; author: AttentionMatch[]; review: AttentionMatch[]; notes: string[] }
-
-/** The user's last turns joined into the text sent for matching (the agent keeps none). */
-export function recentTalk(messages: { role: string; content: string }[], maxChars = 4000, maxTurns = 20): string {
-  const turns = messages.filter((m) => m.role === 'user' && m.content.trim()).slice(-maxTurns).map((m) => m.content.trim())
-  let out = ''
-  for (let i = turns.length - 1; i >= 0; i--) {
-    const next = out ? `${turns[i]}\n${out}` : turns[i]
-    if (next.length > maxChars) break
-    out = next
-  }
-  return out || (turns.length ? turns[turns.length - 1].slice(-maxChars) : '')
-}
 
 function Group({ title, items }: { title: string; items: AttentionMatch[] }) {
   if (!items.length) return null
@@ -45,6 +35,8 @@ function Group({ title, items }: { title: string; items: AttentionMatch[] }) {
 export function SuggestIssues({ onAsk, cards, busy, defaultOpen = false }: { onAsk: (topic: string) => void; cards: AttentionCards | null; busy: boolean; defaultOpen?: boolean }) {
   const [open, setOpen] = useState(defaultOpen)
   const [topic, setTopic] = useState('')
+  usePanelExclusive('suggest-issues', open, setOpen)
+  const popRef = useViewportClamp(open)
   useEffect(() => {
     if (!open) return
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
@@ -61,10 +53,11 @@ export function SuggestIssues({ onAsk, cards, busy, defaultOpen = false }: { onA
         title="Match what you said to open issues that need help. Runs only when you ask"
         className={`${HEADER_TAP_TARGET} flex items-center`}
       >
-        <span className="rounded-full border border-gray-700/60 bg-gray-800/60 px-2.5 py-1 text-[11px] font-medium whitespace-nowrap text-gray-200">Suggest issues</span>
+        <span className={`rounded-full border px-2.5 py-1 text-[11px] font-medium whitespace-nowrap ${CHIP_CLASS}`}>Suggest issues</span>
       </button>
+      {open && <div className="fixed inset-0 z-20" onClick={() => setOpen(false)} aria-hidden="true" />}
       {open && (
-        <div role="dialog" aria-label="Suggest issues" className="absolute bottom-full right-0 mb-1 z-30 w-72 max-w-[calc(100vw-1.5rem)] rounded-lg border border-gray-700/60 bg-gray-900 p-3 shadow-xl">
+        <div ref={popRef} role="dialog" aria-label="Suggest issues" className="absolute bottom-full right-0 mb-1 z-30 w-72 max-w-[calc(100vw-1.5rem)] rounded-lg border border-gray-700/60 bg-gray-900 p-3 shadow-xl">
           <form
             className="flex gap-1.5"
             onSubmit={(e) => { e.preventDefault(); if (topic.trim() && !busy) onAsk(topic.trim()) }}

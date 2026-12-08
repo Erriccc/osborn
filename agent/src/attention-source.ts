@@ -1,5 +1,5 @@
 // Attention funding (#575): the I/O around the pure matcher in attention-match.ts. Live candidates read
-// from GitHub (state read now, never cached), the maintainer opt-out list, and the card text. Nothing
+// from GitHub (state read now, never cached) and the maintainer opt-out list. Nothing
 // here keeps what was said, posts or speaks on its own: the streamer asks (`suggestFromTalk`, with the
 // text to match).
 import { mkdirSync, readFileSync } from 'node:fs'

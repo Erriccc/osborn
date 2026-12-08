@@ -14,6 +14,9 @@ const APPROVAL_MODES: { value: ApprovalMode; label: string; hint: string }[] = [
   { value: 'allow-all', label: 'Allow all', hint: 'Approve every tool action, in the app and on phone calls, until you switch back' },
 ]
 
+/** The chip colours of a mode that is not the warned one; shared with SuggestIssues. */
+export const CHIP_CLASS = 'border-gray-700/60 bg-gray-800/60 text-gray-200'
+
 // A mode chip over a transparent native select. The select fills the 44pt chip and keeps 16px text, so iOS
 // opens its picker without zooming; `warn` is the mode shown in amber. Shared with PrivacyPicker.
 export function ModeChip<T extends string>({ modes, mode, onChange, name, warn, icon, className = '' }: {
@@ -22,7 +25,7 @@ export function ModeChip<T extends string>({ modes, mode, onChange, name, warn, 
   const current = modes.find((m) => m.value === mode) ?? modes[0]
   return (
     <label className={`group ${className} relative shrink-0 flex items-center ${HEADER_TAP_TARGET}`} title={current.hint}>
-      <span aria-hidden="true" className={`pointer-events-none flex items-center gap-1 rounded-full border group-has-[:focus-visible]:ring-2 group-has-[:focus-visible]:ring-amber-400/60 px-2.5 py-1 text-[11px] font-medium whitespace-nowrap ${mode === warn ? 'border-amber-500/60 bg-amber-500/15 text-amber-300' : 'border-gray-700/60 bg-gray-800/60 text-gray-200'}`}>
+      <span aria-hidden="true" className={`pointer-events-none flex items-center gap-1 rounded-full border group-has-[:focus-visible]:ring-2 group-has-[:focus-visible]:ring-amber-400/60 px-2.5 py-1 text-[11px] font-medium whitespace-nowrap ${mode === warn ? 'border-amber-500/60 bg-amber-500/15 text-amber-300' : CHIP_CLASS}`}>
         {icon}
         {current.label}
         <svg className="w-3 h-3 shrink-0 opacity-70" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" /></svg>
