@@ -431,19 +431,19 @@ for (const item of ['wire the API', 'tests', 'agent-review did not run', 'checks
   assert.equal(epicOf({ body: 'Fixes #5' }), null)
   const r1 = relatedOf(301, { openPrs: ps, items: its, files })
   assert.deepEqual(r1, { issues: [201], epic: 200, siblings: [302, 303], sameFiles: [{ pr: 302, files: ['a.ts'] }, { pr: 303, files: ['a.ts'] }], unread: [] })
-  assert.equal(relatedLine(r1), 'Related: issues #201; epic #200; sibling PRs #302, #303; same files as #302 (`a.ts`), #303 (`a.ts`).')
+  assert.equal(relatedLine(r1), 'Related: issues #201; epic #200; sibling PRs `#302`, `#303`; same files as `#302` (`a.ts`), `#303` (`a.ts`).')
   assert.equal(relatedLine(relatedOf(304, { openPrs: ps, items: its, files })), 'Related: issues #998.', 'a lockfile or the changelog is not a shared file')
   assert.equal(relatedLine(relatedOf(999, { openPrs: ps })), '', 'an unknown PR is connected to nothing')
   assert.equal(relatedOf(301, { openPrs: [ps[0], pr(305, { head: { ref: 'auto/201-b', sha: 's305' } })], items: its }).siblings[0], 305, 'two PRs on one issue are siblings')
   const mo = mergeOrder({ openPrs: ps, items: its, files, checks: { s301: green } })
   const notes = planNotes(mo, {})
-  assert.match(notes.find((n) => n.pr === 301)!.body, /\n\nWhy here: [^\n]*\n\nRelated: issues #201; epic #200; sibling PRs #302, #303; same files as/)
+  assert.match(notes.find((n) => n.pr === 301)!.body, /\n\nWhy here: [^\n]*\n\nRelated: issues #201; epic #200; sibling PRs `#302`, `#303`; same files as/)
   assert.deepEqual(planNotes(mo, { 301: [{ id: 9, user: { login: 'github-actions[bot]' }, body: notes.find((n) => n.pr === 301)!.body, created_at: d(1) }] }).map((n) => n.pr).includes(301), false, 'same related line: no write')
   const unread = planNotes(mergeOrder({ openPrs: ps, items: its, files: {}, checks: { s301: green } }), { 301: [{ id: 9, user: { login: 'github-actions[bot]' }, body: notes.find((n) => n.pr === 301)!.body, created_at: d(1) }] })
   assert.equal(unread.some((n) => n.pr === 301), false, 'unread file lists leave a note that names shared files as it is')
   const prior301 = [{ id: 9, user: { login: 'github-actions[bot]' }, body: notes.find((n) => n.pr === 301)!.body, created_at: d(1) }]
   const moved = planNotes(mergeOrder({ openPrs: ps, items: its, files: {}, checks: {} }), { 301: prior301 }).find((n) => n.pr === 301)!
-  assert.match(moved.body, /Related: issues #201; epic #200; sibling PRs #302, #303; same files as #302 \(`a\.ts`\), #303 \(`a\.ts`\)\./, 'the old Related line is kept')
+  assert.match(moved.body, /Related: issues #201; epic #200; sibling PRs `#302`, `#303`; same files as `#302` \(`a\.ts`\), `#303` \(`a\.ts`\)\./, 'the old Related line is kept')
   assert.notEqual(moved.body, prior301[0].body, 'the rest of the note is still rewritten')
   // One unread list only keeps that PR's entry; the others and the rest of the line are rebuilt.
   const part = { ...files, 303: undefined as any }
@@ -452,8 +452,9 @@ for (const item of ['wire the API', 'tests', 'agent-review did not run', 'checks
   const e301 = mo2.find((x) => x.number === 301)
   assert.deepEqual(e301.related.unread, [303])
   const part301 = planNotes(mo2, { 301: prior301 }).find((n) => n.pr === 301)!
-  assert.match(part301.body, /same files as #303 \(`a\.ts`\)\./, 'the unread PR keeps its old entry; #302 no longer shares a file')
-  assert.equal(relatedLine({ issues: [], epic: null, siblings: [], unread: [], sameFiles: [{ pr: 302, files: ['a', 'b', 'c', 'd'] }] }), 'Related: same files as #302 (`a`, `b` and 2 more).')
+  assert.match(part301.body, /same files as `#303` \(`a\.ts`\)\./, 'the unread PR keeps its old entry; #302 no longer shares a file')
+  assert.match(relatedLine({ issues: [], epic: null, siblings: [], unread: [], sameFiles: [{ pr: 304, files: ['m/(tabs)/i.tsx'] }] }).replace(/^.*?same files as /, ''), /^`#304` \(`m\/\(tabs\)\/i\.tsx`\)\.$/)
+  assert.equal(relatedLine({ issues: [], epic: null, siblings: [], unread: [], sameFiles: [{ pr: 302, files: ['a', 'b', 'c', 'd'] }] }), 'Related: same files as `#302` (`a`, `b` and 2 more).')
   // Ledger: waiting rows group under their epic with the epic's other open PRs.
   const cm = { 201: [c('github-actions[bot]', 'Question for owner: which?', 3)], 202: [c('github-actions[bot]', 'Question for owner: and this?', 2)] }
   const lw = ledger({ items: its, openPrs: ps, comments: cm, checks: { s301: green }, files })

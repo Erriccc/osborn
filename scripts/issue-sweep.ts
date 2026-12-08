@@ -278,7 +278,7 @@ export function planNotes(order: any[], comments: Record<number, any[]>) {
       .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))[0]
     // A PR whose file list was not read says nothing about shared files: the note keeps its old "same files" entry for it, the rest is rebuilt.
     const old = e.related?.unread?.length ? /^Related: .*?same files as .*$/m.exec(String(prior?.body))?.[0].replace(/^.*?same files as /, '') ?? '' : ''
-    const kept = [...old.matchAll(/#(\d+) \([^)]*\)/g)].map((m) => ({ pr: +m[1], text: m[0] })).filter((x) => e.related.unread.includes(x.pr) && !e.related.sameFiles.some((y) => y.pr === x.pr))
+    const kept = [...old.matchAll(/`#(\d+)` \((?:`[^`]*`|, | and \d+ more)*\)/g)].map((m) => ({ pr: +m[1], text: m[0] })).filter((x) => e.related.unread.includes(x.pr) && !e.related.sameFiles.some((y) => y.pr === x.pr))
     const body = mergeNote(e, kept)
     if (!prior) plan.push({ pr: e.number, action: 'create', body })
     else if (prior.body !== body) plan.push({ pr: e.number, action: 'update', id: prior.id, body })
@@ -332,6 +332,8 @@ export const closeNow = (close: any[] = [], leftovers: any[] = [], order: any[] 
 const RELATED_KEYS = `${ISSUE_KEYS}|${EPIC_KEYS}|${DEPENDS_KEYS}|found while working on`
 /** The epic an issue or PR belongs to: `Part of|Parent|Epic|Child of #E` in its body. */
 export const epicOf = (x: { body?: string } | undefined): number | null => targets(x?.body ?? '', EPIC_KEYS)[0] ?? null
+/** Open same-repo PRs on epic `e`, except `skip`. */
+const prsOnEpic = (e: number, openPrs: any[], items: any[], skip = -1) => openPrs.filter((q) => q.number !== skip && sameRepo(q) && prEpic(q, items) === e)
 /** A PR's epic: its own body, else its issue's. */
 const prEpic = (p: any, items: any[]) => { const i = linkedIssue(p); return epicOf(p) ?? (i ? epicOf(items.find((x) => x.number === i)) : null) }
 /** Lockfiles and the changelog change in nearly every PR: sharing them says nothing. */
@@ -344,7 +346,8 @@ export function relatedOf(n: number, { openPrs = [] as any[], items = [] as any[
   const issue = linkedIssue(p), epic = prEpic(p, items)
   const issues = [...new Set([...targets(p.body ?? '', RELATED_KEYS), ...(issue ? [issue] : []), ...closes])].filter((x) => x !== n && x !== epic && !prNums.has(x)).sort((a, b) => a - b)
   const others = openPrs.filter((q) => q.number !== n && sameRepo(q))
-  const siblings = others.filter((q) => (epic && prEpic(q, items) === epic) || (!!issue && linkedIssue(q) === issue)).map((q) => q.number).sort((a, b) => a - b)
+  const onEpic = new Set(epic ? prsOnEpic(epic, openPrs, items, n).map((q) => q.number) : [])
+  const siblings = others.filter((q) => onEpic.has(q.number) || (!!issue && linkedIssue(q) === issue)).map((q) => q.number).sort((a, b) => a - b)
   const mine = new Set((files[n] ?? []).filter((f) => !SHARED_NOISE.test(f)))
   const sameFiles = others.map((q) => ({ pr: q.number, files: (files[q.number] ?? []).filter((f) => mine.has(f)).sort() })).filter((x) => x.files.length).sort((a, b) => a.pr - b.pr)
   // PRs whose shared files are unknown: every other PR when this one's list is unread, else only those whose own list is.
@@ -353,11 +356,11 @@ export function relatedOf(n: number, { openPrs = [] as any[], items = [] as any[
 }
 /** One line for the merge-order note; '' when the PR is connected to nothing. */
 export function relatedLine(r: ReturnType<typeof relatedOf>, carried: { pr: number; text: string }[] = []): string {
-  const same = [...r.sameFiles.map((x) => ({ pr: x.pr, text: `#${x.pr} (${more(x.files.map((f) => `\`${f}\``), 2)})` })), ...carried].sort((a, b) => a.pr - b.pr)
+  const same = [...r.sameFiles.map((x) => ({ pr: x.pr, text: `\`#${x.pr}\` (${more(x.files.map((f) => `\`${f}\``), 2)})` })), ...carried].sort((a, b) => a.pr - b.pr)
   const parts = [
     r.issues.length ? `issues ${more(r.issues.map((x) => `#${x}`))}` : '',
     r.epic ? `epic #${r.epic}` : '',
-    r.siblings.length ? `sibling PRs ${more(r.siblings.map((x) => `#${x}`))}` : '',
+    r.siblings.length ? `sibling PRs ${more(r.siblings.map((x) => `\`#${x}\``))}` : '',
     same.length ? `same files as ${more(same.map((x) => x.text), 4)}` : '',
   ].filter(Boolean)
   return parts.length ? `Related: ${parts.join('; ')}.` : ''
@@ -416,7 +419,7 @@ export function ledger({ items, openPrs = [] as any[], mergedPrs = [] as any[], 
     const item = live.find((x) => x.number === w.number)
     w.epic = epicOf(item) ?? null
     w.epicTitle = w.epic ? (items.find((x) => x.number === w.epic)?.title ?? '') : ''
-    w.sameEpic = w.epic ? openPrs.filter((p) => p.number !== w.number && sameRepo(p) && prEpic(p, items) === w.epic && !w.unlocks.prs.includes(p.number)).map((p) => p.number).sort((a, b) => a - b) : []
+    w.sameEpic = w.epic ? prsOnEpic(w.epic, openPrs, items, w.number).filter((p) => !w.unlocks.prs.includes(p.number)).map((p) => p.number).sort((a, b) => a - b) : []
   }
   waiting.sort(byUnlock)
   // Two-way (#783): the PR's note carries the open questions on its related issues (built from the rows above, no extra reads); the issue's row carries each PR's status (renderLedger).
@@ -1011,7 +1014,8 @@ else if (isMain) try {
     for (const p of openPrs) if (sameRepo(p)) {
       const g = facts?.get(p.number)?.files
       const fs = g ?? (facts?.has(p.number) || paused || !facts ? null : tryGh(() => gh(`repos/${REPO}/pulls/${p.number}/files?per_page=100`), null)?.map((f) => f.filename))
-      if (fs) files[p.number] = fs
+      const ok = fs && fs.length < 100 ? fs : null
+      if (ok) files[p.number] = ok
     }
     const l: any = ledger({ items, openPrs, mergedPrs: prs, comments, checks, closing: closingRefs('OPEN'), skip, decided: decidedByDocs(docs), files })
     const closing = closingRefs()
