@@ -5,7 +5,7 @@ import { readFileSync, readdirSync, existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { NAMED_AGENTS } from '../src/claude-llm.js'
-import { coreRole, roleOf, isRole, parseFrontMatter } from '../src/agent-store.js'
+import { coreRole, roleOf, isRole, parseFrontMatter, pluginKeyed } from '../src/agent-store.js'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const agentsDir = join(root, 'plugin/agents')
@@ -44,11 +44,18 @@ for (const f of readdirSync(prompts).filter((f) => /^chain-after-.*\.md$/.test(f
 }
 const shape = readFileSync(join(prompts, 'turn-shape-reminder.md'), 'utf-8')
 const st = /subagent_type='([^)]*?)'\|?, run_in_background/.exec(shape)?.[0] ?? ''
-for (const m of st.matchAll(/'([a-z]+)'/g)) named.add(m[1])
+for (const m of st.matchAll(/'(?:osborn:)?([a-z]+)'/g)) named.add(m[1])
+for (const n of ['researcher', 'reasoner', 'planner', 'writer', 'tester', 'steward', 'reviewer']) assert.ok(st.includes(`'osborn:${n}'`), `Task subagent_type names osborn:${n}`)
 for (const n of ['researcher', 'reasoner', 'planner', 'writer', 'tester', 'steward', 'reviewer']) assert.ok(named.has(n), `${n} is named in the prompts`)
 for (const n of named) {
   if (n === 'task' || n === 'run_in_background') continue
   if (!/^(researcher|reasoner|planner|writer|tester|steward|reviewer)$/.test(n)) continue
   assert.ok(coreRole(`osborn:${n}`, NAMED_AGENTS as any), `osborn:${n} exists`)
 }
+// The SDK `agents` roster: built-ins under osborn:<name>, user agents untouched, nothing mutated.
+const roster = { writer: { model: 'haiku' }, mine: { model: 'opus' } }
+const keyed = pluginKeyed(roster, NAMED_AGENTS as any)
+assert.deepEqual(Object.keys(keyed).sort(), ['mine', 'osborn:writer'])
+assert.deepEqual(Object.keys(roster).sort(), ['mine', 'writer'])
+assert.deepEqual(Object.keys(pluginKeyed(keyed, NAMED_AGENTS as any)).sort(), ['mine', 'osborn:writer'], 'idempotent')
 console.log('plugin-agents: all assertions passed')

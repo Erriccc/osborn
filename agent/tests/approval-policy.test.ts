@@ -45,6 +45,7 @@ t('phone prompt names the action in plain words and the three keys (#363)', () =
   assert.equal(speakablePermission('WebFetch', { url: 'https://docs.example.com/a?b=1' }), 'fetch a page from docs.example.com')
   assert.equal(speakablePermission('WebFetch', { url: 'not a url' }), 'fetch a web page')
   assert.equal(speakablePermission('Task', { subagent_type: 'researcher' }), 'start the researcher agent')
+  assert.equal(speakablePermission('Task', { subagent_type: 'osborn:researcher' }), 'start the researcher agent')
   assert.equal(speakablePermission('mcp__github__create_issue', {}), 'use create issue from github')
   assert.equal(speakablePermission('Bash', { command: 'a b c d e f g h i j' }), 'run the command a b c d e f g h and so on')
   assert.equal(speakablePermission('SomeTool', {}), 'use the SomeTool tool')
