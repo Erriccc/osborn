@@ -7,19 +7,22 @@ name: backlog-ledger
 # merged PRs' `Live check:` lines on the hosted browser engine
 # (scripts/post-merge-check.ts). No model call; it never labels issues, and
 # closes an issue only when every Live check of a PR saying "Closes on proof: #N"
-# passed. The hourly run also lists Close? candidates and handles agent PRs idle
+# passed. The scheduled run (every 5 minutes) also lists Close? candidates and handles agent PRs idle
 # for 24h (planStale in scripts/issue-sweep.ts): the stale-act job restarts or
 # reworks them through the issue agent, updates the queue head from main, and
-# closes an agent PR once its rework PR supersedes it. The token cannot pin: the
-# owner pins the issue once.
+# closes an agent PR once its rework PR supersedes it. The merge loop (#999,
+# OSBORN_MERGE_LOOP=on) sends one conflicting agent PR per pass a merge-main run
+# (once per head, never while its run is in flight) and renumbers clashing
+# migrations. The token cannot pin: the owner pins the issue once.
 on:
   pull_request:
     types: [closed]
   # #783: refresh as soon as the owner comments, or a "Question for owner:" is posted, so a decision shows its effect in the ledger at once (not an hour later).
   issue_comment:
     types: [created]
+  # Conflict handling runs each sweep (owner priority): every 5 minutes. Only the ledger and stale-act jobs run on it.
   schedule:
-    - cron: '17 * * * *'
+    - cron: '*/5 * * * *'
   workflow_dispatch:
   deployment_status:
 
@@ -61,7 +64,7 @@ jobs:
        github.event.pull_request.head.repo.full_name == github.repository)
     # One sweep per 5-minute window (#980): a running sweep is never cancelled (its calls are spent), one newer run waits
     # behind it and replaces any other waiting one, so pushes, comments and merges inside a window share the next sweep.
-    # The hourly and the merge-triggered run go through the same group and window.
+    # The scheduled and the merge-triggered run go through the same group.
     concurrency:
       group: backlog-ledger
       cancel-in-progress: false
@@ -79,7 +82,9 @@ jobs:
     steps:
       # Batching (#980): wait for the next 5-minute boundary, so triggers inside one window make at most two passes. The group
       # (cancel-in-progress: false) holds this run and one newer pending run; the rest are cancelled before they read anything.
+      # A scheduled run already starts on a boundary: it does not wait (a wait would hold a runner most of every 5 minutes).
       - name: Wait for the next 5-minute window
+        if: github.event_name != 'schedule'
         run: sleep $((300 - $(date +%s) % 300))
       - uses: actions/checkout@v7
         with:
@@ -95,7 +100,7 @@ jobs:
           path: ${{ runner.temp }}/etags
           key: ledger-etags-${{ github.run_id }}
           restore-keys: ledger-etags-
-      # Stale PR actions only on the hourly or manual run; a merge-triggered run keeps the marker.
+      # Stale PR and merge-loop actions only on the scheduled or manual run; a merge-triggered run keeps the markers.
       - name: Rewrite the Backlog ledger issue
         id: ledger
         env:
@@ -103,6 +108,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPO: ${{ github.repository }}
           OWNER: Erriccc
+          # issue-agent.yml has the merge-main mode the merge loop dispatches (scripts/issue-sweep.ts plans it only with this on).
+          OSBORN_MERGE_LOOP: 'on'
           ACT: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '--act' || '' }}
         run: |
           export STALE_ACTIONS="$RUNNER_TEMP/stale-actions.txt"
@@ -127,7 +134,9 @@ jobs:
   # update = PUT update-branch pinned to the head sha (anything but 202 there is
   # reworked, n being that rework's attempt; a conflict is not assumed from the
   # status), supersede = close the reworked PR if its head is still sha, n being
-  # its new PR. issue-agent.yml's target job re-checks that
+  # its new PR, merge-main = a merge-main run (merge main in, resolve the
+  # conflicts), renumber = a merge-main run that renumbers a clashing migration
+  # to n. issue-agent.yml's target job re-checks that
   # a dispatched PR is open and still at that sha.
   stale-act:
     needs: ledger
@@ -148,7 +157,7 @@ jobs:
           permission-actions: write
           permission-contents: write
           permission-pull-requests: write
-      - name: Restart, rework, update or close stale agent PRs
+      - name: Restart, rework, update, merge main into or close agent PRs
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
@@ -178,6 +187,10 @@ jobs:
                 code=$(head -n 1 <<< "$out" | awk '{print $2}')
                 if [ "$code" = 202 ]; then echo "PR #$pr: updated from $DEFAULT_BRANCH."
                 else echo "PR #$pr: update-branch answered ${code:-nothing}, so it is reworked."; stagger; dispatch rework "$pr" "$sha" "$n" "Could not update from main (HTTP ${code:-none}): redo on fresh main"; fi ;;
+              # #999: this PR conflicts with main: the agent merges main in (a merge, never a rebase or force push) and keeps both sides' intent.
+              merge-main) stagger; dispatch merge-main "$pr" "$sha" "$n" "Merge main: this PR conflicts with main" ;;
+              # #999: the PR adds a migration whose number is already on main or in an earlier PR in the merge order.
+              renumber) stagger; dispatch merge-main "$pr" "$sha" "$n" "Merge main: renumber the migration to $n" ;;
               *) echo "Unknown action: $action"; failed=1 ;;
             esac
           done <<< "$STALE"
@@ -211,6 +224,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPO: ${{ github.repository }}
           OSBORN_ENGINE_TOKEN: ${{ secrets.OSBORN_ENGINE_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           SHA: ${{ github.event.deployment.sha }}
         run: |
           if [ -n "$OSBORN_ENGINE_TOKEN" ]; then echo "::add-mask::$OSBORN_ENGINE_TOKEN"; fi
