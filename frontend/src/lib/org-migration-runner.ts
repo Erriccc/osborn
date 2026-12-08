@@ -13,7 +13,7 @@
 import { CutoverRefusal, commitCutover, makeBackup, resolveDstApp, restoreBackup, type CommitResult, type CutoverStore, type NameMap } from './org-migration'
 import { deleteOldGate } from './org-migration-steps'
 import {
-  DEFAULT_OPTS, enumerateFleet, pullData, replicateApp,
+  DEFAULT_OPTS, DORMANT_REASON, enumerateFleet, pullData, replicateApp,
   type MigrationDeps, type MigrationOpts, type MigrationTokens, type PullResult,
 } from './org-migration-fleet'
 
@@ -28,8 +28,8 @@ export interface RunnerOptions {
   /** Gates the owner has approved for this run. */
   approved: ReadonlySet<GatedStep>
   notify: (n: RunnerNotice) => Promise<void>
-  /** Cutover: only used once both gates are approved. */
-  cutover: { store: CutoverStore; secret: string; deployLive?: Parameters<typeof commitCutover>[0]['deployLive']; namemap?: NameMap; sleep?: (ms: number) => Promise<void> }
+  /** Cutover: only used once both gates are approved. deployLive is required: the cutover refuses to flip rows before the new deploy serves. */
+  cutover: { store: CutoverStore; secret: string; deployLive: Parameters<typeof commitCutover>[0]['deployLive']; namemap?: NameMap; sleep?: (ms: number) => Promise<void> }
   opts?: MigrationOpts
   /** Only these source apps (default: the whole fleet). */
   only?: string[]
@@ -65,8 +65,10 @@ export async function runMigration(o: RunnerOptions): Promise<RunnerResult> {
     // newer data: a dispatch that finds a flipped row stops here (restore the backup first to redo the flip).
     const nm = o.cutover.namemap ?? {}
     const planned = new Set(fleet.map((f) => resolveDstApp(f.app, nm, opts.suffix)).filter((d): d is string => !!d && !fleet.some((f) => f.app === d)))
-    const flipped = (await o.cutover.store.listInstances()).filter((r) => r.sandbox_id && planned.has(r.sandbox_id))
-    if (flipped.length) return fail('enumerate', `${flipped.length} instance row(s) already point at the new org, so the cutover has run; not replicating or pulling again, which would overwrite the new machines' data`)
+    // The rows are read before replicating and pulling: the new deploy may clear a row whose machine it cannot find, and the backup must still hold it.
+    const [rows0, pool0] = [await o.cutover.store.listInstances(), await o.cutover.store.listPool()]
+    const flipped = rows0.filter((r) => r.sandbox_id && planned.has(r.sandbox_id)).length + pool0.filter((r) => planned.has(r.app_name)).length
+    if (flipped) return fail('enumerate', `${flipped} row(s) already point at the new org, so the cutover has run; not replicating or pulling again, which would overwrite the new machines' data`)
 
     step = 'replicate'
     const pairs: Pair[] = []
@@ -81,7 +83,11 @@ export async function runMigration(o: RunnerOptions): Promise<RunnerResult> {
     for (const p of pairs) pulls.push(await pullData(o.deps, o.tokens, p.src, p.dst))
     const failed = pulls.filter((p) => p.status === 'failed')
     if (failed.length) return fail('pull', `pull failed for ${failed.map((p) => `${p.src} (${p.reason})`).join(', ')}`)
-    const dormant = pulls.filter((p) => p.status === 'skipped')
+    const skipped = pulls.filter((p) => p.status === 'skipped')
+    // A source or destination that did not wake, or a bad sync token, is not dormant: its data would be left behind.
+    const unpulled = skipped.filter((p) => p.reason !== DORMANT_REASON)
+    if (unpulled.length) return fail('pull', `not pulled: ${unpulled.map((p) => `${p.src} (${p.reason})`).join(', ')}`)
+    const dormant = skipped
     await say('progress', `Pulled ${pulls.length - dormant.length}; skipped ${dormant.length} dormant (they self-heal).`)
 
     step = 'verify'
@@ -105,14 +111,13 @@ export async function runMigration(o: RunnerOptions): Promise<RunnerResult> {
       listInstances: async () => (await o.cutover.store.listInstances()).filter((r) => r.sandbox_id && mine.has(r.sandbox_id)),
       listPool: async () => (await o.cutover.store.listPool()).filter((r) => mine.has(r.app_name)),
     }
-    const backup = makeBackup(await store.listInstances(), await store.listPool(), secret, o.now?.())
+    // From the rows read before the pull, so a row cleared since is still backed up; commitCutover refuses if the table has moved on.
+    const backup = makeBackup(rows0.filter((r) => r.sandbox_id && mine.has(r.sandbox_id)), pool0.filter((r) => mine.has(r.app_name)), secret, o.now?.())
     const namemap: NameMap = {}
     for (const p of pairs) { namemap[p.src] = p.dst; namemap[p.dst] = p.dst } // the names replicate really created; a row already flipped to one maps to itself
-    // A runner cannot see the Railway deploy, so without an injected check the owner's cutover approval (the gate text names the env) is the check.
-    const deployLive = o.cutover.deployLive ?? (async () => true)
     let result: CommitResult
     try {
-      result = await commitCutover({ backup, secret, namemap, store, deployLive, sleep })
+      result = await commitCutover({ backup, secret, namemap, store, deployLive: o.cutover.deployLive, sleep })
     } catch (err) {
       // A refusal before any write needs no rollback; anything later may have left rows half flipped.
       const early = err instanceof CutoverRefusal && err.code !== 'unstable'

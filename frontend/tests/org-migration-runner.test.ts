@@ -124,7 +124,7 @@ async function main() {
   const r2 = await runMigration({
     deps: nm.deps, tokens: { src: SRC, dst: DST }, srcOrg: 'old', approved: new Set<GatedStep>(['confirm', 'cutover']),
     notify: async (n) => { out.push(n) }, only: ['osborn-alice-n'],
-    cutover: { store: st2.s, secret: KEY, namemap: { 'osborn-alice-n': 'osborn-alice-z' }, sleep: async () => {} },
+    cutover: { store: st2.s, secret: KEY, namemap: { 'osborn-alice-n': 'osborn-alice-z' }, deployLive: async () => true, sleep: async () => {} },
   })
   assert.equal(r2.status, 'done')
   assert.ok(nm.calls.includes('POST /apps/osborn-alice-z/machines'), 'replicated under the mapped name')

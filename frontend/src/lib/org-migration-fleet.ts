@@ -212,6 +212,9 @@ async function sourceSyncToken(d: MigrationDeps, app: string, srcToken: string):
 
 const countCmd = "find /workspace/.claude/projects -name '*.jsonl' 2>/dev/null | wc -l"
 
+/** The only skip that is fine: a machine with no sync token has nothing to pull and self-heals. */
+export const DORMANT_REASON = 'no reachable sync token (dormant)'
+
 export interface PullResult {
   src: string
   dst: string
@@ -231,7 +234,7 @@ export async function pullStart(
   if (!(await wake(d, src, t.src))) return { ...base, reason: 'source did not wake' }
   const tok = await sourceSyncToken(d, src, t.src)
   // Dormant machine: no token anywhere. It self-heals, nothing to pull.
-  if (!tok) return { ...base, reason: 'no reachable sync token (dormant)' }
+  if (!tok) return { ...base, reason: DORMANT_REASON }
   if (!/^[A-Za-z0-9._~+=-]+$/.test(tok)) return { ...base, reason: 'sync token has unexpected characters' }
   if (!(await wake(d, dst, t.dst))) return { ...base, reason: 'dest did not wake' }
 
