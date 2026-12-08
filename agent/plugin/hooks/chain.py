@@ -80,7 +80,8 @@ def handle(event, data):
     st = load(session)
     if event == "post-tool":
         tin = data.get("tool_input") or {}
-        agent = ALIASES.get(tin.get("subagent_type") or "", tin.get("subagent_type") or "")
+        agent = (tin.get("subagent_type") or "").removeprefix("osborn:")
+        agent = ALIASES.get(agent, agent)
         st["owed"] = [s for s in st["owed"] if s != agent]
         if tin.get("run_in_background"):
             save(session, st)

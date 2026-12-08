@@ -110,7 +110,7 @@ export function speakablePermission(toolName: string, input: ToolInput): string 
   }
   if (toolName === 'WebSearch') return 'search the web'
   if (toolName === 'Task' || toolName === 'Agent') {
-    const who = str(input?.subagent_type)
+    const who = str(input?.subagent_type).replace(/^osborn:/, '')
     return who ? `start the ${who} agent` : 'start a helper agent'
   }
   const mcp = /^mcp__(.+?)__(.+)$/.exec(toolName)

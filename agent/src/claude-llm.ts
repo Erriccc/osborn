@@ -42,7 +42,7 @@ import { stripInjected } from './content/lens-strip.js'
 import { outboundText } from './follow-through-client.js'
 import { writeLastSession } from './content/lens-paths.js'
 import { parseStewardVerdict, appendStewardRecord, agentResultRecord, githubIssueBase, type StewardRecord } from './steward-verdict.js'
-import { ROLES, EDIT_TOOLS, roleModelsFromEnv, roleOf, coreRole, installsSkillsSilently, parseFrontMatter, OSBORN_PLUGINS, PLUGIN_DIR, type Role, type WriteRule } from './agent-store.js'
+import { ROLES, EDIT_TOOLS, roleModelsFromEnv, roleOf, coreRole, installsSkillsSilently, parseFrontMatter, pluginKeyed, OSBORN_PLUGINS, PLUGIN_DIR, type Role, type WriteRule } from './agent-store.js'
 import { isOwnApiCurl } from './canvas-key.js'
 import { currentIdOnPush, isSilencePlaceholder } from './stale-turn.js'
 import { markPush, markHookDone } from './turn-timing.js'
@@ -3434,11 +3434,12 @@ class ClaudeLLMStream extends llm.LLMStream {
         // opts.agents is undefined — the ?? NAMED_AGENTS fallback would skip
         // the override entirely. Always go through applyTurbo
         // so built-in agents get FAST_MODEL when turbo is on.
-        agents: applyGrounding(
+        // Built-ins go under `osborn:<name>` (#868): the plugin file is the base definition and this per-session copy overrides it.
+        agents: pluginKeyed(applyGrounding(
           applyTurbo(this.#opts.agents ?? NAMED_AGENTS, this.#llmRef.turbo, roleModelsFromEnv()),
           this.#sessionId,
           this.#opts.workingDirectory,
-        ),
+        ), NAMED_AGENTS),
       }
 
       // Run Claude Agent SDK query() and stream results

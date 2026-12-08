@@ -263,6 +263,17 @@ export function mergeAgents<T>(core: Record<string, T>, user: Record<string, T> 
   return out
 }
 
+/**
+ * The roster as the SDK `agents` option gets it (#868): a built-in agent under its plugin name `osborn:<name>`,
+ * so Task's subagent_type is `osborn:<name>` and the per-session copy (turbo, role models, grounding) overrides
+ * the plugin file of the same name; user agents keep their own names.
+ */
+export function pluginKeyed<T>(roster: Record<string, T>, core: CoreAgents): Record<string, T> {
+  const out: Record<string, T> = {}
+  for (const [name, a] of Object.entries(roster)) out[!name.startsWith(PLUGIN_PREFIX) && coreRole(name, core) ? PLUGIN_PREFIX + name : name] = a
+  return out
+}
+
 /** UI listing; withPrompts adds the core prompts (GET /agents only, never the data channel). */
 export function describeAgents(core: CoreAgents, user: Record<string, AgentDef> | null | undefined, roles: Record<string, Role> = {}, withPrompts = false, origins: Record<string, string> = {}): AgentListing[] {
   return Object.entries(mergeAgents<any>(core, user)).map(([name, a]) => {
