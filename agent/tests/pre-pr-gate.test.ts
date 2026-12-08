@@ -236,16 +236,15 @@ try {
     assert.deepEqual(s([]), { state: 'failure', desc: '0 finding(s)', retry: 'true' }, 'a fail with no findings is not a pass')
     // Security still fails and never starts a fix run.
     assert.deepEqual(s(['[MAJOR] a.ts:1 key leak'], [], { security: true }), { state: 'failure', desc: 'security finding', retry: 'false' })
-    // A finding that re-raises a settled item (owner decision, Decisions made, earlier SETTLED) is a question, even a BLOCKER.
+    // A finding the reviewer tags [SETTLED] (it re-raises an owner decision, Decisions made or earlier SETTLED) is a question, not a finding.
     const settled = [{ src: 'owner', text: 'Judge UNSURE counts as FAIL, settled decision, stop changing it' },
       { src: 'settled', text: 'unsure verdict fails closed → agent/src/judge.ts:40' }]
-    const re = status(['[BLOCKER] agent/src/judge.ts:40 Judge UNSURE should count as could-not-run, not FAIL', '[MINOR] b.ts:2 y'], settled)
+    const re = status(['[SETTLED] agent/src/judge.ts:40 Judge UNSURE should count as could-not-run, not FAIL', '[MINOR] b.ts:2 y'], settled)
     assert.deepEqual({ state: re.state, desc: re.desc, retry: re.retry }, { state: 'success', desc: '2 non-blocking finding(s)', retry: 'false' })
-    assert.match(re.comment, /Question for owner: a review finding re-raises a settled item: \[BLOCKER\] agent\/src\/judge\.ts:40[^]*Settled: Judge UNSURE counts as FAIL/)
+    assert.match(re.comment, /Question for owner: a review finding re-raises a settled item: \[SETTLED\] agent\/src\/judge\.ts:40/)
     assert.match(re.comment, /- SETTLED: unsure verdict fails closed/, 'earlier SETTLED lines are carried into the next pass')
-    // The reviewer's own [SETTLED] tag turns a finding into a question even when no key terms match.
-    assert.equal(status(['[SETTLED] x.ts:1 the thing the owner decided'], settled).state, 'success')
-    assert.equal(status(['[BLOCKER] c.ts:9 unrelated crash on empty input'], settled).state, 'failure', 'an unrelated BLOCKER still blocks')
+    // Only the reviewer's own tag downgrades: a BLOCKER that shares words or a path with a settled item still blocks.
+    assert.equal(status(['[BLOCKER] agent/src/judge.ts:40 Judge UNSURE counts as FAIL but crashes on empty input'], settled).state, 'failure')
     // Collecting: owner /agent comments and Decisions made / SETTLED lines count; other users' text does not.
     const tmp = mkdtempSync(join(tmpdir(), 'agent-review-settled-'))
     try {

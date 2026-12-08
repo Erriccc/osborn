@@ -8,34 +8,19 @@
 
 Only a BLOCKER, an untagged finding or a security finding fails the check (and so starts a fix run). MAJOR, MINOR and NIT
 findings are notes: the check passes and the PR stays a draft (pre-pr-gate.py). A finding that re-raises a settled item
-(an owner /agent decision, a `Decisions made:` line or an earlier `SETTLED:` line) is never a finding: it becomes a
+(an owner /agent decision, a `Decisions made:` line or an earlier `SETTLED:` line), which the reviewer tags [SETTLED], is never a finding: it becomes a
 `Question for owner:` line and fails nothing.
 """
-import json, math, os, re, sys
+import json, os, re, sys
 
 TAG = re.compile(r"\s*\[(BLOCKER|MAJOR|MINOR|NIT|SETTLED)\]", re.I)
 LINE = re.compile(r"^\s*(?:[-*]\s*(?:\[.\]\s*)?)?(Decisions made|SETTLED)\s*:\s*(.+)$", re.I)
 TRUSTED_BOTS = ("github-actions[bot]",)  # only our own review comments carry SETTLED: lines; the issue agent's identity is not trusted
-STOP = set("this that with from have been will would should could there their than then them they when what which while where "
-           "into only also does done more most must need such same some used uses using your about after again before being both "
-           "each other over under very".split())
 MAX_SETTLED, MAX_LEN = 40, 300
 
 
 def one_line(s, n=MAX_LEN):
     return " ".join(str(s).split())[:n]
-
-
-def stem(w):
-    return re.sub(r"(ing|ed|es|s)$", "", w) if len(w) > 5 else w
-
-
-def terms(s):
-    return {stem(w) for w in re.findall(r"[a-z0-9_./-]{4,}", str(s).lower()) if w not in STOP}
-
-
-def paths(s):
-    return set(re.findall(r"[\w./-]+\.\w{1,5}", str(s).lower()))
 
 
 def collect_settled(body, comments, owner):
@@ -62,19 +47,6 @@ def collect_settled(body, comments, owner):
     return out[-MAX_SETTLED:]
 
 
-def conflicts(finding, settled):
-    """The settled item a finding re-raises, or None. [SETTLED] is the reviewer's own tag; else shared key terms."""
-    ft = terms(finding)
-    for s in settled:
-        st = terms(s["text"].split("→")[0])
-        if len(st) < 3:
-            continue
-        need = max(3, math.ceil(0.4 * len(st)))
-        if len(ft & st) >= need or (paths(finding) & paths(s["text"]) and len(ft & st) >= 2):
-            return s
-    return None
-
-
 def tag(f):
     m = TAG.match(str(f))
     return m.group(1).upper() if m else "BLOCKER"  # untagged: blocking, the fail-safe
@@ -93,9 +65,8 @@ def decide(v, settled, filed="", short="", url=""):
         return "error", "review did not finish", False, f"agent-review did not finish on {short} ({url}); re-run it."
     blocking, notes, questions = [], [], []
     for f in findings:
-        s = conflicts(f, settled)
-        if s or tag(f) == "SETTLED":  # [SETTLED]: the reviewer's own tag for a finding that re-raises a settled item
-            questions.append(((s or {"text": "(named by the reviewer)"})["text"], f))
+        if tag(f) == "SETTLED":  # the reviewer's own tag for a finding that re-raises a settled item; no guessing by word overlap
+            questions.append(f)
         elif tag(f) == "BLOCKER":
             blocking.append(f)
         else:
@@ -107,8 +78,8 @@ def decide(v, settled, filed="", short="", url=""):
     if notes:
         parts.append("Reviewer notes (not blocking; copy them into the PR body's Reviewer notes, the PR stays a draft):\n\n" +
                      "\n".join(f"- {clean(f)}" for f in notes))
-    for s, f in questions:
-        parts.append(f"Question for owner: a review finding re-raises a settled item: {clean(f)}\nSettled: {clean(s)}\n"
+    for f in questions:
+        parts.append(f"Question for owner: a review finding re-raises a settled item: {clean(f)}\n"
                      "Reply `/agent keep` to leave it settled, or `/agent` with a new decision. Nothing changes until then.")
     carried = [s["text"] for s in settled if s["src"] == "settled"]
     allsettled = []

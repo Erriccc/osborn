@@ -4,15 +4,18 @@ import { jsonMarker, readJsonMarker } from './gh-batch.js'
 
 /** Newest check run per name, then commit statuses (same rule as issue-sweep's checkStates, kept here so this file has no cycle). */
 const PASS = new Set(['success', 'neutral', 'skipped'])
+/** agent-review's commit status is a clean pass: success, not "not an agent PR", and no non-blocking findings listed (scripts/agent-review.py; the PR stays a draft until they are handled). One owner for merge-loop and issue-sweep. */
+export const reviewPassedClean = (statuses: any[] = []) => {
+  const r = statuses.find((s) => s.context === 'agent-review')
+  return !!r && r.state === 'success' && r.description !== 'not an agent PR' && !/finding\(s\)$/.test(r.description ?? '')
+}
 export function fullyGreen(checkRuns: any[] = [], statuses: any[] = []): boolean {
   const named = new Map<string, any>()
   for (const r of [...checkRuns].sort((a, b) => (a.id ?? 0) - (b.id ?? 0))) named.set(r.name, r)
   const runsOk = [...named.values()].every((r) => r.status === 'completed' && PASS.has(r.conclusion))
   const statusOk = statuses.every((s) => s.state === 'success')
-  // agent-review must be there as a review: its pass on a non-agent PR is "not an agent PR".
-  const review = statuses.find((s) => s.context === 'agent-review')
-  // A pass that lists non-blocking findings keeps the PR a draft (scripts/agent-review.py, pre-pr-gate.py).
-  const reviewed = (review && review.state === 'success' && review.description !== 'not an agent PR' && !/finding\(s\)$/.test(review.description ?? '')) || (!review && named.get('agent-review')?.conclusion === 'success')
+  // agent-review must be there as a clean review (a pass on a non-agent PR is "not an agent PR"; one with notes keeps the PR a draft).
+  const reviewed = reviewPassedClean(statuses) || (!statuses.some((s) => s.context === 'agent-review') && named.get('agent-review')?.conclusion === 'success')
   return named.size + statuses.length > 0 && runsOk && statusOk && !!reviewed
 }
 

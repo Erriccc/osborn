@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process'
 export type Commit = { sha: string; subject: string; added: string[]; removed: string[] }
 export type Flip = { sha: string; subject: string; why: string }
 
-const SUBJECT = /\b(again|back|revert(ed)?)\b/i
+const SUBJECT = /\b(again|revert(ed)?)\b/i
 // A line counts when it carries content: not blank, not a lone brace or bracket, not a comment-only line.
 const content = (l: string) => { const t = l.trim(); return t.length >= 12 && /\w{3}/.test(t) && !/^(\/\/|#|\*|\/\*)/.test(t) }
 
@@ -19,14 +19,14 @@ export function flipsInPr(commits: Commit[]): Flip[] {
     const hit = [...new Set(c.added.map((l) => l.trim()).filter(content))].filter((l) => removedBefore.has(l))
     const long = hit.some((l) => l.length >= 40)
     if (hit.length >= 2 || long) flips.push({ sha: c.sha, subject: c.subject, why: `re-adds ${hit.length} line(s) removed by ${removedBefore.get(hit[0])!.slice(0, 8)}: ${hit[0].slice(0, 60)}` })
-    else if (SUBJECT.test(c.subject)) flips.push({ sha: c.sha, subject: c.subject, why: 'subject says again / back / revert' })
+    else if (SUBJECT.test(c.subject)) flips.push({ sha: c.sha, subject: c.subject, why: 'subject says again / revert' })
     for (const l of c.removed.map((x) => x.trim()).filter(content)) removedBefore.set(l, c.sha)
   }
   return flips
 }
 
 const sh = (cmd: string, args: string[]) => execFileSync(cmd, args, { encoding: 'utf8', maxBuffer: 1 << 28 })
-const OWNER = 'Erriccc'
+const OWNER = (process.env.OWNER || 'Erriccc').trim() // as issue-sweep.ts
 
 function readCommit(sha: string): Commit {
   const out = sh('git', ['show', '--no-color', '--format=%s', '--unified=0', sha]).split('\n')
@@ -46,7 +46,7 @@ function main() {
   for (const p of prs) {
     if (p.isCrossRepository || Date.parse(p.updatedAt) < since) continue
     const agent = p.headRefName.startsWith('auto/') ||
-      (sh('gh', ['api', `repos/{owner}/{repo}/issues/${p.number}/comments?per_page=100`, '--paginate', '--jq', `select(.user.login == "${OWNER}" and (.body | startswith("/agent"))) | 1`])
+      (sh('gh', ['api', `repos/{owner}/{repo}/issues/${p.number}/comments?per_page=100`, '--paginate', '--jq', `.[] | select(.user.login == "${OWNER}" and (.body | startswith("/agent"))) | 1`])
         .trim()) !== ''
     if (!agent) continue
     let oids: string[] = []

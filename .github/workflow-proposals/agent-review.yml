@@ -204,7 +204,7 @@ jobs:
               v = {"verdict": "error", "findings": [], "security": False}
           findings = [str(f)[:2000] for f in v["findings"]][:50]
           settled = [str(x)[:300] for x in v.get("settled", []) if isinstance(x, str)][:40] if isinstance(v.get("settled", []), list) else []
-          out = {"verdict": v["verdict"], "findings": [] if v["security"] else findings, "security": v["security"], "settled": settled}
+          out = {"verdict": v["verdict"], "findings": [] if v["security"] else findings, "security": v["security"], "settled": [] if v["security"] else settled}
           json.dump(out, open(os.path.join(os.environ["RUNNER_TEMP"], "verdict", "verdict.json"), "w"))
           if v["security"]:
               open(os.path.join(os.environ["RUNNER_TEMP"], "private.md"), "w").write("\n\n".join(findings))
