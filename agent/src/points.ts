@@ -89,20 +89,9 @@ export function addressedPoints(points: string[], reply: string): string[] {
   })
 }
 
-/** The points of a turn to track (the first POINTS_CAP of `total`), minus any that restate an explicit ask (those are filed as asks). */
-export function turnPoints(prompt: string, asks: string[]): { points: string[]; total: number } {
-  const lowAsks = asks.map((a) => a.toLowerCase())
+/** The points of a turn to track (the first POINTS_CAP of `total`). */
+export function turnPoints(prompt: string): { points: string[]; total: number } {
   const kept: string[] = []
-  for (let p of splitPoints(prompt)) {
-    const l = p.toLowerCase()
-    if (lowAsks.some((a) => a.includes(l))) continue
-    // A short ask folded into the point: drop the ask's text, keep the point if enough remains.
-    for (const a of lowAsks) {
-      const i = a ? p.toLowerCase().indexOf(a) : -1
-      if (i >= 0) p = (p.slice(0, i) + ' ' + p.slice(i + a.length)).replace(/\s+/g, ' ').replace(/^[\s,;:.-]+|[\s,;:-]+$/g, '')
-    }
-    if (p === '' || contentWords(p).size < 2) continue
-    kept.push(p)
-  }
+  for (const p of splitPoints(prompt)) if (contentWords(p).size >= 2) kept.push(p)
   return kept.length < POINTS_MIN_COUNT ? { points: [], total: 0 } : { points: kept.slice(0, POINTS_CAP), total: kept.length }
 }

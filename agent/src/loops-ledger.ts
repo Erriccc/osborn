@@ -2,7 +2,7 @@
  * loops-ledger.ts — follow-through (#378): the per-session ledger of open items.
  *
  * Hooks append small JSON lines to `{osbDir}/loops.jsonl` with no model involved:
- * the user's own asks, todo and task changes, sub-agent dispatches that never
+ * the user's confirmed asks (read back first, #854), todo and task changes, sub-agent dispatches that never
  * stopped, unanswered questions, unsettled permission requests, refused
  * background sessions, work cut off by the tool-call limit and plan, spec,
  * findings, decision or design files written to the session workspace (recorded on Write only: an Edit or MultiEdit
@@ -11,8 +11,8 @@
  * through the frontend and appends `filed`, and the next session start recaps
  * up to three of them (`recapped`).
  *
- * Who said it matters: every record carries an `origin`. Only a verbatim ask in
- * the user's own prompt (`user_mic`) is `explicit`; meeting, phone, tool and
+ * Who said it matters: every record carries an `origin`. Only an item the user
+ * confirmed in a read-back (`readback.ts`, `user_mic`) is `explicit`; meeting, phone, tool and
  * system text is always `inferred`. Only the foreground voice session's records
  * (`fg`) are ever filed; background slots keep theirs local.
  */

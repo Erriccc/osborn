@@ -61,14 +61,14 @@ const join = (xs: string[]) => (xs.length <= 1 ? xs.join('') : xs.slice(0, -1).j
  * with the sentence to say. Nothing to offer returns `say: null`. A `disconnect` read-back is the last one:
  * `silence` then parks what it offered.
  */
-export function offer(state: ReadbackState, _reason: ReadbackReason = 'pause', s: Partial<ReadbackSettings> = {}): { state: ReadbackState; say: string | null; offered: ReadbackItem[] } {
+export function offer(state: ReadbackState, reason: ReadbackReason = 'pause', s: Partial<ReadbackSettings> = {}): { state: ReadbackState; say: string | null; offered: ReadbackItem[] } {
   const c = { ...READBACK_DEFAULTS, ...s }
   if (state.items.some((i) => i.status === 'offered')) return { state, say: null, offered: [] } // one read-back at a time
   const pick = state.items.filter((i) => i.status === 'candidate' && i.offers < c.maxOffers)
     .sort((a, b) => a.offers - b.offers).slice(0, c.maxPerReadback)
   if (!pick.length) return { state, say: null, offered: [] }
   const ids = new Set(pick.map((p) => p.id))
-  const next = state.items.map((i) => (ids.has(i.id) ? { ...i, status: 'offered' as const, offers: i.offers + 1 } : i))
+  const next = state.items.map((i) => (ids.has(i.id) ? { ...i, status: 'offered' as const, offers: reason === 'disconnect' ? c.maxOffers : i.offers + 1 } : i))
   const offered = next.filter((i) => ids.has(i.id))
   const noun = offered.length === 1 ? 'thing' : 'things'
   let say = `I'm filing ${NUM[offered.length]} ${noun}: ${join(offered.map((i) => spoken(i.text, c.spokenChars)))}. OK?`
@@ -77,6 +77,8 @@ export function offer(state: ReadbackState, _reason: ReadbackReason = 'pause', s
   return { state: { items: next }, say, offered }
 }
 
+// Not `isSpokenYes` (founder-queue.ts, a whole yes to post one draft) or `isBareYes` (intent-pass.ts, a bare yes to an
+// agent proposal): a batch of items to file needs a yes that is more than "yeah", so these differ on purpose.
 const FILLER_RE = /^(?:(?:yeah|yep|yup|yes|uh[- ]?huh|mm+(?:-?hm+)?|hm+|ok(?:ay)?|right|sure|alright|i guess|cool|fine|mhm+)\b[\s,.!?-]*)+$/i
 // A yes that clearly covers the batch: "yes please", "go ahead", "both", "file them", "do it".
 const COVER_RE = /^(?:(?:yes|yeah|yep|yup|sure|ok(?:ay)?|alright|please)[\s,.!?-]*)*(?:yes please|please|yes|correct|confirmed?|go ahead|do it|do that|do them|do both|file (?:it|them|those|that|both|all|all of them|both of them)|both|both of them|all of them|all of those|all|those|them|sounds good|that'?s right|that works|make it so)(?:[\s,.!?-]*(?:please|thanks|thank you|go ahead|do it))*[\s,.!?-]*$/i
@@ -87,6 +89,8 @@ export type ReplyKind = 'cover' | 'named' | 'filler' | 'no' | 'other'
 
 /** Words of an item the reply names (content words shared, with the item's own wording). */
 function names(reply: string, item: ReadbackItem): boolean {
+  const risky = item.text.match(RISKY_RE)
+  if (risky && !new RegExp(`\\b${risky[1]}`, 'i').test(reply)) return false // a risky item: the reply must say its word
   const have = contentWords(reply)
   const want = [...contentWords(item.text)]
   return want.length > 0 && want.some((w) => have.has(w))
@@ -96,11 +100,11 @@ const LEAD_YES = /^(?:(?:yes|yeah|yep|yup|sure|ok(?:ay)?|alright|please|go ahead
 export function classifyReply(text: string, offered: ReadbackItem[]): ReplyKind {
   const t = text.trim()
   if (!t) return 'other'
+  const m = t.match(LEAD_YES)
+  if (m && offered.some((i) => names(t.slice(m[0].length), i))) return 'named'
   if (NO_RE.test(t)) return 'no'
   if (COVER_RE.test(t)) return 'cover'
   if (FILLER_RE.test(t)) return 'filler'
-  const m = t.match(LEAD_YES)
-  if (m && offered.some((i) => names(t.slice(m[0].length), i))) return 'named'
   return 'other'
 }
 

@@ -72,4 +72,14 @@ const base = () => addCandidates(newReadback(), [{ text: 'rotate the staging key
   assert.equal(confirmedItems(s).length, 0)
   assert.equal(answer(newReadback(), 'yes').confirmed.length, 0) // a yes with nothing offered
 }
+// a disconnect read-back is the last: silence parks at once.
+assert.equal(looseEnds(silence(offer(base(), 'disconnect').state)).length, 2)
+// a no drops the batch, never a guess at what it keeps.
+assert.equal(answer(offer(base()).state, 'no, just the retry one').kind, 'no')
+// a risky item needs its own word, not just a shared noun.
+{
+  const s = addCandidates(newReadback(), [{ text: 'publish the release notes' }])
+  assert.equal(answer(offer(s).state, 'yes, tidy the release notes').confirmed.length, 0)
+  assert.equal(answer(offer(s).state, 'yes, publish the release notes').confirmed.length, 1)
+}
 console.log('readback: ok')
