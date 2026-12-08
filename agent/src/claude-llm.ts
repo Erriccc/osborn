@@ -16,6 +16,7 @@ import { statusManager } from './status-manager.js'
 import { getResearchSystemPrompt, getDirectModeResearchPrompt, getTurnShapeReminder, SPEAK_CADENCE_N, getSpeakCadenceNudge, loadAgentDef, getChainReminder, getGroundingBlock, getRecalledContextBlock, getFollowThroughRecap, getPointsChecklist, getLongLocalWriteNote, PHONE_TOOLS_DENIED, SCREEN_NO_FRAME_NOTE, getScreenFrameCapNote } from './prompts.js'
 import { dispatchCallRefusal, DISPATCH_TOOL, DELEGATION_CALLS } from './dispatch.js'
 import { founderCallRefusal } from './founder-queue.js'
+import { mailCallRefusal } from './mail.js'
 import { steersTurn, cleanTurnText, cutAttachments } from './content/transcript-sanitizer.js'
 import { userEchoText } from './transcript-wiring.js'
 import { phoneToolPolicy } from './data-sender-auth.js'
@@ -34,6 +35,7 @@ import { stewardGate } from './steward-gate.js'
 import { issueGate } from './issue-gate.js'
 import { addressedPoints, turnPoints } from './points.js'
 import { testedChangeRecord } from './tested-change.js'
+import { saveResearchFinding } from './research-finding.js'
 import { buildTangentSnapshot, tangentRecord } from './tangent-snapshot.js'
 import { appendLoopRecord, classifyPromptOrigin, diffTodos, extractAsks, loopIds, MAX_PROMPT_BYTES, namesThread, parkableThreads, planFileRecord, readLoopRecords, takeLoopsRecap, workLedgerEnabled, type LoopRecordInput, type SpokenLine } from './loops-ledger.js'
 import { stripInjected } from './content/lens-strip.js'
@@ -2719,7 +2721,7 @@ class ClaudeLLMStream extends llm.LLMStream {
               }
 
               // Sub-agents inherit every tool, but only the main conversation may dispatch.
-              const dispatchRefusal = dispatchCallRefusal(toolName, agentType) ?? founderCallRefusal(toolName, agentType)
+              const dispatchRefusal = dispatchCallRefusal(toolName, agentType) ?? founderCallRefusal(toolName, agentType) ?? mailCallRefusal(toolName, agentType)
               if (dispatchRefusal) {
                 this.#eventEmitter.emit('tool_blocked', { name: toolName, reason: dispatchRefusal, agent: agentType })
                 return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny' }, reason: dispatchRefusal }
@@ -3372,6 +3374,8 @@ class ClaudeLLMStream extends llm.LLMStream {
                   // A tested change becomes a follow-through item (#373); the flush files it only for a public project.
                   const tested = atRole === 'tester' ? testedChangeRecord(msg) : null
                   if (tested) this.#llmRef.recordLoop(tested, input?.session_id)
+                  // A researcher's FINDING: block becomes a local docs/research file (#621); no GitHub call.
+                  if (atRole === 'researcher' && this.#opts.workingDirectory && input?.session_id) saveResearchFinding(this.#opts.workingDirectory, msg, String(input.session_id))
                   this.#recordSteward(result)
                   this.#eventEmitter.emit('agent_result', result)
                   if (input?.agent_id) this.#llmRef.noteWorkShown(loopIds.work(String(input.agent_id)), input?.session_id)

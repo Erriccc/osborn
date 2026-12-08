@@ -12,7 +12,7 @@ import { SayPacer } from './say-pacer.js'
 import { runTextTurn } from './text-turn.js'
 import { SpeechLead, formatSpeechLead, type LeadSummary } from './speech-lead.js'
 import { speechRecord, appendSpeechRecord, type SpeechOutcome, type SpeechParts } from './speech-record.js'
-import { staleIdOnConsume, isStaleBlock, heardSlice, playedSeconds, expiredChars, isExpired, ReplayScheduler, takePending, putBack, settleAfterSay, expireDecision, foldsIntoCut, appendBlock, partitionForReplay, liveBlocks, joinBlocks, totalChars, UnheardGap, type SuppressedBlock } from './stale-turn.js'
+import { staleIdOnConsume, isStaleBlock, heardSlice, playedSeconds, expiredChars, isExpired, isHeardExpired, SUPPRESSED_MAX_AGE_MS, HEARD_MAX_AGE_MS, ReplayScheduler, takePending, putBack, settleAfterSay, expireDecision, foldsIntoCut, appendBlock, partitionForReplay, liveBlocks, joinBlocks, totalChars, UnheardGap, type SuppressedBlock } from './stale-turn.js'
 import {
   Room, RoomEvent, RemoteParticipant, LocalParticipant, DisconnectReason, ParticipantKind,
 } from '@livekit/rtc-node'
@@ -39,6 +39,8 @@ import { randomUUID, randomBytes, createHmac } from 'node:crypto'
 import { dispatchFieldsOk, resolveDispatchTarget, spokePhoneNotice } from './dispatch.js'
 import { dispatchServers } from './dispatch-tool.js'
 import { founderServers } from './founder-tool.js'
+import { MailDrafts, mailBackendFromEnv } from './mail.js'
+import { mailServers } from './mail-tool.js'
 import { FounderAnswers, frontendFounderClient, unreadItems, getFounderQueueNote, type FounderItem } from './founder-queue.js'
 import { newCanvasKey, secretMatches, withCanvasKey, canvasRouteAllowed, ttsLineSig } from './canvas-key.js'
 import httpProxy from 'http-proxy'
@@ -95,6 +97,7 @@ import { getRecallClient } from './recall-client.js'
 import { synthMeetingAudio, selectMeetingTtsProviders, isSonioxLimit } from './meeting-tts.js'
 import { MeetingTranscriptPoller } from './meeting-transcript-poller.js'
 import { envFlagOn, envWholeNumber, missingRequiredEnv, parseAecWarmupMs, parseInterruptionMode } from './env-keys.js'
+import { requestPhoneCall } from './phone-call-out.js'
 import { armPermissionPush, handleWatchAck, setWatchResultHandler, osbornFrontendUrl, notifyPhone, isWatchBridgeEnabled, phonePushPending, settlePermissionPush } from './pushover.js'
 import { startWatchGateway } from './watch-gateway.js'
 import { noiseGate, isShhCue } from './noise-gate.js'
@@ -115,6 +118,7 @@ import { z } from 'zod'
 import { closeSessionBounded } from './lib/settle-within.js'
 import { markTranscript, markReplay, markUserState, markSay, markAudio } from './turn-timing.js'
 import { rambleDelayMs, speechTimeline, speechTimelineHold } from './speech-timeline.js'
+import { attention, parseAttention, ATTENTION_TTL_MS } from './attention.js'
 
 // ============================================================
 // PIPELINE MODE: STT (Deepgram) → Claude Agent SDK → TTS
@@ -3101,6 +3105,8 @@ async function main() {
       const mins = Math.max(1, Math.round((Date.now() - started) / 60000))
       console.log(`🏁 [KEEP-WORKING] finished after ~${mins} min — normal re-attach grace from here`)
       void notifyPhone(`Osborn finished the work you left running (${mins} min). Open Voice Native to see the result.`)
+      // Osborn rings the user (#369; the frontend checks consent and the number).
+      void requestPhoneCall('done')
       warmExpiry = Date.now() + REATTACH_GRACE_MS
       armWarmTimers()
     }, 15_000)
@@ -3625,7 +3631,7 @@ async function main() {
   const hubQuiet = (): boolean =>
     !!currentLLM && !!activeRoom && peopleIn(activeRoom) > 0 && !activeMeetingBotId
     && agentState === 'listening' && userState !== 'speaking' && !haikuInFlight && !isProcessingQueue && voiceQueue.length === 0
-  const hubIdle = (): boolean => hubQuiet() && ((currentLLM as any).busyState?.()?.idle ?? false)
+  const hubIdle = (): boolean => hubQuiet() && !attention.holding() && ((currentLLM as any).busyState?.()?.idle ?? false)
   function surfaceUndelivered(): void {
     try {
       if (!workLedgerEnabled() || !hubIdle()) return
@@ -3723,6 +3729,7 @@ async function main() {
   const founderAnswers = new FounderAnswers(
     { list: async (s) => founderClient()?.list(s) ?? null, answer: async (n, t) => founderClient()?.answer(n, t) ?? null },
     () => founderItems)
+  const mailDrafts = new MailDrafts(() => mailBackendFromEnv())  // #469: draft, read-back, send only on the very next spoken yes
   async function surfaceFounderQueue(): Promise<void> {
     try {
       const now = Date.now()
@@ -3737,7 +3744,7 @@ async function main() {
       founderRead = new Date(now).toISOString()
       founderItems = items
       const fresh = unreadItems(items, founderTold)
-      if (!fresh.length || !hubIdle()) return  // the user started talking during the read: next gap
+      if (!fresh.length || !hubIdle()) return  // the user started talking, or a video started, during the read: next gap
       for (const i of items) founderTold.set(i.number, founderRead)
       noticeTimes.push(Date.now())
       const ctx = new llm.ChatContext()
@@ -3746,7 +3753,7 @@ async function main() {
     } catch (err) { console.warn(`⚠️ Founder queue surfacing failed: ${(err as Error).message}`) }
   }
   setInterval(() => { void surfaceFounderQueue() }, 30_000).unref()
-  const hubTools = () => ({ ...dispatchServers(dispatchByName)(), ...founderServers(founderAnswers)() })
+  const hubTools = () => ({ ...dispatchServers(dispatchByName)(), ...founderServers(founderAnswers)(), ...mailServers(mailDrafts)() })
 
   // Backlog loop (#462), opt-in: OSBORN_BACKLOG_LOOP=on AND approval mode allow-all (the user already let tools run
   // without asking; a dispatch is an MCP call, so ask / auto-review never get here). Sends the next item this process
@@ -4617,12 +4624,14 @@ async function main() {
     droppedUnspokenChars += expiredChars(blocks, now)
     const heardNever: string[] = []
     let rawChars = 0
+    let oldest = now
     for (const b of blocks) {
       if (!isExpired(b.at, now)) continue
+      oldest = Math.min(oldest, b.at)
       recordSpeech('stale', { messageId: b.turnId, unheard: b.text })
       if (!isCutBlock(b.turnId)) { heardNever.push(b.text); rawChars += b.text.length }
     }
-    if (heardNever.length) unheardGap.add(heardNever.join(' '), now, rawChars)
+    if (heardNever.length) unheardGap.add(heardNever.join(' '), oldest, rawChars)
   }
   /** A late block from a turn the user already cut off (#456): dropped, never buffered, or the 1.2s replay could still speak it. */
   function staleSay(d: SayItem): boolean {
@@ -4638,7 +4647,7 @@ async function main() {
    * next chunk's turn carries it, else the replay speaks it. Unsent queued chunks go first, so order is kept (#539 B).
    */
   function holdSay(d?: SayItem): boolean {
-    if (userState !== 'speaking' && !speechTimeline.shouldHold()) return false
+    if (userState !== 'speaking' && !speechTimeline.shouldHold() && !attention.holding()) return false
     parkUnsentSpeech()
     if (d) appendSuppressedText(d.text, d.messageId)
     if (userState !== 'speaking') replayTimer.arm()
@@ -4652,7 +4661,7 @@ async function main() {
   function parkCutText(d: SayItem, cut = true) {
     if (cut && d.messageId) {
       cutTurnIds.add(d.messageId)
-      if (cutTurnIds.size > 16) cutTurnIds.delete(cutTurnIds.values().next().value)  // buffered blocks expire in 60s; only recent cuts matter
+      if (cutTurnIds.size > 64) cutTurnIds.delete(cutTurnIds.values().next().value)  // blocks live 5 min; only recent cuts matter
     }
     appendSuppressedText(d.text, d.messageId)
   }
@@ -4807,7 +4816,7 @@ async function main() {
     const { speak, keep, expired } = partitionForReplay(blocks, now, isCutBlock)
     lastInterruption = rest && { ...rest, suppressedBlocks: keep }
     dropExpired(blocks, now)
-    if (expired) console.log(`🤐 [suppressed] REPLAY EXPIRED ${expired} block(s) older than 60s`)
+    if (expired) console.log(`🤐 [suppressed] REPLAY EXPIRED ${expired} block(s) older than ${SUPPRESSED_MAX_AGE_MS / 1000}s`)
     if (keep.length) console.log(`🔇 [suppressed] REPLAY DROPPED ${keep.length} block(s), ${totalChars(keep)} chars (their turn was interrupted)`)
     if (!speak.length) return
     const text = joinBlocks(speak)
@@ -4836,6 +4845,16 @@ async function main() {
     }
   }
 
+  let attentionLapse: ReturnType<typeof setTimeout> | null = null
+  // Held text ages as if the hold had not happened (its age is shifted by the hold time), so a long video never cuts the reply short and never revives old text (#549).
+  const releaseHeldText = (): void => {
+    if (attentionLapse) { clearTimeout(attentionLapse); attentionLapse = null }
+    if (attention.holding()) return
+    const heldMs = attention.takeHeldMs()
+    const now = Date.now()
+    for (const b of lastInterruption?.suppressedBlocks ?? []) b.at = Math.min(now, b.at + heldMs)
+    replayTimer.arm()
+  }
   // Quiet for 1.2s with no new turn: speak the buffered text (#539 A).
   const replayTimer = new ReplayScheduler({
     current: () => lastInterruption,
@@ -4845,15 +4864,16 @@ async function main() {
       sameInterruption: lastInterruption === captured,
       hasText: !!lastInterruption?.suppressedBlocks.length,
       agentSpeaking: agentSpeaking(),
-      gateTriaging: noiseGate.triaging || speechTimeline.shouldHold() || speechTimeline.interimRecent(),  // or the user's next chunk will take the text (#581)
+      gateTriaging: noiseGate.triaging || speechTimeline.shouldHold() || speechTimeline.interimRecent() || attention.holding(),  // or the user's next chunk will take the text (#581)
     }),
     speak: () => speakBuffered('user quiet, no new turn'),
     expire: () => {
+      if (attention.holding()) return  // a long video: releaseHeldText shifts the blocks by the hold time when it stops (#836)
       const d = expireDecision(lastInterruption, Date.now())
-      if (d === 'clear') clearInterruption('expired 60s')
+      if (d === 'clear') clearInterruption('expired')
       else if (d === 'drop-blocks') {
         dropExpired(lastInterruption.suppressedBlocks, Date.now())  // every block is past the max age here
-        console.warn(`🤐 [suppressed] DISCARDED ${totalChars(lastInterruption.suppressedBlocks)} chars unspoken (expired 60s, heard context kept)`)
+        console.warn(`🤐 [suppressed] DISCARDED ${totalChars(lastInterruption.suppressedBlocks)} chars unspoken (expired ${SUPPRESSED_MAX_AGE_MS / 1000}s, heard context kept)`)
         lastInterruption = { ...lastInterruption, suppressedBlocks: [] }
       }
     },
@@ -4865,6 +4885,8 @@ async function main() {
     if (reset) {
       for (const b of lastInterruption?.suppressedBlocks ?? []) recordSpeech('stale', { messageId: b.turnId, unheard: b.text })
       droppedUnspokenChars = 0; bargeInPausedAt = null; unheardGap.clear()
+      if (attentionLapse) { clearTimeout(attentionLapse); attentionLapse = null }
+      attention.reset()
     }
     else if (lastInterruption?.suppressedBlocks.length) dropExpired(lastInterruption.suppressedBlocks, Date.now())
     if (lastInterruption?.suppressedBlocks.length) console.warn(`🤐 [suppressed] DISCARDED ${totalChars(lastInterruption.suppressedBlocks)} chars unspoken (${why}, agent: ${agentState}, user: ${userState})`)
@@ -4893,11 +4915,12 @@ async function main() {
     if (!lastInterruption) return null
     // Expire per block from its first-buffered time (#549); the heard context expires from its own time.
     // Every live block is folded in, retired or stale turns too: the agent should know the user never heard them (they are never spoken, see speakBuffered).
-    const now = Date.now()
+    // While a video holds speech, time stands still by the hold length, as releaseHeldText ages the blocks (#836, #549).
+    const now = Date.now() - (attention.holding() ? attention.heldMs() : 0)
     const live = liveBlocks(lastInterruption.suppressedBlocks, now)
-    const heard = !isExpired(lastInterruption.timestamp, now)
+    const heard = !isHeardExpired(lastInterruption.timestamp, now)
     if (!heard && !live.length) {
-      clearInterruption('expired 60s')
+      clearInterruption(`expired ${HEARD_MAX_AGE_MS / 1000}s`)
       return null
     }
     dropExpired(lastInterruption.suppressedBlocks, now)
@@ -5141,7 +5164,7 @@ async function main() {
   // A demoted session's approval: the saved mode may answer it (never on a call); else it waits until the user switches back.
   function holdSlotPermission(slotId: string, inner: any, cwd: string, d: { toolName: string; input?: any; requestId: string }): void {
     // A demoted session still carries the hub's tools (dispatch, founder): never answered here, only by the user back in it.
-    const hubOnly = /^mcp__(dispatch|founder)__/.test(d.toolName)
+    const hubOnly = /^mcp__(dispatch|founder|mail)__/.test(d.toolName)
     if (!hubOnly && !inPhoneRoom() && isAlwaysAllowed(sessionAllows, d.toolName, d.input || {})) {
       console.log(`✅ Background ${slotId.slice(0, 8)} session always-allow: ${d.toolName}`)
       inner.respondToPermission(true, undefined, d.requestId)
@@ -8400,6 +8423,15 @@ async function main() {
         const name = String(data.name || '')
         await sendToFrontend({ type: STORE_REPLY_TYPES.get_agent_prompt, name, prompt: coreRole(name, NAMED_AGENTS) ? (NAMED_AGENTS as Record<string, { prompt: string }>)[name].prompt : null })
       }
+      // What the user is watching (#836): hold spoken replies while media plays; the held text replays when it stops.
+      else if (data.type === 'user_attention' && speechTimelineHold()) {  // kill switch off: behaviour unchanged
+        if (attention.set(parseAttention(data))) releaseHeldText()
+        else if (attention.holding()) {
+          // A report that stops coming (dropped connection) lapses after the TTL: replay then.
+          if (attentionLapse) clearTimeout(attentionLapse)
+          attentionLapse = setTimeout(releaseHeldText, ATTENTION_TTL_MS + 250)
+        }
+      }
       // Noise cancellation (noise gate) — UI toggle. Meeting chunks auto-engage
       // it pipeline-side; this is the explicit button next to mute.
       // FORWARD COUPLING: the agent's loaded meeting skill already knows how to
@@ -8866,7 +8898,7 @@ async function main() {
   function tellNoRepoOnce(): void {
     try {
       // Only into a quiet room, never on a call (the link command is refused there); the 15 s tick tries again.
-      if (!hubQuiet() || inPhoneRoom()) return
+      if (!hubQuiet() || attention.holding() || inPhoneRoom()) return
       const dir = workingDir
       if (noRepoToldFor.has(dir) || projectModeOf(dir) !== 'public') return
       const st = filingState(dir)
@@ -8883,6 +8915,7 @@ async function main() {
 
   /** Spoken commands handled before the model turn: the phone actions, then "shh" (#587, any room; the gate's 'state' event tells the frontend). */
   function takeVoiceCommand(text: string): boolean {
+    mailDrafts.noteUserTurn(text)
     founderAnswers.noteUserTurn(text)  // #885: the confirm tool posts only after a yes that is the very next turn
     if (takePhoneVoiceAction(text)) return true
     if (isFilingQuestion(text)) {

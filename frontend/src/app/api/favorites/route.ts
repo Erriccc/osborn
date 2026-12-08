@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
 import { createSupabaseServer } from '@/lib/supabase-server'
 
 /**
@@ -10,10 +9,9 @@ import { createSupabaseServer } from '@/lib/supabase-server'
  * `osborn-storage` bucket. User-scoped (not session-scoped) so stars survive
  * session changes. Guests (no auth cookie) rely on localStorage only.
  *
- * Auth: user identity is verified via the cookie-based Supabase client.
- * Storage ops use a plain anon client (same pattern as /api/upload) because
- * osborn-storage permits anon writes and the cookie client's RLS context
- * was silently blocking upserts to the user-root path.
+ * Auth: user identity is verified via the cookie-based Supabase client, which
+ * also does the storage ops: the bucket is private and only lets a user touch
+ * `{userId}/...` (migration 030).
  */
 
 const BUCKET = 'osborn-storage'
@@ -21,19 +19,12 @@ const BUCKET = 'osborn-storage'
 /** User-level favorites key — one blob per user, survives across sessions. */
 const keyFor = (userId: string): string => `${userId}/_favorites.json`
 
-/** Plain anon storage client — same as /api/upload which is proven to work. */
-function storageClient() {
-  return createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-  )
-}
-
 export async function GET(req: NextRequest) {
   // Identify the user via auth cookie.
   let userId: string
+  let supabase: Awaited<ReturnType<typeof createSupabaseServer>>
   try {
-    const supabase = await createSupabaseServer()
+    supabase = await createSupabaseServer()
     const { data: u } = await supabase.auth.getUser()
     if (!u.user) return NextResponse.json({ favorites: [] })
     userId = u.user.id
@@ -42,7 +33,7 @@ export async function GET(req: NextRequest) {
   }
 
   const key = keyFor(userId)
-  const { data, error } = await storageClient().storage.from(BUCKET).download(key)
+  const { data, error } = await supabase.storage.from(BUCKET).download(key)
   if (error || !data) return NextResponse.json({ favorites: [] })
   try {
     const parsed = JSON.parse(await data.text())
@@ -55,8 +46,9 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   // Identify the user via auth cookie.
   let userId: string
+  let supabase: Awaited<ReturnType<typeof createSupabaseServer>>
   try {
-    const supabase = await createSupabaseServer()
+    supabase = await createSupabaseServer()
     const { data: u } = await supabase.auth.getUser()
     if (!u.user) return NextResponse.json({ success: false, error: 'Not authenticated' }, { status: 401 })
     userId = u.user.id
@@ -77,7 +69,7 @@ export async function POST(req: NextRequest) {
 
   const key = keyFor(userId)
   const blob = new Blob([JSON.stringify(favorites)], { type: 'application/json' })
-  const { error } = await storageClient().storage
+  const { error } = await supabase.storage
     .from(BUCKET)
     .upload(key, blob, { upsert: true, contentType: 'application/json', cacheControl: '0' })
 

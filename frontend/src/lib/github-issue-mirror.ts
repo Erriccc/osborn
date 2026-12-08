@@ -22,6 +22,7 @@
 
 import { createHash } from 'crypto'
 import { redactSecrets } from './redactSecrets'
+import { GITHUB_API, appTokenPermissions, explicitToken, ghHeaders, githubToken, githubTokenConfigured } from './github-app-token'
 
 export type MirrorReportType = 'bug' | 'feature'
 export type MirrorReportSeverity = 'low' | 'medium' | 'high' | 'critical'
@@ -44,25 +45,14 @@ export type MirrorResult =
   | { ok: true; action: 'skipped'; reason: string }
   | { ok: false; error: string }
 
-const GITHUB_API = 'https://api.github.com'
 // Default to this repo; overridable so forks/staging can retarget without code edits.
 export const REPO = (process.env.GITHUB_REPO || 'Erriccc/osborn').trim()
 const USER_REPORT_LABEL = 'user-report'
 
-function token(): string | null {
-  const t = (process.env.GITHUB_TOKEN || process.env.GITHUB_PERSONAL_ACCESS_TOKEN || '').trim()
-  return t || null
-}
+// GITHUB_TOKEN when set, else a GitHub App installation token (#949).
+const token = (repo: string = REPO): Promise<string | null> => githubToken(repo)
 
-function ghHeaders(tok: string): Record<string, string> {
-  return {
-    Authorization: `Bearer ${tok}`,
-    Accept: 'application/vnd.github+json',
-    'X-GitHub-Api-Version': '2022-11-28',
-    'User-Agent': 'voice-native-report-mirror',
-    'Content-Type': 'application/json',
-  }
-}
+const ghJson = (tok: string): Record<string, string> => ({ ...ghHeaders(tok, 'voice-native-report-mirror'), 'Content-Type': 'application/json' })
 
 // Stable dedup key: same report type + semantically-equal title collapse together.
 // Short hash keeps the body marker compact while staying collision-safe enough for
@@ -158,7 +148,7 @@ async function ensureLabel(tok: string, repo: string, label: { name: string; col
   try {
     await fetch(`${GITHUB_API}/repos/${repo}/labels`, {
       method: 'POST',
-      headers: ghHeaders(tok),
+      headers: ghJson(tok),
       body: JSON.stringify(label),
       ...withTimeout(timeoutMs),
     }) // 201 created or 422 already-exists — either is fine
@@ -179,7 +169,7 @@ async function findDuplicate(tok: string, repo: string, tokenStr: string, mode: 
   const q = `repo:${repo} is:issue${mode === 'open' ? ' is:open' : ''} in:body "${tokenStr}"`
   const url = `${GITHUB_API}/search/issues?per_page=5&q=${encodeURIComponent(q)}`
   try {
-    const res = await fetch(url, { headers: ghHeaders(tok), ...withTimeout(timeoutMs) })
+    const res = await fetch(url, { headers: ghJson(tok), ...withTimeout(timeoutMs) })
     if (!res.ok) return null
     const data = (await res.json()) as { items?: IssueRow[] }
     const items = Array.isArray(data.items) ? data.items : []
@@ -199,8 +189,8 @@ async function findOpenDuplicate(tok: string, fp: string): Promise<number | null
 // succeeded; mirroring is a best-effort downstream sync. No-ops (returns skipped)
 // when no token is configured, so dev/un-configured deploys behave normally.
 export async function mirrorReportToGitHub(report: MirrorReport): Promise<MirrorResult> {
-  const tok = token()
-  if (!tok) return { ok: true, action: 'skipped', reason: 'GITHUB_TOKEN not configured' }
+  const tok = await token()
+  if (!tok) return { ok: true, action: 'skipped', reason: 'GitHub not configured' }
   if (!report?.title || !report?.description) {
     return { ok: true, action: 'skipped', reason: 'missing title/description' }
   }
@@ -213,7 +203,7 @@ export async function mirrorReportToGitHub(report: MirrorReport): Promise<Mirror
     if (dup != null) {
       const res = await fetch(`${GITHUB_API}/repos/${REPO}/issues/${dup}/comments`, {
         method: 'POST',
-        headers: ghHeaders(tok),
+        headers: ghJson(tok),
         body: JSON.stringify({ body: buildDuplicateComment(report) }),
       })
       if (!res.ok) return { ok: false, error: `comment failed: ${res.status} ${await safeText(res)}` }
@@ -224,7 +214,7 @@ export async function mirrorReportToGitHub(report: MirrorReport): Promise<Mirror
     const { title, body, labels } = buildIssueContent(report)
     const res = await fetch(`${GITHUB_API}/repos/${REPO}/issues`, {
       method: 'POST',
-      headers: ghHeaders(tok),
+      headers: ghJson(tok),
       body: JSON.stringify({ title, body, labels }),
     })
     if (!res.ok) return { ok: false, error: `create failed: ${res.status} ${await safeText(res)}` }
@@ -383,7 +373,7 @@ function buildFollowUpContent(item: FollowUpItem): { title: string; body: string
 /** One page of the repo's issues (`query` is the list endpoint's query string), pull requests dropped; null on any failure. */
 async function listIssueRows(tok: string, repo: string, query: string): Promise<IssueRow[] | null> {
   try {
-    const res = await fetch(`${GITHUB_API}/repos/${repo}/issues?${query}`, { headers: ghHeaders(tok), ...withTimeout(FOLLOW_UP_FETCH_MS) })
+    const res = await fetch(`${GITHUB_API}/repos/${repo}/issues?${query}`, { headers: ghJson(tok), ...withTimeout(FOLLOW_UP_FETCH_MS) })
     if (!res.ok) return null
     const rows = (await res.json()) as IssueRow[]
     return Array.isArray(rows) ? rows.filter((it) => !it.pull_request) : null
@@ -404,7 +394,7 @@ async function findFollowUpByLabel(tok: string, repo: string, tokenStr: string, 
 export interface KnownIssue { number: number; title: string; state: 'open' | 'closed'; notPlanned?: boolean; url: string }
 /** The repo's 100 most recently updated issues, open and closed (never pull requests), for the issue filer's duplicate check. */
 export async function listKnownIssues(repo: string): Promise<KnownIssue[] | null> {
-  const tok = token()
+  const tok = await token(repo)
   if (!tok) return null
   const rows = await listIssueRows(tok, repo, 'state=all&sort=updated&direction=desc&per_page=100')
   return rows && rows
@@ -420,19 +410,21 @@ export type FollowUpResult = { ok: true; action: 'created' | 'updated' | 'skippe
  */
 export async function repoAccess(repo: string): Promise<{ canPush: boolean; isPrivate: boolean }> {
   const none = { canPush: false, isPrivate: false }
-  const tok = token()
+  const tok = await token(repo)
   if (!tok) return none
   try {
-    const res = await fetch(`${GITHUB_API}/repos/${repo}`, { headers: ghHeaders(tok), ...withTimeout(FOLLOW_UP_FETCH_MS) })
+    const res = await fetch(`${GITHUB_API}/repos/${repo}`, { headers: ghJson(tok), ...withTimeout(FOLLOW_UP_FETCH_MS) })
     if (!res.ok) return none
     const data = (await res.json()) as { private?: unknown; permissions?: { push?: unknown } }
-    return { canPush: data?.permissions?.push === true, isPrivate: data?.private === true }
+    // A personal token must show push. An installation token is minted for issues:write only and GitHub's reply to
+    // that mint says what was granted, so the App path trusts that, never the repo response's `permissions`.
+    return { canPush: explicitToken() ? data?.permissions?.push === true : appTokenPermissions(repo).issues === 'write', isPrivate: data?.private === true }
   } catch {
     return none
   }
 }
 
-export const githubConfigured = (): boolean => token() !== null
+export const githubConfigured = (): boolean => githubTokenConfigured()
 
 // One create per (repo, key) at a time in this server process.
 const inFlight = new Map<string, Promise<FollowUpResult>>()
@@ -451,8 +443,8 @@ export function fileFollowUp(repo: string, item: FollowUpItem): Promise<FollowUp
 }
 
 async function fileFollowUpOnce(repo: string, item: FollowUpItem): Promise<FollowUpResult> {
-  const tok = token()
-  if (!tok) return { ok: false, error: 'GITHUB_TOKEN not configured' }
+  const tok = await token(repo)
+  if (!tok) return { ok: false, error: 'GitHub not configured' }
   const tokenStr = fingerprintToken(item.key)
   try {
     if (item.update) {
@@ -481,7 +473,7 @@ async function fileFollowUpOnce(repo: string, item: FollowUpItem): Promise<Follo
     // No `assignees` field: a follow-up is never assigned to anyone.
     const res = await fetch(`${GITHUB_API}/repos/${repo}/issues`, {
       method: 'POST',
-      headers: ghHeaders(tok),
+      headers: ghJson(tok),
       body: JSON.stringify({ title, body, labels }),
       ...withTimeout(FOLLOW_UP_FETCH_MS),
     })
@@ -512,10 +504,11 @@ export interface FounderItem {
 
 /** Open issues and PRs labelled needs:founder, with their comments newer than `since`. Null on any failure. */
 export async function listFounderQueue(repo: string, since: string | null): Promise<FounderItem[] | null> {
-  const tok = token()
+  // Reading works with an App token (#949); only answering needs the explicit one (see postFounderAnswer).
+  const tok = await githubToken(repo)
   if (!tok) return null
   try {
-    const res = await fetch(`${GITHUB_API}/repos/${repo}/issues?labels=${encodeURIComponent(FOUNDER_LABEL)}&state=open&sort=updated&direction=desc&per_page=20`, { headers: ghHeaders(tok), ...withTimeout(FOLLOW_UP_FETCH_MS) })
+    const res = await fetch(`${GITHUB_API}/repos/${repo}/issues?labels=${encodeURIComponent(FOUNDER_LABEL)}&state=open&sort=updated&direction=desc&per_page=20`, { headers: ghJson(tok), ...withTimeout(FOLLOW_UP_FETCH_MS) })
     if (!res.ok) return null
     const rows = (await res.json()) as IssueRow[]
     if (!Array.isArray(rows)) return null
@@ -523,7 +516,7 @@ export async function listFounderQueue(repo: string, since: string | null): Prom
     return await Promise.all(rows.filter((it) => typeof it.title === 'string').map(async (it): Promise<FounderItem> => {
       let comments: FounderItem['comments'] = []
       try {
-        const c = await fetch(`${GITHUB_API}/repos/${repo}/issues/${it.number}/comments?per_page=100${sinceQ}`, { headers: ghHeaders(tok), ...withTimeout(FOLLOW_UP_FETCH_MS) })
+        const c = await fetch(`${GITHUB_API}/repos/${repo}/issues/${it.number}/comments?per_page=100${sinceQ}`, { headers: ghJson(tok), ...withTimeout(FOLLOW_UP_FETCH_MS) })
         const list = c.ok ? ((await c.json()) as Array<{ user?: { login?: string }; created_at?: string; body?: string }>) : []
         comments = (Array.isArray(list) ? list : [])
           .filter((x) => typeof x.body === 'string' && typeof x.created_at === 'string' && (!since || Date.parse(x.created_at) > Date.parse(since)))
@@ -541,21 +534,90 @@ export type FounderAnswerResult = { ok: true; url: string; labelRemoved: boolean
 
 /** Posts the owner's answer as a comment (which re-triggers the worker's issue_comment run), then removes needs:founder. */
 export async function postFounderAnswer(repo: string, number: number, text: string): Promise<FounderAnswerResult> {
-  const tok = token()
-  if (!tok) return { ok: false, error: 'not configured' }
+  // The issue agent starts only for the owner's own /agent comment (issue-agent.yml), so a bot-authored one would start nothing.
+  const tok = explicitToken()
+  if (!tok) return { ok: false, error: 'posting an answer needs GITHUB_TOKEN (the App token posts as a bot, which starts no run)' }
   try {
     const res = await fetch(`${GITHUB_API}/repos/${repo}/issues/${number}/comments`, {
-      method: 'POST', headers: ghHeaders(tok), body: JSON.stringify({ body: `/agent ${text}` }), ...withTimeout(FOLLOW_UP_FETCH_MS),
+      method: 'POST', headers: ghJson(tok), body: JSON.stringify({ body: `/agent ${text}` }), ...withTimeout(FOLLOW_UP_FETCH_MS),
     })
     if (!res.ok) return { ok: false, error: `github ${res.status}` }
     const posted = (await res.json()) as { html_url?: string }
     let labelRemoved = false
     try {
-      const del = await fetch(`${GITHUB_API}/repos/${repo}/issues/${number}/labels/${encodeURIComponent(FOUNDER_LABEL)}`, { method: 'DELETE', headers: ghHeaders(tok), ...withTimeout(FOLLOW_UP_FETCH_MS) })
+      const del = await fetch(`${GITHUB_API}/repos/${repo}/issues/${number}/labels/${encodeURIComponent(FOUNDER_LABEL)}`, { method: 'DELETE', headers: ghJson(tok), ...withTimeout(FOLLOW_UP_FETCH_MS) })
       labelRemoved = del.ok
     } catch {}
     return { ok: true, url: posted.html_url || `https://github.com/${repo}/issues/${number}`, labelRemoved }
   } catch {
     return { ok: false, error: 'github unavailable' }
+  }
+}
+
+// ── research findings by PR (#621, docs/design/research-findings-storage.md §4) ──
+
+export const RESEARCH_LABEL = 'research'
+export const RESEARCH_FILE_RE = /^docs\/research\/\d{4}-\d{2}-\d{2}-[a-z0-9][a-z0-9-]{0,80}\.md$/
+export const RESEARCH_MAX_BYTES = 24 * 1024
+const RESEARCH_FETCH_MS = 6_000
+
+export type ResearchPrResult = { ok: true; url: string; updated: boolean } | { ok: false; error: string }
+
+/**
+ * Open (or update) the `research` PR that adds one finding file: branch `osborn/research/<slug>` off the default
+ * branch, one commit, a PR labelled `research`. Never merges, never comments, never throws. An open PR for the branch
+ * is reused (the file is rewritten on it), so a rewritten finding updates its PR.
+ */
+export async function openResearchPr(repo: string, path: string, content: string, title: string): Promise<ResearchPrResult> {
+  const tok = await token(repo)
+  if (!tok) return { ok: false, error: 'GITHUB_TOKEN not configured' }
+  if (!RESEARCH_FILE_RE.test(path)) return { ok: false, error: 'bad path' }
+  const slug = path.slice('docs/research/'.length + 11, -3)
+  const branch = `osborn/research/${slug}`
+  const api = `${GITHUB_API}/repos/${repo}`
+  const call = (url: string, method: string, body?: unknown) =>
+    fetch(url, { method, headers: ghHeaders(tok), ...(body ? { body: JSON.stringify(body) } : {}), ...withTimeout(RESEARCH_FETCH_MS) })
+  try {
+    const meta = await call(api, 'GET')
+    if (!meta.ok) return { ok: false, error: `repo read failed: ${meta.status}` }
+    const base = ((await meta.json()) as { default_branch?: string }).default_branch
+    if (!base) return { ok: false, error: 'no default branch' }
+
+    const open = await call(`${api}/pulls?state=open&head=${encodeURIComponent(`${repo.split('/')[0]}:${branch}`)}`, 'GET')
+    const existingPr = open.ok ? ((await open.json()) as Array<{ html_url: string }>)[0] : undefined
+
+    const ref = await call(`${api}/git/ref/heads/${encodeURIComponent(base)}`, 'GET')
+    if (!ref.ok) return { ok: false, error: `base ref failed: ${ref.status}` }
+    const baseSha = ((await ref.json()) as { object?: { sha?: string } }).object?.sha
+    if (!baseSha) return { ok: false, error: 'no base sha' }
+    // 422: the branch already exists (an earlier run); the file is then committed on top of it.
+    const made = await call(`${api}/git/refs`, 'POST', { ref: `refs/heads/${branch}`, sha: baseSha })
+    if (!made.ok && made.status !== 422) return { ok: false, error: `branch failed: ${made.status} ${await safeText(made)}` }
+
+    const cur = await call(`${api}/contents/${path}?ref=${encodeURIComponent(branch)}`, 'GET')
+    const sha = cur.ok ? ((await cur.json()) as { sha?: string }).sha : undefined
+    const put = await call(`${api}/contents/${path}`, 'PUT', {
+      message: `Research: ${title}`.slice(0, 200),
+      content: Buffer.from(content, 'utf8').toString('base64'),
+      branch,
+      ...(sha ? { sha } : {}),
+    })
+    if (!put.ok) return { ok: false, error: `commit failed: ${put.status} ${await safeText(put)}` }
+    if (existingPr) return { ok: true, url: existingPr.html_url, updated: true }
+
+    await ensureLabel(tok, repo, { name: RESEARCH_LABEL, color: '5319e7', description: 'A research finding added by Osborn for review' }, RESEARCH_FETCH_MS)
+    const pr = await call(`${api}/pulls`, 'POST', {
+      title: `Research: ${title}`.slice(0, 200),
+      head: branch,
+      base,
+      body: `Adds \`${path}\`, a research finding saved by Osborn. Review it; the owner merges.`,
+      draft: false,
+    })
+    if (!pr.ok) return { ok: false, error: `pr failed: ${pr.status} ${await safeText(pr)}` }
+    const created = (await pr.json()) as { number: number; html_url: string }
+    await call(`${api}/issues/${created.number}/labels`, 'POST', { labels: [RESEARCH_LABEL] }).catch(() => null)
+    return { ok: true, url: created.html_url, updated: false }
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : 'research pr failed' }
   }
 }

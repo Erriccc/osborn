@@ -38,7 +38,7 @@ A live call is tied to one project's chat page (`/chat?session=...`). To see the
 2. A busy current session is demoted (step 5). With demote off it is finish-then-switch: deferred (`session_switch_pending`), with "Switch now" and Cancel.
 3. The switch runs through `requestSessionSwitch` / `performSessionSwitch`. Same room, new `query()` with `resume`.
 4. The chip, files, history and recap swap to the new project. Nothing from the old project's context is injected, unless the owner wants the verbatim pass-through (open question below).
-5. Leaving a busy session parks it as a background slot (demote, #832; `canDemote`, opt-in with `OSBORN_DEMOTE_ON_LEAVE=on`, default off until run live). It takes a background-slot seat (`OSBORN_MAX_BG_SLOTS`, default 2, `slot-manager.ts`); at the cap the switch is deferred until idle (Switch now closes the session instead). A finished demoted session frees its seat. Its result comes back as a `[NOTIFICATION]` turn (`reportSlotWhenIdle` / `getSpokeReport`); the work ledger tracks it only when `OSBORN_WORK_LEDGER=on`. Switching back re-attaches the same live subprocess.
+5. Leaving a busy session parks it as a background slot (demote, #832; `canDemote`, opt-in with `OSBORN_DEMOTE_ON_LEAVE=on`, default off until run live). It takes a background-slot seat (`OSBORN_MAX_BG_SLOTS`, default 2, `slot-manager.ts`); at the cap the switch is deferred until idle (Switch now closes the session instead). A finished demoted session frees its seat. Its result comes back as a `[NOTIFICATION]` turn (`reportSlotWhenIdle` / `getSpokeReport`); the work ledger tracks delivery unless `OSBORN_WORK_LEDGER=off`. Switching back re-attaches the same live subprocess.
 
 ## Already in the code
 
