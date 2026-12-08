@@ -64,7 +64,7 @@ assert.match(md, /\*\*deferred\*\* \(this run's cap of 3 restarts/)
 assert.doesNotMatch(md, /waiting on you\*\*/)
 
 // One classifier: both workflow proposals grep for the same text rule as gh-limit.ts.
-for (const f of ['agent-review', 'agent-ci-retry']) assert.ok(readFileSync(new URL(`../../.github/workflow-proposals/${f}.yml`, import.meta.url), 'utf8').includes(LIMIT_ERE), `${f} carries LIMIT_ERE`)
+for (const f of ['agent-review', 'agent-ci-retry']) assert.ok(readFileSync(new URL(`../../.github/workflows/${f}.yml`, import.meta.url), 'utf8').includes(LIMIT_ERE), `${f} carries LIMIT_ERE`)
 assert.equal(isRateLimited({ text: 'HTTP 429 from gh' }), true)
 
 // Thresholds scale with the budget's own limit (a GITHUB_TOKEN has about 1,000 an hour).
