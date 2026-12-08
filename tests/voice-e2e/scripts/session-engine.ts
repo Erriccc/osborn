@@ -80,7 +80,8 @@ import { attachDevtools, redactDiagnostics, redactJson, type DevtoolsBuffer } fr
 import { saveJourney, listJourneys } from '../lib/knowledge'
 import { mintProfileFromEnv } from '../lib/mint-profile'
 import { optionalEnvKey } from '../lib/env'
-import { inboxConfigured, waitForCode } from '../lib/inbox-code'
+import { inboxConfigured, waitForCode, lastInboxError } from '../lib/inbox-code'
+let lastSigninCode: string | null = null  // a retry never types the code the last sign-in already used
 import { canonicalDriverId, eventOwners, eventVisibleTo, isPersonDriver, ownerSeenBy, personMayTake, personOwns, seesTabOf, tabsFor } from '../lib/event-scope'
 import { buildJourneyState, continuesRecovered, decideRecovery, retryDelayMs, type JourneyStateFile, type PersistedJourney } from '../lib/journey-store'
 
@@ -2219,29 +2220,33 @@ async function main() {
       }
       if (path === '/signin') {
         // #311: email-code sign-in end to end. The account address is the
-        // OSBORN_TEST_ACCOUNT_EMAIL secret and the code is read from the test
+        // OSBORN_TEST_EMAIL secret (as mint-profile) and the code is read from the test
         // inbox (lib/inbox-code.ts); neither is logged, marked or returned.
         const driver = driverId(req)
-        const email = process.env.OSBORN_TEST_ACCOUNT_EMAIL
-        if (!email) return json(res, { ok: false, code: 'not_configured', error: 'OSBORN_TEST_ACCOUNT_EMAIL is not set on this engine' }, 501)
+        const email = process.env.OSBORN_TEST_EMAIL
+        if (!email) return json(res, { ok: false, code: 'not_configured', error: 'OSBORN_TEST_EMAIL is not set on this engine' }, 501)
         if (!inboxConfigured()) return json(res, { ok: false, code: 'not_configured', error: 'OSBORN_TEST_INBOX_CLIENT_ID / _CLIENT_SECRET / _REFRESH_TOKEN are not set on this engine' }, 501)
         return await withLock(async () => {
           await focusDriverTab(driver)
           const owned = guardOwnership(driver)
           if (owned) return json(res, owned, 409)
+          if (ownerOf(active) !== driver) return json(res, { ok: false, code: 'not_your_tab', error: 'sign-in runs only on a tab you opened or took over' }, 409)
           const fail = (code: string, error: string, status = 502) => json(res, { ok: false, code, error, url: active.url() }, status)
           try {
             await active.goto(`${APP_URL}/login`, { waitUntil: 'domcontentloaded', timeout: 45000 })
+            if (!new URL(active.url()).pathname.startsWith('/login')) return json(res, { ok: true, alreadySignedIn: true, driver, url: active.url() })
             await active.getByLabel('Email address').fill(email, { timeout: 15000 })
-            const sentAt = Date.now() - 30000  // slack for clock skew between this machine and the mail server
+            const sentAt = Date.now() - 5000  // slack for clock skew between this machine and the mail server
             await active.getByRole('button', { name: 'Email me a code' }).click({ timeout: 10000 })
             await active.getByLabel('6-digit code').waitFor({ timeout: 20000 })
-            const code = await waitForCode(sentAt)
-            if (!code) return fail('no_code', 'no sign-in code reached the test inbox within 60 s', 504)
+            const code = await waitForCode(sentAt, 60000, undefined, lastSigninCode)
+            if (!code) return fail('no_code', `no sign-in code reached the test inbox within 60 s${lastInboxError ? ` (${lastInboxError})` : ''}`, 504)
+            lastSigninCode = code
             await active.getByLabel('6-digit code').fill(code)  // six digits submit by themselves
             await active.waitForURL((u) => !u.pathname.startsWith('/login'), { timeout: 30000 })
           } catch (e) {
-            return fail('signin_failed', String((e as Error).message ?? e).split('\n')[0].slice(0, 200))
+            const alert = await active.getByRole('alert').first().innerText({ timeout: 1000 }).catch(() => '')
+            return fail('signin_failed', `${String((e as Error).message ?? e).split('\n')[0].slice(0, 200)}${alert ? ` | page: ${alert.slice(0, 120)}` : ''}`)
           }
           void saveProfiles()
           const shot = join(RUN_DIR, `signin-${Date.now()}.jpg`)

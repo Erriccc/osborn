@@ -19,7 +19,7 @@ description: >
 
 ## SKILL IDENTITY
 Name: browser-screen-recorder
-Version: 72
+Version: 73
 Install path: ~/.claude/skills/browser-screen-recorder/SKILL.md
 Harness path: ~/browser-screen-recorder-harness/
 Served from: https://www.voice-native.com/api/browser-screen-recorder
@@ -371,6 +371,7 @@ cd ~/browser-screen-recorder-harness && npm install && npx playwright install ch
 ## What's new in v33
 - **A tab's owner is always your `x-driver-id`.** An `owner` field in a `/tab` body is ignored, so nobody can act as another driver. Set `x-driver-id` on every call.
 - `/input` only works on a tab you opened or took over (`not_your_tab` otherwise).
+- `POST /signin` finishes the email-code sign-in on your own tab by itself (address from `OSBORN_TEST_EMAIL`, code read from the test inbox; neither is returned or logged). `{ok:true, alreadySignedIn:true}` when the profile is already signed in; `501 not_configured` when the engine has no inbox secrets (`OSBORN_TEST_INBOX_CLIENT_ID`, `_CLIENT_SECRET`, `_REFRESH_TOKEN`).
 - `/say` answers within about 90 seconds of speaking, even on a page that won't answer: hearing and the clip mix share one deadline, and a turn that runs out reports "nothing heard" with the reason.
 
 ## What's new in v32

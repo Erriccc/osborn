@@ -3,7 +3,7 @@
  * tests to read that inbox (2026-12-03), so the engine can finish the email-code
  * sign-in itself. The code goes from the mailbox straight into the page's code
  * field: it is never returned, logged or marked, and nothing here names the
- * account (the address comes from OSBORN_TEST_ACCOUNT_EMAIL).
+ * account (the address comes from OSBORN_TEST_EMAIL, as for mint-profile).
  *
  * Backend: Gmail API, read-only, one mailbox the account's mail is delivered to:
  *   OSBORN_TEST_INBOX_CLIENT_ID / _CLIENT_SECRET / _REFRESH_TOKEN  (gmail.readonly)
@@ -18,9 +18,9 @@ export function extractCode(text: string): string | null {
 export interface InboxMessage { internalDateMs: number; text: string }
 
 /** The newest code in messages that arrived at or after `sinceMs` (clock skew slack included by the caller). */
-export function pickCode(messages: InboxMessage[], sinceMs: number): string | null {
+export function pickCode(messages: InboxMessage[], sinceMs: number, skip?: string | null): string | null {
   const fresh = messages.filter((m) => m.internalDateMs >= sinceMs).sort((a, b) => b.internalDateMs - a.internalDateMs)
-  for (const m of fresh) { const c = extractCode(m.text); if (c) return c }
+  for (const m of fresh) { const c = extractCode(m.text); if (c && c !== skip) return c }
   return null
 }
 
@@ -42,10 +42,10 @@ async function accessToken(): Promise<string> {
 }
 
 /** Recent mails (newest first, at most 5) from the last 10 minutes, as plain text (snippet + subject). */
-export async function recentMessages(): Promise<InboxMessage[]> {
+async function recentMessages(): Promise<InboxMessage[]> {
   const tok = await accessToken()
   const h = { Authorization: `Bearer ${tok}` }
-  const list = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=5&q=newer_than:10m', { headers: h, signal: AbortSignal.timeout(15000) })
+  const list = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=5&q=' + encodeURIComponent(process.env.OSBORN_TEST_INBOX_QUERY || 'newer_than:10m'), { headers: h, signal: AbortSignal.timeout(15000) })
   if (!list.ok) throw new Error(`inbox list failed (${list.status})`)
   const ids: string[] = ((await list.json()).messages ?? []).map((m: any) => m.id)
   const out: InboxMessage[] = []
@@ -59,11 +59,15 @@ export async function recentMessages(): Promise<InboxMessage[]> {
   return out
 }
 
-/** Poll until a code newer than `sinceMs` shows up (default 60 s, every 3 s). Null on timeout. */
-export async function waitForCode(sinceMs: number, timeoutMs = 60000, fetchMessages: () => Promise<InboxMessage[]> = recentMessages): Promise<string | null> {
+/** The last inbox failure (no secrets), for the failure reply. */
+export let lastInboxError = ''
+
+/** Poll until a code newer than `sinceMs` shows up (default 60 s, every 3 s), never `skip` (the last code used). Null on timeout. */
+export async function waitForCode(sinceMs: number, timeoutMs = 60000, fetchMessages: () => Promise<InboxMessage[]> = recentMessages, skip?: string | null): Promise<string | null> {
   const end = Date.now() + timeoutMs
+  lastInboxError = ''
   for (;;) {
-    const code = pickCode(await fetchMessages().catch(() => []), sinceMs)
+    const code = pickCode(await fetchMessages().catch((e) => { lastInboxError = String(e?.message ?? e).slice(0, 100); return [] }), sinceMs, skip)
     if (code) return code
     if (Date.now() + 3000 > end) return null
     await new Promise((r) => setTimeout(r, 3000))
