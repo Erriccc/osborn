@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { validatePacket, packetHash, listPackets } from '../src/task-packet.js'
@@ -69,4 +69,16 @@ assert.equal(l[0].file, 'bad.json'); assert.deepEqual(l[0].errors, ['not valid J
 assert.equal(l[1].hash, packetHash(good())); assert.equal(l[1].repo, 'Erriccc/osborn')
 mkdirSync(join(dir, '.osborn', 'packets', 'dir.json'))
 assert.deepEqual(listPackets(dir, NAMED_AGENTS).find((x) => x.file === 'dir.json')?.errors, ['not a regular file'])
+
+// a real packet: this repo's own issue #571, as the loader would list it from `.osborn/packets/`
+const raw = readFileSync(new URL('./fixtures/packet-571.json', import.meta.url), 'utf8')
+const real = JSON.parse(raw)
+assert.deepEqual(validatePacket(real, NAMED_AGENTS), [])
+const realDir = mkdtempSync(join(tmpdir(), 'packets-real-'))
+mkdirSync(join(realDir, '.osborn', 'packets'), { recursive: true })
+writeFileSync(join(realDir, '.osborn', 'packets', 'issue-571.json'), raw)
+const [listed] = listPackets(realDir, NAMED_AGENTS)
+assert.deepEqual(listed.errors, [])
+assert.equal(listed.hash, packetHash(real), 'the hash an approval would bind to is the hash of what is on disk')
+assert.deepEqual(listed.issues, [571])
 console.log('task-packet: ok')
