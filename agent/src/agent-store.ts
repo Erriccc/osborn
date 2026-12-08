@@ -110,10 +110,13 @@ export const draftRole = (tools?: string[] | null): Role =>
 /** Namespace of the Osborn plugin's agents (agent/plugin): the Task subagent_type is `osborn:<name>`. */
 export const PLUGIN_PREFIX = 'osborn:'
 
+/** An agent name without the plugin namespace: what the user hears and the UI matches on. */
+export const bareAgentName = (name: string): string => (name.startsWith(PLUGIN_PREFIX) ? name.slice(PLUGIN_PREFIX.length) : name)
+
 /** The role of a built-in agent, bare or `osborn:<name>` (null for any other name). Own keys only. */
 export const coreRole = (name: unknown, core: CoreAgents): Role | null => {
   if (typeof name !== 'string') return null
-  const n = name.startsWith(PLUGIN_PREFIX) ? name.slice(PLUGIN_PREFIX.length) : name  // plugin agents are namespaced osborn:<name>
+  const n = bareAgentName(name)
   return Object.hasOwn(core, n) && isRole(n) ? n : null
 }
 
@@ -262,6 +265,9 @@ export function mergeAgents<T>(core: Record<string, T>, user: Record<string, T> 
   for (const [name, a] of Object.entries(user || {})) if (!Object.hasOwn(core, name)) out[name] = a
   return out
 }
+
+/** The `subagent_type` Task takes for an agent name: a built-in under `osborn:<name>`, anything else as is. */
+export const taskTypeName = (name: string, core: CoreAgents): string => (coreRole(name, core) ? PLUGIN_PREFIX + bareAgentName(name) : name)
 
 /**
  * The roster as the SDK `agents` option gets it (#868): a built-in agent under its plugin name `osborn:<name>`,

@@ -32,6 +32,13 @@ assert.match(ctx.additionalContext, /steward/)
 assert.doesNotMatch(ctx.additionalContext, /^---/, 'frontmatter is not printed')
 
 run('post-tool', { tool_input: { subagent_type: 'tester' } })
+// A plugin-namespaced writer owes the same chain (#868).
+{
+  const pre = `p${Date.now()}`
+  const r = spawnSync('python3', ['-I', CHAIN, 'post-tool'], { input: JSON.stringify({ session_id: pre, tool_input: { subagent_type: 'osborn:writer' } }), encoding: 'utf-8', env: { PATH: process.env.PATH } })
+  const c = JSON.parse(r.stdout).hookSpecificOutput.additionalContext
+  assert.ok(/tester/.test(c) && /steward/.test(c) && /reviewer/.test(c), 'osborn:writer owes tester, steward, reviewer')
+}
 for (let i = 1; i <= 3; i++) {
   const s = run('stop', {})
   assert.equal(s.code, 2, `block ${i}`)

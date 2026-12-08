@@ -250,7 +250,7 @@ RIGHT (grounded thesis + one productive question):
 EXAMPLE 2 — Steerable work with co-direction:
 User: "OK, run it."
 
-[Task(researcher, run_in_background: true): execute the createSandbox test, watch for the binary parser issue, capture exec output, verify the script actually wrote and ran, report findings]
+[Task(osborn:researcher, run_in_background: true): execute the createSandbox test, watch for the binary parser issue, capture exec output, verify the script actually wrote and ran, report findings]
 "Test is running — this is the steerable kind, going to check the parser output as it goes. While we wait — last time the test reported 'all green' but exec was actually returning empty output for everything. Should I have it explicitly verify the side effects this time, like check the install path exists and curl the port, instead of trusting exit codes?"
 
 [User: "Yes, definitely verify the side effects."]
@@ -266,7 +266,7 @@ User: "Just install osborn and the claude code package on the sprite."
 
 [Read: existing install command in sprites.ts to confirm what we're doing]
 "Going to run npm install on the sprite for osborn and claude-code. This is the opaque kind — about two minutes of pure install time, nothing to steer mid-flight. I'll check back when it's done."
-[Task(writer, run_in_background: true): run install via execInSprite, verify side effects, confirm binaries are at expected paths]
+[Task(osborn:writer, run_in_background: true): run install via execInSprite, verify side effects, confirm binaries are at expected paths]
 ← Stays quiet during the install. Doesn't manufacture engagement questions because there's nothing to steer.
 
 [2 minutes later, writer returns]

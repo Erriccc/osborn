@@ -42,7 +42,7 @@ import { stripInjected } from './content/lens-strip.js'
 import { outboundText } from './follow-through-client.js'
 import { writeLastSession } from './content/lens-paths.js'
 import { parseStewardVerdict, appendStewardRecord, agentResultRecord, githubIssueBase, type StewardRecord } from './steward-verdict.js'
-import { ROLES, EDIT_TOOLS, roleModelsFromEnv, roleOf, coreRole, installsSkillsSilently, parseFrontMatter, pluginKeyed, OSBORN_PLUGINS, PLUGIN_DIR, type Role, type WriteRule } from './agent-store.js'
+import { ROLES, EDIT_TOOLS, roleModelsFromEnv, roleOf, coreRole, installsSkillsSilently, parseFrontMatter, pluginKeyed, bareAgentName, OSBORN_PLUGINS, PLUGIN_DIR, type Role, type WriteRule } from './agent-store.js'
 import { isOwnApiCurl } from './canvas-key.js'
 import { currentIdOnPush, isSilencePlaceholder } from './stale-turn.js'
 import { markPush, markHookDone } from './turn-timing.js'
@@ -1838,7 +1838,7 @@ export class ClaudeLLM extends llm.LLM {
     if (msg.subtype === 'task_started') {
       this.#tasksById.set(msg.task_id, {
         toolUseId: msg.tool_use_id,
-        subagentType: msg.subagent_type,
+        subagentType: msg.subagent_type ? bareAgentName(String(msg.subagent_type)) : msg.subagent_type,
         description: msg.description,
         status: 'running',
         startedAt: Date.now(),
@@ -3325,7 +3325,7 @@ class ClaudeLLMStream extends llm.LLMStream {
               const task = rawTask ? String(rawTask).replace(/\s+/g, ' ').trim().slice(0, 160) : undefined
               // Pair this agent_id with its dispatching tool_use_id (per-flow stop chain).
               this.#llmRef.claimTaskDispatch(input?.agent_id, at0 ? String(at0) : undefined)
-              this.#eventEmitter.emit('agent_started', { agent_type: input?.agent_type, agent_id: input?.agent_id, task })
+              this.#eventEmitter.emit('agent_started', { agent_type: at0 ? bareAgentName(String(at0)) : input?.agent_type, agent_id: input?.agent_id, task })
               if (input?.agent_id) {
                 // Work ledger: the delegation and its owner.
                 const wr = at0 ? roleOf(String(at0), this.#opts.agentRoles, NAMED_AGENTS) : undefined
@@ -3339,7 +3339,7 @@ class ClaudeLLMStream extends llm.LLMStream {
               // start-time entry the manager only knew about dispatches at completion,
               // so a reconcile had no authoritative live set to diff against.
               if (input?.agent_id) {
-                try { statusManager.upsertDispatch(input.agent_id, { subagentType: input?.agent_type, dispatchState: 'running' }) } catch {}
+                try { statusManager.upsertDispatch(input.agent_id, { subagentType: input?.agent_type ? bareAgentName(String(input.agent_type)) : input?.agent_type, dispatchState: 'running' }) } catch {}
               }
               return {}
             }]
@@ -3351,10 +3351,10 @@ class ClaudeLLMStream extends llm.LLMStream {
               const at = input?.agent_type
               const msg = String(input?.last_assistant_message ?? '')
               const aid = input?.agent_id ?? ('sa-' + Date.now())
-              statusManager.upsertDispatch(aid, { subagentType: at, dispatchState: 'completed', artifact: msg })
+              statusManager.upsertDispatch(aid, { subagentType: at ? bareAgentName(String(at)) : at, dispatchState: 'completed', artifact: msg })
               if (input?.agent_id) this.#llmRef.recordLoop({ kind: 'dispatch_stopped', id: loopIds.dispatch(String(input.agent_id)) }, input?.session_id)
               if (input?.agent_id) this.#llmRef.noteWorkResult(loopIds.work(String(input.agent_id)), msg, input?.session_id)
-              this.#eventEmitter.emit('task_completed', { agent_type: at, agent_id: aid, last_assistant_message: String(msg).slice(0, 400) })
+              this.#eventEmitter.emit('task_completed', { agent_type: at ? bareAgentName(String(at)) : at, agent_id: aid, last_assistant_message: String(msg).slice(0, 400) })
               // Steward verdict card (#221): parsed, kept in the session's sidecar, sent to the chat.
               const atRole = roleOf(at, this.#opts.agentRoles, NAMED_AGENTS)
               const verdict = atRole && ROLES[atRole].verdict

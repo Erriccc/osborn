@@ -10,6 +10,7 @@
  */
 import { classifyRisk, type RiskTier } from './risk-tier.js'
 import { stableJson } from './lib/validate.js'
+import { bareAgentName } from './agent-store.js'
 import { DISPATCH_TOOL, describeDispatch, speakableDispatch } from './dispatch.js'
 
 /** An answer to a pending permission, from any surface. */
@@ -110,7 +111,7 @@ export function speakablePermission(toolName: string, input: ToolInput): string 
   }
   if (toolName === 'WebSearch') return 'search the web'
   if (toolName === 'Task' || toolName === 'Agent') {
-    const who = str(input?.subagent_type).replace(/^osborn:/, '')
+    const who = bareAgentName(str(input?.subagent_type))
     return who ? `start the ${who} agent` : 'start a helper agent'
   }
   const mcp = /^mcp__(.+?)__(.+)$/.exec(toolName)
