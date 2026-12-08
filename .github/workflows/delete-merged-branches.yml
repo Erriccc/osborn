@@ -31,7 +31,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           BRANCH: ${{ github.event.pull_request.head.ref }}
-        run: gh api --method DELETE "repos/$GH_REPO/git/refs/heads/$BRANCH" || echo "Already gone or refused: $BRANCH"
+        run: 'gh api --method DELETE "repos/$GH_REPO/git/refs/heads/$BRANCH" || echo "Already gone or refused: $BRANCH"'
 
   sweep:
     if: github.event_name != 'pull_request'

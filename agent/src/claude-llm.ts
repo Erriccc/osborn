@@ -44,7 +44,7 @@ import { writeLastSession } from './content/lens-paths.js'
 import { parseStewardVerdict, appendStewardRecord, agentResultRecord, githubIssueBase, type StewardRecord } from './steward-verdict.js'
 import { ROLES, EDIT_TOOLS, roleModelsFromEnv, roleOf, coreRole, installsSkillsSilently, parseFrontMatter, OSBORN_PLUGINS, PLUGIN_DIR, type Role, type WriteRule } from './agent-store.js'
 import { isOwnApiCurl } from './canvas-key.js'
-import { currentIdOnPush } from './stale-turn.js'
+import { currentIdOnPush, isSilencePlaceholder } from './stale-turn.js'
 import { markPush, markHookDone } from './turn-timing.js'
 import { envWholeNumber } from './env-keys.js'
 import { noteCorrections, stripCorrectionsForSkill } from './corrections.js'
@@ -2296,7 +2296,7 @@ export class ClaudeLLM extends llm.LLM {
           }
           const turnMessageId = this.#currentTurnMessageId
           for (const block of msg.message.content) {
-            if (block.type === 'text' && block.text) {
+            if (block.type === 'text' && block.text && !isSilencePlaceholder(block.text)) {
               const chunkIndex = this.#currentTurnChunkIndex
               const { text: cleanText, speed } = extractSpeedMarker(block.text)
               if (speed !== undefined) this.#currentTurnSpeed = speed
@@ -2329,7 +2329,7 @@ export class ClaudeLLM extends llm.LLM {
           const turnChunks = [...this.#currentTurnChunks]
           this.#closeTurnPoints((msg as any).session_id, [...turnChunks, typeof msg.result === 'string' ? msg.result : ''].join('\n'))
           this.deliverTurnResults((msg as any).session_id, turnChunks, this.#turnTextAt)
-          if (msg.result) {
+          if (msg.result && !isSilencePlaceholder(msg.result)) {
             callbacks.eventEmitter.emit('assistant_result', { text: msg.result, messageId: turnMessageId })
           }
           if (turnMessageId && turnChunks.length > 0) {
@@ -3580,7 +3580,7 @@ class ClaudeLLMStream extends llm.LLMStream {
           }
 
           for (const block of (message as any).message.content) {
-            if (block.type === 'text' && block.text) {
+            if (block.type === 'text' && block.text && !isSilencePlaceholder(block.text)) {
               hasOutput = true
               // Strip [SPEED:X.X] marker before emitting to frontend or TTS
               const { text: cleanText, speed } = extractSpeedMarker(block.text)
@@ -3620,7 +3620,7 @@ class ClaudeLLMStream extends llm.LLMStream {
           const rawResult = (message as any).result
 
           // Emit RAW result to frontend
-          this.#eventEmitter.emit('assistant_result', { text: rawResult, messageId: streamTurnMessageId })
+          if (!isSilencePlaceholder(rawResult)) this.#eventEmitter.emit('assistant_result', { text: rawResult, messageId: streamTurnMessageId })
 
           // Emit ordered chunk list for frontend read-along
           if (streamTurnMessageId && streamTurnChunks.length > 0) {
@@ -3633,7 +3633,7 @@ class ClaudeLLMStream extends llm.LLMStream {
 
           if (!hasOutput) {
             hasOutput = true
-            const ttsText = stripMarkdownForTTS(rawResult)
+            const ttsText = isSilencePlaceholder(rawResult) ? '' : stripMarkdownForTTS(rawResult)
             if (ttsText.trim()) {
               if (this.#opts.skipTTSQueue) {
                 console.log(`🔊 TTS say result (${ttsText.length} chars): "${ttsText}"`)

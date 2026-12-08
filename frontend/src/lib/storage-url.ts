@@ -1,6 +1,6 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 
-/** The osborn-storage bucket is private (migration 028): reads go through signed URLs. */
+/** The osborn-storage bucket is private (migration 030): reads go through signed URLs. */
 export const STORAGE_BUCKET = 'osborn-storage'
 
 /** Signed links last a week: long enough for a chat to be reopened, short enough to lapse. */

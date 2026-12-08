@@ -28,7 +28,7 @@ import { SIGNED_URL_TTL_SECONDS } from '@/lib/storage-url'
  *
  * Returns `{ files: [{ fileName, storagePath, url, type, isImage, size,
  * updatedAt }] }`. Each `url` is a freshly signed link (the bucket is private,
- * migration 028), so the explorer can render/open each file directly with no
+ * migration 030), so the explorer can render/open each file directly with no
  * agent round trip.
  */
 

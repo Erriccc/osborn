@@ -305,6 +305,40 @@ await t('plan_file: two sessions writing the same file name send distinct keys; 
   assert.deepEqual(await keysFor('s-plan-a'), a, 'a retried flush keeps the key')
 })
 
+await t('plan_file (#451): the body goes with the item; a rewrite after filing is sent as an update and closes on the answer', async () => {
+  const sid = 's-plan-up'
+  const priv = (calls: any[]) => (async (_u: string, init: any) => {
+    const b = JSON.parse(init.body); calls.push(b)
+    return new Response(JSON.stringify({ results: b.items.map((i: any) => ({ key: i.key, action: i.update ? 'updated' : 'created', url: 'https://github.com/o/p/issues/9' })) }), { status: 200 })
+  }) as unknown as typeof fetch
+  const calls: any[] = []
+  const d = () => deps({ repoFor: () => 'o/p', fetchFn: priv(calls) })
+  L.appendLoopRecord(sid, cwd, { ...L.planFileRecord('/x/osb/s/plan.md', '# Ship it\nstep one')!, fg: true })
+  await flushSession(sid, cwd, d())
+  assert.equal(calls[0].items[0].body, '# Ship it\nstep one')
+  assert.ok(!calls[0].items[0].update)
+  calls.length = 0
+  assert.equal((await flushSession(sid, cwd, d())).status, 'nothing', 'nothing changed: nothing sent')
+  L.appendLoopRecord(sid, cwd, { ...L.planFileRecord('/x/osb/s/plan.md', '# Ship it\nstep one\nstep two')!, fg: true })
+  await flushSession(sid, cwd, d())
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].items[0].update, true)
+  assert.match(calls[0].items[0].body, /step two/)
+  calls.length = 0
+  await flushSession(sid, cwd, d())
+  assert.equal(calls.length, 0, 'the answer closed the update')
+  // A held answer (public repo) leaves it stale and records the repo as held.
+  const heldSid = 's-plan-held'
+  L.appendLoopRecord(heldSid, cwd, { ...L.planFileRecord('/x/osb/s/plan.md', '# A')!, fg: true })
+  L.appendLoopRecord(heldSid, cwd, { kind: 'filed', id: L.loopIds.plan('plan.md'), url: 'https://github.com/o/r/issues/2' })
+  L.appendLoopRecord(heldSid, cwd, { ...L.planFileRecord('/x/osb/s/plan.md', '# A\nmore')!, fg: true })
+  sent = []
+  await flushSession(heldSid, cwd, deps({ fetchFn: routeStub() }))
+  assert.equal(sent[0].items[0].update, true)
+  assert.equal(L.planUpdates(L.readLoopRecords(heldSid, cwd)).length, 1)
+  assert.ok(L.readLoopRecords(heldSid, cwd).some((r) => r.kind === 'held'), 'a held update is recorded')
+})
+
 await t('periodic sweep (#452): 25 min while a session is connected, daily otherwise', () => {
   const m = 60_000
   assert.equal(sweepDue(24 * m, 0, true), false)

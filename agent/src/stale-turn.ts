@@ -253,3 +253,9 @@ export class UnheardGap {
     return text
   }
 }
+
+/** A reply that is only a stage direction for "nothing to say" ("(Quiet.)", "(silence)", "[no response]"), which a model writes instead of an empty reply (#778). Never spoken or streamed live (the JSONL keeps it). */
+export function isSilencePlaceholder(text: string): boolean {
+  const m = /^\s*[(\[]\s*([a-z' -]{2,30}?)\s*[.!]?\s*[)\]]\s*$/i.exec(text ?? '')
+  return !!m && /^(quiet|silence|silent|no (?:response|reply|text|output)|nothing(?: to say)?|says? nothing|staying (?:quiet|silent)|stays? (?:quiet|silent)|no comment)$/i.test(m[1].trim())
+}
