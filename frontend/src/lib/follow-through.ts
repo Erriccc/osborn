@@ -28,6 +28,12 @@ function scrubPaths(text: string): string {
     .replace(/(^|[\s([{'"`])(?:\.{1,2}\/)?(?:[\w.-]+\/)+[\w.-]+\.[A-Za-z0-9]{1,8}\b/g, '$1<path>')
 }
 
+/** A plan excerpt: the same scrub per line, line breaks kept, capped. Only a private repo's issue ever carries it. */
+const MAX_BODY_TEXT = 1200 // keep equal to MAX_PLAN_BODY in agent/src/loops-ledger.ts
+function scrubBody(text: string): string {
+  return redactSecrets(text ?? '').split('\n').map((l) => scrubText(l).slice(0, 300)).join('\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, MAX_BODY_TEXT)
+}
+
 /** Item text as it may leave the machine: path-scrubbed, secret- and email-redacted, one line, capped. */
 export function scrubText(text: string): string {
   return redactSecrets(scrubPaths(text))
@@ -54,6 +60,7 @@ export function cleanItem(raw: unknown): FollowUpItem | null {
   if (o.kind === 'tested_change' && !detail) return null
   const snapshot = o.kind === 'tangent' ? cleanSnapshot(o.snapshot) : undefined
   if (o.kind === 'tangent' && !snapshot) return null
+  const body = o.kind === 'plan_file' && typeof o.body === 'string' ? scrubBody(o.body) : ''
   return {
     key: o.key,
     kind: o.kind,
@@ -63,6 +70,8 @@ export function cleanItem(raw: unknown): FollowUpItem | null {
     ...(typeof o.turn === 'number' && Number.isFinite(o.turn) ? { turn: o.turn } : {}),
     ...(detail ? { detail } : {}),
     ...(snapshot ? { snapshot } : {}),
+    ...(body ? { body } : {}),
+    ...(o.kind === 'plan_file' && o.update === true ? { update: true } : {}),
   }
 }
 
@@ -95,6 +104,7 @@ function cleanSnapshot(raw: unknown): FollowUpItem['snapshot'] | null {
  * (a false hit only keeps an item local).
  */
 export const SECURITY_RE = /\b(security|vulnerabilit\w*|exploit\w*|cves?(?:-\d+)?|xss|csrf|ssrf|sql injection|rce|privilege escalation|auth(?:entication|orization)? bypass|api[ _-]?keys?|(?:leak(?:ed|s)?|exposed?|hard-?coded|stolen|compromised|plaintext)\s+(?:the\s+|a\s+|an\s+|our\s+)?(?:\w+\s+)?(?:keys?|tokens?|secrets?|passwords?|credentials?)|(?:keys?|tokens?|secrets?|passwords?|credentials?)\s+(?:is |are |was |were )?(?:leak(?:ed|s|ing)|exposed|stolen|compromised|in plaintext)|\w+_(?:key|secret|token|password))\b/i
+export const looksSecurityRelated = (text: string): boolean => SECURITY_RE.test(text)
 
 /**
  * Which items a public (or unknown-visibility) repo may receive: the user's own explicit asks from the mic, a tested
@@ -103,6 +113,8 @@ export const SECURITY_RE = /\b(security|vulnerabilit\w*|exploit\w*|cves?(?:-\d+)
  */
 export function mayFile(item: FollowUpItem, repoPrivate: boolean): boolean {
   if (repoPrivate) return true
+  // A plan-file update edits an issue's body: private repos only (#451); nothing about a plan reaches a public repo without the owner's say.
+  if (item.update) return false
   if (item.kind === 'tested_change' && item.detail) return true
   if (item.kind === 'tangent' && item.snapshot) return true
   // A correction the user repeated across sessions (#845); the route's security screen still applies.

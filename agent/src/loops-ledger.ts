@@ -20,11 +20,11 @@ import { createHash } from 'node:crypto'
 import { existsSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { getSidecarPath } from './session-store.js'
-import { envFlagOn } from './env-keys.js'
 import { appendJsonlLine, readJsonlLines } from './jsonl-sidecar.js'
 import { acquireLock, claudeDir, releaseLock } from './content/lens-paths.js'
 import { clip } from './content/lens-ingest.js'
 import { terms } from './stopwords.js'
+import { envFlagUnlessOff } from './env-keys.js'
 import { githubIssueBase } from './steward-verdict.js'
 import { projectIdFor } from './project-id.js'
 import type { TangentSnapshot } from './tangent-snapshot.js'
@@ -56,8 +56,8 @@ export const WORK_SURFACE_WINDOW_MS = 20 * 60 * 1000
 /** At most one surfaced notice per this gap, and this many per hour. */
 const WORK_NOTICE_GAP_MS = 5 * 60 * 1000
 const WORK_NOTICE_PER_HOUR = 3
-/** OSBORN_WORK_LEDGER=on|1|true turns delegation tracking on; default off (foreground session only, see `recordWork`). */
-export const workLedgerEnabled = (env: NodeJS.ProcessEnv = process.env): boolean => envFlagOn(env.OSBORN_WORK_LEDGER)
+/** Delegation tracking is on by default (#686, foreground session only, see `recordWork`); OSBORN_WORK_LEDGER=off|0|false|no is the kill switch. */
+export const workLedgerEnabled = (env: NodeJS.ProcessEnv = process.env): boolean => envFlagUnlessOff(env.OSBORN_WORK_LEDGER)
 
 export type LoopOrigin = 'user_mic' | 'meeting' | 'phone' | 'tool' | 'system'
 export type LoopSource = 'explicit' | 'inferred'
@@ -84,6 +84,8 @@ export interface LoopRecord {
   /** The item this record opens or changes. */
   id?: string
   text?: string
+  /** `plan_file`: the file's opening lines, kept for the issue body (private repos only; redacted again on the way out). */
+  body?: string
   /** `tested_change`: the issue's steps, done-when, test files and what is left (tested-change.ts). */
   detail?: TestedChangeDetail
   /** `tangent`: decisions, open questions and running work when a thread was parked (tangent-snapshot.ts). */
@@ -136,6 +138,10 @@ export interface LoopItem {
   turn?: number
   at: string
   open: boolean
+  /** `plan_file`: the newest excerpt of the file. */
+  body?: string
+  /** `plan_file`: rewritten since its issue was filed, so the issue is out of date until the next flush updates it. */
+  stale?: boolean
   detail?: TestedChangeDetail
   snapshot?: TangentSnapshot
   filedUrl?: string
@@ -289,7 +295,12 @@ export function foldLoops(records: LoopRecord[]): Map<string, LoopItem> {
     if (!r || !r.id) continue
     if (r.kind === 'filed') {
       const it = items.get(r.id)
-      if (it) { it.filedUrl = r.url; it.filedAt = r.at; it.recapped = false }
+      if (it) {
+        if (r.url !== it.filedUrl) it.recapped = false
+        it.filedUrl = r.url
+        it.filedAt = r.at
+        it.stale = false
+      }
       continue
     }
     if (r.kind === 'judged') {
@@ -316,8 +327,15 @@ export function foldLoops(records: LoopRecord[]): Map<string, LoopItem> {
     const item: LoopItem = prev ?? {
       id: r.id, kind: r.kind, text: '', source: 'inferred', origin, fg: false, at: r.at, open: true,
     }
-    // A plan file rewritten with Write keeps its newest text until it is filed.
+    // A sectioned item (plan_file, tested_change, tangent) keeps its newest text until it is filed; a plan file's text is handled below.
     if (r.text && (!prev || !item.text || (SECTIONED_KINDS.has(r.kind) && !item.filedUrl))) item.text = r.text
+    // A rewrite after filing is kept too (newest excerpt), and marks the issue out of date; the same content again does not.
+    if (r.kind === 'plan_file' && r.text) {
+      // An older record had no excerpt: the first one is not a rewrite.
+      if (item.filedUrl && item.body !== undefined && (r.text !== item.text || r.body !== item.body)) item.stale = true
+      item.text = r.text
+      item.body = r.body
+    }
     if (r.detail && !item.filedUrl) item.detail = r.detail
     if (r.snapshot && !item.filedUrl) item.snapshot = r.snapshot
     if (!prev) {
@@ -356,6 +374,11 @@ export function fileableLoops(records: LoopRecord[]): LoopItem[] {
   return openLoops(records).filter((i) => i.fg && i.kind !== 'point' && !isWorkKind(i.kind) && !isParkedId(i.id))
 }
 
+/** Plan files the foreground session rewrote after their issue was filed (#451): the flush updates those issues in place. */
+export function planUpdates(records: LoopRecord[]): LoopItem[] {
+  return [...foldLoops(records).values()].filter((i) => i.kind === 'plan_file' && i.open && i.stale && !!i.filedUrl && !i.judged && i.fg && !!i.body)
+}
+
 function isLoopRecord(o: any): o is LoopRecord {
   return !!o && typeof o === 'object' && o.v === 1 && typeof o.kind === 'string' && typeof o.at === 'string'
 }
@@ -364,6 +387,8 @@ function isLoopRecord(o: any): o is LoopRecord {
 export function serializeLoopRecord(rec: LoopRecord): string {
   let line = JSON.stringify(rec)
   if (Buffer.byteLength(line) <= MAX_LINE_BYTES || !rec.text) return line
+  // The excerpt is the optional part: when it alone breaks the cap (multi-byte text), it goes before the text is cut.
+  if (rec.body) { rec = { ...rec, body: undefined }; line = JSON.stringify(rec); if (Buffer.byteLength(line) <= MAX_LINE_BYTES) return line }
   let text = rec.text
   while (Buffer.byteLength(line) > MAX_LINE_BYTES && text.length > 0) {
     text = text.slice(0, Math.floor(text.length * 0.8))
@@ -400,6 +425,9 @@ export const loopIds = {
   steward: () => 'steward',
 }
 
+/** How much of a plan file's opening a private-repo issue carries (#451). */
+export const MAX_PLAN_BODY = 1200
+
 // spec.md is the fast brain's file; the lookahead keeps this pure helper from recording it even if a caller skips the write deny.
 const PLAN_FILE_RE = /^(?!spec\.md$)(?:.*[-_.])?(plans?|specs?|findings?|decisions?|design)(?:[-_.].*)?\.md$/i
 
@@ -415,7 +443,8 @@ export function planFileRecord(filePath: string, content: unknown): LoopRecordIn
   const title = lines[0]
   if (!title) return null
   const rest = lines[1]
-  return { kind: 'plan_file', id: loopIds.plan(name), text: clip(`Plan file ${name}: ${title}${rest ? ` — ${rest}` : ''}`, MAX_ITEM_CHARS), source: 'inferred', origin: 'tool' }
+  const body = clip(content.trim(), MAX_PLAN_BODY)
+  return { kind: 'plan_file', id: loopIds.plan(name), body, text: clip(`Plan file ${name}: ${title}${rest ? ` — ${rest}` : ''}`, MAX_ITEM_CHARS), source: 'inferred', origin: 'tool' }
 }
 
 // Keeps the record, title included, under MAX_LINE_BYTES (one O_APPEND write) for most text.

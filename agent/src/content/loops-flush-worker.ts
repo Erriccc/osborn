@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url'
 import '../boot-secrets.js'
 import { flushSession, sweepable } from '../loops-flush.js'
 import { readPublicSince } from '../config.js'
-import { fileableLoops, listLedgers, readLoopRecordsAt } from '../loops-ledger.js'
+import { fileableLoops, listLedgers, planUpdates, readLoopRecordsAt } from '../loops-ledger.js'
 import { readLastSession } from './lens-paths.js'
 import { isFollowThroughEnabled } from './lens-launch.js'
 
@@ -45,7 +45,7 @@ async function main(): Promise<number> {
         try { m = statSync(l.path).mtimeMs } catch { continue }
         if (!sweepable(m, now, idleMs, live, l.sessionId)) continue
       }
-      if (l.cwd && readPublicSince(l.cwd) && fileableLoops(readLoopRecordsAt(l.path)).length) targets.push({ id: l.sessionId, cwd: l.cwd })
+      if (l.cwd && readPublicSince(l.cwd) && (fileableLoops(readLoopRecordsAt(l.path)).length || planUpdates(readLoopRecordsAt(l.path)).length)) targets.push({ id: l.sessionId, cwd: l.cwd })
     }
   } else if (process.argv.includes('--last')) {
     const last = readLastSession()

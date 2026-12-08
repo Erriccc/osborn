@@ -24,7 +24,7 @@ import { securityScreen } from '@/lib/security-hold'
  * only when `securityScreen` (lib/security-hold.ts: keyword screen, then a model check that
  * fails closed) releases them; everything else is `held` with `why: 'public'|'security'`, except an item the
  * model could not judge (no provider, error, timeout): that is `error`, posts nothing, and the next flush retries.
- * Replies `{ results: [{ key, action: 'created'|'skipped'|'held'|'error', url?, why? }], repo }`
+ * Replies `{ results: [{ key, action: 'created'|'updated'|'skipped'|'held'|'error', url?, why? }], repo }`
  * (`repo`: the linked repo, informational), or 503 when GitHub or Supabase is unavailable.
  * The GitHub token never leaves this server.
  */
@@ -33,7 +33,7 @@ const MAX_BODY = 32 * 1024
 // the rest come back as 'error' and stay open for the next flush.
 const ROUTE_BUDGET_MS = 9_000
 
-type Result = { key: string; action: 'created' | 'skipped' | 'held' | 'error'; url?: string; why?: 'security' | 'public' | 'unjudged' }
+type Result = { key: string; action: 'created' | 'updated' | 'skipped' | 'held' | 'error'; url?: string; why?: 'security' | 'public' | 'unjudged' }
 
 export async function POST(request: Request) {
   const token = bearerToken(request)
@@ -59,7 +59,11 @@ export async function POST(request: Request) {
   if ('refusal' in access) return access.refusal
   const { repoPrivate } = access
 
-  const cleaned = items.map(cleanItem).filter((it): it is FollowUpItem => it !== null)
+  // A plan excerpt goes only into a private repo's issue (#451).
+  const cleaned = items
+    .map(cleanItem)
+    .filter((it): it is FollowUpItem => it !== null)
+    .map(({ body: planBody, ...bare }) => (repoPrivate || !planBody ? { ...bare, ...(planBody ? { body: planBody } : {}) } : bare))
   const why = new Map<string, 'security' | 'public'>()
   const unjudged = new Set<string>() // the model gave no verdict: nothing posts, the next flush asks again
   if (!repoPrivate) {

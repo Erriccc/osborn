@@ -14,7 +14,7 @@ import { acquireLock, releaseLock } from './content/lens-paths.js'
 import { fetchKnownIssues, postFollowThrough, NEEDS_LINK_DETAIL, type FollowThroughItem } from './follow-through-client.js'
 import { addFiledToday, filedToday, filerApiKey, filerDailyCap, runIssueFiler } from './issue-filer.js'
 import {
-  FILEABLE_INFERRED_KINDS, LOOPS_LOCK, LOOPS_LOCK_TTL_MS, appendLoopRecord, fileableLoops, getLoopsPath, loopKey, readLoopRecords, repoFromCwd,
+  FILEABLE_INFERRED_KINDS, LOOPS_LOCK, LOOPS_LOCK_TTL_MS, appendLoopRecord, fileableLoops, getLoopsPath, loopKey, planUpdates, readLoopRecords, repoFromCwd,
   type LoopItem,
 } from './loops-ledger.js'
 import { orderForDispatch } from './project-backlog.js'
@@ -89,6 +89,26 @@ export function filingOffer(cwd: string, seams: { repoFor?: (cwd: string) => str
 
 type ProjectOutcome = { status: 'done' | 'needs-link' | 'error' | 'capped'; filed: number; repo?: string; detail?: string }
 
+/** A plan file's key: the session and the file's id, so it is stable for a retried flush and distinct per session. */
+const planKey = (sessionId: string, id: string) => `${sessionId} ${id}`
+
+/** Sends each rewritten plan file's newest excerpt for its issue in the project's linked repo; a confirmed answer closes the update (`filed` clears the stale mark). Returns how many closed. */
+async function updateFiledPlans(sessionId: string, cwd: string, projectId: string, updates: LoopItem[], syncToken: string, deps: FlushDeps): Promise<number> {
+  const byKey = new Map(updates.slice(0, MAX_BATCH).map((it) => [loopKey(it.kind, planKey(sessionId, it.id)), it]))
+  const payload: FollowThroughItem[] = [...byKey].map(([key, it]) => ({ key, kind: it.kind, text: it.text, body: it.body, update: true, source: it.source, origin: it.origin, ...(typeof it.turn === 'number' ? { turn: it.turn } : {}) }))
+  const results = await postFollowThrough(deps.frontendUrl ?? osbornFrontendUrl(), syncToken, projectId, payload, deps.fetchFn, undefined, (d) => console.log(`[follow-through] plan update refused: ${d}`))
+  if (results === 'error' || results === 'needs-link') return 0
+  let sent = 0
+  for (const r of results) {
+    const it = byKey.get(r.key)
+    if (!it) continue
+    // Held: the repo is public, so the update is never sent again from this project (as an open item held is not).
+    if (r.action === 'held') appendLoopRecord(sessionId, cwd, { kind: 'held', id: it.id, projectId })
+    else if (r.url && (r.action === 'updated' || r.action === 'skipped') && appendLoopRecord(sessionId, cwd, { kind: 'filed', id: it.id, url: r.url, projectId })) sent++
+  }
+  return sent
+}
+
 export async function flushSession(sessionId: string, cwd: string, deps: FlushDeps = {}): Promise<FlushResult> {
   // Incognito (the default) files nothing; a public project files only what was recorded after the switch.
   const since = (deps.publicSince ?? readPublicSince)(cwd)
@@ -101,7 +121,8 @@ export async function flushSession(sessionId: string, cwd: string, deps: FlushDe
   try {
     const records = readLoopRecords(sessionId, cwd)
     const open = fileableLoops(records).filter((i) => i.at >= since)
-    if (!open.length) return { status: 'nothing', filed: 0 }
+    const updates = planUpdates(records).filter((i) => i.at >= since)
+    if (!open.length && !updates.length) return { status: 'nothing', filed: 0 }
     // Each item files under its own project (stamped when it was captured); an older record has none and takes the cwd's.
     const cwdProject = projectIdFor(cwd)
     const projectOf = (i: LoopItem) => i.projectId || cwdProject
@@ -124,9 +145,21 @@ export async function flushSession(sessionId: string, cwd: string, deps: FlushDe
       const batch = byProject.get(pid)!
       if (batch.length < MAX_BATCH) batch.push(i)
     }
-    if (!byProject.size) return { status: 'nothing', filed: 0 }
+    // A plan file rewritten after its issue was filed (#451): the issue is edited in place. The issue filer is skipped (it
+    // would call the item a duplicate of its own issue); a project that held something back is public, so it is not sent.
+    const updatesByProject = new Map<string, LoopItem[]>()
+    for (const u of updates) {
+      const pid = projectOf(u)
+      if (heldIn.has(pid)) continue
+      if (!updatesByProject.has(pid)) updatesByProject.set(pid, [])
+      updatesByProject.get(pid)!.push(u)
+    }
+    if (!byProject.size && !updatesByProject.size) return { status: 'nothing', filed: 0 }
     const syncToken = deps.syncToken ?? process.env.OSBORN_SYNC_TOKEN
     if (!syncToken) return { status: 'no-token', filed: 0 }
+    let updated = 0
+    for (const [pid, ups] of updatesByProject) updated += await updateFiledPlans(sessionId, cwd, pid, ups, syncToken, deps)
+    if (!byProject.size) return { status: updated ? 'done' : 'nothing', filed: 0, ...(updated ? { detail: `${updated} plan update(s)` } : {}) }
 
     const cap = deps.filerCap !== undefined ? deps.filerCap : filerDailyCap()
     const frontendUrl = deps.frontendUrl ?? osbornFrontendUrl()
@@ -141,10 +174,10 @@ export async function flushSession(sessionId: string, cwd: string, deps: FlushDe
       for (const it of items) {
         // A plan file's text changes on every rewrite, so its key is the session and the file's id: stable for a retried
         // flush, yet distinct per session (the server dedupes on repo and key, so two sessions' plan.md must not collide).
-        const key = loopKey(it.kind, it.kind === 'plan_file' ? `${sessionId} ${it.id}` : it.text)
+        const key = loopKey(it.kind, it.kind === 'plan_file' ? planKey(sessionId, it.id) : it.text)
         if (byKey.has(key)) continue
         byKey.set(key, it.id)
-        payload.push({ key, kind: it.kind, text: it.text, source: it.source, origin: it.origin, ...(typeof it.turn === 'number' ? { turn: it.turn } : {}), ...(it.detail ? { detail: it.detail } : {}), ...(it.snapshot ? { snapshot: it.snapshot } : {}) })
+        payload.push({ key, kind: it.kind, text: it.text, ...(it.kind === 'plan_file' && it.body ? { body: it.body } : {}), source: it.source, origin: it.origin, ...(typeof it.turn === 'number' ? { turn: it.turn } : {}), ...(it.detail ? { detail: it.detail } : {}), ...(it.snapshot ? { snapshot: it.snapshot } : {}) })
       }
       if (!payload.length) continue
 
@@ -205,7 +238,7 @@ export async function flushSession(sessionId: string, cwd: string, deps: FlushDe
     }
     if (cap) addFiledToday(created, deps.now)
 
-    if (!outcomes.length) return { status: 'nothing', filed: 0 }
+    if (!outcomes.length) return { status: updated ? 'done' : 'nothing', filed: 0, ...(updated ? { detail: `${updated} plan update(s)` } : {}) }
     // One project's failure keeps its own items open; another project that filed still counts.
     const filed = outcomes.reduce((n, o) => n + o.filed, 0)
     const pick = (s: ProjectOutcome['status']) => outcomes.find((o) => o.status === s)

@@ -15,7 +15,7 @@ create extension if not exists vector with schema extensions;
 create table if not exists public.project_memory (
   id uuid primary key default gen_random_uuid(),
   owner_id uuid not null references auth.users(id) on delete cascade,
-  -- repo slug `owner/name` (the project's server link, project_repos), not a folder path;
+  -- repo slug `owner/name` (readProjectLink / filingRepo), not a folder path;
   -- projects with no linked repo are not mirrored (they stay local)
   project text not null check (char_length(project) between 1 and 200),
   kind text not null check (kind in ('decision', 'summary', 'finding')),

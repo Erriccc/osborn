@@ -244,5 +244,20 @@ t('plan file dismissed in the Backlog stays closed when rewritten; itemKey is st
   assert.equal(L.itemKey({ kind: 'plan_file', id: a.id!, text: a.text! }), L.itemKey({ kind: 'plan_file', id: b.id!, text: b.text! }))
 })
 
+t('plan file rewrite after filing (#451): newest excerpt kept and stale until the next filed; same content is not stale', () => {
+  const a = L.planFileRecord('/x/osb/s/plan.md', '# First\nstep one')!
+  assert.equal(a.body, '# First\nstep one')
+  const filed = rec({ kind: 'filed', id: a.id, url: 'https://github.com/o/r/issues/1' })
+  const fg = (r: any) => rec({ ...r, fg: true })
+  assert.equal(L.planUpdates([fg(a), filed, fg(a)]).length, 0, 'same content again is not an update')
+  const b = L.planFileRecord('/x/osb/s/plan.md', '# First\nstep one and two')!
+  const ups = L.planUpdates([fg(a), filed, fg(b)])
+  assert.deepEqual(ups.map((i) => i.body), ['# First\nstep one and two'])
+  assert.equal(L.planUpdates([fg(a), filed, fg(b), rec({ kind: 'filed', id: a.id, url: 'https://github.com/o/r/issues/1' })]).length, 0, 'filed clears it')
+  assert.equal(L.planUpdates([fg(a), fg(b)]).length, 0, 'an unfiled item is a new item, not an update')
+  assert.equal(L.planUpdates([fg(a), filed, fg(b), rec({ kind: 'backlog_state', id: a.id, status: 'dismissed' })]).length, 0, 'dismissed stays closed')
+  assert.ok(Buffer.byteLength(L.serializeLoopRecord({ v: 1, at: 'x', ...a, body: '界'.repeat(1200) } as any)) <= L.MAX_LINE_BYTES, 'a multi-byte excerpt never breaks the line cap')
+})
+
 rmSync(root, { recursive: true, force: true })
 console.log(`\n${pass} passed`)

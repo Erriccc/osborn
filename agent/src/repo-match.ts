@@ -10,6 +10,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import MiniSearch from 'minisearch'
 import { processTerm } from './store-catalog.js'
+import { isLimitStatus } from './rate-limit.js'
 
 const DAY = 86_400_000
 export const WINDOW_DAYS = 90
@@ -201,10 +202,8 @@ export function makeGh(token = process.env.GITHUB_TOKEN, fetchImpl: typeof fetch
       if (res.status === 202 && attempt < (opts.retry202 ?? 0)) { await sleep(1000 * 2 ** attempt); continue }
       if (res.status === 202) return null
       if (res.status === 404 || res.status === 451) return null
-      if (res.status === 403 || res.status === 429) {
-        if (res.headers.get('x-ratelimit-remaining') === '0' || res.status === 429) throw new RateLimited()
-        return null
-      }
+      if (isLimitStatus(res.status, res.headers.get('x-ratelimit-remaining'))) throw new RateLimited()
+      if (res.status === 403) return null
       if (!res.ok) throw new Error(`GitHub ${res.status} for ${path.split('?')[0]}`)
       const body = raw ? await res.text() : await res.json()
       const etag = res.headers.get('etag')

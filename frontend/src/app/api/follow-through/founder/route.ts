@@ -7,7 +7,7 @@ import { bearerToken } from '@/lib/sync-token-auth'
  * POST /api/follow-through/founder — the needs:founder queue for the voice conversation (#885). Same auth as
  * /api/follow-through (an admin account's machine, a repo the server's token can push to).
  *   `{ repo, action: 'list', since? }`  -> `{ items: FounderItem[] }`, or 503 when GitHub cannot be read.
- *   `{ repo, action: 'answer', number, text }` -> `{ url, labelRemoved }`: posts the spoken answer as a comment
+ *   `{ repo, action: 'answer', number, text }` -> `{ url, labelRemoved, asBot }`: posts the spoken answer as a comment
  *   (the new comment re-triggers the worker) and removes the label. The agent calls it only after a spoken yes.
  */
 export async function POST(request: Request) {
@@ -32,5 +32,5 @@ export async function POST(request: Request) {
   if (!Number.isInteger(number) || (number as number) < 1 || typeof text !== 'string' || !text.trim() || text.length > FOUNDER_ANSWER_MAX) return NextResponse.json({ error: 'invalid request' }, { status: 400 })
   const r = await postFounderAnswer(repo, number as number, text.trim())
   if (!r.ok) return NextResponse.json({ error: r.error }, { status: 502 })
-  return NextResponse.json({ url: r.url, labelRemoved: r.labelRemoved })
+  return NextResponse.json({ url: r.url, labelRemoved: r.labelRemoved, asBot: r.asBot })
 }

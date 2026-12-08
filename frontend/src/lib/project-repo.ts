@@ -1,5 +1,5 @@
 // The project-to-repo link (#653): one GitHub repo per (account, project), stored in `project_repos`
-// (migration 028) and written only after the user's explicit confirmation. The agent sends a project id,
+// (migration 031) and written only after the user's explicit confirmation. The agent sends a project id,
 // never a repo; the server looks the repo up here. Pure rules plus the two table calls (the client is passed in).
 import { validRepo } from './follow-through'
 import type { PushableRepo } from './github-issue-mirror'

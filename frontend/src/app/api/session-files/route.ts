@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createSupabaseServer } from '@/lib/supabase-server'
+import { SIGNED_URL_TTL_SECONDS } from '@/lib/storage-url'
 
 /**
  * GET /api/session-files?sessionId=<id> — list every artifact this user has in
@@ -26,9 +27,9 @@ import { createSupabaseServer } from '@/lib/supabase-server'
  * entries) — so it returns EVERYTHING, not just the first folder's first 100.
  *
  * Returns `{ files: [{ fileName, storagePath, url, type, isImage, size,
- * updatedAt }] }`. The public URL is stable (uploader uses upsert on a fixed
- * key), so the explorer can render/open each file directly with no agent round
- * trip.
+ * updatedAt }] }`. Each `url` is a freshly signed link (the bucket is private,
+ * migration 030), so the explorer can render/open each file directly with no
+ * agent round trip.
  */
 
 const BUCKET = 'osborn-storage'
@@ -132,13 +133,18 @@ export async function GET(req: NextRequest) {
     )
   }
 
+  // The bucket is private: sign each listed object (one call, fresh links on every listing).
+  const signed = files.length
+    ? (await supabase.storage.from(BUCKET).createSignedUrls(files.map((f) => f.fullPath), SIGNED_URL_TTL_SECONDS)).data || []
+    : []
+  const urlByPath = new Map(signed.map((x) => [x.path, x.signedUrl]))
+
   const out = files.map((f) => {
     const { type, isImage } = classify(f.name)
-    const { data: urlData } = supabase.storage.from(BUCKET).getPublicUrl(f.fullPath)
     return {
       fileName: f.name,
       storagePath: f.fullPath,
-      url: urlData.publicUrl,
+      url: urlByPath.get(f.fullPath) ?? null,
       type,
       isImage,
       size: f.metadata?.size ?? 0,
