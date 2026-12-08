@@ -1,0 +1,47 @@
+name: pr-signoff
+
+# Sign-off on every same-repo PR (#745): scripts/pr-signoff.ts, run from the default
+# branch, reads the PR body's Steward, Reviewer and Tested sections, keeps one
+# <!-- pr-signoff --> comment and sets `steward` / `reviewer` commit statuses on the head
+# ("Claimed: ..."). No model call. The PR's own copy of the script never runs.
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+  # issue-agent.yml's ci-dispatch starts every pull_request workflow with `gh workflow run`;
+  # without this trigger that step would fail. The PR is found from the branch.
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: pr-signoff-${{ github.event.pull_request.number || github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  signoff:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: write
+      statuses: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Write the sign-off comment and statuses
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          if [ -z "$PR" ]; then PR=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty'); fi
+          if [ -z "$PR" ]; then echo "No open PR on $BRANCH"; exit 0; fi
+          npx --yes tsx scripts/pr-signoff.ts "$PR"

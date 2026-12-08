@@ -23,3 +23,6 @@ Live check: <path> | <instruction> | <expected text> -->
 
 ## Steward
 <!-- The steward's verdict for the head commit: CLEAN | REFACTORED | BLOCK-resolved — one line (root cause or reuse note). -->
+
+## Reviewer
+<!-- The pre-PR reviewer's verdict for the head commit on the first line: APPROVED | FIX FIRST, then its open findings (BLOCKER/MAJOR/MINOR counts), or "none". A PR that changes only .github/ outside workflows says so under Tested: no test checks apply. -->
