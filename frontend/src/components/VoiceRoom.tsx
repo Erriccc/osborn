@@ -32,7 +32,7 @@ import { agentReadUrl } from '@/lib/agent-read'
 import { useHeaderPanel } from '@/lib/use-header-panel'
 import { useChatSession, type ChatHandle } from './ChatSessionProvider'
 import { useSearchParams } from 'next/navigation'
-import { usePanelExclusive, useEscapeClose, useViewportClamp, addTimeTag, formatElapsed, toolMetaFromEvent, toolTarget, completeToolRow, type ToolMeta, type ChatMessage, type CompactionMarker, type StewardVerdict, type StewardGateRecord, type SidecarRecord, agentResultRow, stewardGateLine, stewardGateRow, type SpeakingChunk, type SessionInfo, type SlotInfo, type GeneratedFile } from './voice/shared'
+import { usePanelExclusive, useViewportClamp, addTimeTag, formatElapsed, toolMetaFromEvent, toolTarget, completeToolRow, type ToolMeta, type ChatMessage, type CompactionMarker, type StewardVerdict, type StewardGateRecord, type SidecarRecord, agentResultRow, stewardGateLine, stewardGateRow, type SpeakingChunk, type SessionInfo, type SlotInfo, type GeneratedFile } from './voice/shared'
 import { MicLevelStrip, StatusIndicator, VoiceVisualizer } from './voice/OrbStatus'
 import { MIC_LEVEL_INTERVAL_MS, publishMicLevel, pulseGotIt } from '@/lib/mic-level'
 import { MicBanner } from './voice/MicBanner'
@@ -91,7 +91,12 @@ function AudioPopover({ disabled }: { disabled?: boolean }) {
   const [open, setOpen] = useState(false)
   usePanelExclusive('audio', open, setOpen)
   const popRef = useViewportClamp(open)
-  useEscapeClose(open, setOpen)
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open])
 
   return (
     <div className="relative">

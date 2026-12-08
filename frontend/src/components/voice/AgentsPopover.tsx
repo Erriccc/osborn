@@ -5,7 +5,7 @@ import type { BackgroundFlow } from '../LogsDrawer'
 import { AgentStore, type NamedAgent, type RolesData } from '../AgentStore'
 import type { UserAgentDraft, UserAgentRow } from '@/lib/user-agents'
 import { OUTDATED } from '@/lib/agent-read'
-import { PANEL_ANCHORED, PANEL_BOTTOM_SHEET, usePanelExclusive, useEscapeClose, useViewportClamp } from './shared'
+import { PANEL_ANCHORED, PANEL_BOTTOM_SHEET, usePanelExclusive, useViewportClamp } from './shared'
 
 // Agents button + popover. The panel body is the shared AgentStore (same
 // surface as Settings → Agents & Skills) with live run status per agent.
@@ -41,7 +41,13 @@ export function AgentsPopover({ agents, roles, yours, activity, disabled, onSave
     else if (wasWorking.current.delete(a.name)) finishedAt.current.set(a.name, Date.now())
   }
   const recentlyFinished = (name: string) => Date.now() - (finishedAt.current.get(name) ?? 0) < 600000
-  useEscapeClose(open, setOpen)
+  // Esc closes the popover (outside-click already closes via the backdrop).
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open])
   usePanelExclusive('agents', open, setOpen)
   const popRef = useViewportClamp(open)
   useEffect(() => {

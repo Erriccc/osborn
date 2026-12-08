@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { PANEL_ANCHORED, PANEL_BOTTOM_SHEET, usePanelExclusive, useEscapeClose, useViewportClamp } from './shared'
+import { PANEL_ANCHORED, PANEL_BOTTOM_SHEET, usePanelExclusive, useViewportClamp } from './shared'
 import { SkillStore } from '../AgentStore'
 import type { SkillStoreApi } from '@/lib/skill-store'
 
@@ -97,7 +97,13 @@ function SkillsPanel({
 export function SkillsPopover(props: SkillsPanelProps & { disabled?: boolean; requestOpen?: number; hideTrigger?: boolean }) {
   const [open, setOpen] = useState(false)
   const count = props.store.skills.length
-  useEscapeClose(open, setOpen)
+  // Esc closes the popover (outside-click already closes via the backdrop).
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open])
   usePanelExclusive('skills', open, setOpen)
   const popRef = useViewportClamp(open)
   useEffect(() => {

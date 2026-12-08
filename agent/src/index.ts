@@ -7760,22 +7760,23 @@ async function main() {
       const data = JSON.parse(new TextDecoder().decode(payload))
       console.log('📨 Data:', data.type)
 
+      const OTHER_DEVICE = 'Another device controls this session'
       const senderCheck = checkControlSender(String(data.type), participant?.identity, controllingUserIdentity)
       if (!senderCheck.ok) {
         console.warn(`🚫 Dropped ${data.type}: ${senderCheck.reason}`)
         // A store request waits for its reply (the chat's askAgent): answer the sender now.
         if (Object.hasOwn(STORE_REPLY_TYPES, data.type) && participant?.identity) {
-          await sendToFrontend({ type: STORE_REPLY_TYPES[data.type], success: false, error: 'Another device controls this session' }, participant.identity)
+          await sendToFrontend({ type: STORE_REPLY_TYPES[data.type], success: false, error: OTHER_DEVICE }, participant.identity)
         }
         // A refused mode change: that tab's picker shows the mode that is really on.
         if (data.type === 'set_project_mode' && participant?.identity) {
-          await sendToFrontend({ type: 'project_mode', mode: projectModeOf(workingDir), error: 'Another device controls this session' }, participant.identity)
+          await sendToFrontend({ type: 'project_mode', mode: projectModeOf(workingDir), error: OTHER_DEVICE }, participant.identity)
         }
         if (data.type === 'set_approval_mode' && participant?.identity) {
-          await sendToFrontend({ type: 'approval_mode', mode: approvalMode, error: 'Another device controls this session' }, participant.identity)
+          await sendToFrontend({ type: 'approval_mode', mode: approvalMode, error: OTHER_DEVICE }, participant.identity)
         }
         if (data.type === 'attention_suggest' && participant?.identity) {
-          await sendToFrontend(attentionCards(data.id, { notes: ['Another device controls this session'] }), participant.identity)
+          await sendToFrontend(attentionCards(data.id, { notes: [OTHER_DEVICE] }), participant.identity)
         }
         return
       }
