@@ -56,8 +56,8 @@ def ci_gate():
                    '[.statuses[] | select(.context == "agent-review") | .state + " " + .description][0] // ""') if re.fullmatch(r"[0-9a-f]{40}", head) else ""
     except Exception:
         state = ""
-    if state.endswith("minor finding(s)"):  # agent-review.yml: MINOR-only passes, but the PR stays a draft listing them
-        deny(f"Refused: PR #{m.group(1)} has only MINOR agent-review findings open; it stays a draft listing them.")
+    if state.endswith(("minor finding(s)", "non-blocking finding(s)")):  # scripts/agent-review.py: notes pass, but the PR stays a draft listing them
+        deny(f"Refused: PR #{m.group(1)} has only non-blocking agent-review findings open; it stays a draft listing them.")
     state = state.split(" ")[0]
     if state != "success":
         deny(f"Refused: the agent-review check is not green on PR #{m.group(1)}'s head ({state or 'not found'}). "
