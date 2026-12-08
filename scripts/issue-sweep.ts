@@ -397,12 +397,12 @@ export function renderLedger(l, duplicates: number[][], url = `https://github.co
     sec('Waiting on you', waiting),
     sec('Workflow notices', notices),
     sec('Close now', closeNowRows),
-    sec('Close?', close),
+    sec('Close? (merged, unproven)', close),
     sec('Overlapping PRs', overlaps),
     sec('Stale PRs acted on this run', acted),
     sec('Leftovers after merge', left),
     sec('Likely duplicates', dupes),
-    `Refreshed ${now.toISOString().slice(0, 16)}Z by the backlog-ledger workflow (\`scripts/issue-sweep.ts --ledger --write\`); do not edit by hand. It never closes issues or labels; Close? is for you to check, and each agent PR carries one merge-order comment it edits in place. Each hourly run restarts, redoes or updates agent PRs idle for 24h (planStale), closes one its redo superseded, and stops when the last try made no progress.`,
+    `Refreshed ${now.toISOString().slice(0, 16)}Z by the backlog-ledger workflow (\`scripts/issue-sweep.ts --ledger --write\`); do not edit by hand. It never closes issues or labels; Close? lists merged, unproven work (a merged PR names the issue; no live proof passed) for you to check, and each agent PR carries one merge-order comment it edits in place. Each hourly run restarts, redoes or updates agent PRs idle for 24h (planStale), closes one its redo superseded, and stops when the last try made no progress.`,
   ].join('\n\n')
 }
 
