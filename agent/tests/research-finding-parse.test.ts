@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import http from 'node:http'
 import https from 'node:https'
-import { researchFindingFromReturn, writeFinding } from '../src/research-finding.js'
+import { researchFindingFromReturn, saveResearchFinding, writeFinding } from '../src/research-finding.js'
 
 let netCalls = 0
 const realFetch = globalThis.fetch
@@ -124,6 +124,16 @@ try {
     assert.equal(w.reason, 'secret')
     assert.equal(existsSync(join(dir, 'docs', 'research')), false)
     assert.equal(readdirSync(dir).length, 0)
+  }
+
+  // saveResearchFinding (the SubagentStop body): writes in an incognito dir, nothing without a FINDING, never throws
+  {
+    const dir = tmp()
+    saveResearchFinding(dir, 'Plain answer, no block.', 'sess-9')
+    assert.equal(existsSync(join(dir, 'docs')), false)
+    saveResearchFinding(dir, 'Body text here.\n\nFINDING: Saved by hook\nSOURCES:\n- https://example.com/x', 'sess-9')
+    assert.ok(readdirSync(join(dir, 'docs', 'research')).some((n) => /^\d{4}-\d{2}-\d{2}-saved-by-hook\.md$/.test(n)))
+    saveResearchFinding(join(dir, 'missing', 'x'), 'Body.\n\nFINDING: Nowhere', 'sess-9')
   }
 
   assert.equal(netCalls, 0, 'no network call')
