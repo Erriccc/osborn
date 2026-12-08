@@ -10,7 +10,7 @@ Only a BLOCKER, an untagged finding or a security finding fails the check (and s
 findings are notes: the check passes and the PR stays a draft (pre-pr-gate.py). A finding that re-raises a settled item
 (an owner /agent decision or a `Decisions made:` line in an owner comment), which the reviewer tags [SETTLED], is never a finding: it becomes a
 `Question for owner:` line and fails nothing. Trust: the PR body is agent-written and settles nothing, and the reviewer's [SETTLED] tag counts only
-when an owner-sourced item shares 2+ key terms with the finding (model text, possibly steered by the PR's code, cannot downgrade a BLOCKER by
+when an owner-sourced item shares 3+ key terms (40% of its own) with the finding (model text, possibly steered by the PR's code, cannot downgrade a BLOCKER by
 itself). Earlier `SETTLED:` lines from our own review comment are shown to the reviewer as context only.
 """
 import json, os, re, sys
@@ -38,7 +38,7 @@ def collect_settled(comments, owner):
             if not m or (settled_only and m.group(1).lower() != "settled"):
                 continue
             add("settled" if m.group(1).lower() == "settled" else "decision", m.group(2))
-    for c in comments:
+    for c in sorted(comments, key=lambda c: str(c.get("created_at", ""))):  # oldest first across the PR and its issue, so the newest 40 are kept
         user, text = c.get("user", ""), str(c.get("body", ""))
         if user == owner:
             if text.lstrip().startswith("/agent"):
@@ -57,9 +57,15 @@ def terms(s):
 
 
 def backed(f, settled):
-    """A [SETTLED] tag needs an owner-sourced item (an owner comment or its Decisions made line) sharing 2+ key terms."""
+    """A [SETTLED] tag needs an owner-sourced item (an owner comment or its Decisions made line) sharing 3+ key terms and 40% of its own."""
     ft = terms(TAG.sub("", str(f), count=1))
-    return any(len(ft & terms(x["text"])) >= 2 for x in settled if x["src"] in ("owner", "decision"))
+    for x in settled:
+        if x["src"] in ("owner", "decision"):
+            xt = terms(x["text"])
+            shared = len(ft & xt)
+            if shared >= 3 and shared * 5 >= len(xt) * 2:  # 3+ shared terms and 40% of the item's own, so a stray word match settles nothing
+                return True
+    return False
 
 
 def tag(f):
@@ -70,14 +76,22 @@ def tag(f):
 def decide(v, settled, filed="", short="", url=""):
     """-> (state, description, retry, comment text)."""
     findings = list(v["findings"])
+    carried = [s["text"] for s in settled if s["src"] == "settled"]
+    allsettled = []
+    for t in [*carried, *(one_line(x) for x in v.get("settled", []))]:
+        if t and t not in allsettled:
+            allsettled.append(t)
+    clean = lambda s: " ".join(str(s).split()).replace("@", "@​").replace("<", "&lt;").replace(">", "&gt;").replace("](", "] (")
+    memory = "\n".join(f"- SETTLED: {clean(t)}" for t in allsettled[-MAX_SETTLED:])  # kept in every comment but a security one, or an edit in place wipes it
+    with_memory = lambda t: f"{t}\n\n{memory}" if memory else t
     if v["security"]:
         text = "security finding, owner notified privately" if filed == "true" else \
             "security finding; it could not be filed privately, so the owner must re-run agent-review locally"
         return "failure", "security finding", False, text
     if v["verdict"] == "pass":
-        return "success", "steward and pre-PR review passed", False, f"agent-review passed on {short} ({url})."
+        return "success", "steward and pre-PR review passed", False, with_memory(f"agent-review passed on {short} ({url}).")
     if v["verdict"] != "fail":
-        return "error", "review did not finish", False, f"agent-review did not finish on {short} ({url}); re-run it."
+        return "error", "review did not finish", False, with_memory(f"agent-review did not finish on {short} ({url}); re-run it.")
     blocking, notes, questions = [], [], []
     for f in findings:
         if tag(f) == "SETTLED" and backed(f, settled):  # the reviewer's tag, checked against an owner-sourced item
@@ -86,7 +100,6 @@ def decide(v, settled, filed="", short="", url=""):
             blocking.append(f)
         else:
             notes.append(f)
-    clean = lambda s: " ".join(str(s).split()).replace("@", "@​").replace("<", "&lt;").replace(">", "&gt;").replace("](", "] (")
     parts = [f"agent-review found {len(findings)} finding(s) on {short} ({url})."]
     if blocking:
         parts.append("Blocking: copy each open one into Not done:\n\n" + "\n".join(f"- [ ] {clean(f)}" for f in blocking))
@@ -96,13 +109,8 @@ def decide(v, settled, filed="", short="", url=""):
     for f in questions:
         parts.append(f"Question for owner: a review finding re-raises a settled item: {clean(f)}\n"
                      "Reply `/agent keep` to leave it settled, or `/agent` with a new decision. Nothing changes until then.")
-    carried = [s["text"] for s in settled if s["src"] == "settled"]
-    allsettled = []
-    for t in [*carried, *(one_line(x) for x in v.get("settled", []))]:
-        if t and t not in allsettled:
-            allsettled.append(t)
-    if allsettled:
-        parts.append("\n".join(f"- SETTLED: {clean(t)}" for t in allsettled[-MAX_SETTLED:]))
+    if memory:
+        parts.append(memory)
     text = "\n\n".join(parts)
     if blocking or not findings:
         return "failure", f"{len(blocking)} finding(s)", True, text

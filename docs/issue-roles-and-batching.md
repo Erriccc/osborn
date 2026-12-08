@@ -14,7 +14,7 @@ One definition per role, in one place: `ROLES` in `agent/src/agent-store.ts` (wr
 | writer | a plan or a clear issue | code, on an `auto/<n>-*` branch | a diff, then the chain below |
 | tester | the issue's "Done when" only (never the diff) | test files only | tests written before the code is read |
 | steward | the whole range `origin/main...HEAD` | refactors in place | CLEAN, REFACTORED or BLOCK, Net-new and Removed lists |
-| reviewer | the range (round 1), later only the new commits | docs only | findings tagged BLOCKER, MAJOR, MINOR and an `OPEN:` count |
+| reviewer | the range (round 1), later only the new commits | docs only | findings tagged BLOCKER, MAJOR, MINOR or NIT, and an `OPEN:` count |
 
 Rules for every role, issue-driven or not:
 
@@ -38,7 +38,7 @@ Proposed rules for sharing it across repos (#372):
 
 **Built**: reject means a finding, a failed check or an owner comment on the PR, and the answer is a new run on the same branch.
 
-- Findings are `BLOCKER`, `MAJOR` or `MINOR`. Only open BLOCKER findings go into Not done; MAJOR and MINOR are notes (the PR stays a draft listing them).
+- Findings are `BLOCKER`, `MAJOR`, `MINOR` or `NIT`. Only open BLOCKER findings go into Not done; MAJOR and MINOR are notes (the PR stays a draft listing them).
 - A red check starts an automatic fix run (`agent-ci-retry.yml`), which continues while each run pushes a new commit. A run that pushes nothing stops and asks the owner.
 - A reviewer raises a SETTLED finding again only with new evidence. Rounds after the first review only the new commits. Two passes in a row raising the same findings stop the loop and put the disputed point to the owner as a "Question for owner:".
 - Only BLOCKER (and untagged or security) findings block (#1010); MAJOR, MINOR and NIT are notes: the PR is pushed as a draft with them listed. Settled items (owner `/agent` decisions, `Decisions made:` lines in the owner's own comments, earlier SETTLED lines) are given to every pass and never re-raised.
