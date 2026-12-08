@@ -12,7 +12,7 @@ which allows only a draft PR in one exact `gh pr create --draft` shape and refus
 `gh pr ready` until the review is clean. A comment edit through `gh api` is allowed
 only for the id recorded with `.claude/hooks/record-review.sh comment-id <id>`.
 Fails open on anything unexpected, so a broken gate never blocks real work."""
-import json, os, re, subprocess, sys
+import json, os, re, shlex, subprocess, sys
 
 def deny(reason):
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}}))
@@ -31,14 +31,59 @@ def marker(name):
     path = os.path.join(git("rev-parse", "--absolute-git-dir"), name)
     return open(path).read().strip() if os.path.exists(path) else ""
 RUNS = r"(^|[;&|(]\s*|\n\s*)"  # only when the command RUNS it, not when the text appears in it
+# In GitHub Actions any Bash command that could push, or could change what git runs, counts as a push, so ci_gate holds
+# it to the one allowed shape: one that says push, send-pack or git-push anywhere, builds a git call at run time ($, `
+# or \ with git), or sets config that can alias, re-point or unhook git. A command that only mentions push is refused
+# too (commit with -F <file>). .githooks/pre-push is the git-level backstop for what text cannot show.
+CI_PUSHY = re.compile(r"push|send-pack|GIT_CONFIG|GIT_EXEC_PATH|\bHOME=|include\.path|includeIf|core\.hooksPath|config-env"
+                      r"|\bgit\b.*[$`\\]|[$`\\].*\bgit\b", re.I | re.S)
+def runs_push(c):
+    return bool(CI_PUSHY.search(c)) or any(git("config", "--get", f"alias.{w}") for w in re.findall(r"\bgit\s+(?:-\S+\s+)*([\w-]+)", c))
 # The one `gh pr create` shape allowed with findings open: a draft and nothing that could undo it.
 DRAFT_PR = r"""gh pr create --draft --title ("[^"$`\\\n]*"|'[^'\n]*'|[\w.-]+) --body-file scratch/[\w.-]+( --base [\w./-]+)?"""
 def ci_gate():
     """The issue agent in GitHub Actions on its branch (auto/*, or the PR branch an owner /agent started it on, which
     issue-agent.yml passes as OSBORN_AGENT_BRANCH) records no review: agent-review.yml reviews each pushed head from
-    main and posts the `agent-review` status. Pushes pass (.githooks/pre-push skips only those refs there),
-    PRs open only as drafts, and `gh pr ready <n>` only once that status is green on the PR's current head."""
+    main and posts the `agent-review` status. A push passes only as `git push [-u] origin HEAD[:<own branch>]`, own
+    being this run's auto/<issue>-* or OSBORN_AGENT_BRANCH (.githooks/pre-push skips only those refs there): no
+    force, --no-verify, delete or second refspec, in normal and Flash fallback runs alike. PRs open only as drafts,
+    and `gh pr ready <n>` only once that status is green on the PR's current head."""
     if tool == "push":
+        here = git("rev-parse", "--abbrev-ref", "HEAD")
+        issue = re.match(r"auto/(\d+)-", here)
+        def own(b):
+            b = b[len("refs/heads/"):] if b.startswith("refs/heads/") else b
+            return bool(b) and bool((issue and re.fullmatch(rf"auto/{issue.group(1)}-[A-Za-z0-9._/-]+", b)) or b == AGENT_BRANCH)
+        shape = f"`git push origin HEAD` or `git push origin HEAD:{AGENT_BRANCH or here}`, as its own command"
+        refuse = (f"Refused in GitHub Actions: push only as {shape}. Any command that says push (or sets git config, HOME or "
+                  "builds a git call with $, ` or \\) counts as one: put such text in a file (`git commit -F <file>`, `--body-file`).")
+        if re.search(r"[;&|<>`$()\n\\]", cmd):
+            deny(refuse)
+        try:
+            words = shlex.split(cmd.strip())
+        except ValueError:
+            deny(refuse)
+        if words[:2] != ["git", "push"]:
+            deny(refuse)
+        opts = [a for a in words[2:] if a.startswith("-")]
+        refs = [a for a in words[2:] if not a.startswith("-")]
+        if any(a in ("--force", "--force-if-includes") or a.startswith(("--force-with-lease", "--force=")) or
+               re.fullmatch(r"-[A-Za-z]*f[A-Za-z]*", a) for a in opts) or any(r.startswith("+") or ":+" in r for r in refs[1:]):
+            deny("Refused in GitHub Actions: no force push (-f, --force, --force-with-lease, +refspec). "
+                 f"Merge the remote branch in, then push as {shape}.")
+        if "--no-verify" in opts:
+            deny(f"Refused in GitHub Actions: no --no-verify; .githooks/pre-push runs on every push. Push as {shape}.")
+        if any(a in ("--delete", "--prune", "--mirror") or re.fullmatch(r"-[A-Za-z]*d[A-Za-z]*", a) for a in opts) \
+                or any(r.startswith(":") for r in refs[1:]):
+            deny(f"Refused in GitHub Actions: no branch delete (--delete, :branch). Push only as {shape}.")
+        if len(refs) > 2 or any(a in ("--all", "--branches", "--tags") for a in opts):
+            deny(f"Refused in GitHub Actions: one refspec per push, to your own branch only. Push as {shape}.")
+        if any(a not in ("-u", "--set-upstream") for a in opts) or len(refs) != 2 or refs[0] != "origin":
+            deny(refuse)
+        target = refs[1]
+        if not ((target == "HEAD" and own(here)) or (target.startswith("HEAD:") and own(target[len("HEAD:"):]))):
+            deny(f"Refused in GitHub Actions: `{target}` is not this run's own branch "
+                 f"(auto/<issue>-* of this issue, or OSBORN_AGENT_BRANCH). Push only as {shape}.")
         sys.exit(0)
     if tool != "ready":
         if draft:
@@ -65,6 +110,9 @@ def ci_gate():
              "wrap-up run marks it ready once every check is green.")
     sys.exit(0)
 CI = os.environ.get("GITHUB_ACTIONS") == "true"
+# agent-review.yml is read-only (contents: read, Bash only git diff/log/show/blame), and its steward reads history of
+# files and symbols that say push (pushover.ts, .githooks/pre-push), so the CI text guard skips that one job.
+CI_TEXT = CI and "/.github/workflows/agent-review.yml@" not in os.environ.get("GITHUB_WORKFLOW_REF", "")
 if not CI and tool == "Bash" and re.search(r"\bGITHUB_ACTIONS\s*=", cmd):
     deny("Refused: GITHUB_ACTIONS is set only by GitHub Actions (.githooks/pre-push trusts it for auto/* pushes).")
 if tool == "Bash" and re.search(r"\bOSBORN_AGENT_BRANCH\s*=", cmd):
@@ -78,9 +126,9 @@ elif tool == "Bash" and re.search(RUNS + r"gh\s+pr\s+create\b", cmd):
 elif tool == "Bash" and re.search(RUNS + r"gh\s+pr\s+ready\b", cmd) \
         and not re.fullmatch(r"gh pr ready --undo \d+", cmd.strip()):
     tool, ref = "ready", "HEAD"  # marking a PR ready needs the clean pre-PR review, like opening a non-draft one
-elif tool == "Bash" and re.search(RUNS + r"git\s+(-\S+\s+)*push\b", cmd) \
-        and not re.search(r"\s(--delete|-d)\b|\s:\S", cmd):
-    # a branch delete ships no commit: not gated
+elif tool == "Bash" and (runs_push(cmd) if CI_TEXT else re.search(RUNS + r"git\s+(-[cC]\s+\S+\s+|-\S+\s+)*push\b", cmd)
+                         and not re.search(r"\s(--delete|-d)\b|\s:\S", cmd)):
+    # a branch delete ships no commit: not gated locally (in GitHub Actions ci_gate refuses it)
     tool, ref = "push", "HEAD"  # a push updates the branch (and any open PR on it): steward sign-off here; .githooks/pre-push also wants the pre-PR review on auto/*
 elif tool == "Bash" and re.search(r"gh\s+api\s+(-X|--method)[\s=]*PATCH\b.*/issues/comments/", cmd):
     # issue-agent.yml allows this by pattern; only the exact shape passes, so no second --method or file rides on it,
@@ -122,8 +170,8 @@ if bodycheck:
         deny("Fill every PR template section (.github/pull_request_template.md) — empty or missing: " + ", ".join(missing) +
              ". Net-new and Removed come from the steward's lists; Steward is its verdict line; History is its HISTORY lines; User time is its USER TIME line. "
              "(Not inspected: a `gh pr create --body` text.)")
-if CI and ((h := git("rev-parse", "--abbrev-ref", "HEAD")).startswith("auto/") or (AGENT_BRANCH and h == AGENT_BRANCH)):
-    ci_gate()
+if CI and (tool == "push" or (h := git("rev-parse", "--abbrev-ref", "HEAD")).startswith("auto/") or (AGENT_BRANCH and h == AGENT_BRANCH)):
+    ci_gate()  # every push in GitHub Actions, from any branch: only the own-branch shape passes
 
 if tool == "push":
     # Which repo does it push? The agent's own command parser (steward-gate.ts gitActions)
