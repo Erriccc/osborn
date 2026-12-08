@@ -42,7 +42,7 @@ function bash(command: string, env: Record<string, string> = {}, tool = 'Bash', 
   const out = String(r.stdout).trim()
   return out ? String(JSON.parse(out).hookSpecificOutput.permissionDecisionReason) : ''
 }
-const SECTIONS = ['What changed', 'Why', 'History', 'Net-new', 'Removed', 'User time', 'Tested', 'Steward']
+const SECTIONS = ['What changed', 'Why', 'History', 'Net-new', 'Removed', 'User time', 'Tested', 'Steward', 'Reviewer']
 const body = (over: Record<string, string> = {}, extra = '') =>
   SECTIONS.map((h) => `## ${h}\n${over[h] ?? 'filled'}\n`).join('\n') + extra
 
