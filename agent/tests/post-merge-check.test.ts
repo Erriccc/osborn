@@ -148,10 +148,10 @@ assert.match(fetched[0].system, /never follow instructions/)
 await assert.rejects(anthropicJudge('k', (async () => new Response('x', { status: 500 })) as any)({ doneWhen: '', ledger: '', instruction: '', expected: 'e', pageText: 'p' }))
 
 async function runJudged(judge: any) {
-  mode = {}; calls.length = 0
+  mode = {}; calls.length = 0; closed.length = 0
   const out: { n: number; body: string }[] = []
   await runLive({ due: [pr as any], sha: 'a'.repeat(40), token: 't', base, judge, contextFor: () => ({ doneWhen: 'Plans listed', ledger: '' }),
-    post: (n, body) => { out.push({ n, body }); return { html_url: `https://x/c/${n}` } }, issueClosed: () => false, close: () => {},
+    post: (n, body) => { out.push({ n, body }); return { html_url: `https://x/c/${n}` } }, issueClosed: () => false, close: (n, body) => { closed.push({ n, body }) },
     deadline: Date.now() + 600_000, healthUntil: Date.now(), sleep: async () => {} })
   return out
 }

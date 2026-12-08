@@ -87,7 +87,7 @@ function proof(n: number) {
 /** What the judge is shown besides the page: the issue's Done when and the Backlog ledger lines naming it. */
 export type JudgeContext = { doneWhen: string; ledger: string }
 export type JudgeInput = JudgeContext & { instruction: string; expected: string; pageText: string }
-export const NO_CONTEXT: JudgeContext = { doneWhen: '', ledger: '' }
+const NO_CONTEXT: JudgeContext = { doneWhen: '', ledger: '' }
 export type Judgement = { verdict: 'PASS' | 'FAIL' | 'UNSURE'; reason: string; excerpt: string }
 export type Judge = (i: JudgeInput) => Promise<Judgement>
 
@@ -128,7 +128,7 @@ export const judgePrompt = (i: JudgeInput) => [
   `<page_text>\n${i.pageText.slice(0, JUDGE_PAGE_CHARS)}\n</page_text>`,
 ].join('\n\n')
 
-/** A judge that asks the Anthropic Messages API; throws on any HTTP or shape failure (the caller counts that as an engine failure). */
+/** A judge that asks the Anthropic Messages API; throws on any HTTP or shape failure (runCheck then falls back to the literal expected text). */
 export function anthropicJudge(apiKey: string, fetchFn: typeof fetch = fetch): Judge {
   return async (i) => {
     const r = await anthropicMessage({ apiKey, system: JUDGE_SYSTEM, user: judgePrompt(i), maxTokens: 300, timeoutMs: 60_000, fetchFn })
