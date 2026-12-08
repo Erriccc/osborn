@@ -254,17 +254,6 @@ jobs:
             scripts/post-merge-check.ts --serve 8790 --driver "$TARGET" > "$RUNNER_TEMP/live-helper.log" 2>&1 &
           for _ in $(seq 1 30); do curl -s -o /dev/null http://127.0.0.1:8790/ && break; sleep 1; done
           cat "$RUNNER_TEMP/live-helper.log"
-      # Images in the issue, its comments and the PR (#962): downloaded to scratch/issue-images
-      # with the run's token; the agent reads scratch/issue-images/manifest.md first. A failure only costs the images.
-      - name: Fetch images from the issue and PR
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-          ISSUE: ${{ needs.target.outputs.issue }}
-          PR: ${{ needs.target.outputs.pr }}
-        run: |
-          npx --yes tsx@4.23.15 scripts/issue-images.ts $ISSUE $PR --out scratch/issue-images
       - id: claude
         uses: anthropics/claude-code-action@v1
         # Read by .claude/hooks/pre-pr-gate.py and .githooks/pre-push: this PR's branch counts as the agent's own.
