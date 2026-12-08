@@ -103,7 +103,7 @@ async function updateFiledPlans(sessionId: string, cwd: string, repo: string, up
   if (!syncToken) return 0
   const byKey = new Map(updates.slice(0, MAX_BATCH).map((it) => [loopKey(it.kind, planKey(sessionId, it.id)), it]))
   const payload: FollowThroughItem[] = [...byKey].map(([key, it]) => ({ key, kind: it.kind, text: it.text, body: it.body, update: true, source: it.source, origin: it.origin, ...(typeof it.turn === 'number' ? { turn: it.turn } : {}) }))
-  const results = await postFollowThrough(deps.frontendUrl ?? osbornFrontendUrl(), syncToken, repo, payload, deps.fetchFn)
+  const results = await postFollowThrough(deps.frontendUrl ?? osbornFrontendUrl(), syncToken, repo, payload, deps.fetchFn, undefined, (d) => console.log(`[follow-through] plan update refused: ${d}`))
   if (results === 'error') return 0
   let sent = 0
   for (const r of results) {
@@ -145,7 +145,7 @@ export async function flushSession(sessionId: string, cwd: string, deps: FlushDe
     if (!open.length) return { status: updated ? 'done' : 'nothing', filed: 0, repo, via, ...(updated ? { detail: `${updated} plan update(s)` } : {}) }
     const items = orderForDispatch(open.filter((i) => !(repoPublic && i.source !== 'explicit' && !FILEABLE_INFERRED_KINDS.has(i.kind)) && !heldHere.has(i.id)))
       .slice(0, MAX_BATCH)
-    if (!items.length) return { status: 'nothing', filed: 0 }
+    if (!items.length) return { status: updated ? 'done' : 'nothing', filed: 0, ...(updated ? { repo, via } : {}) }
     const syncToken = deps.syncToken ?? process.env.OSBORN_SYNC_TOKEN
     if (!syncToken) return { status: 'no-token', filed: 0 }
 
