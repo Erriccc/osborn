@@ -579,7 +579,7 @@ function wrapupCli(argv: string[]) {
 
 // ---- CI retry (#1009): the sweep decides what agent-ci-retry.yml decided per check event, from the snapshot it already loads. ----
 /** The checks a red head is retried for (as agent-ci-retry.yml watched them); agent-review is retried through its own status, iOS builds never. */
-export const CI_WATCHED = ['typecheck', 'agent-tests', 'frontend-lint']
+const CI_WATCHED = ['typecheck', 'agent-tests', 'frontend-lint']
 const RETRY_MARKER = /<!-- agent-ci-retry:(retry|stop) sha=([0-9a-f]{40})(?: n=([0-9]+))?(?: wf=([\w.-]+(?:,[\w.-]+)*))? -->/
 const checkName = (s: string) => /^[\w.-]+$/.test(s)
 
@@ -669,6 +669,8 @@ export function planCi({ openPrs, checks, comments, dispatched, live, failedOn, 
     const cheap = retryDecision({ branch: p.head.ref, head: sha, failedByHead: { [sha]: ['x'] }, owner,
       comments: [...prC.map((c) => ({ ...c, on: 'pr' })), ...issueC.map((c) => ({ ...c, on: 'issue' }))] })
     if (cheap.action === 'skip') { log.push(`PR #${p.number}: ${cheap.reason}`); continue }
+    // iOS builds are never retried: skip them before the two run-list calls failedOn makes every pass.
+    if (failingChecks(withoutLedgerJobs(st)).every((n) => /ios/i.test(n))) { log.push(`PR #${p.number}: red, but only an iOS build failed: no fix run`); continue }
     const cur = failedOn(sha, p.number)
     if (!cur.names.length) { log.push(`PR #${p.number}: red, but no retried check failed (iOS build or an unreadable run): no fix run`); continue }
     // A check that failed only on a rate limit is not a failed try: its failed jobs are rerun. agent-review's log quotes findings, so it is never probed.
@@ -1106,7 +1108,7 @@ else if (isMain) try {
       // A CI retry's marker comment goes first: the dispatch is never unrecorded, and a refused comment dispatches nothing for that PR.
       const posted = new Set<number>()
       for (const c of ci?.posts ?? []) try { ghSend('POST', `repos/${REPO}/issues/${c.pr}/comments`, { body: c.body }); posted.add(c.pr) } catch (e) { console.log(`PR #${c.pr}: CI retry comment not written (${(e as Error).message.split('\n')[0].slice(0, 120)})`); if (isLimitError(e)) break }
-      const ciActions = (ci?.actions ?? []).filter((a) => a.action === 'rerun' || posted.has(a.pr))
+      const ciActions = (ci?.actions ?? []).filter((a) => a.action !== 'retry' || posted.has(a.pr))
       if (act && process.env.STALE_ACTIONS) writeFileSync(process.env.STALE_ACTIONS, staleActionLines([...s.actions, ...l.loopActions, ...ciActions]))
       // The ledger is written; one refused comment (a locked PR) must not fail the run or skip the rest.
       for (const n of planNotes(l.order, comments)) try { console.log(writeNotes([n])) } catch (e) { console.log(`PR #${n.pr}: merge-order note not written (${(e as Error).message.split('\n')[0].slice(0, 120)})`) }

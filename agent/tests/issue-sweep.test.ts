@@ -448,7 +448,7 @@ for (const item of ['wire the API', 'tests', 'agent-review did not run', 'checks
   // Once the marker is in the PR's comments the head is handled: one retry per head.
   p = planCi({ ...base, openPrs: [pr()], checks: { [HEAD]: red }, comments: { 40: [bot(p.posts[0].body)] }, failedOn: failed(['typecheck']) })
   assert.deepEqual(p.actions, []); assert.deepEqual(p.posts, [])
-  // A green PR: a wrap-up (and its marker), no retry.
+  // A green PR: a wrap-up (no marker), no retry.
   p = planCi({ ...base, openPrs: [pr()], checks: { [HEAD]: green }, comments: {}, failedOn: failed([]) })
   assert.deepEqual(p.actions, [{ action: 'wrapup', pr: 40, sha: HEAD, attempt: 1 }])
   assert.deepEqual(p.posts, [], 'a wrap-up posts nothing')
