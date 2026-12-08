@@ -95,7 +95,7 @@ curl -X POST -H "Authorization: Bearer $FLY_API_TOKEN" https://api.machines.dev/
 ```
 
 ### Read the persistent agent log on the volume
-Per-disconnect logs upload to Supabase Storage `osborn-storage/<userId>/logs/<spriteName>/<ts>_<sessionId>.log` (the bucket is private since migration 028; older uploads sit at `logs/<spriteName>/...` and need the service role). As of v0.9.46 + new Dockerfile (entrypoint tees to `/workspace/osborn.log`), uploads contain real content. Pre-v0.9.46 uploads were always 39-byte `Logs API error 404: 404 page not found` — known bug.
+Per-disconnect logs upload to Supabase Storage `osborn-storage/<userId>/logs/<spriteName>/<ts>_<sessionId>.log` (the bucket is private since migration 030; older uploads sit at `logs/<spriteName>/...` and need the service role). As of v0.9.46 + new Dockerfile (entrypoint tees to `/workspace/osborn.log`), uploads contain real content. Pre-v0.9.46 uploads were always 39-byte `Logs API error 404: 404 page not found` — known bug.
 
 Live tail on a running machine:
 ```bash

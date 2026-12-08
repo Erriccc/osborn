@@ -1,5 +1,5 @@
 // Run: cd frontend && npx --yes tsx tests/storage-private.test.ts
-// Spec (#971): the osborn-storage bucket is private with per-user policies (migration 028),
+// Spec (#971): the osborn-storage bucket is private with per-user policies (migration 030),
 // and no reader builds a public URL.
 import fs from 'node:fs'
 import path from 'node:path'
@@ -15,7 +15,7 @@ const read = (p: string) => fs.readFileSync(path.join(root, p), 'utf8')
 ;(async () => {
   process.env.NEXT_PUBLIC_SUPABASE_URL = 'http://127.0.0.1:9'
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = 'test-anon-key'
-  const sql = read('supabase/migrations/028_storage_private_per_user.sql')
+  const sql = read('supabase/migrations/030_storage_private_per_user.sql')
 
   await t('migration makes the bucket private', () => {
     ok(/update storage\.buckets\s+set public = false\s+where id = 'osborn-storage'/i.test(sql), 'sets public = false')
