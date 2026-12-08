@@ -133,7 +133,7 @@ async function main() {
   await t('public repo fails closed with no classifier: an innocent explicit ask is never created, and is retried (error), not recorded as held', async () => {
     reset(); link(PA, 'acme/pub')
     const r = await post({ projectId: PA, items: [item(7, { text: 'make the sidebar collapsible' })] })
-    ok(r.body.results[0].action === 'error' && r.body.results[0].why === undefined, JSON.stringify(r.body.results))
+    ok(r.body.results[0].action === 'error' && r.body.results[0].why === 'unjudged', JSON.stringify(r.body.results))
     ok(gh.creates.length === 0, 'nothing posted')
   })
 

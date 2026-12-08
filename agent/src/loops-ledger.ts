@@ -104,7 +104,7 @@ export interface LoopRecord {
   /** `held` (older records): the repo that held the item back (public or unknown visibility). */
   repo?: string
   /** `held`: why the server kept it off GitHub (#653). */
-  why?: 'security' | 'public'
+  why?: 'security' | 'public' | 'unjudged'
   /** The project the record belongs to (project-id.ts), stamped on append; the server link is stored under it (#653). */
   projectId?: string
   truncated?: boolean
