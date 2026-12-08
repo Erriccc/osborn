@@ -9,6 +9,7 @@ import './boot-secrets.js'
 import { voice, initializeLogger, type Agent } from '@livekit/agents'
 import { CloudTurnDetector } from './turn-detector-shim.js'
 import { SayPacer } from './say-pacer.js'
+import { runTextTurn } from './text-turn.js'
 import { SpeechLead, formatSpeechLead, type LeadSummary } from './speech-lead.js'
 import { speechRecord, appendSpeechRecord, type SpeechOutcome, type SpeechParts } from './speech-record.js'
 import { staleIdOnConsume, isStaleBlock, heardSlice, playedSeconds, expiredChars, isExpired, ReplayScheduler, takePending, putBack, settleAfterSay, expireDecision, foldsIntoCut, appendBlock, partitionForReplay, liveBlocks, joinBlocks, totalChars, UnheardGap, type SuppressedBlock } from './stale-turn.js'
@@ -1412,6 +1413,28 @@ function startApiServer(workingDir: string, port: number): void {
           res.writeHead(400, { 'Content-Type': 'application/json' })
           res.end(JSON.stringify({ error: 'invalid JSON', details: (e as Error).message }))
         }
+      })
+      return
+    }
+
+    // POST /text-turn {text} -> {reply}: one read-only turn for a text channel (WhatsApp, #679). Owner's Bearer only.
+    if (req.method === 'POST' && url.pathname === '/text-turn') {
+      if (!syncToken || !bearerOk) { res.writeHead(401, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Unauthorized' })); return }
+      let body = ''
+      req.on('data', (chunk: Buffer) => { if (body.length < 20000) body += chunk.toString() })
+      req.on('end', () => {
+        void (async () => {
+          let text = ''
+          try { text = String(JSON.parse(body || '{}').text ?? '').trim() } catch { /* below */ }
+          if (!text) { res.writeHead(400, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'text required' })); return }
+          try {
+            const reply = await runTextTurn(text, projectDirHook?.() ?? workingDir)
+            res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ reply }))
+          } catch (e) {
+            console.warn(`[text-turn] failed: ${(e as Error).message}`)
+            res.writeHead(500, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'turn failed' }))
+          }
+        })()
       })
       return
     }
@@ -3469,7 +3492,7 @@ async function main() {
 
   // At the slot cap the instruction is kept in the TARGET project's own ledger (#378), so it files to that project's repo, never the hub's.
   const keepQueued = (sessionId: string, cwd: string, instruction: string, project: string, typed = false): string =>
-    appendQueuedLoop(sessionId, cwd, instruction, project, { typed }) && (queuedOfferer.add(project, instruction, typed), true) ? ` It is saved as a queued item for ${project}; it has not started.` : ''
+    appendQueuedLoop(sessionId, cwd, instruction, project, { typed }) && (queuedOfferer.add(project, instruction, typed, cwd), true) ? ` It is saved as a queued item for ${project}; it has not started.` : ''
   // A freed slot offers ONE item this process queued to the hub (#378), never a ledger's; it starts one on its own only through the opt-in backlog loop below.
   const queuedOfferer = makeOfferer({
     hubIdle: () => (currentLLM as any)?.busyState?.()?.idle ?? true,
@@ -3669,7 +3692,10 @@ async function main() {
   // The hub's `dispatch` tool (dispatch.ts, dispatch-tool.ts): an in-process MCP tool, so a call is structured
   // input that the permission dialog describes as it will run. Not in allowedTools, so canUseTool and the
   // approval mode apply. Handed to the hub's ClaudeLLM as `hubTools` (createDirectSession); a slot gets none.
-  async function dispatchByName(project: string, instruction: string): Promise<string> {
+  const LOOP_WAITS = 'Waiting for a free background seat.'
+  const dispatchByName = (project: string, instruction: string): Promise<string> => dispatchTo(project, instruction, false)
+  // `fromLoop`: at the slot cap the item is not saved again (it is already queued): the loop gets LOOP_WAITS and gives its try back.
+  async function dispatchTo(project: string, instruction: string, fromLoop: boolean): Promise<string> {
     if (!dispatchFieldsOk(project, instruction)) return 'Not sent: project and instruction must be plain text with no control characters.'
     invalidateSessionListCache()  // the cache can be minutes old and the live-elsewhere check compares mtimes
     const pick = resolveDispatchTarget(project.trim(), await listAllClaudeSessions(1000), {
@@ -3678,6 +3704,7 @@ async function main() {
     if (!pick.ok && pick.reason !== 'cap') return `Not sent: ${pick.error}`
     const cwd = await resolveCwdForSession(pick.sessionId, pick.cwd)
     if (!cwd) return `Not sent: the ${pick.project} session's folder is gone.`
+    if (!pick.ok && fromLoop) return LOOP_WAITS
     if (!pick.ok) return `Not sent: ${pick.error}${keepQueued(pick.sessionId, cwd, instruction.trim(), pick.project)}`
     const sent = await dispatchToSlot(pick.sessionId, instruction.trim(), { cwd, report: { project: pick.project } })
     return sent.ok ? `Sent to ${pick.project}. Its result comes back as a notification.` : `Not sent: ${sent.error}`
@@ -3740,10 +3767,14 @@ async function main() {
       if (!next) return
       const input = { project: next.project, instruction: next.instruction }
       loopSentAt.push(now)
-      void sendToFrontend({ type: 'permission_auto_approved', requestId: `backlog-loop-${now}`, toolName: 'mcp__dispatch__send', input, description: `Backlog loop sent a queued item to ${next.project}`, diff: '', mode: approvalMode, tier: auto.tier })
-      void dispatchByName(next.project, next.instruction).then((r) => {
+      void dispatchTo(next.project, next.instruction, true).then((r) => {
         console.log(`🔁 [BACKLOG-LOOP] ${next.project}: ${r}`)
+        if (r === LOOP_WAITS) { queuedOfferer.refundLoopTry(next.project, next.instruction); const at = loopSentAt.indexOf(now); if (at >= 0) loopSentAt.splice(at, 1); return }
         if (r.startsWith('Not sent')) void sendToFrontend({ type: 'system', text: `Backlog loop: ${r}` })
+        else void sendToFrontend({ type: 'permission_auto_approved', requestId: `backlog-loop-${now}`, toolName: 'mcp__dispatch__send', input, description: `Backlog loop sent a queued item to ${next.project}`, diff: '', mode: approvalMode, tier: auto.tier })
+      }).catch((err) => {
+        console.warn(`⚠️ Backlog loop dispatch failed: ${(err as Error).message}`)
+        void sendToFrontend({ type: 'system', text: `Backlog loop: not sent to ${next.project}` })
       })
     } catch (err) { console.warn(`⚠️ Backlog loop failed: ${(err as Error).message}`) }
   }

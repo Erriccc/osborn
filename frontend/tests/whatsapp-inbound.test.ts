@@ -2,7 +2,7 @@
 // Run: cd frontend && npx tsx tests/whatsapp-inbound.test.ts
 import assert from 'node:assert'
 import { createHmac } from 'node:crypto'
-import { textMessages, verifyChallenge, verifyMetaSignature } from '../src/lib/whatsapp-inbound'
+import { askAgentForReply, sendWhatsAppText, textMessages, verifyChallenge, verifyMetaSignature } from '../src/lib/whatsapp-inbound'
 
 const body = '{"a":1}'
 const sig = 'sha256=' + createHmac('sha256', 's3cret').update(body).digest('hex')
@@ -30,3 +30,22 @@ assert.equal(textMessages({ entry: [{ changes: [{ value: { metadata: { phone_num
 assert.deepEqual(textMessages(msg({ from: '1', type: 'text', text: { body: 'no id' } })), [])
 
 console.log('whatsapp-inbound: ok')
+
+// Reply path: agent turn, then Meta send.
+async function replyPath() {
+  const calls: { url: string; init: any }[] = []
+  const ok = (j: unknown) => (async (url: any, init: any) => { calls.push({ url: String(url), init }); return { ok: true, json: async () => j } as any }) as typeof fetch
+  assert.equal(await askAgentForReply('https://a', 'tok', 'hi', ok({ reply: 'yes' })), 'yes')
+  assert.equal(calls[0].url, 'https://a/text-turn')
+  assert.equal(calls[0].init.headers.Authorization, 'Bearer tok')
+  assert.equal(await askAgentForReply('https://a', 'tok', 'hi', ok({ reply: '  ' })), null)
+  assert.equal(await askAgentForReply('https://a', 'tok', 'hi', (async () => ({ ok: false }) as any) as typeof fetch), null)
+  calls.length = 0
+  assert.equal(await sendWhatsAppText('P1', 'mt', '15551230000', 'x'.repeat(5000), ok({})), true)
+  assert.equal(calls[0].url, 'https://graph.facebook.com/v21.0/P1/messages')
+  const sent = JSON.parse(calls[0].init.body)
+  assert.equal(sent.to, '15551230000')
+  assert.equal(sent.text.body.length, 4000)
+  assert.equal(await sendWhatsAppText('P1', 'mt', '1', 'x', (async () => ({ ok: false }) as any) as typeof fetch), false)
+}
+replyPath().then(() => console.log('whatsapp reply path ok'))
