@@ -112,7 +112,8 @@ import { PHONE_CODE_HANGUP_GRACE_MS, PHONE_CODE_TIMEOUT_MS, addCodeDigit, checkP
 import { alwaysScope, answerPending, answerPendingWithoutId, approvalModeAnnouncement, approvalModeLabel, autoApproval, describePermission, isAlwaysAllowed, isApprovalMode, newSessionAllows, phoneApprovalPrompt, speakablePermission, type ApprovalMode, type PermissionAnswer } from './approval-policy.js'
 import { filingOffer, filingRepo, projectRepo, sweepDue } from './loops-flush.js'
 import { filerApiKey, filerDailyCap } from './issue-filer.js'
-import { getReadbackNote } from './readback.js'
+import { readbackEnabled } from './readback.js'
+import { getReadbackNote } from './prompts.js'
 import { matchFilingCommand, planFiling, filingAnswer, sayFilingChanged, noRepoNotice, type FilingPending } from './filing-voice.js'
 import { isFilingQuestion, sayFiling, matchVoiceAction, phoneMayChangeMode, promptHeard, sayBlocked, sayModeChanged, sayOutputs, saySessions, sayStatus, saySwitchOutcome, type SessionChoice, type VoiceAction } from './phone-voice-actions.js'
 import { readVolumeSyncStatus } from './volume-sync-status.js'
@@ -3771,16 +3772,18 @@ async function main() {
       const now = Date.now()
       if (readbackAsked && now - readbackAt > 25_000) { llm_.readbackSilence(); readbackAsked = false }  // no answer: offered once more, then parked
       if (readbackAsked || !hubIdle() || inPhoneRoom() || !llm_.readbackDue(now) || now - readbackAt < 60_000) return
+      if ((noticeTimes.length && now - noticeTimes[noticeTimes.length - 1] < NOTICE_GAP_MS) || now - lastUnheardAt < NOTICE_GAP_MS) return  // after a work or founder notice, wait
       const say = llm_.nextReadback('pause')
       if (!say) return
       readbackAt = now
       readbackAsked = true
+      noticeTimes.push(now)
       const ctx = new llm.ChatContext()
       ctx.addMessage({ role: 'user', content: getReadbackNote(say) })
       llm_.chat({ chatCtx: ctx })
     } catch (err) { console.warn(`⚠️ Read-back failed: ${(err as Error).message}`) }
   }
-  if (process.env.OSBORN_READBACK !== 'off') setInterval(surfaceReadback, 5_000).unref()
+  if (readbackEnabled()) setInterval(surfaceReadback, 5_000).unref()
   const hubTools = () => ({ ...dispatchServers(dispatchByName)(), ...founderServers(founderAnswers)(), ...mailServers(mailDrafts)(), ...(osbornCapture ? captureServers(osbornCapture)() : {}) })
 
   // Backlog loop (#462), opt-in: OSBORN_BACKLOG_LOOP=on AND approval mode allow-all (the user already let tools run

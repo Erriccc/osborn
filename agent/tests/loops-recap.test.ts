@@ -7,6 +7,8 @@ import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 
+delete process.env.ANTHROPIC_API_KEY // noteUserTurn must never send a real intent-pass request from a test
+
 const home = mkdtempSync(join(tmpdir(), 'loops-recap-test-'))
 process.env.CLAUDE_CONFIG_DIR = join(home, '.claude')
 const cwd = join(home, 'proj')
@@ -87,6 +89,19 @@ t('the user\'s own mic prompt records an explicit ask for the foreground session
   assert.equal(item.origin, 'user_mic')
   assert.equal(item.text, 'Remind me to rotate the key.')
   assert.equal(readLastSession()?.id, 's-mic')
+})
+
+t('a read-back nobody answered parks the item as an inferred ask, never an explicit one', () => {
+  const llm: any = createClaudeLLM({ workingDirectory: cwd, followThrough: true })
+  llm.noteUserTurn('we need to rotate the staging key', 's-park')
+  llm.addReadbackCandidates([{ text: 'rotate the staging key' }])
+  assert.ok(llm.nextReadback('pause'))
+  llm.readbackSilence()
+  assert.ok(llm.nextReadback('pause'))
+  llm.readbackSilence()
+  const [row] = L.openLoops(L.readLoopRecords('s-park', cwd)).filter((i: any) => i.kind === 'ask')
+  assert.equal(row.text, 'rotate the staging key')
+  assert.equal(row.source, 'inferred')
 })
 
 const { getFollowThroughRecap } = await import('../src/prompts.js')

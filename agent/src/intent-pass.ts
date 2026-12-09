@@ -43,8 +43,8 @@ Rules:
 - A long turn yields at most about 4 items; keep the last restatement of a thing.
 - List nothing when unsure. An empty list is fine: {"items":[]}.`
 
-const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + '…' : s)
-const norm = (s: string) => s.toLowerCase().replace(/[\s"'“”‘’.,!?;:]+/g, ' ').trim()
+export const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + '…' : s)
+export const norm = (s: string) => s.toLowerCase().replace(/[\s"'“”‘’.,!?;:]+/g, ' ').trim()
 
 /** The prompt: rules, then the recent turns, the agent turn being answered and the user turn, as quoted data. */
 export function buildIntentPrompt(user: string, agent: string | undefined, recent: IntentTurn[] = [], s: Partial<IntentSettings> = {}): string {
@@ -59,7 +59,7 @@ export function buildIntentPrompt(user: string, agent: string | undefined, recen
 }
 
 const YES_RE = /^(?:(?:yes|yeah|yep|yup|sure|ok(?:ay)?|right|correct|please|alright|do it|go (?:ahead|for it)|sounds good|that works|let'?s do (?:it|that)|go with that|make it so)\b[\s,.!]*)+$/i
-const NO_RE = /^(?:no|nope|nah|not that|don'?t)\b/i
+export const NO_RE = /^(?:no|nope|nah|not that|don'?t)\b/i
 
 /** A short, bare yes (no content of its own). */
 export function isBareYes(user: string, maxWords = INTENT_DEFAULTS.maxYesWords): boolean {
@@ -135,15 +135,3 @@ export async function runIntentPass(
   }
 }
 
-/** The injected model call: one Haiku message through api.anthropic.com; a failure throws (`runIntentPass` turns it into no items). */
-export async function anthropicComplete(prompt: string, apiKey: string, fetchFn: typeof fetch = fetch): Promise<string> {
-  const r = await fetchFn('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
-    body: JSON.stringify({ model: 'claude-haiku-5-5', max_tokens: 600, messages: [{ role: 'user', content: prompt }] }),
-    signal: AbortSignal.timeout(8000),
-  })
-  if (r.status !== 200) throw new Error(`HTTP ${r.status}`)
-  const body: any = await r.json()
-  return Array.isArray(body?.content) ? body.content.filter((b: any) => b?.type === 'text').map((b: any) => b.text).join('') : ''
-}

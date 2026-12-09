@@ -286,6 +286,10 @@ export class PipelineDirectLLM extends llm.LLM {
   get workingDirectory(): string | undefined { return this.#opts.workingDirectory }
   get spawnedResumeId(): string | null { return this.#claudeLLM.spawnedResumeId }
   busyState() { return this.#claudeLLM.busyState() }
+  // Read-back (#854): the loop in index.ts drives the inner ClaudeLLM through the wrapper.
+  readbackDue(now?: number): boolean { return this.#claudeLLM.readbackDue(now) }
+  nextReadback(reason: Parameters<ClaudeLLM['nextReadback']>[0]): string | null { return this.#claudeLLM.nextReadback(reason) }
+  readbackSilence(): void { this.#claudeLLM.readbackSilence() }
   isRetiredTurnId(id?: string | null) { return this.#claudeLLM.isRetiredTurnId(id) }
   respondToPermission(allow: boolean, msg?: string, requestId?: string): boolean { return this.#claudeLLM.respondToPermission(allow, msg, requestId) }
   hasPendingPermission() { return this.#claudeLLM.hasPendingPermission() }

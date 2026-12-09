@@ -35,9 +35,11 @@ import { monitorEventLoopDelay } from 'node:perf_hooks'
 import { stewardGate } from './steward-gate.js'
 import { issueGate } from './issue-gate.js'
 import { addressedPoints, turnPoints } from './points.js'
-import { addCandidates, answer as answerReadback, looseEnds, newReadback, READBACK_DEFAULTS, offer as offerReadback, silence as readbackSilence, type ReadbackReason, type ReadbackState } from './readback.js'
-import { anthropicComplete, runIntentPass, type IntentKind } from './intent-pass.js'
+import { addCandidates, answer as answerReadback, looseEnds, newReadback, readbackEnabled, READBACK_DEFAULTS, offer as offerReadback, silence as readbackSilence, type ReadbackReason, type ReadbackState } from './readback.js'
+import { runIntentPass, type IntentKind } from './intent-pass.js'
+import { anthropicMessage } from './anthropic-message.js'
 import { filerApiKey } from './issue-filer.js'
+import { filingPossible } from './loops-flush.js'
 import { testedChangeRecord } from './tested-change.js'
 import { saveResearchFinding } from './research-finding.js'
 import { buildTangentSnapshot, tangentRecord } from './tangent-snapshot.js'
@@ -1375,13 +1377,21 @@ export class ClaudeLLM extends llm.LLM {
         // Only a mic turn replaces them: a [MEETING]/[SYSTEM]/[NOTIFICATION] message folded into the live turn must not.
         // A reply to a read-back in progress (#854): a yes confirms its items, which become explicit asks.
         if (this.#opts.followThrough) {
+          this.#readbackSid = sessionId || this.#sessionId
           const r = answerReadback(this.#readback, said)
           this.#readback = r.state
           if (r.confirmed.length) this.recordConfirmedAsks(r.confirmed.map((i) => i.text), sessionId)
+          this.#recordParked()
           this.#lastMicAt = Date.now()
-          // Only candidates: the intent pass (#853) reads this turn in the background; a reply to a read-back is not read again.
+          // The intent pass (#853) reads this turn in the background; a reply to a read-back is not read again.
+          // It runs only where filing can happen (public mode with a repo); elsewhere nothing could be filed.
           const key = filerApiKey()
-          if (key && r.kind === 'other' && said.trim()) void runIntentPass({ user: said }, (p) => anthropicComplete(p, key)).then((o) => this.addReadbackCandidates(o.items)).catch(() => {})
+          const cwd = this.#opts.workingDirectory
+          if (key && r.kind === 'other' && said.trim() && cwd && filingPossible(cwd)) {
+            const agent = this.#spoken[this.#spoken.length - 1]?.text
+            const complete = async (user: string) => { const m = await anthropicMessage({ apiKey: key, system: '', user, maxTokens: 600, timeoutMs: 8000 }); if (m.status !== 200) throw new Error(`HTTP ${m.status}`); return m.text }
+            void runIntentPass({ user: said, ...(agent ? { agent } : {}) }, complete).then((o) => this.addReadbackCandidates(o.items)).catch(() => {})
+          }
         }
         const tp = this.#opts.followThrough ? turnPoints(prompt) : { points: [] as string[], total: 0 }
         points = tp.points
@@ -1404,21 +1414,33 @@ export class ClaudeLLM extends llm.LLM {
   }
 
   #readback: ReadbackState = newReadback()
+  #readbackSid: string | null = null
+  #parkedRecorded = new Set<string>()
   #lastMicAt = 0
   /** Whether the user has been quiet long enough (READBACK_DEFAULTS.pauseSecondsMin) for a pause read-back. */
   readbackDue(now = Date.now()): boolean { return this.#lastMicAt > 0 && now - this.#lastMicAt >= READBACK_DEFAULTS.pauseSecondsMin * 1000 }
-  /** Candidate items (the intent pass, #853) to read back later. */
-  addReadbackCandidates(items: Array<{ text: string; kind?: IntentKind }>): void { this.#readback = addCandidates(this.#readback, items) }
-  /** The next read-back sentence for a pause, topic boundary or disconnect (null: nothing to read back). */
+  /** Candidate items (the intent pass, #853) to read back later; with read-backs off they are recorded as local, inferred asks. */
+  addReadbackCandidates(items: Array<{ text: string; kind?: IntentKind }>): void {
+    if (!readbackEnabled()) { this.#recordInferred(items.map((i) => i.text)); return }
+    this.#readback = addCandidates(this.#readback, items)
+  }
+  /** The next read-back sentence for a pause or a disconnect (null: nothing to read back). */
   nextReadback(reason: ReadbackReason): string | null {
     const r = offerReadback(this.#readback, reason)
     this.#readback = r.state
     return r.say
   }
   /** The user did not answer the read-back in progress. */
-  readbackSilence(): void { this.#readback = readbackSilence(this.#readback) }
-  /** Items parked after two unanswered read-backs: the loose-ends list. */
-  get looseEnds(): string[] { return looseEnds(this.#readback).map((i) => i.text) }
+  readbackSilence(): void { this.#readback = readbackSilence(this.#readback); this.#recordParked() }
+  /** Items the user never confirmed (parked after two unanswered read-backs) stay as inferred asks: the next session's recap still lists them, nothing files them as the user's own. */
+  #recordParked(): void { this.#recordInferred(looseEnds(this.#readback).map((i) => i.text)) }
+  #recordInferred(texts: string[]): void {
+    for (const t of texts) {
+      if (this.#parkedRecorded.has(t)) continue
+      this.#parkedRecorded.add(t)
+      this.recordLoop({ kind: 'ask', id: loopIds.ask(t), text: t, source: 'inferred', origin: 'user_mic' }, this.#readbackSid)
+    }
+  }
 
   /** Items the user confirmed in a read-back (#854): the only way an item becomes `explicit`. */
   recordConfirmedAsks(texts: string[], sessionId?: string | null): void {

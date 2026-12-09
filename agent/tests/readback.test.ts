@@ -1,7 +1,7 @@
 // Read-back state machine (#854): `cd agent && npx tsx tests/readback.test.ts`.
 import assert from 'node:assert'
-import { newReadback, addCandidates, offer, answer, silence, looseEnds, confirmedItems, classifyReply, getReadbackNote } from '../src/readback.js'
-import { anthropicComplete } from '../src/intent-pass.js'
+import { newReadback, addCandidates, offer, answer, silence, looseEnds, confirmedItems, classifyReply } from '../src/readback.js'
+import { getReadbackNote } from '../src/prompts.js'
 
 const base = () => addCandidates(newReadback(), [{ text: 'rotate the staging key' }, { text: 'add a retry to the upload route' }])
 
@@ -85,11 +85,11 @@ assert.equal(answer(offer(base()).state, 'no, just the retry one').kind, 'no')
 }
 // the note quotes the sentence as data.
 assert.match(getReadbackNote('I\'m filing one thing: "x". OK?'), /^\[NOTIFICATION\] Ask the user this, word for word/)
-// the intent pass's model call: text blocks joined, a non-200 throws.
-await (async () => {
-  const ok: any = async () => ({ status: 200, json: async () => ({ content: [{ type: 'text', text: '[]' }] }) })
-  assert.equal(await anthropicComplete('p', 'k', ok), '[]')
-  const bad: any = async () => ({ status: 500, json: async () => ({}) })
-  await assert.rejects(() => anthropicComplete('p', 'k', bad))
-})()
+// an exclusion after the yes confirms nothing, even when it names an item.
+{
+  const s2 = addCandidates(newReadback(), [{ text: 'add a retry to the upload route' }, { text: 'publish the release notes' }])
+  assert.equal(answer(offer(s2).state, "yeah, but not the retry one").confirmed.length, 0)
+  assert.equal(answer(offer(s2).state, "yes, don't publish the release notes").confirmed.length, 0)
+  assert.equal(classifyReply("yes, don't publish the release notes", offer(s2).offered), 'other')
+}
 console.log('readback: ok')
