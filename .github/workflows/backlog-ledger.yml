@@ -178,15 +178,6 @@ jobs:
                 code=$(head -n 1 <<< "$out" | awk '{print $2}')
                 if [ "$code" = 202 ]; then echo "PR #$pr: updated from $DEFAULT_BRANCH."
                 else echo "PR #$pr: update-branch answered ${code:-nothing}, so it is reworked."; stagger; dispatch rework "$pr" "$sha" "$n" "Could not update from main (HTTP ${code:-none}): redo on fresh main"; fi ;;
-              # #999: a fully green draft agent PR on main goes to ready for review; the owner merges. Only while the head is still sha.
-              ready)
-                cur=$(gh pr view "$pr" --json headRefOid,isDraft -q '.headRefOid + " " + (.isDraft|tostring)') || { failed=1; continue; }
-                if [ "$cur" = "$sha true" ]; then gh pr ready "$pr" || failed=1
-                else echo "PR #$pr: head moved or no longer a draft, so it is left alone."; fi ;;
-              # #999: main moved and this PR now conflicts: the agent merges main in (merge, never rebase) and keeps both sides' intent.
-              merge-main) stagger; dispatch ci-retry "$pr" "$sha" 1 "Merge main: main moved and this PR now conflicts. Merge origin/main into the PR branch (a merge commit, never a rebase or force push), resolve every conflict keeping both sides' intent, and push. No other change." ;;
-              # #999: the PR adds a migration whose number is already on main or in an earlier PR in the merge order.
-              renumber) stagger; dispatch ci-retry "$pr" "$sha" 1 "Merge main: this PR adds a migration whose number is already taken on main or by an earlier PR in the merge order. Renumber the migration to $n (next free number, update every reference to the file name), merge origin/main in if needed, and push. No other change." ;;
               *) echo "Unknown action: $action"; failed=1 ;;
             esac
           done <<< "$STALE"
@@ -220,7 +211,6 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPO: ${{ github.repository }}
           OSBORN_ENGINE_TOKEN: ${{ secrets.OSBORN_ENGINE_TOKEN }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           SHA: ${{ github.event.deployment.sha }}
         run: |
           if [ -n "$OSBORN_ENGINE_TOKEN" ]; then echo "::add-mask::$OSBORN_ENGINE_TOKEN"; fi

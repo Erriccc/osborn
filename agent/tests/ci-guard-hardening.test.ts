@@ -52,7 +52,7 @@ try {
     for (const bad of ['git push --no-verify origin HEAD', 'git -c core.hooksPath=/dev/null push', 'git config core.hooksPath x', 'GIT_CONFIG_COUNT=1 git push',
       'sed -i s/a/b/ .githooks/pre-push', 'echo x > .githooks/pre-push', 'cp /tmp/x .claude/hooks/pre-pr-gate.py', 'rm -rf .git/hooks', 'tee .claude/settings.json < /tmp/x'])
       assert.match(bash(bad), /Refused in CI/, bad)
-    for (const ok of ['cat .githooks/pre-push', 'git log --oneline -3 -- .claude/hooks', 'grep -rn push .githooks', 'ls .claude/hooks', 'git status', 'date +%s',
+    for (const ok of ['cat .githooks/commit-msg', 'git log --oneline -3 -- .claude/hooks', 'ls .claude/hooks', 'git status', 'date +%s',
       '.claude/hooks/record-review.sh comment-id 123'])
       assert.equal(bash(ok), '', ok)
   })
@@ -62,16 +62,19 @@ try {
       const own = ci({ OSBORN_AGENT_ISSUE: '1033' })
       assert.equal(bash('git push origin HEAD', own), '', 'own issue')
       for (const other of ['1', '10', '103', '10330'])
-        assert.match(bash('git push origin HEAD', ci({ OSBORN_AGENT_ISSUE: other })), /Steward sign-off required/, `issue ${other} on auto/1033-x`)
+        assert.match(bash('git push origin HEAD', ci({ OSBORN_AGENT_ISSUE: other })), /not this run's own branch/, `issue ${other} on auto/1033-x`)
       assert.equal(bash('git push origin HEAD', ci()), '', 'workflow not passing the issue yet: any auto/* (until /apply-workflows)')
       assert.match(bash('git push origin HEAD', { OSBORN_AGENT_ISSUE: '1033' }), /Steward sign-off required/, 'local: the variable does nothing')
       for (const bad of ['OSBORN_AGENT_ISSUE=1033 git push origin HEAD', 'env OSBORN_AGENT_ISSUE=1 git push'])
         for (const env of [{}, ci()]) assert.match(bash(bad, env), /OSBORN_AGENT_ISSUE is set only by issue-agent\.yml/, bad)
     } finally { git('checkout', '-q', 'main'); git('branch', '-qD', 'auto/1033-x') }
   })
-  t('(b) the workflow proposal passes the run\'s issue to the agent step', () => {
-    const wf = readFileSync(join(ROOT, '.github', 'workflow-proposals', 'issue-agent.yml'), 'utf8')
-    assert.match(wf, /OSBORN_AGENT_ISSUE: \$\{\{ needs\.target\.outputs\.issue \}\}/)
+  t('(d) CI: $ and ` refuse only in the git subcommand position; the refusal names the Grep tool', () => {
+    for (const bad of ['git $sub origin HEAD', 'git -C "$d" status', 'git `echo p`ush origin HEAD'])
+      assert.match(bash(bad), /Refused in GitHub Actions/, bad)
+    for (const ok of ['git log --format=$x', 'echo $HOME && git status', 'git diff "$(date +%s)" -- a', 'for f in a b; do git show HEAD:$f; done'])
+      assert.equal(bash(ok), '', ok)
+    assert.match(bash('grep -rn push agent/src'), /Grep tool/)
   })
   t('(a) scripts/ci-hooks.sh: in CI core.hooksPath is the default branch\'s copy outside the checkout; locally .githooks', () => {
     const dest = join(mkdtempSync(join(tmpdir(), 'ci-hooks-dest-')), 'hooks')

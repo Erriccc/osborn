@@ -1,17 +1,46 @@
 #!/bin/sh
 # Refuse a branch push without the steward marker for the pushed commit (auto/*: and the pre-PR review or pre-pr-findings-open marker). Enabled by core.hooksPath=.githooks.
+# In GitHub Actions: no markers, but only a fast-forward of the run's own branch (no delete, no other ref).
 zero=0000000000000000000000000000000000000000
 gd=$(git rev-parse --absolute-git-dir) || exit 0
 bad=0
+# GitHub Actions: the issue agent's issue is the one in the branch it is on (auto/<n>-*), as in .claude/hooks/pre-pr-gate.py;
+# on any other branch it is unknown and any auto/* branch counts.
+issue=""
+if [ "${GITHUB_ACTIONS:-}" = true ]; then
+  # issue-agent.yml passes the run's issue as OSBORN_AGENT_ISSUE (#1033); the branch name is only the fallback.
+  issue=${OSBORN_AGENT_ISSUE:-}
+  case "$issue" in ""|*[!0-9]*) issue="" ;; esac
+  if [ -z "$issue" ]; then
+    cur=$(git symbolic-ref --short -q HEAD || true)
+    case "$cur" in auto/[0-9]*-?*) issue=${cur#auto/}; issue=${issue%%-*} ;; esac
+    case "$issue" in *[!0-9]*) issue="" ;; esac
+  fi
+fi
 while read -r lref lsha rref rsha; do
+  # The issue agent in GitHub Actions records no review on its branch (auto/<issue>-*, or the PR branch issue-agent.yml
+  # passes as OSBORN_AGENT_BRANCH): agent-review.yml reviews the pushed head. Whatever the command was, it may only
+  # fast-forward that branch: no delete, no force, no other ref.
+  if [ "${GITHUB_ACTIONS:-}" = true ]; then
+    if [ "$lsha" = "$zero" ]; then
+      echo "pre-push: refused $rref: no branch delete in GitHub Actions." >&2; bad=1; continue
+    fi
+    if [ "$rsha" != "$zero" ] && ! git merge-base --is-ancestor "$rsha" "$lsha" 2>/dev/null; then
+      echo "pre-push: refused $rref: not a fast-forward of the remote branch (no force push in GitHub Actions); fetch and merge it first." >&2; bad=1; continue
+    fi
+    own=0
+    if [ -n "$issue" ]; then
+      case "$rref" in "refs/heads/auto/$issue-"?*) own=1 ;; esac
+    else
+      case "$rref" in refs/heads/auto/?*) own=1 ;; esac
+    fi
+    [ -n "${OSBORN_AGENT_BRANCH:-}" ] && [ "$rref" = "refs/heads/$OSBORN_AGENT_BRANCH" ] && own=1
+    [ "$own" = 1 ] && continue
+    echo "pre-push: refused $rref: in GitHub Actions push only to this run's own branch (auto/${issue:-<issue>}-*, or OSBORN_AGENT_BRANCH)." >&2
+    bad=1; continue
+  fi
   [ "$lsha" = "$zero" ] && continue
   case "$rref" in refs/heads/*) ;; *) continue ;; esac
-  # The issue agent in GitHub Actions records no review on its branch (auto/*, or the PR branch issue-agent.yml
-  # passes as OSBORN_AGENT_BRANCH): agent-review.yml reviews the pushed head.
-  if [ "${GITHUB_ACTIONS:-}" = true ]; then
-    case "$rref" in refs/heads/auto/*) continue ;; esac
-    [ -n "${OSBORN_AGENT_BRANCH:-}" ] && [ "$rref" = "refs/heads/$OSBORN_AGENT_BRANCH" ] && continue
-  fi
   if [ "$(cat "$gd/steward-reviewed" 2>/dev/null)" != "$lsha" ]; then
     echo "pre-push: refused $rref: no steward sign-off for $lsha. Run the steward on origin/main...$lsha; on CLEAN it runs .claude/hooks/record-review.sh steward-reviewed." >&2
     bad=1
