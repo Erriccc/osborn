@@ -24,7 +24,7 @@ writeFileSync(join(work, 'a'), '1'); git(work, 'add', '-A'); git(work, 'commit',
 const gd = git(work, 'rev-parse', '--absolute-git-dir')
 // Local unless `ci`: in GitHub Actions an auto/* push skips the markers (agent-review.yml reviews it there).
 const push = (branch: string, ci = false, agentBranch = '') => spawnSync('git', ['push', '-q', 'origin', `HEAD:refs/heads/${branch}`],
-  { cwd: work, encoding: 'utf8', env: { ...process.env, GITHUB_ACTIONS: ci ? 'true' : '', OSBORN_AGENT_BRANCH: agentBranch } })
+  { cwd: work, encoding: 'utf8', env: { ...process.env, GITHUB_ACTIONS: ci ? 'true' : '', OSBORN_AGENT_ISSUE: '', OSBORN_AGENT_BRANCH: agentBranch } })
 const head = () => git(work, 'rev-parse', 'HEAD')
 
 let r = push('feature/x')
@@ -52,7 +52,7 @@ assert.equal(push('feature/y', true, 'feature/y').status, 0, "GitHub Actions: th
 assert.notEqual(push('feature/z', true, 'feature/y').status, 0, 'GitHub Actions: only that branch')
 assert.notEqual(push('feature/w', false, 'feature/w').status, 0, 'local: OSBORN_AGENT_BRANCH does nothing')
 // GitHub Actions backstop, whatever the command text: no delete, no non-fast-forward, no other ref.
-const ciRun = (...a: string[]) => spawnSync('git', ['push', '-q', 'origin', ...a], { cwd: work, encoding: 'utf8', env: { ...process.env, GITHUB_ACTIONS: 'true', OSBORN_AGENT_BRANCH: '' } })
+const ciRun = (...a: string[]) => spawnSync('git', ['push', '-q', 'origin', ...a], { cwd: work, encoding: 'utf8', env: { ...process.env, GITHUB_ACTIONS: 'true', OSBORN_AGENT_ISSUE: '', OSBORN_AGENT_BRANCH: '' } })
 r = ciRun(':refs/heads/auto/1-x')
 assert.notEqual(r.status, 0, 'GitHub Actions: a delete is refused'); assert.match(r.stderr, /no branch delete/)
 r = ciRun('+HEAD~1:refs/heads/auto/1-x') // forced, so git hands it to the hook instead of rejecting it itself
@@ -60,8 +60,8 @@ assert.notEqual(r.status, 0, 'GitHub Actions: a forced non-fast-forward is refus
 r = ciRun('HEAD:refs/heads/main')
 assert.notEqual(r.status, 0, 'GitHub Actions: another ref is refused'); assert.match(r.stderr, /own branch/)
 assert.notEqual(ciRun('HEAD:refs/tags/v2').status, 0, 'GitHub Actions: a tag is another ref')
-assert.equal(spawnSync('git', ['push', '-q', 'origin', ':refs/heads/auto/1-x'], { cwd: work }).status, 0, 'deleting a branch is not gated')
-assert.equal(spawnSync('git', ['push', '-q', 'origin', 'HEAD:refs/tags/v1'], { cwd: work }).status, 0, 'tags are not gated')
+assert.equal(spawnSync('git', ['push', '-q', 'origin', ':refs/heads/auto/1-x'], { cwd: work, env: { ...process.env, GITHUB_ACTIONS: '' } }).status, 0, 'deleting a branch is not gated')
+assert.equal(spawnSync('git', ['push', '-q', 'origin', 'HEAD:refs/tags/v1'], { cwd: work, env: { ...process.env, GITHUB_ACTIONS: '' } }).status, 0, 'tags are not gated')
 const wt = join(root, 'wt'); git(work, 'worktree', 'add', '-q', '-b', 'auto/2-wt', wt)
 const wtPush = () => spawnSync('git', ['push', '-q', 'origin', 'HEAD:refs/heads/auto/2-wt'], { cwd: wt, encoding: 'utf8', env: { ...process.env, GITHUB_ACTIONS: '' } })
 assert.notEqual(wtPush().status, 0, 'a fresh worktree with no markers is refused')
