@@ -31,14 +31,14 @@ await t('notice quotes titles as data, one short message, no hidden characters',
 })
 
 await t('a spoken go alone never posts; only a whole yes counts', () => {
-  for (const s of ['yes', 'Yes, post it.', 'yeah', 'send it', 'Yeah, sure.', 'Yeah, go ahead and post that.', 'Go ahead and post that', 'yes please', 'yeah sure please']) assert.equal(isSpokenYes(s), true, s)
+  for (const s of ['yes', 'Yes, post it.', 'yeah', 'send it', 'Yeah, sure.', 'Yeah, go ahead and post that.', 'Go ahead and post that', 'yes please', 'yeah sure please', 'yes, confirm']) assert.equal(isSpokenYes(s), true, s)
   for (const s of ['go', 'ok do it', 'go ahead', 'yes but change the second part', 'yeah sure but wait', 'no', '']) assert.equal(isSpokenYes(s), false, s)
 })
 
-await t('a yes wrapped in system-reminder or interrupt context still confirms; a wrapper-only turn is not a turn', async () => {
+await t('a yes wrapped in system-reminder or time wrappers still confirms; a wrapper-only turn is not a turn', async () => {
   for (const wrap of [
     (y: string) => `<system-reminder>\nSomething injected\n</system-reminder>\n${y}`,
-    (y: string) => `[INTERRUPTED]\nYou were interrupted.\nUser's message: "${y}"`,
+    (y: string) => `[time: 2026-12-10 10:00 local] ${y}`,
   ]) {
     const { answers, posted } = fake()
     answers.noteUserTurn('use the second option')

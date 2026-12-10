@@ -97,7 +97,7 @@ export const getFounderReadBack = (number: number, title: string, text: string):
  */
 export function isSpokenYes(text: string): boolean {
   let t = text.toLowerCase().replace(/[.!?,;:]/g, ' ').replace(/\s+/g, ' ').trim()
-  const yes = /^(yes|yeah|yep|yup|sure|correct|confirmed?|absolutely|definitely) ?/
+  const yes = /^(yes|yeah|yep|yup|sure|correct|confirm(?:ed)?|absolutely|definitely) ?/
   let sawYes = false
   while (yes.test(t)) { t = t.replace(yes, ''); sawYes = true }
   t = t.replace(/^please ?/, '').replace(/ ?please$/, '')
@@ -105,16 +105,17 @@ export function isSpokenYes(text: string): boolean {
   return /^(go ahead and |do )?(post|send) (it|that)$/.test(t)
 }
 
-/** Counts spoken user turns and remembers the last one that was a whole yes: a draft is confirmed only by the very next turn (shared by the founder and mail drafts). */
+/** Counts user turns (spoken or typed) and remembers the last one that was a whole yes: a draft is confirmed only by the very next turn (shared by the founder and mail drafts). */
 export class SpokenYesGate {
   #turn = 0
   #yesTurn = -1
   noteUserTurn(text: string): void {
     // Only what the person said: system-reminder, interrupt and time wrappers are not their words, and a turn that is all wrapper is not a turn.
+    // Words the cleaner drops (a pasted transcript, a typed [SYSTEM line) still make a non-yes turn.
     const said = cleanTurnText(text)
-    if (said === null) return
+    if (said === null && (!text.trim() || text.trimStart().startsWith('<'))) return
     this.#turn++
-    if (isSpokenYes(said)) this.#yesTurn = this.#turn
+    if (said !== null && isSpokenYes(said)) this.#yesTurn = this.#turn
   }
   /** The turn count to store with a draft. */
   get turn(): number { return this.#turn }
