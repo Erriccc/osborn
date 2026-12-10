@@ -6,6 +6,7 @@
  * is a plain yes; a spoken "go" or "ok do it" alone never posts (#461), and anything else drops the draft.
  */
 import { redactSecrets } from './content/secret-rules.js'
+import { cleanTurnText } from './content/transcript-sanitizer.js'
 import { postToFrontend, refusalDetail } from './follow-through-client.js'
 
 export interface FounderComment { author: string; at: string; text: string }
@@ -90,11 +91,18 @@ export const getFounderReadBack = (number: number, title: string, text: string):
 
 // ── answer to comment ───────────────────────────────────────────────────────
 
-/** A whole short yes. "go", "ok do it" and the like are agreement to start work, not to post (#461). */
+/**
+ * A whole short yes: one or more plain yes words ("yeah, sure"), optionally followed by "please" or a post/send ask
+ * ("go ahead and post that"). "go", "ok do it" and "go ahead" alone are agreement to start work, not to post (#461).
+ */
 export function isSpokenYes(text: string): boolean {
-  const t = text.toLowerCase().replace(/[.!?,]/g, ' ').replace(/\s+/g, ' ').trim()
-  return /^(yes|yeah|yep|yup|sure|correct|confirmed?)( (please|post it|send it|post that|send that))?$/.test(t)
-    || /^(post it|send it|post that|send that)( please)?$/.test(t)
+  let t = text.toLowerCase().replace(/[.!?,;:]/g, ' ').replace(/\s+/g, ' ').trim()
+  const yes = /^(yes|yeah|yep|yup|sure|correct|confirmed?|absolutely|definitely) ?/
+  let sawYes = false
+  while (yes.test(t)) { t = t.replace(yes, ''); sawYes = true }
+  t = t.replace(/^please ?/, '').replace(/ ?please$/, '')
+  if (!t) return sawYes
+  return /^(go ahead and |do )?(post|send) (it|that)$/.test(t)
 }
 
 /** Counts spoken user turns and remembers the last one that was a whole yes: a draft is confirmed only by the very next turn (shared by the founder and mail drafts). */
@@ -102,8 +110,11 @@ export class SpokenYesGate {
   #turn = 0
   #yesTurn = -1
   noteUserTurn(text: string): void {
+    // Only what the person said: system-reminder, interrupt and time wrappers are not their words, and a turn that is all wrapper is not a turn.
+    const said = cleanTurnText(text)
+    if (said === null) return
     this.#turn++
-    if (isSpokenYes(text)) this.#yesTurn = this.#turn
+    if (isSpokenYes(said)) this.#yesTurn = this.#turn
   }
   /** The turn count to store with a draft. */
   get turn(): number { return this.#turn }
