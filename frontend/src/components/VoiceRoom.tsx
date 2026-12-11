@@ -387,9 +387,6 @@ function VoiceRoomInner({
   // "Suggest issues" (#575): the last answer and whether a request is out.
   const [attentionCards, setAttentionCards] = useState<AttentionCards | null>(null)
   const [attentionBusy, setAttentionBusy] = useState(false)
-  const attentionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const attentionReqRef = useRef(0)  // the latest attention_suggest id; a reply for an older one is dropped
-  useEffect(() => () => { if (attentionTimerRef.current) clearTimeout(attentionTimerRef.current) }, [])
   // One-time warning the first time "Allow all" auto-approves this session.
   const allowAllWarnedRef = useRef(false)
   // One-time notice the first time "Auto-review" auto-approves a low-risk request.
@@ -2316,12 +2313,6 @@ function VoiceRoomInner({
         // The agent's saved approval mode (#364), echoed after any change (or a refused one).
         if (data.mode) setApprovalModeState(data.mode as ApprovalMode)
         if (typeof data.error === 'string') addMessageRef.current?.('system', `Approval mode not changed: ${data.error}`, undefined, 'log')
-      } else if (data.type === 'attention_cards') {
-        if (data.id === attentionReqRef.current) {
-          if (attentionTimerRef.current) clearTimeout(attentionTimerRef.current)
-          setAttentionBusy(false)
-          setAttentionCards({ ok: !!data.ok, author: data.author || [], review: data.review || [], notes: data.notes || [] })
-        }
       } else if (data.type === 'project_mode') {
         if (data.mode) setProjectModeState(data.mode as ProjectMode)
         if (typeof data.error === 'string') addMessageRef.current?.('system', `Privacy mode not changed: ${data.error}`, undefined, 'log')
@@ -3465,16 +3456,14 @@ function VoiceRoomInner({
   }, [sendToAgent])
 
   // The streamer asks (#575): the recent things they said go with the topic; the agent keeps no talk.
-  const askSuggestIssues = useCallback((topic: string) => {
+  const askSuggestIssues = useCallback(async (topic: string) => {
     setAttentionBusy(true)
-    if (attentionTimerRef.current) clearTimeout(attentionTimerRef.current)
-    const id = ++attentionReqRef.current
-    sendToAgent(new TextEncoder().encode(JSON.stringify({ type: 'attention_suggest', id, topic, text: recentTalk(messagesRef.current) })), { reliable: true })
-    attentionTimerRef.current = setTimeout(() => {  // an older agent never answers
-      setAttentionBusy(false)
-      setAttentionCards({ ok: false, author: [], review: [], notes: ['No answer from the agent.'] })
-    }, 90000)  // a cache-cold match makes several GitHub calls, up to 15 s each
-  }, [sendToAgent])
+    // A cache-cold match makes several GitHub calls, up to 15 s each; an older agent never answers.
+    const d = await askAgent({ type: 'attention_suggest', topic, text: recentTalk(messagesRef.current) }, 'attention_cards', 90000)
+    setAttentionBusy(false)
+    setAttentionCards(d?.error ? { ok: false, author: [], review: [], notes: ['No answer from the agent.'] }
+      : { ok: !!d.ok, author: d.author || [], review: d.review || [], notes: d.notes || [] })
+  }, [askAgent])
 
   const handlePermissionResponse = useCallback((response: 'allow' | 'deny' | 'always_allow') => {
     const toolName = pendingPermission?.toolName || 'tool'

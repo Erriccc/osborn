@@ -8204,6 +8204,7 @@ async function main() {
         // answers with the text it was sent matched to open issues that need help.
         const cards = (r: Parameters<typeof attentionCards>[1]) => sendToFrontend(attentionCards(data.id, r), opts.sender)
         try {
+          // Trust-boundary guards only: the chat (recent-talk.ts) already trims to its newest 4000 characters.
           const topic = typeof data.topic === 'string' ? data.topic.trim().slice(0, 200) : ''
           const talk = typeof data.text === 'string' ? data.text.slice(0, 4000) : ''
           if (!topic) await cards({ notes: ['Give a topic.'] })
