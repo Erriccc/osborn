@@ -9,7 +9,7 @@ const base = () => addCandidates(newReadback(), [{ text: 'rotate the staging key
 // confirm: a clear yes covers the batch.
 {
   const o = offer(base())
-  assert.equal(o.say, "I'm filing two things: rotate the staging key and add a retry to the upload route. OK?")
+  assert.equal(o.say, "I'm filing two things: rotate the staging key and add a retry to the upload route. Say yes to file them.")
   const r = answer(o.state, 'yes please')
   assert.equal(r.kind, 'cover')
   assert.equal(r.confirmed.length, 2)
@@ -92,7 +92,7 @@ assert.equal(answer(offer(base()).state, 'no, just the retry one').kind, 'no')
   assert.equal(answer(offer(s).state, 'yes, publish the release notes').confirmed.length, 1)
 }
 // the note quotes the sentence as data.
-assert.match(getReadbackNote('I\'m filing one thing: "x". OK?'), /^\[NOTIFICATION\] Ask the user this, word for word/)
+assert.match(getReadbackNote('I\'m filing one thing: "x". Say yes to file it.'), /^\[NOTIFICATION\] Ask the user this, word for word/)
 // an exclusion after the yes confirms nothing, even when it names an item.
 {
   const s2 = addCandidates(newReadback(), [{ text: 'add a retry to the upload route' }, { text: 'publish the release notes' }])
@@ -101,3 +101,18 @@ assert.match(getReadbackNote('I\'m filing one thing: "x". OK?'), /^\[NOTIFICATIO
   assert.equal(classifyReply("yes, don't publish the release notes", offer(s2).offered), 'other')
 }
 console.log('readback: ok')
+
+// The sentence must ask for a word the classifier accepts. "OK?" invited "ok", which is filler on purpose, so the
+// read-back asked a question whose natural answer confirmed nothing and the item came back a minute later.
+{
+  const say = offer(base()).say!
+  const word = say.match(/Say (\w+) to file/)
+  assert.ok(word, `the read-back names the word that confirms: ${say}`)
+  const st = offer(base())
+  assert.equal(answer(st.state, word![1]).confirmed.length, 2, `"${word![1]}" alone must cover the batch`)
+  // And the words it does not ask for still confirm nothing: a grunt is not a yes to filing a batch.
+  for (const grunt of ['ok', 'okay', 'sure', 'yeah', 'mhm']) {
+    assert.equal(classifyReply(grunt, offer(base()).offered), 'filler', `${grunt} is filler`)
+    assert.ok(!say.toLowerCase().includes(` ${grunt}?`), `the sentence must not invite "${grunt}"`)
+  }
+}

@@ -1979,7 +1979,9 @@ export function getReadbackSay(items: string[], risky: number): string {
   const num = ['', 'one', 'two', 'three'][items.length] ?? String(items.length)
   const list = items.length <= 1 ? items.join('') : items.slice(0, -1).join(', ') + ' and ' + items[items.length - 1]
   const tail = risky ? ` For ${risky === 1 ? 'the one that publishes or deletes' : 'those that publish or delete'}, say what it is.` : ''
-  return `I'm filing ${num} ${items.length === 1 ? 'thing' : 'things'}: ${list}. OK?${tail}`
+  // Ask for the word that actually counts: readback.ts treats a bare "ok", "sure" or "yeah" as filler on purpose (a batch
+  // of items to file needs more than a grunt), so ending on "OK?" invited the one answer that confirms nothing.
+  return `I'm filing ${num} ${items.length === 1 ? 'thing' : 'things'}: ${list}. Say yes to file ${items.length === 1 ? 'it' : 'them'}.${tail}`
 }
 
 /** The notification that makes the agent say the read-back sentence (the items are the user's own words: data). */
