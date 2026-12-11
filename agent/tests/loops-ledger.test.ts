@@ -129,6 +129,13 @@ t('origin: only a user_mic record can be explicit; meeting/phone/tool/system fol
   assert.equal(mine.source, 'explicit')
 })
 
+t('extractAsks: the user\'s own asks, verbatim and short', () => {
+  const asks = L.extractAsks('Okay. Remind me to rotate the key tomorrow. Also the weather is nice! We still need to fix login.')
+  assert.deepEqual(asks, ['Remind me to rotate the key tomorrow.', 'We still need to fix login.'])
+  assert.deepEqual(L.extractAsks('just chatting here'), [])
+  assert.ok(L.extractAsks('remind me to ' + 'a '.repeat(300))[0].length <= L.MAX_ITEM_CHARS)
+})
+
 t('background (non-foreground) records are never fileable', () => {
   const rs = [rec({ kind: 'ask', id: 'ask:b', text: 'remind me to x', source: 'explicit', origin: 'user_mic', fg: false }), rec({ kind: 'todo', id: 'todo:f', text: 'y', status: 'pending', fg: true })]
   assert.deepEqual(L.openLoops(rs).length, 2)

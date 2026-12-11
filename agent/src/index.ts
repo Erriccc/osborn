@@ -3847,19 +3847,21 @@ async function main() {
   // Read-back (#854): at a pause, one short question about the candidates the intent pass found; nothing is filed without a yes.
   let readbackAt = 0
   let readbackAsked = false
+  let readbackQuietAt = 0  // the 25 s no-answer clock runs from the last moment the agent was still talking, not from queueing
   function surfaceReadback(): void {
     try {
       const llm_ = currentLLM as any
       if (!llm_?.nextReadback) return
       const now = Date.now()
-      if (readbackAsked && now - readbackAt > 25_000) { llm_.readbackSilence(); readbackAsked = false }  // no answer: offered once more, then parked
+      if (readbackAsked && !hubIdle()) readbackQuietAt = now
+      if (readbackAsked && now - Math.max(readbackAt, readbackQuietAt) > 25_000) { llm_.readbackSilence(); readbackAsked = false }  // no answer: offered once more, then parked
       if (readbackAsked || !hubIdle() || inPhoneRoom() || !llm_.readbackDue(now) || now - readbackAt < 60_000) return
       if ((noticeTimes.length && now - noticeTimes[noticeTimes.length - 1] < NOTICE_GAP_MS) || now - lastUnheardAt < NOTICE_GAP_MS) return  // after a work or founder notice, wait
-      const say = llm_.nextReadback('pause')
+      const say = llm_.nextReadback()
       if (!say) return
       readbackAt = now
       readbackAsked = true
-      noticeTimes.push(now)
+      readbackQuietAt = now
       const ctx = new llm.ChatContext()
       ctx.addMessage({ role: 'user', content: getReadbackNote(say) })
       llm_.chat({ chatCtx: ctx })

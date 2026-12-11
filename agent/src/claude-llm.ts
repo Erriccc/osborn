@@ -35,7 +35,7 @@ import { monitorEventLoopDelay } from 'node:perf_hooks'
 import { stewardGate } from './steward-gate.js'
 import { issueGate } from './issue-gate.js'
 import { addressedPoints, turnPoints } from './points.js'
-import { addCandidates, answer as answerReadback, looseEnds, newReadback, readbackEnabled, READBACK_DEFAULTS, offer as offerReadback, silence as readbackSilence, type ReadbackReason, type ReadbackState } from './readback.js'
+import { addCandidates, answer as answerReadback, looseEnds, newReadback, readbackEnabled, READBACK_DEFAULTS, offer as offerReadback, silence as readbackSilence, type ReadbackState } from './readback.js'
 import { runIntentPass, type IntentKind } from './intent-pass.js'
 import { anthropicMessage } from './anthropic-message.js'
 import { filerApiKey } from './issue-filer.js'
@@ -43,7 +43,7 @@ import { filingPossible } from './loops-flush.js'
 import { testedChangeRecord } from './tested-change.js'
 import { saveResearchFinding } from './research-finding.js'
 import { buildTangentSnapshot, tangentRecord } from './tangent-snapshot.js'
-import { appendLoopRecord, classifyPromptOrigin, diffTodos, loopIds, MAX_PROMPT_BYTES, namesThread, parkableThreads, planFileRecord, readLoopRecords, takeLoopsRecap, workLedgerEnabled, type LoopRecordInput, type SpokenLine } from './loops-ledger.js'
+import { appendLoopRecord, classifyPromptOrigin, diffTodos, extractAsks, loopIds, MAX_PROMPT_BYTES, namesThread, parkableThreads, planFileRecord, readLoopRecords, takeLoopsRecap, workLedgerEnabled, type LoopRecordInput, type SpokenLine } from './loops-ledger.js'
 import { stripInjected } from './content/lens-strip.js'
 import { outboundText } from './follow-through-client.js'
 import { writeLastSession } from './content/lens-paths.js'
@@ -1373,8 +1373,6 @@ export class ClaudeLLM extends llm.LLM {
           this.#lastAsk = said.replace(/\s+/g, ' ').trim().slice(0, 160)
           this.#lastAskSid = sessionId || this.#sessionId
         }
-        // A long turn (#455): each point is a local `point` item; the checklist rides on this turn's context.
-        // Only a mic turn replaces them: a [MEETING]/[SYSTEM]/[NOTIFICATION] message folded into the live turn must not.
         // A reply to a read-back in progress (#854): a yes confirms its items, which become explicit asks.
         if (this.#opts.followThrough) {
           this.#readbackSid = sessionId || this.#sessionId
@@ -1391,8 +1389,13 @@ export class ClaudeLLM extends llm.LLM {
             const agent = this.#spoken[this.#spoken.length - 1]?.text
             const complete = async (user: string) => { const m = await anthropicMessage({ apiKey: key, system: '', user, maxTokens: 600, timeoutMs: 8000 }); if (m.status !== 200) throw new Error(`HTTP ${m.status}`); return m.text }
             void runIntentPass({ user: said, ...(agent ? { agent } : {}) }, complete).then((o) => this.addReadbackCandidates(o.items)).catch(() => {})
+          } else if (r.kind === 'other') {
+            // No pass here (incognito, unlinked, no key): the phrase matcher keeps the local recap, never as the user's own explicit ask.
+            this.#recordInferred(extractAsks(said))
           }
         }
+        // A long turn (#455): each point is a local `point` item; the checklist rides on this turn's context.
+        // Only a mic turn replaces them: a [MEETING]/[SYSTEM]/[NOTIFICATION] message folded into the live turn must not.
         const tp = this.#opts.followThrough ? turnPoints(prompt) : { points: [] as string[], total: 0 }
         points = tp.points
         pointsTotal = tp.total
@@ -1424,9 +1427,9 @@ export class ClaudeLLM extends llm.LLM {
     if (!readbackEnabled()) { this.#recordInferred(items.map((i) => i.text)); return }
     this.#readback = addCandidates(this.#readback, items)
   }
-  /** The next read-back sentence for a pause or a disconnect (null: nothing to read back). */
-  nextReadback(reason: ReadbackReason): string | null {
-    const r = offerReadback(this.#readback, reason)
+  /** The next read-back sentence for a pause (null: nothing to read back). */
+  nextReadback(): string | null {
+    const r = offerReadback(this.#readback)
     this.#readback = r.state
     return r.say
   }

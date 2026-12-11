@@ -2,7 +2,7 @@
  * readback.ts — read back candidate items before anything is filed (#854, part of #461).
  *
  * Pure state machine; no clock, no model, no I/O. The caller feeds it candidates (the intent pass, #853), asks it
- * for the next read-back at a pause, a topic boundary or before a disconnect, and feeds it the user's next turn
+ * for the next read-back at a pause, and feeds it the user's next turn
  * (`answer`) or the lack of one (`silence`). Only items it returns as `confirmed` may become `explicit` in the
  * ledger; nothing is filed without a yes.
  *
@@ -18,7 +18,6 @@ import { getReadbackSay } from './prompts.js'
 export type ReadbackStatus = 'candidate' | 'offered' | 'confirmed' | 'dropped' | 'parked'
 export interface ReadbackItem { id: string; text: string; kind?: IntentKind; status: ReadbackStatus; offers: number }
 export interface ReadbackState { items: ReadbackItem[] }
-export type ReadbackReason = 'pause' | 'disconnect'
 
 /** Named thresholds: settings to tune, not measured values. */
 export interface ReadbackSettings {
@@ -52,17 +51,16 @@ export function addCandidates(state: ReadbackState, items: Array<{ text: string;
 
 /**
  * The next read-back: up to `maxPerReadback` candidates (the ones offered least, then oldest), marked offered,
- * with the sentence to say. Nothing to offer returns `say: null`. A `disconnect` read-back is the last one:
- * `silence` then parks what it offered.
+ * with the sentence to say. Nothing to offer returns `say: null`.
  */
-export function offer(state: ReadbackState, reason: ReadbackReason = 'pause', s: Partial<ReadbackSettings> = {}): { state: ReadbackState; say: string | null; offered: ReadbackItem[] } {
+export function offer(state: ReadbackState, s: Partial<ReadbackSettings> = {}): { state: ReadbackState; say: string | null; offered: ReadbackItem[] } {
   const c = { ...READBACK_DEFAULTS, ...s }
   if (state.items.some((i) => i.status === 'offered')) return { state, say: null, offered: [] } // one read-back at a time
   const pick = state.items.filter((i) => i.status === 'candidate' && i.offers < c.maxOffers)
     .sort((a, b) => a.offers - b.offers).slice(0, c.maxPerReadback)
   if (!pick.length) return { state, say: null, offered: [] }
   const ids = new Set(pick.map((p) => p.id))
-  const next = state.items.map((i) => (ids.has(i.id) ? { ...i, status: 'offered' as const, offers: reason === 'disconnect' ? c.maxOffers : i.offers + 1 } : i))
+  const next = state.items.map((i) => (ids.has(i.id) ? { ...i, status: 'offered' as const, offers: i.offers + 1 } : i))
   const offered = next.filter((i) => ids.has(i.id))
   const say = getReadbackSay(offered.map((i) => clip(i.text, c.spokenChars)), offered.filter((i) => isRisky(i.text)).length)
   return { state: { items: next }, say, offered }
@@ -88,6 +86,7 @@ function names(reply: string, item: ReadbackItem): boolean {
   const want = [...contentWords(item.text)]
   return want.length > 0 && want.some((w) => have.has(w))
 }
+const MAX_NAMED_WORDS = 8
 const LEAD_YES = /^(?:(?:yes|yeah|yep|yup|sure|ok(?:ay)?|alright|please|go ahead|do it)\b[\s,.!?-]*)+/i
 
 export function classifyReply(text: string, offered: ReadbackItem[]): ReplyKind {
@@ -96,7 +95,9 @@ export function classifyReply(text: string, offered: ReadbackItem[]): ReplyKind 
   if (NO_RE.test(t) || REFUSE_RE.test(t)) return 'no'
   const m = t.match(LEAD_YES)
   if (m && EXCLUDE_RE.test(t.slice(m[0].length))) return 'other'
-  if (m && offered.some((i) => names(t.slice(m[0].length), i))) return 'named'
+  // A short reply only: "ok so the login test is flaky" is a new request, not a yes to an item.
+  const rest = t.slice(m ? m[0].length : 0)
+  if (m && rest.split(/\s+/).length <= MAX_NAMED_WORDS && offered.some((i) => names(rest, i))) return 'named'
   if (COVER_RE.test(t)) return 'cover'
   if (FILLER_RE.test(t)) return 'filler'
   return 'other'
@@ -139,8 +140,6 @@ export function silence(state: ReadbackState, s: Partial<ReadbackSettings> = {})
 
 /** The visible loose-ends list. */
 export const looseEnds = (state: ReadbackState): ReadbackItem[] => state.items.filter((i) => i.status === 'parked')
-/** The items the user confirmed: the only ones that may be recorded as `explicit`. */
-export const confirmedItems = (state: ReadbackState): ReadbackItem[] => state.items.filter((i) => i.status === 'confirmed')
 
 /** Read-backs are on unless `OSBORN_READBACK` is off, 0, false or no. */
 export const readbackEnabled = (): boolean => !/^(?:off|0|false|no)$/i.test(process.env.OSBORN_READBACK ?? '')
