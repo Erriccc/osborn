@@ -3,7 +3,7 @@
  *
  * SERVER component. Reads ONE published row from the SAFE `public_content`
  * view (migration 007) matching handle+slug, via the cookie-less anon client
- * so the page stays statically cacheable (ISR, revalidate = 3600).
+ * so the page stays cookie-free; it is rendered per request (`force-dynamic`).
  *
  * public_content exposes only published items and a safe column list, so this
  * can never leak drafts or another user's private columns.

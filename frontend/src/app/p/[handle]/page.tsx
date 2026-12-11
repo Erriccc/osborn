@@ -2,10 +2,14 @@
  * Public author index — /p/{handle}. Lists that handle's PUBLISHED items.
  *
  * SERVER component. Reads only the safe `public_content` view (published rows,
- * safe columns) via the cookie-less anon client. ISR, revalidate = 3600.
+ * safe columns) via the cookie-less anon client. Dynamic (`force-dynamic`), so
+ * an unpublish shows at once. A handle with no published rows is a 404: the
+ * view cannot tell an unknown handle from an author with nothing published.
  */
 
+import { cache } from 'react'
 import Link from 'next/link'
+import { notFound } from 'next/navigation'
 import type { Metadata } from 'next'
 import { createSupabaseAnon, SITE_URL, type PublicContent } from '@/lib/supabase-anon'
 
@@ -15,17 +19,19 @@ interface PageParams {
   params: { handle: string }
 }
 
-async function getItems(handle: string): Promise<PublicContent[]> {
+type ItemsResult = { items: PublicContent[]; failed: boolean }
+
+const getItems = cache(async (handle: string): Promise<ItemsResult> => {
   const supabase = createSupabaseAnon()
-  if (!supabase) return []
+  if (!supabase) return { items: [], failed: true }
   const { data, error } = await supabase
     .from('public_content')
     .select('id, type, title, hook, body, transcript, slug, poster_path, published_at, handle')
     .eq('handle', decodeURIComponent(handle))
     .order('published_at', { ascending: false })
-  if (error || !data) return []
-  return data as PublicContent[]
-}
+  if (error || !data) return { items: [], failed: true }
+  return { items: data as PublicContent[], failed: false }
+})
 
 function fmtDate(iso: string | null): string {
   if (!iso) return ''
@@ -38,6 +44,9 @@ function fmtDate(iso: string | null): string {
 
 export async function generateMetadata({ params }: PageParams): Promise<Metadata> {
   const handle = decodeURIComponent(params.handle)
+  const { items, failed } = await getItems(params.handle)
+  if (failed) return { title: 'Something went wrong', robots: { index: false, follow: false } }
+  if (items.length === 0) return { title: 'Not found', robots: { index: false, follow: false } }
   const canonical = `${SITE_URL}/p/${encodeURIComponent(params.handle)}`
   return {
     title: handle,
@@ -56,7 +65,9 @@ export async function generateMetadata({ params }: PageParams): Promise<Metadata
 
 export default async function AuthorIndexPage({ params }: PageParams) {
   const handle = decodeURIComponent(params.handle)
-  const items = await getItems(params.handle)
+  const { items, failed } = await getItems(params.handle)
+  if (failed) throw new Error('Could not load published pages')
+  if (items.length === 0) notFound()
 
   return (
     <main className="min-h-screen bg-[var(--background)] flex flex-col">
@@ -80,10 +91,7 @@ export default async function AuthorIndexPage({ params }: PageParams) {
           {items.length} published page{items.length === 1 ? '' : 's'}
         </p>
 
-        {items.length === 0 ? (
-          <p className="mt-10 text-[var(--text-muted)] text-sm">Nothing published yet.</p>
-        ) : (
-          <div className="mt-8 grid gap-4 sm:grid-cols-2">
+        <div className="mt-8 grid gap-4 sm:grid-cols-2">
             {items.map(item => (
               <Link key={item.id} href={`/p/${encodeURIComponent(handle)}/${item.slug}`}
                 className="group flex flex-col rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface)] p-5 hover:border-accent-dim/50 hover:-translate-y-0.5 transition-all">
@@ -94,8 +102,7 @@ export default async function AuthorIndexPage({ params }: PageParams) {
                 <div className="mt-auto pt-4 text-[11px] text-[var(--text-muted)]">{fmtDate(item.published_at)}</div>
               </Link>
             ))}
-          </div>
-        )}
+        </div>
       </div>
     </main>
   )
