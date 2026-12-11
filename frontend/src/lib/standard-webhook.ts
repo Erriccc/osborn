@@ -7,6 +7,12 @@ import { createHmac, timingSafeEqual } from 'node:crypto'
 /** Constant-time equality for signatures and tokens (false on a length mismatch). */
 export const sameBytes = (a: Buffer, b: Buffer) => a.length === b.length && timingSafeEqual(a, b)
 
+/** GitHub and Meta sign the raw body with a shared secret: `X-Hub-Signature-256: sha256=<hex>`. Fails closed with no secret. */
+export function verifyHubSignature(rawBody: string, header: string | null | undefined, secret: string | undefined): boolean {
+  if (!secret || !header?.startsWith('sha256=')) return false
+  return sameBytes(Buffer.from(header.slice('sha256='.length), 'hex'), createHmac('sha256', secret).update(rawBody).digest())
+}
+
 /**
  * Standard Webhooks signature check (what Supabase auth hooks send):
  * `webhook-signature` holds space-separated `v1,<base64 HMAC-SHA256>` entries
