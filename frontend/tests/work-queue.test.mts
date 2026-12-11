@@ -174,4 +174,49 @@ const gh = (opts: { run?: any } = {}) => {
     assert.ok(!g.log.some((l) => l.url.endsWith('/rerun')))
   }
 }
+// A stopped run's newer success or active run is matched by item number, not exact title.
+{
+  const now2 = Date.parse('2026-12-11T12:00:00Z')
+  const mkRun = (id: number, title: string, conclusion: string | null, at: string, status = 'completed') => ({
+    id, display_title: title, event: 'workflow_dispatch', status, conclusion, created_at: at, updated_at: at, html_url: `https://x/${id}`, pull_requests: [],
+  })
+
+  // A try-2 success with a different title clears the earlier failure for the same PR.
+  let items2 = agentRunItems([
+    mkRun(1, 'CI retry pr-7 try 1', 'failure', '2026-12-11T09:00:00Z'),
+    mkRun(2, 'CI retry pr-7 try 2', 'success', '2026-12-11T10:00:00Z'),
+  ], now2)
+  assert.deepStrictEqual(items2.filter((i) => i.kind === 'stopped-run'), [])
+
+  // A later wrap-up with a sha title also clears it.
+  items2 = agentRunItems([
+    mkRun(1, 'CI retry pr-7 try 1', 'failure', '2026-12-11T09:00:00Z'),
+    mkRun(2, 'Wrap-up pr-7 abc1234', 'success', '2026-12-11T10:00:00Z'),
+  ], now2)
+  assert.strictEqual(items2.length, 0)
+
+  // A newer in-progress run for the same item suppresses it too.
+  items2 = agentRunItems([
+    mkRun(1, 'CI retry pr-7 try 1', 'failure', '2026-12-11T09:00:00Z'),
+    mkRun(2, 'CI retry pr-7 try 2', null, '2026-12-11T10:00:00Z', 'in_progress'),
+  ], now2)
+  assert.strictEqual(items2.length, 0)
+
+  // Another item's success does not clear it; an older success does not either.
+  items2 = agentRunItems([
+    mkRun(1, 'CI retry pr-7 try 1', 'failure', '2026-12-11T09:00:00Z'),
+    mkRun(2, 'CI retry pr-8 try 2', 'success', '2026-12-11T10:00:00Z'),
+    mkRun(3, 'Wrap-up pr-7 old', 'success', '2026-12-11T08:00:00Z'),
+  ], now2)
+  assert.strictEqual(items2.length, 1)
+  assert.strictEqual(items2[0].kind, 'stopped-run')
+  assert.strictEqual(items2[0].number, 7)
+
+  // Numberless runs still match by exact title.
+  items2 = agentRunItems([
+    { ...mkRun(1, 'Some run', 'failure', '2026-12-11T09:00:00Z'), event: 'schedule' },
+    { ...mkRun(2, 'Some run', 'success', '2026-12-11T10:00:00Z'), event: 'schedule' },
+  ], now2)
+  assert.strictEqual(items2.length, 0)
+}
 console.log('work-queue: ok')
