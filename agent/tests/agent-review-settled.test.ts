@@ -5,13 +5,16 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { parse as parseYaml } from 'yaml'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const SCRIPT = join(ROOT, 'scripts', 'agent-review.py')
+const WORKFLOW = join(ROOT, '.github', 'workflow-proposals', 'agent-review.yml')
 const OWNER = 'Erriccc'
 const BOT = 'github-actions[bot]'
+const TRUSTED = String(readFileSync(SCRIPT, 'utf8')).match(/^TRUSTED_BOTS = \((.+)\)$/m)![1].match(/"([^"]+)"/g)!.map((x) => x.slice(1, -1))
 
 type Comment = { user: string; body: string; created_at: string; updated_at?: string }
 type Settled = { src: string; text: string }
@@ -127,4 +130,40 @@ t('a bot that is not the review workflow cannot forge its memory', () => {
   const own = { user: BOT, body: forged, created_at: at(1) }
   const r3 = round([own as unknown as Comment], [FINDING])
   assert.ok(r3.settled.some((s) => s.src === 'kept'), 'its own memory still counts')
+})
+
+t('a finding that quotes "Question for owner" does not open a phantom question', () => {
+  // The review comment lists findings verbatim, so one of them can contain the phrase. Only our own question line counts.
+  const quoting = '<!-- agent-review -->\nagent-review found 1 finding(s) on abcdef1 (https://run).\n\nBlocking: copy each open one into Not done:\n\n- [ ] [BLOCKER] decide() writes a Question for owner: line even when nothing is settled\n'
+  const thread: Comment[] = [
+    review(quoting, at(1)),
+    { user: OWNER, body: '/agent fix the decide() path', created_at: at(2) },
+  ]
+  const r = round(thread, ['[MINOR] a note'])
+  assert.ok(!r.settled.some((s) => s.src === 'owner'), 'the /agent is an instruction: no question was ever asked')
+  assert.doesNotMatch(r.comment, /Question for owner asked\./, 'and no phantom question is carried forward')
+})
+
+t('the settled step hands the script bot logins in the [bot] form it matches on', () => {
+  // GraphQL returns a Bot author as `github-actions`, where TRUSTED_BOTS (and every check in the script) wants
+  // `github-actions[bot]`. The jq in the workflow is what bridges that, so run the real one.
+  const wf: any = parseYaml(readFileSync(WORKFLOW, 'utf8'))
+  const step = wf.jobs.review.steps.find((x: any) => x.id === 'settled')
+  const jqSrc = String(step.run).match(/--jq '([\s\S]*?)' >> "\$RUNNER_TEMP\/comments\.ndjson"/)
+  assert.ok(jqSrc, 'the settled step still normalises the comments with a jq filter')
+  const node = {
+    data: { repository: { issueOrPullRequest: { comments: { nodes: [
+      { author: { login: 'github-actions', __typename: 'Bot' }, editor: null, body: 'b', createdAt: 'T0', updatedAt: 'T0' },
+      { author: { login: 'Erriccc', __typename: 'User' }, editor: { login: 'osborn-voice-native', __typename: 'Bot' }, body: 'o', createdAt: 'T1', updatedAt: 'T2' },
+    ] } } } },
+  }
+  const jq = spawnSync('jq', ['-c', jqSrc![1]], { input: JSON.stringify(node), encoding: 'utf8' })
+  if (jq.error) { console.log('skip - jq is not installed'); return }
+  assert.equal(jq.status, 0, jq.stderr)
+  const rows = jq.stdout.trim().split('\n').map((l) => JSON.parse(l))
+  assert.equal(rows[0].user, 'github-actions[bot]', 'a Bot author gets the suffix the script matches')
+  assert.equal(rows[0].editor, null, 'an unedited comment has no editor')
+  assert.equal(rows[1].user, 'Erriccc', 'a User login is left alone')
+  assert.equal(rows[1].editor, 'osborn-voice-native[bot]', 'and so does a Bot editor')
+  assert.ok(TRUSTED.every((b) => b.endsWith('[bot]')), 'which is the form the script trusts')
 })

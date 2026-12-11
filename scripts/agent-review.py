@@ -38,6 +38,16 @@ def one_line(s, n=MAX_LEN):
     return " ".join(str(s).split())[:n]
 
 
+def question_line(text):
+    """A `Question for owner:` line of our own. A finding that quotes the phrase must not open a phantom question."""
+    return any(ln.startswith(QUESTION) for ln in str(text).splitlines())
+
+
+def asked_memory(text):
+    """Either that question line or the ASKED_LINE decide() keeps in every edit of the review comment."""
+    return question_line(text) or any(ln.strip() == ASKED_LINE for ln in str(text).splitlines())
+
+
 def collect_settled(comments, owner, trust_bot=True):
     """Settled items as {"src": "owner"|"decision"|"settled", "text": ...}, oldest first, deduplicated, the newest 40.
     trust_bot is false when the loop App is not configured: the issue agent then posts as github-actions[bot] too, so its SETTLED lines count for nothing."""
@@ -84,7 +94,7 @@ def collect_settled(comments, owner, trust_bot=True):
                 events.append((str(c["updated_at"]), "bot-dated" if dated else "bot", text, rev))
             else:
                 events.append((made, "bot-dated" if dated else "bot-quiet" if edited else "bot", text, rev))
-            if edited and QUESTION in text and not dated:
+            if edited and question_line(text) and not dated:
                 events.append((str(c["updated_at"]), "bot-edit", text, rev))
             # An ASKED-AT: marker carries its own date, so it stands outside the creation/edit split above: it counts when the question
             # was posted, however many in-place edits have dropped the question's text since.
@@ -109,7 +119,7 @@ def collect_settled(comments, owner, trust_bot=True):
             asked = True  # a question was posted at this time; an owner reply after it still settles
         elif kind != "bot-quiet":
             if kind != "bot-dated":  # its markers are the only source of its question times; the body is current, the question may not be
-                asked = asked or (QUESTION in text if kind == "bot-edit" else ("Question for owner" in text))  # any trusted-bot question, or ASKED_LINE, which decide() keeps in every edit of the review comment
+                asked = asked or (question_line(text) if kind == "bot-edit" else asked_memory(text))  # any trusted-bot question, or ASKED_LINE, which decide() keeps in every edit of the review comment
             if kind != "bot-asked" and rev:
                 lines(text, True)  # a bot never states a decision: only its own review comment's SETTLED: lines, as context
                 for ln in text.splitlines():

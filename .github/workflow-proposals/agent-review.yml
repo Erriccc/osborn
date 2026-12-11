@@ -141,7 +141,7 @@ jobs:
           gh pr view "$PR" --json body,headRefName --jq '.body, "BRANCH:" + .headRefName' > "$RUNNER_TEMP/pr-body.txt"
           # the auto/<n>- branch first, then the body's first Fixes|Closes|Resolves|Refs #<n> (as issue-agent.yml does)
           issue=$(grep -oE '^BRANCH:auto/[0-9]+-' "$RUNNER_TEMP/pr-body.txt" | grep -oE '[0-9]+' || true)
-          [ -n "$issue" ] || issue=$(grep -ioE '(fixes|closes|refs|closes on proof:|resolves) #[0-9]+' "$RUNNER_TEMP/pr-body.txt" | head -n 1 | grep -oE '[0-9]+' || true)
+          [ -n "$issue" ] || issue=$(grep -ioE '\\b(fixes|closes|refs|closes on proof:|resolves) #[0-9]+' "$RUNNER_TEMP/pr-body.txt" | head -n 1 | grep -oE '[0-9]+' || true)
           : > "$RUNNER_TEMP/comments.ndjson"
           for n in "$PR" $issue; do
             # GraphQL, not REST: `editor` is what tells agent-review's own memory lines from ones the App edited into its comment.
@@ -149,11 +149,12 @@ jobs:
               query($owner: String!, $repo: String!, $number: Int!, $endCursor: String) {
                 repository(owner: $owner, name: $repo) {
                   issueOrPullRequest(number: $number) {
-                    ... on Issue { comments(first: 100, after: $endCursor) { pageInfo { hasNextPage endCursor } nodes { author { login } editor { login } body createdAt updatedAt } } }
-                    ... on PullRequest { comments(first: 100, after: $endCursor) { pageInfo { hasNextPage endCursor } nodes { author { login } editor { login } body createdAt updatedAt } } }
+                    ... on Issue { comments(first: 100, after: $endCursor) { pageInfo { hasNextPage endCursor } nodes { author { login __typename } editor { login __typename } body createdAt updatedAt } } }
+                    ... on PullRequest { comments(first: 100, after: $endCursor) { pageInfo { hasNextPage endCursor } nodes { author { login __typename } editor { login __typename } body createdAt updatedAt } } }
                   }
                 }
-              }' --jq '.data.repository.issueOrPullRequest.comments.nodes[] | {user: (.author.login // ""), editor: .editor.login, body: .body, created_at: .createdAt, updated_at: .updatedAt}' >> "$RUNNER_TEMP/comments.ndjson" || true
+              }' --jq 'def who: if . == null then null else .login + (if .__typename == "Bot" then "[bot]" else "" end) end;
+                   .data.repository.issueOrPullRequest.comments.nodes[] | {user: ((.author | who) // ""), editor: (.editor | who), body: .body, created_at: .createdAt, updated_at: .updatedAt}' >> "$RUNNER_TEMP/comments.ndjson" || true
           done
           python3 -I scripts/agent-review.py settled "$RUNNER_TEMP/comments.ndjson" > "$RUNNER_TEMP/settled.txt"
           { echo 'list<<SETTLED_EOF'; cat "$RUNNER_TEMP/settled.txt"; echo SETTLED_EOF; } >> "$GITHUB_OUTPUT"
