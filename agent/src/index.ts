@@ -3770,9 +3770,14 @@ async function main() {
   let lastUserSpeechAt = Date.now()
   const mailDrafts = new MailDrafts(() => mailBackendFromEnv())  // #469: draft, read-back, send only on the very next yes (spoken or typed)
   // `nudged` (a webhook ping, #993) skips the 10-minute gap only; every other gate stays.
+  // A ping that lands while a gate holds is remembered and retried by the 30 s tick, so it is not lost.
+  let founderPings = 0, founderPingsHandled = 0  // a ping that lands during a read stays pending: only the count seen at its start is cleared
   async function surfaceFounderQueue(nudged = false): Promise<void> {
     try {
       const now = Date.now()
+      if (nudged) founderPings++
+      else nudged = founderPings > founderPingsHandled
+      const pingsSeen = founderPings
       if (!hubIdle() || (!nudged && now - founderLastAt < FOUNDER_GAP_MS) || inPhoneRoom()) return
       if ((noticeTimes.length && now - noticeTimes[noticeTimes.length - 1] < NOTICE_GAP_MS) || now - lastUnheardAt < NOTICE_GAP_MS) return
       if (process.env.OSBORN_FOUNDER_QUEUE === 'off') return
@@ -3782,13 +3787,16 @@ async function main() {
       // One snapshot when the client has it (#993), else the two separate reads.
       const snap = client.read ? await client.read(founderRead) : null
       const [items, queue] = snap ? [snap.items, snap.queue] : [await client.list(founderRead), null]
-      if (!items) return
-      founderRead = new Date(now).toISOString()
+      if (!items) { founderPingsHandled = pingsSeen; return }
+      const readAt = new Date(now).toISOString()
       founderItems = items
       const fresh = unreadItems(items, founderTold)
       const work = queue ? unreadWork(queue.filter((w) => !(w.number && workTaking.taken.has(w.number))), workTold) : []  // #993: the same pause read-out carries the work queue
-      if ((!fresh.length && !work.length) || !hubIdle()) return  // the user started talking, or a video started, during the read: next gap
-      for (const i of items) founderTold.set(i.number, founderRead)
+      if (!hubIdle()) return  // the user started talking, or a video started, during the read: a pending ping retries, and the read cursor stays put
+      founderRead = readAt
+      founderPingsHandled = pingsSeen
+      if (!fresh.length && !work.length) return
+      for (const i of items) founderTold.set(i.number, readAt)
       for (const w of work) workTold.add(workKey(w))
       noticeTimes.push(Date.now())
       const ctx = new llm.ChatContext()
