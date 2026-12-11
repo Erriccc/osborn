@@ -209,7 +209,7 @@ const yml = readFileSync(new URL('../../.github/workflows/backlog-ledger.yml', i
 assert.ok(!/gh issue close|state=closed|-X (PATCH|POST)/.test(yml), 'the ledger workflow closes no issue')
 assert.deepEqual(yml.match(/gh pr close.*/g), ['gh pr close "$pr" --comment "Superseded by #$n" || failed=1'], 'one PR close, on a supersede line')
 const lines = yml.split('\n')
-const at0 = lines.findIndex((x) => x.includes('- name: Restart, rework, update or close stale agent PRs'))
+const at0 = lines.findIndex((x) => x.includes('- name: Restart, rework, update, merge main into or close agent PRs'))
 const r0 = lines.findIndex((x, i) => i > at0 && /^ {8}run: \|$/.test(x))
 assert.ok(at0 > 0 && r0 > at0)
 const body: string[] = []
