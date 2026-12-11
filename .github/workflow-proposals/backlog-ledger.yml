@@ -7,11 +7,11 @@ name: backlog-ledger
 # merged PRs' `Live check:` lines on the hosted browser engine
 # (scripts/post-merge-check.ts). No model call except the Live check judge (post-merge-check.ts); it never labels issues, and
 # closes an issue only when every Live check of a PR saying "Closes on proof: #N"
-# passed. The scheduled run (hourly) also lists Close? candidates and handles agent PRs idle
+# passed. The scheduled run (every 5 minutes) also lists Close? candidates and handles agent PRs idle
 # for 24h (planStale in scripts/issue-sweep.ts): the stale-act job restarts or
 # reworks them through the issue agent, updates the queue head from main, and
-# closes an agent PR once its rework PR supersedes it. The merge loop (#999, planned only once
-# issue-agent.yml lists the merge-main mode) sends one conflicting agent PR per pass a merge-main run
+# closes an agent PR once its rework PR supersedes it. The merge loop (#999, planned only while
+# issue-agent.yml lists the merge-main mode, which scripts/issue-sweep.ts checks itself) sends one conflicting agent PR per pass a merge-main run
 # (once per head, never while its run is in flight) and renumbers clashing
 # migrations. The token cannot pin: the owner pins the issue once.
 on:
@@ -20,9 +20,9 @@ on:
   # #783: refresh as soon as the owner comments, or a "Question for owner:" is posted, so a decision shows its effect in the ledger at once (not an hour later).
   issue_comment:
     types: [created]
-  # Conflict handling runs each sweep (owner priority): hourly until the merge loop is applied. Only the ledger and stale-act jobs run on it.
+  # Conflict handling runs each sweep (owner priority): every 5 minutes. Only the ledger and stale-act jobs run on it.
   schedule:
-    - cron: '17 * * * *'
+    - cron: '*/5 * * * *'
   workflow_dispatch:
   deployment_status:
 
@@ -82,7 +82,7 @@ jobs:
     steps:
       # Batching (#980): wait for the next 5-minute boundary, so triggers inside one window make at most two passes. The group
       # (cancel-in-progress: false) holds this run and one newer pending run; the rest are cancelled before they read anything.
-      # A scheduled run already starts on a boundary: it does not wait (a wait would hold a runner most of every 5 minutes).
+      # A scheduled run does not wait (a wait would hold a runner most of every 5 minutes).
       - name: Wait for the next 5-minute window
         if: github.event_name != 'schedule'
         run: sleep $((300 - $(date +%s) % 300))

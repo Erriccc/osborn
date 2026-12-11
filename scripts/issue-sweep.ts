@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { terms } from '../agent/src/stopwords.js'
 import { CLAIMED_LABEL, claimState, refs, branchIssue, labelNames, openPrRefs, liveBranchIssues, mentionedBy } from '../agent/src/claim.js'
 import { FOLLOW_THROUGH_LABEL, REPO } from '../frontend/src/lib/github-issue-mirror.js'
-import { APP_BOT, BOTS, isBot, isLocalMarker, openQuestion as openQuestionFor, isNotice, decidedByDocs, answeredElsewhere, questionLine } from '../frontend/src/lib/owner-questions.js'
+import { APP_BOT, BOTS, isBot, isLocalMarker, openQuestion as openQuestionFor, isNotice, decidedByDocs, answeredElsewhere, questionLine, newest } from '../frontend/src/lib/owner-questions.js'
 import { planReads, readSeen, seenMarker, recordSeen, countCall, callsSpent, overCap, batchLine } from './batch-window.js'
 import { fromNode, readPrFacts, etagGet, fileStore, ghExec, jsonMarker, readJsonMarker, restFiles, type PrFile } from './gh-batch.js'
 import { planMergeMain, readMergeMainMarker, mergeMainMarker, migrationClashes, planRenumber, orderAfter, addedMigrations, MIGRATION_DIR } from './merge-loop.js'
@@ -145,9 +145,6 @@ export const isAgentPr = (p: { head?: { ref?: string; repo?: any }; base?: { rep
 /** A bot comment with a Not done list; the merge-order note and agent-review's comment say "Not done" themselves and are not one. */
 const botNotDone = (c: any) => isBot(c.user?.login) && String(c.body ?? '').includes('Not done') && !String(c.body).includes(MERGE_MARKER) && !String(c.body).includes('<!-- agent-review -->')
 /** The newest such comment: where the agent keeps its Not done list. */
-const newest = (cs: any[] = [], pred: (c: any) => boolean) => [...cs]
-  .filter(pred)
-  .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at)).pop()
 const newestNotDone = (cs: any[] = []) => newest(cs, botNotDone)
 /** The owner's own carry-over of a merged PR's leftovers onto the issue, headed "Not done (carried from merged PR #N)": the newest one. */
 const CARRIED = /^\s*(?:[#*_]+\s*)?Not done \(carried from merged PR #\d+\)/m
