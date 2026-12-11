@@ -1,5 +1,5 @@
 // Attention funding (#575): the I/O around the pure matcher in attention-match.ts. Live candidates read
-// from GitHub (state read now, never cached), the maintainer opt-out list, and the card text. Nothing
+// from GitHub (state read now, never cached) and the maintainer opt-out list. Nothing
 // here keeps what was said, posts or speaks on its own: the streamer asks (`suggestFromTalk`, with the
 // text to match).
 import { mkdirSync, readFileSync } from 'node:fs'
@@ -88,22 +88,15 @@ export async function liveCandidates(topic: string, opts: { gh?: GhGet; optedOut
   return { candidates, notes: stop }
 }
 
-// ── Card text ────────────────────────────────────────────────────────────────
-
-/** The card for the streamer: author needs first, review needs after, each with the quoted trigger and its link. */
-export function cardText(r: AttentionResult): string {
-  const line = (m: AttentionResult['author'][number]) =>
-    `- ${m.repo}#${m.number} ${m.title}: heard "${m.evidence.slice(0, 160)}" (${m.topic}) https://github.com/${m.repo}/issues/${m.number}`
-  const parts: string[] = []
-  if (r.author.length) parts.push(`Needs an author:\n${r.author.map(line).join('\n')}`)
-  if (r.review.length) parts.push(`Needs a reviewer:\n${r.review.map(line).join('\n')}`)
-  return parts.join('\n\n')
-}
-
 /** One request: the text given, matched against live candidates for the topic. */
-export async function suggestFromTalk(talk: string, topic: string, opts: { gh?: GhGet; optedOut?: Iterable<string>; match?: typeof matchRepos } = {}): Promise<{ result: AttentionResult; text: string; notes: string[] }> {
+export async function suggestFromTalk(talk: string, topic: string, opts: { gh?: GhGet; optedOut?: Iterable<string>; match?: typeof matchRepos } = {}): Promise<{ result: AttentionResult; notes: string[] }> {
   const optedOut = [...(opts.optedOut ?? readOptOut())]
   const { candidates, notes } = await liveCandidates(topic, { ...opts, optedOut })
   const result = matchTranscript(talk, candidates, { optedOut })
-  return { result, text: cardText(result), notes }
+  return { result, notes }
+}
+
+// The `attention_cards` reply (#575): a refusal or an error is the empty shape plus its notes.
+export function attentionCards(id: unknown, r: { ok?: boolean; author?: unknown[]; review?: unknown[]; notes?: string[] } = {}) {
+  return { type: 'attention_cards', ok: false, author: [], review: [], notes: [], id, ...r }
 }

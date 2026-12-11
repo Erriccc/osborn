@@ -26,7 +26,7 @@ export type VoiceAction =
   | { kind: 'outputs' }
   | { kind: 'keep_working' }
 
-const MAX_WORDS = 10
+export const MAX_WORDS = 10
 
 /** Lower case, no punctuation, without leading fillers ("ok", "hey osborn") or a trailing "please". */
 export function normalizeUtterance(text: string): string {

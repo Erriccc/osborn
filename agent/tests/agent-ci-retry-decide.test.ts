@@ -1,34 +1,20 @@
-// agent-ci-retry.yml: a red check starts a fix run per head while the fixes make progress (no try cap); green checks start
-// one wrap-up (scripts/issue-sweep.ts wrapupDecision).
+// The sweep (scripts/issue-sweep.ts planCi, #1009): a red check starts a fix run per head while the fixes make progress (no try cap); green checks start
+// one wrap-up (wrapupDecision).
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { parse as parseYaml } from 'yaml'
-import { wrapupDecision } from '../../scripts/issue-sweep.js'
+import { readFileSync } from 'node:fs'
+import { retryDecision, wrapupDecision } from '../../scripts/issue-sweep.js'
 
-const wf = parseYaml(readFileSync(new URL('../../.github/workflows/agent-ci-retry.yml', import.meta.url), 'utf8'))
-const steps: any[] = wf.jobs.decide.steps
-const run = String(steps.find((s) => s.id === 'decide').run)
-const py = run.split("<<'PY'\n")[1].split('\nPY\n')[0]
 const HEAD = 'a'.repeat(40), OLD = 'b'.repeat(40), OLDER = 'c'.repeat(40)
 const iso = (minAgo: number) => new Date(Date.now() - minAgo * 60e3).toISOString().replace(/\.\d+Z$/, 'Z')
-const c = (user: string, body: string, minAgo: number, on = 'pr') => ({ user, body, created_at: iso(minAgo), on })
+const c = (user: string, body: string, minAgo: number, on = 'pr') => ({ user: { login: user }, body, created_at: iso(minAgo), on })
 
+// The decision the sweep makes for a red head (was inline Python in agent-ci-retry.yml, one per check event).
 function decide({ comments = [] as any[], retryRuns = [] as string[], branch = 'auto/12-x', workflow = 'typecheck', failed = null as string[] | null } = {}) {
-  const tmp = mkdtempSync(join(tmpdir(), 'ci-retry-'))
-  try {
-    const w = (f: string, rows: any[], json = true) => writeFileSync(join(tmp, f), rows.map((r) => (json ? JSON.stringify(r) : r) + '\n').join(''))
-    w('comments.ndjson', comments); w('runs.txt', retryRuns, false); writeFileSync(join(tmp, 'out'), '')
-    if (failed) w('failed.txt', failed, false)
-    const r = spawnSync('python3', ['-I', '-', join(tmp, 'comments.ndjson'), join(tmp, 'runs.txt'), ...(failed ? [join(tmp, 'failed.txt')] : [])], { input: py, encoding: 'utf8', env: {
-      ...process.env, RUNNER_TEMP: tmp, GITHUB_OUTPUT: join(tmp, 'out'), OWNER: 'Erriccc', HEAD_SHA: HEAD, PR: '40', ISSUE: '12', BRANCH: branch,
-      WORKFLOW: workflow, RUN_URL: 'u' } })
-    assert.equal(r.status, 0, r.stderr)
-    const out = Object.fromEntries(readFileSync(join(tmp, 'out'), 'utf8').trim().split('\n').map((l) => l.split('=')))
-    return { ...out, comment: readFileSync(join(tmp, 'retry-comment.md'), 'utf8'), log: r.stdout.trim() }
-  } finally { rmSync(tmp, { recursive: true, force: true }) }
+  const failedByHead: Record<string, string[]> = {}
+  for (const l of failed ?? []) { const [sha, name] = l.split(' '); if (/^[0-9a-f]{40}$/.test(sha ?? '') && name && /^[\w.-]+$/.test(name)) (failedByHead[sha] ??= []).push(name) }
+  failedByHead[HEAD] = [...new Set([workflow, ...(failedByHead[HEAD] ?? [])])]
+  const d: any = retryDecision({ branch, head: HEAD, failedByHead, comments, retryRuns, runUrl: 'u', first: workflow, owner: 'Erriccc' })
+  return { action: d.action, attempt: d.attempt ? String(d.attempt) : '', comment: d.comment ?? '', pr: d.action === 'retry' ? '40' : undefined }
 }
 const BOT = 'osborn-voice-native[bot]'
 const mark = (sha: string, n: number, minAgo: number, w = '') => c(BOT, `x\n<!-- agent-ci-retry:retry sha=${sha} n=${n}${w ? ` wf=${w}` : ''} -->`, minAgo)
@@ -101,44 +87,16 @@ assert.equal(wrap({ branch: 'feature/x' }), 'skip', 'not an agent PR')
 assert.equal(wrap({ branch: 'feature/x', issue: null, prComments: [gc('Erriccc', '/agent go', 300)] }), 'wrapup', 'an owner /agent PR')
 assert.equal(wrap({ branch: 'feature/x', issue: null, prComments: [gc('someone', '/agent go', 300)] }), 'skip', 'only the owner')
 
-// A passing check is decided unless it ran on main (a merge has no PR to wrap up); agent-review on any branch, as its
-// dispatched runs report main's branch. An agent-review run, pass or failure, is
-// keyed by its title (its branch is main's), so different PRs never share a pending decision slot.
-const job = wf.jobs.decide
-assert.doesNotMatch(String(job.if), /startsWith\(github\.event\.workflow_run\.head_branch, 'auto\/'\)/)
-assert.match(String(job.if), /conclusion == 'success' &&\s+\(github\.event\.workflow_run\.name == 'agent-review' \|\| github\.event\.workflow_run\.head_branch != 'main'\)/)
-assert.match(String(job.concurrency.group), /name == 'agent-review' && github\.event\.workflow_run\.display_title \|\| github\.event\.workflow_run\.head_branch \}\}$/)
-assert.match(String(job.concurrency.group), /conclusion == 'success' && 'wrapup-' \|\| ''/)
-// The progress rule's failed-check lookup names every retried check: the trigger list less the iOS builds (no retry) and
-// agent-review (looked up by its title).
-const looked = [...new Set([...run.matchAll(/\.name == "([\w.-]+)"/g)].map((m) => m[1]))].sort()
-assert.deepEqual(looked, wf.on.workflow_run.workflows.filter((n: string) => !['ios-build', 'rn-ios-build', 'agent-review'].includes(n)).sort())
-
-// The workflow: the TS decision runs from the default branch's code with the repo token, before any App token, and
-// only its last line "wrapup" dispatches.
-const at = (id: string) => steps.findIndex((s) => s.id === id)
-const checkout = steps.find((s) => String(s.uses ?? '').startsWith('actions/checkout@'))
-assert.equal(checkout.with.ref, '${{ github.event.repository.default_branch }}'); assert.equal(checkout.with['persist-credentials'], false)
-const w = steps[at('wrapup')]
-assert.equal(w.env.GH_TOKEN, '${{ secrets.GITHUB_TOKEN }}')
-assert.match(w.run, /scripts\/issue-sweep\.ts --wrapup /)
-assert.ok(at('wrapup') < at('app-token') && at('app-token') < at('decide'))
-for (const id of ['wrapup', 'app-token', 'decide']) assert.match(String(steps[at(id)].if), /steps\.head\.outputs\.pr != ''/)
-assert.match(String(steps[at('app-token')].if), /conclusion == 'failure'/)
-assert.doesNotMatch(JSON.stringify(steps), /checks\.ndjson|statuses\.ndjson|titles\.txt|live\.txt/, 'no Python copy of the green or live checks')
-{
-  const tmp = mkdtempSync(join(tmpdir(), 'ci-wrapup-'))
-  try {
-    const step = (out: string) => {
-      writeFileSync(join(tmp, 'out'), '')
-      const script = w.run.replace(/out=\$\(npx[\s\S]*?\|\| out='skip the wrap-up decision failed'/, 'out="$OUT"')
-      const r = spawnSync('bash', ['-c', script], { encoding: 'utf8', env: { ...process.env, GITHUB_OUTPUT: join(tmp, 'out'), PR: '40', OUT: out } })
-      assert.equal(r.status, 0, r.stderr)
-      return readFileSync(join(tmp, 'out'), 'utf8')
-    }
-    assert.equal(step('npm noise\nwrapup'), 'pr=40\nattempt=1\nmode=wrapup\n')
-    assert.equal(step('skip a wrap-up run already started for aaaaaaa'), '')
-    assert.equal(step('wrapup\nskip x'), '', 'only the last line counts')
-  } finally { rmSync(tmp, { recursive: true, force: true }) }
+// The retained wrap-up job (agent-ci-retry.yml): runs only on a pass (not from main, except agent-review), one decision at a time
+// per branch, decides from the default branch's code with the repo token, and only a last output line "wrapup" dispatches.
+// Once /apply-workflows retires the job (a stub) the sweep owns the wrap-up and the job text is gone.
+const wfText = readFileSync(new URL('../../.github/workflows/agent-ci-retry.yml', import.meta.url), 'utf8')
+if (/wrapup/.test(wfText)) {
+  assert.match(wfText, /conclusion == 'success' &&\s+\(github\.event\.workflow_run\.name == 'agent-review' \|\| github\.event\.workflow_run\.head_branch != 'main'\)/)
+  assert.match(wfText, /group: agent-ci-retry-wrapup-\$\{\{ github\.event\.workflow_run\.name == 'agent-review' && github\.event\.workflow_run\.display_title \|\| github\.event\.workflow_run\.head_branch \}\}/)
+  assert.match(wfText, /ref: \$\{\{ github\.event\.repository\.default_branch \}\}\n\s+persist-credentials: false/)
+  assert.match(wfText, /GH_TOKEN: \$\{\{ secrets\.GITHUB_TOKEN \}\}/)
+  assert.match(wfText, /if \[ "\$\(tail -n 1 <<< "\$out"\)" = wrapup \]/)
 }
+
 console.log('agent-ci-retry-decide ok')

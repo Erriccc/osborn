@@ -1,8 +1,9 @@
 // The merge loop (#999): the owner merges every PR; the sweep gets each one to the point where merging is safe, in order.
 // Pure planners over facts the sweep already reads (check runs, commit statuses, mergeable state); no comment parsing, no labels.
 import { jsonMarker, readJsonMarker } from './gh-batch.js'
+import { CLAIMED_STATUSES } from '../frontend/src/lib/work-queue.js'
 
-/** Newest check run per name, then commit statuses (same rule as issue-sweep's checkStates, kept here so this file has no cycle). */
+/** Newest check run per name, then commit statuses (same rule as issue-sweep's checkStates, this file does not import issue-sweep). */
 const PASS = new Set(['success', 'neutral', 'skipped'])
 /** agent-review's commit status is a clean pass: success, not "not an agent PR", and no non-blocking findings listed (scripts/agent-review.py; the PR stays a draft until they are handled). */
 const reviewPassedClean = (statuses: any[] = []) => {
@@ -13,7 +14,7 @@ export function fullyGreen(checkRuns: any[] = [], statuses: any[] = []): boolean
   const named = new Map<string, any>()
   for (const r of [...checkRuns].sort((a, b) => (a.id ?? 0) - (b.id ?? 0))) named.set(r.name, r)
   const runsOk = [...named.values()].every((r) => r.status === 'completed' && PASS.has(r.conclusion))
-  const statusOk = statuses.every((s) => s.state === 'success')
+  const statusOk = statuses.every((s) => s.state === 'success' || CLAIMED_STATUSES.includes(s.context))
   // agent-review must be there as a clean review (a pass on a non-agent PR is "not an agent PR"; one with notes keeps the PR a draft).
   const reviewed = reviewPassedClean(statuses) || (!statuses.some((s) => s.context === 'agent-review') && named.get('agent-review')?.conclusion === 'success')
   return named.size + statuses.length > 0 && runsOk && statusOk && !!reviewed
@@ -86,7 +87,10 @@ export function planRenumber({ clashes, heads, marker }: { clashes: { pr: number
 }
 
 // ---- Ordering: a PR that shares a file with an older open PR merges after it. ----
-const NOISE = /(^|\/)(package-lock\.json|package\.json|CHANGELOG\.md)$/
+/** Files nearly every PR touches: sharing them says nothing. */
+export const NOISE = /(^|\/)(package-lock\.json|package\.json|CHANGELOG\.md)$/
+/** Paths both lists change, ignoring the files every PR touches. */
+export const sharedFiles = (a: string[], b: string[]): string[] => { const mine = new Set(b.filter((f) => !NOISE.test(f))); return a.filter((f) => !NOISE.test(f) && mine.has(f)) }
 /** `after[n]`: open PRs that should merge before n because they touch the same file (older first) or an earlier migration number. */
 export function orderAfter(files: Record<number, string[]>, created: Record<number, string>): Record<number, number[]> {
   const older = (a: number, b: number) => Date.parse(created[a]) - Date.parse(created[b]) || a - b
@@ -94,8 +98,7 @@ export function orderAfter(files: Record<number, string[]>, created: Record<numb
   const nums = Object.keys(files).map(Number)
   for (const a of nums) for (const b of nums) {
     if (a === b || older(a, b) >= 0) continue
-    const mine = new Set(files[b].filter((f) => !NOISE.test(f)))
-    if (files[a].some((f) => !NOISE.test(f) && mine.has(f))) (out[b] ??= []).push(a)
+    if (sharedFiles(files[a], files[b]).length) (out[b] ??= []).push(a)
   }
   return out
 }
