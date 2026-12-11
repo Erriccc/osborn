@@ -18,6 +18,8 @@ function hasMergeMainMode(): boolean {
 }
 
 export const DAY = 864e5
+/** A scheduled run acts on the stale-PR pass only when the last pass is 60+ minutes old (#980); any other event always may. */
+export const staleDue = ({ event, lastAt, now = Date.now() }: { event?: string; lastAt: number; now?: number }): boolean => event !== 'schedule' || !(now - lastAt < 60 * 60_000)
 /** A merged PR with no linked issue keeps its own Leftovers after merge row this many days after its merge. */
 const LEFTOVER_DAYS = 14
 /** docs/issue-sweep-config.json, and the issues it parks or leaves for a founder decision (no sweep entry, no fan-out run). */
@@ -949,6 +951,11 @@ else if (isMain) try {
   } else {
     const self = findLedger(issues)
     const skip = self ? [self.number] : []
+    // The sweep runs every 5 minutes, but with no merge-main mode applied a scheduled run before the hourly stale pass is due
+    // does nothing: it ends before the GraphQL and REST reads, so the call budget stays at one sweep an hour.
+    const lastStale = Date.parse(readJsonMarker('stale-at', self?.body)?.at ?? '')
+    const dueNow = () => staleDue({ event: process.env.GITHUB_EVENT_NAME, lastAt: lastStale })
+    if (process.argv.includes('--act') && !dueNow() && !hasMergeMainMode()) { console.log('Not due: the hourly stale pass ran less than 60 minutes ago.'); process.exit(0) }
     const r = sweep({ issues: issues.filter((i) => !skip.includes(i.number)), prs, openPrs, branches, closedRefs, comments, config })
     // One read of each head's checks feeds the merge order and the stale sweep; unreadable (null) is not green.
     const checks: Record<string, Record<string, string> | null> = {}
@@ -980,8 +987,6 @@ else if (isMain) try {
     // A low installation budget pauses the stale-PR pass: no facts are read (about 4 calls per PR) and nothing is dispatched; the marker is kept.
     const paused = !!budget && lowBudget(budget)
     // The stale-PR pass keeps its hourly cap (#980): the sweep runs every 5 minutes, but a scheduled run acts only when the last stale pass is 60+ minutes old.
-    const lastStale = Date.parse(readJsonMarker('stale-at', self?.body)?.at ?? '')
-    const staleDue = () => process.env.GITHUB_EVENT_NAME !== 'schedule' || !(Date.now() - lastStale < 60 * 60_000)
     const seen = readSeen(self?.body)
     const agentPrs = openPrs.filter((p) => isBot(p.user?.login) && isAgentPr(p))
     const plan = planReads({ prs: agentPrs.map((p) => ({ number: p.number, headSha: p.head?.sha, updated_at: p.updated_at })), seen })
@@ -993,7 +998,7 @@ else if (isMain) try {
     const sf = paused ? [] : staleFacts(openPrs, checks, new Set([...plan.read, ...loopRead]), readDone, facts, { agentRuns })
     const s = paused
       ? { actions: [], acted: [], deferred: [], waiting: [], marker: readStaleMarker(self?.body) }
-      : planStale({ prs: sf, marker: readStaleMarker(self?.body), comments, waiting: new Set([...l.waiting, ...l.notices].map((w) => w.number).concat(l.retired)), act: process.argv.includes('--act') && staleDue(), max: MAX_STALE_DISPATCH })
+      : planStale({ prs: sf, marker: readStaleMarker(self?.body), comments, waiting: new Set([...l.waiting, ...l.notices].map((w) => w.number).concat(l.retired)), act: process.argv.includes('--act') && dueNow(), max: MAX_STALE_DISPATCH })
     const act = process.argv.includes('--act') && !paused
     l.budget = budgetLine(budget, paused)
     l.batch = batchLine({ read: readDone.length, skipped: plan.skipped.length, deferred: plan.deferred.length + plan.read.length - readDone.length, calls: callsSpent(), notModified: notModifiedCount() })
@@ -1027,7 +1032,7 @@ else if (isMain) try {
     l.waiting = [...l.waiting, ...s.waiting].sort(byUnlock)
     l.acted = s.acted
     l.staleMarker = staleMarker(s.marker)
-    l.staleAtMarker = jsonMarker('stale-at', { at: new Date(act && staleDue() ? Date.now() : Number.isNaN(lastStale) ? 0 : lastStale).toISOString() })
+    l.staleAtMarker = jsonMarker('stale-at', { at: new Date(act && dueNow() ? Date.now() : Number.isNaN(lastStale) ? 0 : lastStale).toISOString() })
     let body = renderLedger(l, r.duplicates)
     if (body.length > 65000) body = `${((cut) => cut + ((cut.match(/<details>/g) ?? []).length > (cut.match(/<\/details>/g) ?? []).length ? '\n\n</details>' : ''))(body.slice(0, 64000))}\n\n(truncated at GitHub's body limit: run \`npx tsx scripts/issue-sweep.ts --ledger\` for the full list)`
     if (!process.argv.includes('--write')) console.log(process.argv.includes('--json') ? JSON.stringify(l, null, 2) : body)
