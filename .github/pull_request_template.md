@@ -26,4 +26,4 @@ Closes on proof: #<issue> -->
 <!-- The steward's verdict for the head commit: CLEAN | REFACTORED | BLOCK-resolved — one line (root cause or reuse note). -->
 
 ## Reviewer
-<!-- The pre-PR reviewer's verdict for the head commit on the first line, in the reviewer's own words: ship | fix first | do not ship, then its `OPEN: <n> BLOCKER, <n> MAJOR, <n> MINOR` line and open findings. A PR that changes only .github/ outside workflows says so under Tested: no test checks apply. -->
+<!-- The pre-PR reviewer's verdict for the head commit on the first line, in the reviewer's own words: ship | fix first | do not ship, then its `OPEN: <n> BLOCKER, <n> MAJOR, <n> MINOR` line and open findings. -->

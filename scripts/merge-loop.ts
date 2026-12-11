@@ -3,7 +3,7 @@
 import { jsonMarker, readJsonMarker } from './gh-batch.js'
 import { CLAIMED_STATUSES } from '../frontend/src/lib/work-queue.js'
 
-/** Newest check run per name, then commit statuses (same rule as issue-sweep's checkStates, kept here so this file has no cycle). */
+/** Newest check run per name, then commit statuses (same rule as issue-sweep's checkStates, this file does not import issue-sweep). */
 const PASS = new Set(['success', 'neutral', 'skipped'])
 export function fullyGreen(checkRuns: any[] = [], statuses: any[] = []): boolean {
   const named = new Map<string, any>()

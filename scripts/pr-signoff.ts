@@ -3,7 +3,7 @@
 // on the head. Statuses say "Claimed": they report what the body says, not a re-run.
 // Run from the base branch by .github/workflows/pr-signoff.yml (never the PR's own copy).
 import { fileURLToPath } from 'node:url'
-import { bodySection, signedOff, stripComments, quote, upsertMarked, ghSend, ghOne, gh } from './issue-sweep.js'
+import { bodySection, stripComments, quote, upsertMarked, ghSend, ghOne, gh } from './issue-sweep.js'
 import { REPO } from '../frontend/src/lib/github-issue-mirror.js'
 import { LINE_PREFIX } from './post-merge-check.js'
 
@@ -32,8 +32,8 @@ export function verdictOf(section: string) {
 
 export function signoff({ body, files = [] as string[] }: { body: string; files?: string[] }) {
   const stewardV = verdictOf(bodySection(body, 'Steward'))
-  // The steward's good words are the sweep's own rule (signedOff), applied to the verdict line.
-  const steward = { ...stewardV, good: !!stewardV.verdict && signedOff(`## Steward\n${stewardV.text.split('\n')[0]}`) }
+  // Only the steward's verdict word counts: `BLOCK: not clean yet` is a BLOCK.
+  const steward = { ...stewardV, good: /^(CLEAN|REFACTORED|BLOCK-resolved)$/i.test(stewardV.verdict) }
   const reviewer = verdictOf(bodySection(body, 'Reviewer'))
   const tested = bodySection(body, 'Tested').replace(/\r/g, '').trim()
   const live = [...stripComments(body).replace(/\r/g, '').matchAll(new RegExp(LIVE_LINE.source, 'gim'))].map((m) => quote(m[1], 500))

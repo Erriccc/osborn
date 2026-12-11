@@ -163,7 +163,7 @@ const targets = (body: string, keywords: string): number[] => [...stripComments(
 const dependsOn = (body: string) => targets(body, 'depends on|blocked by|based on|stacked on|builds on')
 /** The verdict text in the PR body's "## Steward" section (the author's word, not read from the head commit). `agent` is an `auto/<n>-*` PR (`isAgentPr`); a same-repo PR on another branch, such as an owner `/agent` one, needs the verdict in its body. For an agent PR a passing agent-review check on the head counts too: it is the steward and reviewer run fresh in CI, and the issue agent need not copy its verdict into the body. */
 export const signedOff = (body: string, st?: Record<string, string> | null, agent = false): boolean =>
-  /\b(CLEAN|REFACTORED|BLOCK-resolved)\b/i.test(bodySection(body, 'Steward')) || (agent && st?.['agent-review'] === 'pass')
+  /\b(CLEAN|REFACTORED|BLOCK-resolved)\b/.test(bodySection(body, 'Steward')) || (agent && st?.['agent-review'] === 'pass')
 /** The backlog-ledger workflow's own jobs: its `backlog-ledger` concurrency group does not cancel a running pass but replaces a waiting one (cancel-in-progress: false), so a replaced run's jobs on the same head end cancelled; a cancelled one of these is not a failure. */
 const LEDGER_JOBS = ['proof', 'ledger', 'stale-act', 'live-check']
 /** red | pending | green | none, from a head's check states (checkStates: runs and commit statuses, agent-review included). Unreadable (null) is pending, never green; a cancelled check, other than a superseded ledger job, is red. */
@@ -253,10 +253,10 @@ const mergeNote = (e: { position: number; total: number; mark: string; why: stri
   'Edited in place by the backlog-ledger workflow; the full list is in the Backlog ledger issue.',
 ].join('\n\n')
 
-/** One create or edit per agent PR: edits the bot's first marker comment, never adds a second; nothing when unchanged. */
 /** The oldest bot comment holding `marker`. */
 export const markedPrior = (comments: any[], marker: string) =>
   comments.filter((c) => isBot(c.user?.login) && String(c.body ?? '').includes(marker)).sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))[0]
+/** One create or edit per agent PR: edits the bot's first marker comment, never adds a second; nothing when unchanged. */
 export function planNotes(order: any[], comments: Record<number, any[]>) {
   const plan = [] as { pr: number; action: 'create' | 'update'; id?: number; body: string }[]
   for (const e of order.filter((x) => x.agent)) {
@@ -619,7 +619,6 @@ export function readStaleMarker(body: string): Record<string, StaleEntry> {
 export const staleMarker = (entries: Record<string, StaleEntry>) => jsonMarker('stale-sweep', entries)
 
 const PASS = new Set(['success', 'neutral', 'skipped'])
-/** Self-reported sign-off statuses (scripts/pr-signoff.ts): a PR body's claim, never a check. */
 /** Newest check run per name, then commit statuses: name -> pass, fail or pending. */
 export function checkStates(checkRuns: any[] = [], statuses: any[] = []): Record<string, 'pass' | 'fail' | 'pending'> {
   const out: Record<string, 'pass' | 'fail' | 'pending'> = {}

@@ -89,6 +89,9 @@ assert.match(docsTested.comment, /Tests run:\*\* pre-pr-gate\.test\.ts passed/)
 // MINOR alone passes, even after fix first; a lowercase steward verdict counts
 assert.equal(signoff({ body: body('CLEAN', 'fix first\nOPEN: 0 BLOCKER, 0 MAJOR, 2 MINOR'), files: code }).statuses.reviewer.state, 'success')
 assert.equal(signoff({ body: body('clean', 'ship'), files: code }).statuses.steward.state, 'success')
+// a BLOCK line that says clean or refactored is still a BLOCK
+assert.equal(signoff({ body: body('BLOCK: writer refactored foo()', 'ship'), files: code }).statuses.steward.state, 'failure')
+assert.equal(signoff({ body: body('BLOCK — not clean yet', 'ship'), files: code }).statuses.steward.state, 'failure')
 
 // Live check lines
 const live = signoff({
