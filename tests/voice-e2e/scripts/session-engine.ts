@@ -81,10 +81,10 @@ import { saveJourney, listJourneys } from '../lib/knowledge'
 import { mintProfileFromEnv } from '../lib/mint-profile'
 import { optionalEnvKey } from '../lib/env'
 import { inboxConfigured, waitForCode, lastInboxError } from '../lib/inbox-code'
-let lastSigninCode: string | null = null  // a retry never types the code the last sign-in already used
 import { canonicalDriverId, eventOwners, eventVisibleTo, isPersonDriver, ownerSeenBy, personMayTake, personOwns, seesTabOf, tabsFor } from '../lib/event-scope'
 import { buildJourneyState, continuesRecovered, decideRecovery, retryDelayMs, type JourneyStateFile, type PersistedJourney } from '../lib/journey-store'
 
+let lastSigninCode: string | null = null  // a retry never types the code the last sign-in already used
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const execFileP = promisify(execFile)
 // Agent URL = the Voice Native machine the auto-joined chat talks to. NO
@@ -2248,6 +2248,7 @@ async function main() {
             const alert = await active.getByRole('alert').first().innerText({ timeout: 1000 }).catch(() => '')
             return fail('signin_failed', `${String((e as Error).message ?? e).split('\n')[0].slice(0, 200)}${alert ? ` | page: ${alert.slice(0, 120)}` : ''}`)
           }
+          touchTab(active)
           void saveProfiles()
           const shot = join(RUN_DIR, `signin-${Date.now()}.jpg`)
           await active.screenshot({ path: shot, type: 'jpeg', quality: 60 }).catch(() => {})
