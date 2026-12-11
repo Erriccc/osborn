@@ -928,13 +928,19 @@ else if (isMain) try {
   const config = readConfig()
   const items = gh(`repos/${REPO}/issues?state=open&per_page=100`)
   const issues = items.filter((i) => !i.pull_request)
+  const ledgerMode = process.argv.includes('--ledger')
+  // The sweep runs every 5 minutes, but with no merge-main mode applied a scheduled run before the hourly stale pass is due
+  // does nothing: it ends right after the one conditional issues read, before the closed and open PR, branch and comment
+  // reads, so the call budget stays at one full sweep an hour.
+  const self = ledgerMode ? findLedger(issues) : undefined
+  const lastStale = Date.parse(readJsonMarker('stale-at', self?.body)?.at ?? '')
+  if (ledgerMode && process.argv.includes('--act') && !staleDue({ event: process.env.GITHUB_EVENT_NAME, lastAt: lastStale }) && !hasMergeMainMode()) { console.log('Not due: the hourly stale pass ran less than 55 minutes ago.'); process.exit(0) }
   const closedPrs = gh(`repos/${REPO}/pulls?state=closed&per_page=100`)
   const prs = closedPrs.filter((p) => p.merged_at)
   const openPrs = gh(`repos/${REPO}/pulls?state=open&per_page=100`)
   // A branch whose PR is closed or merged is no longer a claim (the repo does not delete branches on merge); sweep() applies it.
   const closedRefs = closedPrs.map((p) => p.head?.ref)
   const branches = gh(`repos/${REPO}/branches?per_page=100`).map((b) => b.name)
-  const ledgerMode = process.argv.includes('--ledger')
   let comments = {}
   // Leftovers of a merged PR with no linked issue are listed for this long after its merge.
   const orphanSince = new Date(Date.now() - LEFTOVER_DAYS * DAY).toISOString()
@@ -949,13 +955,8 @@ else if (isMain) try {
     const r = sweep({ issues, prs, openPrs, branches, closedRefs, comments, config })
     console.log(process.argv.includes('--json') ? JSON.stringify(r, null, 2) : render(r))
   } else {
-    const self = findLedger(issues)
     const skip = self ? [self.number] : []
-    // The sweep runs every 5 minutes, but with no merge-main mode applied a scheduled run before the hourly stale pass is due
-    // does nothing: it ends before the GraphQL and REST reads, so the call budget stays at one sweep an hour.
-    const lastStale = Date.parse(readJsonMarker('stale-at', self?.body)?.at ?? '')
     const dueNow = () => staleDue({ event: process.env.GITHUB_EVENT_NAME, lastAt: lastStale })
-    if (process.argv.includes('--act') && !dueNow() && !hasMergeMainMode()) { console.log('Not due: the hourly stale pass ran less than 55 minutes ago.'); process.exit(0) }
     const r = sweep({ issues: issues.filter((i) => !skip.includes(i.number)), prs, openPrs, branches, closedRefs, comments, config })
     // One read of each head's checks feeds the merge order and the stale sweep; unreadable (null) is not green.
     const checks: Record<string, Record<string, string> | null> = {}
