@@ -44,7 +44,7 @@ on:
         description: 'Automatic try number; or the continuation number; for wrapup, 1; for merge-main, 1 or the migration number to renumber to; for start, 1 from /agent each or 2 from a coordinator'
         required: true
       reason:
-        description: 'Failed check, run link and log excerpt (untrusted); for merge-main, the request backlog-ledger.yml wrote; for start, the rest of the cluster ("#12 #34" or "-")'
+        description: 'Failed check, run link and log excerpt (untrusted); for merge-main, the request backlog-ledger.yml wrote, not used (the prompt is built from the mode and attempt); for start, the rest of the cluster ("#12 #34" or "-")'
         required: true
       limit:
         description: 'Set by the fallback-dispatch job only (#1011): the Claude limit text that stopped the earlier run. Non-empty makes this the Flash fallback run (OpenRouter, no Claude login), and a fallback run never dispatches another.'
