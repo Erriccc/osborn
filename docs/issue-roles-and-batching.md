@@ -29,7 +29,7 @@ Rules for every role, issue-driven or not:
 Proposed rules for sharing it across repos (#372):
 
 1. **The ticket is the contract.** A role takes a ticket as: the issue (or PR) number, its "Done when", and the hand-off comment. Nothing else is passed between roles, so any repo with `.claude/agents/` and the same prompt file can run the chain.
-2. **No label dispatch.** Keep today's rule: an issue filed inert does nothing; the owner's `/agent` (or `/agent each`) is the go-ahead. Labels stay state markers (`needs:founder`), never triggers. This keeps #619's "approve before dispatch" without a second trigger path, and a stranger's issue text cannot steer an agent that holds secrets.
+2. **Label dispatch is owner-only.** An issue filed inert does nothing; the owner's `/agent` (or `/agent each`) or the owner applying `agent:go` (#668) is the go-ahead. Other labels stay state markers (`needs:founder`), never triggers. This keeps #619's "approve before dispatch": only the owner can start a run, and a stranger's issue text cannot steer an agent that holds secrets.
 3. **A subscribed repo carries its own copy of the roles**, from a template (`.claude/agents/*`, the prompt file, `agent-review.yml`). The repo's own steward therefore knows that repo's code. Shared prompt text lives in Osborn and is copied, not fetched at run time, so a change to a shared prompt is a reviewed PR in each repo.
 4. **Per-repo secrets and environment.** Each repo runs in its own Actions environment with a least-privilege token; nothing is shared between repos (#372's "nothing leaks").
 5. **Surfacing.** Open questions and PRs awaiting the owner already collect in the Backlog ledger issue ("Waiting on you"). Reading them back in the voice conversation is #461, not part of this proposal.
@@ -39,7 +39,7 @@ Proposed rules for sharing it across repos (#372):
 **Built**: reject means a finding, a failed check or an owner comment on the PR, and the answer is a new run on the same branch.
 
 - Findings are `BLOCKER`, `MAJOR` or `MINOR`. Every open one is copied into Not done verbatim; the PR stays a draft and says `Refs #N` until none is open.
-- A red check starts an automatic fix run (`agent-ci-retry.yml`), which continues while each run pushes a new commit. A run that pushes nothing stops and asks the owner.
+- A red check starts an automatic fix run, decided by the 5-minute ledger sweep (`planCi` in `scripts/issue-sweep.ts`, #1009; `agent-ci-retry.yml` is retired), which continues while each run pushes a new commit. A run that pushes nothing stops and asks the owner.
 - A reviewer raises a SETTLED finding again only with new evidence. Rounds after the first review only the new commits. Two passes in a row raising the same findings stop the loop and put the disputed point to the owner as a "Question for owner:".
 - Open findings that are only MINOR do not block: the PR is pushed as a draft with them listed.
 - A PR idle 24h and in conflict is redone on fresh main (`Rework`).
@@ -79,6 +79,6 @@ Proposed, in order of value:
 
 ## Open questions for the owner
 
-1. Accept proposed rule 2 (no label dispatch, `/agent` stays the only go-ahead)? Default: yes.
+1. Rule 2 is settled by #668: `/agent` and the owner's `agent:go` label are the go-ahead.
 2. Post the cluster plan before runs start (batching proposal 1)? Default: yes, as one comment, with the runs started by the owner's next `/agent each`.
 3. Add the 3-fix-run cap? Default: no, keep no-progress only.

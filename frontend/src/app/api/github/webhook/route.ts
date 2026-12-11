@@ -15,9 +15,11 @@ import { agentFetch, type InstanceRow } from '@/lib/agent-fetch'
  * machine whose live session is not on that repo drops the ping.
  */
 
-async function nudge(repo: string): Promise<void> {
+/** Machines that accepted the ping; logged, since the 200 goes out first. */
+async function nudge(repo: string): Promise<number> {
   const admin = serviceClient()
-  if (!admin) return
+  if (!admin) return 0
+  let nudged = 0
   const { data } = await admin.from('instances').select('user_id, sandbox_id, sync_token').not('sandbox_id', 'is', null).not('sync_token', 'is', null).limit(500)
   await Promise.all(((data ?? []) as InstanceRow[]).map(async (row) => {
     try {
@@ -25,9 +27,19 @@ async function nudge(repo: string): Promise<void> {
       if ((await checkSandboxClaim(null, row.sandbox_id, row.user_id)) !== 'mine') return
       const sb = await lookupSandbox(row.user_id, row.sandbox_id)
       if (!sb?.previewUrl || sb.status !== 'running') return
-      await agentFetch(sb.previewUrl, row.sync_token, { path: '/founder-nudge', method: 'POST', body: JSON.stringify({ repo }) }, 5000)
+      const res = await agentFetch(sb.previewUrl, row.sync_token, { path: '/founder-nudge', method: 'POST', body: JSON.stringify({ repo }) }, 5000)
+      if (res.body?.nudged === true) nudged++
     } catch (e) { console.warn(`[github-webhook] nudge failed: ${(e as Error).message}`) }
   }))
+  return nudged
+}
+
+/** A browser visit is the likeliest manual check: say what this URL is instead of a blank 405. */
+export function GET() {
+  return new NextResponse('GitHub App webhook for Osborn. It accepts only signed POST deliveries from GitHub; see the app\'s Advanced tab on GitHub for recent deliveries.\n', {
+    status: 405,
+    headers: { Allow: 'POST', 'Content-Type': 'text/plain; charset=utf-8' },
+  })
 }
 
 export async function POST(request: Request) {
@@ -38,9 +50,12 @@ export async function POST(request: Request) {
   let payload: unknown
   try { payload = JSON.parse(body) } catch { return NextResponse.json({ error: 'invalid payload' }, { status: 400 }) }
   const repo = pingRepo(request.headers.get('x-github-event'), payload)
-  // GitHub wants a fast 200: nudge in the background.
-  if (repo && !nudgeLimiter.limited(repo.toLowerCase())) {
-    void nudge(repo).catch((e) => console.error(`[github-webhook] ${(e as Error).message}`))
-  }
-  return NextResponse.json({ ok: true })
+  // GitHub wants a fast 200: nudge in the background. `outcome` names what happened (metadata only), so GitHub's
+  // delivery view tells "ignored" and "rate_limited" from a real nudge.
+  if (!repo) return NextResponse.json({ ok: true, outcome: 'ignored' })
+  if (nudgeLimiter.limited(repo.toLowerCase())) return NextResponse.json({ ok: true, outcome: 'rate_limited' })
+  void nudge(repo)
+    .then((n) => console.log(`[github-webhook] ${repo}: ${n} machine(s) nudged`))
+    .catch((e) => console.error(`[github-webhook] ${(e as Error).message}`))
+  return NextResponse.json({ ok: true, outcome: 'nudging' })
 }
