@@ -946,21 +946,33 @@ else if (isMain) try {
     const clash = new Set(migrationClashes({ files: added, mainNumbers, order }).map((c) => c.pr))
     return { read: agent.filter((p) => facts?.get(p.number)?.mergeable === false && mmMarker.sent[p.number] !== p.head?.sha || clash.has(p.number) && mmMarker.renumbered[p.number] !== p.head?.sha).map((p) => p.number) }
   }
+  // The open PRs and facts the shortcut read, reused by the full pass so they are paid for once.
+  let pre = undefined as { open: any[]; facts: ReturnType<typeof prFacts> } | undefined
   if (ledgerMode && process.argv.includes('--act') && !staleDue({ event: process.env.GITHUB_EVENT_NAME, lastAt: lastStale })) {
     // With merge-main applied a not-due pass still ends early unless the merge loop has a target: it reads only the open PRs and their facts.
     // A low budget plans no loop action, and a PR with a live run is sent nothing, so neither keeps the pass going.
     const early = !mergeMode || (!!budget && lowBudget(budget)) || (() => {
       const open = gh(`repos/${REPO}/pulls?state=open&per_page=100`)
-      const targets = loopTargets(open, prFacts(open.map((p) => p.number)), open.map((p) => p.number).sort((a, b) => a - b)).read
+      const facts = prFacts(open.map((p) => p.number))
+      pre = { open, facts }
+      const targets = loopTargets(open, facts, open.map((p) => p.number).sort((a, b) => a - b)).read
       if (!targets.length) return true
-      const live = recentAgentRuns().filter((x) => x.status !== 'completed').map((x) => x.display_title)
-      return targets.every((n) => agentRunLive({ pr: n, issue: linkedIssue(open.find((p) => p.number === n)), liveTitles: live }))
+      const live = recentAgentRuns().filter((x) => x.status !== 'completed')
+      const titleOf = new Map<number, string>(items.map((i) => [i.number, i.title]))
+      const liveRun = (n: number) => {
+        const p = open.find((x) => x.number === n), issue = linkedIssue(p)
+        return agentRunLive({ pr: n, issue, liveTitles: live.map((x) => x.display_title), liveEventTitles: live.filter((x) => x.event !== 'workflow_dispatch').map((x) => x.display_title),
+          targetTitles: [p.title, issue ? titleOf.get(issue) ?? '' : ''] })
+      }
+      // planMergeMain's `held`: a conflicting PR already sent at its head with a live run stops the whole loop.
+      const held = open.some((p) => isBot(p.user?.login) && isAgentPr(p) && facts?.get(p.number)?.mergeable === false && mmMarker.sent[p.number] === p.head?.sha && liveRun(p.number))
+      return held || targets.every(liveRun)
     })()
     if (early) { console.log('Not due: the hourly stale pass ran less than 55 minutes ago.'); process.exit(0) }
   }
   const closedPrs = gh(`repos/${REPO}/pulls?state=closed&per_page=100`)
   const prs = closedPrs.filter((p) => p.merged_at)
-  const openPrs = gh(`repos/${REPO}/pulls?state=open&per_page=100`)
+  const openPrs = pre?.open ?? gh(`repos/${REPO}/pulls?state=open&per_page=100`)
   // A branch whose PR is closed or merged is no longer a claim (the repo does not delete branches on merge); sweep() applies it.
   const closedRefs = closedPrs.map((p) => p.head?.ref)
   const branches = gh(`repos/${REPO}/branches?per_page=100`).map((b) => b.name)
@@ -984,7 +996,7 @@ else if (isMain) try {
     // One read of each head's checks feeds the merge order and the stale sweep; unreadable (null) is not green.
     const checks: Record<string, Record<string, string> | null> = {}
     // One GraphQL call per 25 open PRs gives every head's checks, files, mergeability and commits; a PR it missed falls back to REST.
-    const facts = prFacts(openPrs.map((p) => p.number))
+    const facts = pre?.facts ?? prFacts(openPrs.map((p) => p.number))
     for (const p of openPrs) {
       const g = facts?.get(p.number)
       checks[p.head?.sha] = g && g.headSha === p.head?.sha ? checkStates(g.checkRuns, g.statuses) : headStates(p.head?.sha)
