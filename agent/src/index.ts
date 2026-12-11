@@ -3634,6 +3634,8 @@ async function main() {
   const NOTICE_GAP_MS = 20_000  // between an unprompted notice and the next
   let lastUnheardAt = 0  // the unheard-text restatement holds work notices off too
   const noticeTimes: number[] = []  // notices sent by this process, across session switches
+  const inNoticeGap = (now: number): boolean =>
+    (noticeTimes.length > 0 && now - noticeTimes[noticeTimes.length - 1] < NOTICE_GAP_MS) || now - lastUnheardAt < NOTICE_GAP_MS
   // A person is in the room, the agent is listening, the user is quiet, nothing is queued to speak, no meeting.
   const hubQuiet = (): boolean =>
     !!currentLLM && !!activeRoom && peopleIn(activeRoom) > 0 && !activeMeetingBotId
@@ -3687,7 +3689,7 @@ async function main() {
     try {
       if (!hubIdle()) return
       const now = Date.now()
-      if ((noticeTimes.length && now - noticeTimes[noticeTimes.length - 1] < NOTICE_GAP_MS) || now - lastUnheardAt < NOTICE_GAP_MS) return
+      if (inNoticeGap(now)) return
       const sid = currentLLM.sessionId
       const cwd = (currentLLM as any).workingDirectory as string | undefined
       if (!sid || !cwd) return
@@ -3741,7 +3743,7 @@ async function main() {
     try {
       const now = Date.now()
       if (!hubIdle() || now - founderLastAt < FOUNDER_GAP_MS || inPhoneRoom()) return
-      if ((noticeTimes.length && now - noticeTimes[noticeTimes.length - 1] < NOTICE_GAP_MS) || now - lastUnheardAt < NOTICE_GAP_MS) return
+      if (inNoticeGap(now)) return
       if (process.env.OSBORN_FOUNDER_QUEUE === 'off') return
       const client = founderClient()
       if (!client) return
@@ -8925,14 +8927,14 @@ async function main() {
   }
 
   // Time-boxed session (#1046): "time box this session to 20 minutes"; one budget, dropped when the session ends or switches.
-  let timeBox: (TimeBox & { hub: unknown }) | null = null
+  let timeBox: TimeBox | null = null
   function takeTimeBoxCommand(text: string): boolean {
     const cmd = matchTimeBoxCommand(text, !!timeBox)
     if (!cmd) return false
     const say = (line: string) => void (currentSession as any)?.say?.(line)
     if (cmd.kind === 'ask') say(sayRemaining(timeBox!, Date.now()))
     else if (cmd.kind === 'cancel') { timeBox = null; say(sayTimeBoxCleared) }
-    else { timeBox = { ...startTimeBox(cmd.minutes, Date.now()), hub: currentLLM }; say(sayTimeBoxSet(cmd.minutes)) }
+    else { timeBox = startTimeBox(cmd.minutes, Date.now()); say(sayTimeBoxSet(cmd.minutes)) }
     return true
   }
   /** Warn once at 5 minutes left and sweep once at expiry, as a note to the hub at a quiet pause; a phase counts as sent only after the note went. */
@@ -8940,12 +8942,11 @@ async function main() {
     try {
       const b = timeBox
       if (!b || !currentLLM) return
-      if (b.hub !== currentLLM) { timeBox = null; return }  // another hub (a parked or freed session): the box ended with its own
-      if (!hubIdle()) return
+      if (!hubQuiet() || attention.holding()) return  // a busy hub still gets the note: steersTurn keeps a [SYSTEM turn from aborting a live one
       const now = Date.now()
       const phase = nextPhase(b, now)
       if (phase === 'none') return
-      if ((noticeTimes.length && now - noticeTimes[noticeTimes.length - 1] < NOTICE_GAP_MS) || now - lastUnheardAt < NOTICE_GAP_MS) return  // not in the tick of another notice
+      if (inNoticeGap(now)) return  // not in the tick of another notice
       const ctx = new llm.ChatContext()
       ctx.addMessage({ role: 'user', content: phase === 'warn' ? getTimeBoxWarningNote(b.minutes, Math.ceil(remainingMs(b, now) / 60_000)) : getTimeBoxExpiryNote(b.minutes) })
       currentLLM.chat({ chatCtx: ctx })
