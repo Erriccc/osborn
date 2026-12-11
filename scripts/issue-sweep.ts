@@ -934,7 +934,8 @@ else if (isMain) try {
   // reads, so the call budget stays at one full sweep an hour.
   const self = ledgerMode ? findLedger(issues) : undefined
   const lastStale = Date.parse(readJsonMarker('stale-at', self?.body)?.at ?? '')
-  if (ledgerMode && process.argv.includes('--act') && !staleDue({ event: process.env.GITHUB_EVENT_NAME, lastAt: lastStale }) && !hasMergeMainMode()) { console.log('Not due: the hourly stale pass ran less than 55 minutes ago.'); process.exit(0) }
+  const mergeMode = hasMergeMainMode()
+  if (ledgerMode && process.argv.includes('--act') && !staleDue({ event: process.env.GITHUB_EVENT_NAME, lastAt: lastStale }) && !mergeMode) { console.log('Not due: the hourly stale pass ran less than 55 minutes ago.'); process.exit(0) }
   const closedPrs = gh(`repos/${REPO}/pulls?state=closed&per_page=100`)
   const prs = closedPrs.filter((p) => p.merged_at)
   const openPrs = gh(`repos/${REPO}/pulls?state=open&per_page=100`)
@@ -1004,20 +1005,21 @@ else if (isMain) try {
     }
     const mmMarker = readMergeMainMarker(self?.body)
     // A PR whose issue-agent run is live is left out: the loop sends it nothing, so reading it would repeat every pass.
-    const loopRead = process.argv.includes('--act') && hasMergeMainMode() ? agentPrs.filter((p) => conflicts.has(p.number) && mmMarker.sent[p.number] !== p.head?.sha && !liveRun(p)).map((p) => p.number) : []
+    // A PR that adds a migration is read too: a clash is renumbered on a PR that does not conflict, and its runs decide the human-touch check.
+    const loopRead = process.argv.includes('--act') && mergeMode ? agentPrs.filter((p) => (conflicts.has(p.number) && mmMarker.sent[p.number] !== p.head?.sha || addedMigrations(files[p.number] ?? []).length && mmMarker.renumbered[p.number] !== p.head?.sha) && !liveRun(p)).map((p) => p.number) : []
     const sf = paused ? [] : staleFacts(openPrs, checks, new Set([...plan.read, ...loopRead]), readDone, facts, { agentRuns })
     const s = paused
       ? { actions: [], acted: [], deferred: [], waiting: [], marker: readStaleMarker(self?.body) }
       : planStale({ prs: sf, marker: readStaleMarker(self?.body), comments, waiting: new Set([...l.waiting, ...l.notices].map((w) => w.number).concat(l.retired)), act: process.argv.includes('--act') && dueNow(), max: MAX_STALE_DISPATCH })
     const act = process.argv.includes('--act') && !paused
     l.budget = budgetLine(budget, paused)
-    l.batch = batchLine({ read: readDone.length, skipped: plan.skipped.length, deferred: plan.deferred.length + plan.read.length - readDone.length, calls: callsSpent(), notModified: notModifiedCount() })
+    l.batch = batchLine({ read: readDone.length, skipped: plan.skipped.length, deferred: plan.deferred.length + plan.read.length - readDone.filter((n) => plan.read.includes(n)).length, calls: callsSpent(), notModified: notModifiedCount() })
     l.seenMarker = seenMarker(paused ? seen : recordSeen({ prs: agentPrs.map((p) => ({ number: p.number, headSha: p.head?.sha, updated_at: p.updated_at })), read: readDone, seen }))
     // The merge loop (#999): merge-main into a conflicting agent PR and migration renumbers; the owner still merges. Its
     // actions need issue-agent.yml's merge-main mode, so they are planned only while the
     // checked-out issue-agent.yml lists that mode (a dispatch of an unknown mode is a 422 and the head would be recorded as
     // sent). One dispatch per PR per pass: a PR the stale pass acts on gets neither.
-    const loopAct = act && hasMergeMainMode()
+    const loopAct = act && mergeMode
     const byPr = new Map<number, any>(sf.map((x) => [x.number, x]))
     const loopPrs = agentPrs.map((p) => ({ number: p.number, agent: true, headSha: p.head?.sha, live: loopAct && liveRun(p), human: loopAct && (!byPr.has(p.number) || !!humanTouch({ commits: byPr.get(p.number)?.commits, runs: byPr.get(p.number)?.runs })),
       conflict: conflicts.has(p.number) ? true : typeof facts?.get(p.number)?.mergeable === 'boolean' ? false : byPr.get(p.number)?.conflict ?? null }))

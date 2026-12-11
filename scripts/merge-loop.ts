@@ -64,14 +64,15 @@ export function migrationClashes({ files, mainNumbers, order }: { files: Record<
   }
   return out
 }
-/** One renumber dispatch per agent PR head: a PR already dispatched at this head, one with a live run, or one in `skip` (another action this pass) is left. */
+/** One renumber dispatch per pass, for the first clashing PR in merge order, and one per agent PR head: a PR already dispatched at this head, one with a live run, or one in `skip` (another action this pass) is left. */
 export function planRenumber({ clashes, prs, marker, skip = new Set<number>() }: { clashes: { pr: number; number: number; renumberTo: number }[]; prs: { number: number; agent: boolean; headSha: string; live: boolean; human: boolean }[]; marker: MergeMainMarker; skip?: Set<number> }) {
   const next = { ...marker, renumbered: { ...marker.renumbered } }
   const by = new Map(prs.map((p) => [p.number, p]))
   const actions: { action: 'renumber'; pr: number; sha: string; attempt: number }[] = []
   for (const c of clashes) {
+    if (actions.length) break
     const p = by.get(c.pr)
-    if (!p?.agent || !p.headSha || p.live || p.human || skip.has(c.pr) || next.renumbered[c.pr] === p.headSha || actions.some((a) => a.pr === c.pr)) continue
+    if (!p?.agent || !p.headSha || p.live || p.human || skip.has(c.pr) || next.renumbered[c.pr] === p.headSha) continue
     next.renumbered[c.pr] = p.headSha
     actions.push({ action: 'renumber', pr: c.pr, sha: p.headSha, attempt: c.renumberTo })
   }
