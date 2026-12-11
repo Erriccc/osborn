@@ -41,6 +41,8 @@ import { dispatchServers } from './dispatch-tool.js'
 import { founderServers } from './founder-tool.js'
 import { MailDrafts, mailBackendFromEnv } from './mail.js'
 import { mailServers } from './mail-tool.js'
+import { OsbornCapture, captureEnabled, setActiveCapture } from './osborn-capture.js'
+import { captureServers } from './osborn-capture-tool.js'
 import { FounderAnswers, frontendFounderClient, unreadItems, getFounderQueueNote, type FounderItem } from './founder-queue.js'
 import { newCanvasKey, secretMatches, withCanvasKey, canvasRouteAllowed, ttsLineSig } from './canvas-key.js'
 import httpProxy from 'http-proxy'
@@ -72,7 +74,7 @@ import { matchRepos, makeGh } from './repo-match.js'
 import { parseFeedRepos, parseSubscription, readFeed } from './feed-fetch.js'
 import { SOURCES, loadCatalog, findEntry, installSkill, agentDraft, recommend, skillProvenance, installedIds, findUpdates } from './store-catalog.js'
 import { readProjectBacklog, setBacklogState } from './project-backlog.js'
-import { parseUserAgents, mergeAgents, describeAgents, describeRoles, coreRole, AGENT_LIMITS, storeWriteRefusal, storeWriteOriginAllowed, coreSkillNames, PLUGIN_DIR, OSBORN_PLUGINS, skillForkedFrom, forkSkill, removeUserSkill, addUserSkill, readUserSkill, parseFrontMatter, skillHeading, storeName, type AgentDef, type Role } from './agent-store.js'
+import { parseUserAgents, mergeAgents, describeAgents, describeRoles, coreRole, taskTypeName, AGENT_LIMITS, storeWriteRefusal, storeWriteOriginAllowed, coreSkillNames, PLUGIN_DIR, OSBORN_PLUGINS, skillForkedFrom, forkSkill, removeUserSkill, addUserSkill, readUserSkill, parseFrontMatter, skillHeading, storeName, type AgentDef, type Role } from './agent-store.js'
 import { clearPipelineFastBrainSession, prewarmBM25Index, probeFastBrain, fastBrainModelStatus } from './pipeline-fastbrain.js'
 import type { FastBrainPanelResult } from './pipeline-direct-llm.js'
 import { ensureClaudeAuth, applyAuthFallback, replayInFlightAuth, startClaudeAuthOnDemand, isOnDemandAuthInFlight, probeActiveProviderKey, reresolveAuthBackend, captureAuthBackend, FALLBACK_MODEL_KEY_VARS, type ActiveProvider, type AuthBackendSnapshot, type KeyHealthEntry } from './claude-auth.js'
@@ -3755,7 +3757,10 @@ async function main() {
     } catch (err) { console.warn(`⚠️ Founder queue surfacing failed: ${(err as Error).message}`) }
   }
   setInterval(() => { void surfaceFounderQueue() }, 30_000).unref()
-  const hubTools = () => ({ ...dispatchServers(dispatchByName)(), ...founderServers(founderAnswers)(), ...mailServers(mailDrafts)() })
+  // #583: file an Osborn problem in Osborn's own repo without researching it (OSBORN_CAPTURE=on).
+  const osbornCapture = captureEnabled() ? new OsbornCapture({ frontendUrl: osbornFrontendUrl(), syncToken: () => process.env.OSBORN_SYNC_TOKEN }) : null
+  setActiveCapture(osbornCapture)
+  const hubTools = () => ({ ...dispatchServers(dispatchByName)(), ...founderServers(founderAnswers)(), ...mailServers(mailDrafts)(), ...(osbornCapture ? captureServers(osbornCapture)() : {}) })
 
   // Backlog loop (#462), opt-in: OSBORN_BACKLOG_LOOP=on AND approval mode allow-all (the user already let tools run
   // without asking; a dispatch is an MCP call, so ask / auto-review never get here). Sends the next item this process
@@ -3923,7 +3928,7 @@ async function main() {
       if (active < cap) {
         routingDirective =
           `[ROUTING] A participant addressed @${pendingTarget}. Dispatch the "${pendingTarget}" ` +
-          `agent via the Task tool (subagent_type "${pendingTarget}") to handle this turn instead of ` +
+          `agent via the Task tool (subagent_type "${taskTypeName(pendingTarget, NAMED_AGENTS)}") to handle this turn instead of ` +
           `answering yourself, then relay its result into the meeting.\n`
         console.log(`🎯 [meeting-addr] routing addressed turn → @${pendingTarget} via Task directive (dispatches ${active}/${cap})`)
       } else {
@@ -8919,6 +8924,7 @@ async function main() {
   function takeVoiceCommand(text: string): boolean {
     mailDrafts.noteUserTurn(text)
     founderAnswers.noteUserTurn(text)  // #885: the confirm tool posts only after a yes that is the very next turn
+    osbornCapture?.noteUserTurn(text)
     if (takePhoneVoiceAction(text)) return true
     if (isFilingQuestion(text)) {
       void (currentSession as any)?.say?.(sayFiling(filingState(workingDir)))
