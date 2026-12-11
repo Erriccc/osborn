@@ -35,6 +35,8 @@ const clean = (t: unknown, max: number) => redactSecrets(String(t ?? '').replace
 // A cancelled check is a batch duplicate (a newer run replaced it), never a failure to fix.
 const FAILED_CONCLUSIONS = new Set(['FAILURE', 'TIMED_OUT', 'STARTUP_FAILURE', 'ACTION_REQUIRED'])
 const FAILED_STATES = new Set(['FAILURE', 'ERROR'])
+/** Commit statuses the PR sign-off script (#745) sets from the PR body: self-reported, so they never count as a failing check. */
+export const CLAIMED_STATUSES = ['steward', 'reviewer']
 
 // Wide enough that chatter does not bury a marker or an owner question; the workflow's own check reads every comment.
 const COMMENT_WINDOW = 50
@@ -62,7 +64,7 @@ export function failingPrs(nodes: any[], owner?: string): WorkQueueItem[] {
   const out: WorkQueueItem[] = []
   for (const pr of Array.isArray(nodes) ? nodes : []) {
     const ctx: any[] = pr?.commits?.nodes?.[0]?.commit?.statusCheckRollup?.contexts?.nodes ?? []
-    const failed = ctx.filter((c) => (c?.__typename === 'CheckRun' && FAILED_CONCLUSIONS.has(c.conclusion)) || (c?.__typename === 'StatusContext' && FAILED_STATES.has(c.state)))
+    const failed = ctx.filter((c) => (c?.__typename === 'CheckRun' && FAILED_CONCLUSIONS.has(c.conclusion)) || (c?.__typename === 'StatusContext' && FAILED_STATES.has(c.state) && !CLAIMED_STATUSES.includes(c.context)))
       .map((c) => clean(c.name ?? c.context, 60))
     if (!failed.length || !Number.isInteger(pr?.number)) continue
     out.push({ kind: 'failing-pr', number: pr.number, title: clean(pr.title, 120), url: String(pr.url), since: String(pr.updatedAt ?? ''), detail: `failing: ${[...new Set(failed)].slice(0, 3).join(', ')}`, adoptable: !!owner && adoptablePr(pr, owner) })

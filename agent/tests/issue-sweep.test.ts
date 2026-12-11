@@ -294,7 +294,7 @@ assert.deepEqual(notes.map((n) => [n.pr, n.action]), [[2, 'create'], [1, 'create
 assert.deepEqual(planNotes(mergeOrder({ openPrs: [pr(12, { head: { ref: 'feature', sha: 'z' } })] }), {}), [])
 assert.match(notes[0].body, /^<!-- merge-order -->\n\n\*\*Merge order: 1 of 7 open PRs\. Status: ready\.\*\*/)
 const existing = (n: number, body: string, who = 'github-actions[bot]', id = 500 + n) => ({ id, user: { login: who }, body, created_at: d(1) })
-const cm = { 2: [existing(2, notes[0].body)], 3: [existing(3, 'stale ' + MERGE_MARKER)], 1: [existing(1, notes[1].body, 'stranger')], 6: [existing(6, notes[2].body), existing(6, 'dup ' + MERGE_MARKER, 'github-actions[bot]', 999)] }
+const cm = { 2: [existing(2, notes[0].body)], 3: [existing(3, MERGE_MARKER + '\n\nstale')], 1: [existing(1, notes[1].body, 'stranger')], 6: [existing(6, notes[2].body), existing(6, 'dup ' + MERGE_MARKER, 'github-actions[bot]', 999)] }
 const again = planNotes(o, cm)
 assert.ok(!again.some((n) => n.pr === 2 || n.pr === 6), 'unchanged note: no write')
 assert.deepEqual(again.find((n) => n.pr === 3), { pr: 3, action: 'update', id: 503, body: notes[5].body }, 'a changed note edits the same comment')

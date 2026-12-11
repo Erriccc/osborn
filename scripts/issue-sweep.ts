@@ -5,6 +5,7 @@ import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { terms } from '../agent/src/stopwords.js'
 import { CLAIMED_LABEL, claimState, refs, branchIssue, labelNames, openPrRefs, liveBranchIssues, mentionedBy } from '../agent/src/claim.js'
+import { CLAIMED_STATUSES } from '../frontend/src/lib/work-queue.js'
 import { FOLLOW_THROUGH_LABEL, REPO } from '../frontend/src/lib/github-issue-mirror.js'
 import { APP_BOT, BOTS, isBot, isLocalMarker, openQuestion as openQuestionFor, isNotice, decidedByDocs, answeredElsewhere, questionLine } from '../frontend/src/lib/owner-questions.js'
 import { planReads, readSeen, seenMarker, recordSeen, countCall, callsSpent, overCap, batchLine } from './batch-window.js'
@@ -142,7 +143,7 @@ export const isAgentPr = (p: { head?: { ref?: string; repo?: any }; base?: { rep
   sameRepo(p) && /^auto\/\d+-/.test(p.head?.ref ?? '')
 
 /** A bot comment with a Not done list; the merge-order note and agent-review's comment say "Not done" themselves and are not one. */
-const botNotDone = (c: any) => isBot(c.user?.login) && String(c.body ?? '').includes('Not done') && !String(c.body).includes(MERGE_MARKER) && !String(c.body).includes('<!-- agent-review -->')
+const botNotDone = (c: any) => isBot(c.user?.login) && String(c.body ?? '').includes('Not done') && !String(c.body).includes(MERGE_MARKER) && !String(c.body).includes('<!-- agent-review -->') && !String(c.body).trimStart().startsWith('<!-- pr-signoff -->')
 /** The newest such comment: where the agent keeps its Not done list. */
 const newestNotDone = (cs: any[] = []) => [...cs]
   .filter(botNotDone)
@@ -166,9 +167,12 @@ export function claimedItems(body: string): string[] {
 const targets = (body: string, keywords: string): number[] => [...stripComments(body).matchAll(new RegExp(`\\b(?:${keywords}):?\\s+#(\\d+)\\b`, 'gi'))].map((m) => +m[1])
 /** `Depends on|Blocked by|Based on #N` targets: the PR must merge after those. */
 const dependsOn = (body: string) => targets(body, DEPENDS_KEYS)
+/** The steward's verdict word: the first word of a section's first line (`Verdict:` allowed). `BLOCK: not clean yet` is a BLOCK. */
+export const stewardWord = (section: string) => /^\W*(?:Verdict:\W*)?(CLEAN|REFACTORED|BLOCK-resolved|BLOCK)\b/i.exec(section.replace(/\r/g, '').trim().split('\n')[0] ?? '')?.[1] ?? ''
+export const stewardSigned = (section: string) => /^(CLEAN|REFACTORED|BLOCK-resolved)$/i.test(stewardWord(section))
 /** The verdict text in the PR body's "## Steward" section (the author's word, not read from the head commit). `agent` is an `auto/<n>-*` PR (`isAgentPr`); a same-repo PR on another branch, such as an owner `/agent` one, needs the verdict in its body. For an agent PR a passing agent-review check on the head counts too: it is the steward and reviewer run fresh in CI, and the issue agent need not copy its verdict into the body. */
 export const signedOff = (body: string, st?: Record<string, string> | null, agent = false): boolean =>
-  /\b(CLEAN|REFACTORED|BLOCK-resolved)\b/.test(bodySection(body, 'Steward')) || (agent && st?.['agent-review'] === 'pass')
+  stewardSigned(bodySection(body, 'Steward')) || (agent && st?.['agent-review'] === 'pass')
 /** The backlog-ledger workflow's own jobs: its `backlog-ledger` concurrency group does not cancel a running pass but replaces a waiting one (cancel-in-progress: false), so a replaced run's jobs on the same head end cancelled; a cancelled one of these is not a failure. */
 const LEDGER_JOBS = ['proof', 'ledger', 'stale-act', 'live-check']
 /** red | pending | green | none, from a head's check states (checkStates: runs and commit statuses, agent-review included). Unreadable (null) is pending, never green; a cancelled check, other than a superseded ledger job, is red. */
@@ -262,12 +266,14 @@ const mergeNote = (e: { position: number; total: number; mark: string; why: stri
   'Edited in place by the backlog-ledger workflow; the full list is in the Backlog ledger issue.',
 ].join('\n\n')
 
+/** The oldest bot comment that starts with `marker` (a hand-off that only quotes it does not count). */
+const markedPrior = (comments: any[], marker: string) =>
+  comments.filter((c) => isBot(c.user?.login) && String(c.body ?? '').trimStart().startsWith(marker)).sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))[0]
 /** One create or edit per agent PR: edits the bot's first marker comment, never adds a second; nothing when unchanged. */
 export function planNotes(order: any[], comments: Record<number, any[]>) {
   const plan = [] as { pr: number; action: 'create' | 'update'; id?: number; body: string }[]
   for (const e of order.filter((x) => x.agent)) {
-    const prior = (comments[e.number] ?? []).filter((c) => isBot(c.user?.login) && String(c.body ?? '').includes(MERGE_MARKER))
-      .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))[0]
+    const prior = markedPrior(comments[e.number] ?? [], MERGE_MARKER)
     // A PR whose file list was not read says nothing about shared files: the note keeps its old "same files" entry for it, the rest is rebuilt.
     const old = e.related?.unread?.length ? /^Related: .*?same files as .*$/m.exec(String(prior?.body))?.[0].replace(/^.*?same files as /, '') ?? '' : ''
     const kept = [...old.matchAll(/`#(\d+)` \((?:`[^`]*`|, | and \d+ more)*\)/g)].map((m) => ({ pr: +m[1], text: m[0] })).filter((x) => e.related.unread.includes(x.pr) && !e.related.sameFiles.some((y) => y.pr === x.pr))
@@ -277,8 +283,17 @@ export function planNotes(order: any[], comments: Record<number, any[]>) {
   }
   return plan
 }
+/** One bot comment per PR holding `marker`, created or edited in place (the oldest one), nothing when unchanged. */
+const putComment = (send: typeof ghSend, pr: number, id: number | undefined, body: string) =>
+  id ? send('PATCH', `repos/${REPO}/issues/comments/${id}`, { body }) : send('POST', `repos/${REPO}/issues/${pr}/comments`, { body })
+export function upsertMarked(pr: number, marker: string, body: string, comments: any[], send = ghSend): 'created' | 'updated' | 'unchanged' {
+  const prior = markedPrior(comments, marker)
+  if (prior?.body === body) return 'unchanged'
+  putComment(send, pr, prior?.id, body)
+  return prior ? 'updated' : 'created'
+}
 export function writeNotes(plan: ReturnType<typeof planNotes>, send = ghSend) {
-  for (const n of plan) n.action === 'update' ? send('PATCH', `repos/${REPO}/issues/comments/${n.id}`, { body: n.body }) : send('POST', `repos/${REPO}/issues/${n.pr}/comments`, { body: n.body })
+  for (const n of plan) putComment(send, n.pr, n.action === 'update' ? n.id : undefined, n.body)
   return `Merge-order notes: ${plan.filter((n) => n.action === 'create').length} created, ${plan.filter((n) => n.action === 'update').length} updated`
 }
 
@@ -819,7 +834,7 @@ export function checkStates(checkRuns: any[] = [], statuses: any[] = []): Record
   const out: Record<string, 'pass' | 'fail' | 'pending'> = {}
   for (const r of [...checkRuns].sort((a, b) => (a.id ?? 0) - (b.id ?? 0)))
     out[r.name] = r.status !== 'completed' ? 'pending' : PASS.has(r.conclusion) ? 'pass' : 'fail'
-  for (const s of statuses) out[s.context] = s.state === 'success' ? 'pass' : s.state === 'pending' ? 'pending' : 'fail'
+  for (const s of statuses) if (!CLAIMED_STATUSES.includes(s.context)) out[s.context] = s.state === 'success' ? 'pass' : s.state === 'pending' ? 'pending' : 'fail'
   return out
 }
 export const failingChecks = (st: Record<string, string>) => Object.keys(st).filter((k) => st[k] === 'fail').sort()
