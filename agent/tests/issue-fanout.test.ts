@@ -167,4 +167,6 @@ const apply = parseYaml(readFileSync(new URL('../../.github/workflows/apply-work
 assert.match(String(apply.jobs.apply.if), /github\.event\.sender\.login == 'Erriccc'/)
 assert.ok(JSON.stringify(apply).includes('"permission-workflows":"write"'))
 assert.ok(!JSON.stringify(wf).includes('permission-workflows'))
+// The owner text a cluster reads excludes a live call's marker comments (#993).
+assert.match(readFileSync(new URL('../../scripts/issue-fanout.ts', import.meta.url), 'utf8'), /x\.user\?\.login === OWNER && !isLocalMarker\(x\)/)
 console.log('issue-fanout ok')

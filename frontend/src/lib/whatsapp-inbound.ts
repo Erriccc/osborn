@@ -1,16 +1,12 @@
 /**
  * whatsapp-inbound.ts — pure helpers for WhatsApp messages in (#679): the Meta
  * webhook signature, the verify handshake and the text messages in a delivery.
- * Server-only (node:crypto).
+ * Server-only.
  */
-import { createHmac } from 'node:crypto'
-import { sameBytes } from '@/lib/standard-webhook'
+import { sameBytes, verifyHubSignature } from '@/lib/standard-webhook'
 
-/** Meta signs the raw body with the app secret: `X-Hub-Signature-256: sha256=<hex>`. */
-export function verifyMetaSignature(rawBody: string, header: string | null | undefined, appSecret: string | undefined): boolean {
-  if (!appSecret || !header?.startsWith('sha256=')) return false
-  return sameBytes(Buffer.from(header.slice('sha256='.length), 'hex'), createHmac('sha256', appSecret).update(rawBody).digest())
-}
+/** Meta signs the raw body with the app secret (`X-Hub-Signature-256`). */
+export const verifyMetaSignature = verifyHubSignature
 
 /** The GET handshake: the challenge to echo when the token matches, else null. */
 export function verifyChallenge(params: URLSearchParams, verifyToken: string | undefined): string | null {
