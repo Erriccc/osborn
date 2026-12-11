@@ -982,6 +982,8 @@ else if (isMain) try {
     // --act only on the scheduled or manual run; a merge-triggered run keeps the marker and dispatches nothing.
     // A low installation budget pauses the stale-PR pass: no facts are read (about 4 calls per PR) and nothing is dispatched; the marker is kept.
     const paused = !!budget && lowBudget(budget)
+    // The sweep runs every 5 minutes for the merge loop; the stale-PR pass keeps its hourly cap (#980): a scheduled run acts only in the hour's first window.
+    const staleDue = () => process.env.GITHUB_EVENT_NAME !== 'schedule' || new Date().getUTCMinutes() < 5
     const seen = readSeen(self?.body)
     const agentPrs = openPrs.filter((p) => isBot(p.user?.login) && isAgentPr(p))
     const plan = planReads({ prs: agentPrs.map((p) => ({ number: p.number, headSha: p.head?.sha, updated_at: p.updated_at })), seen })
@@ -990,25 +992,25 @@ else if (isMain) try {
     const sf = paused ? [] : staleFacts(openPrs, checks, new Set(plan.read), readDone, facts, { agentRuns })
     const s = paused
       ? { actions: [], acted: [], deferred: [], waiting: [], marker: readStaleMarker(self?.body) }
-      : planStale({ prs: sf, marker: readStaleMarker(self?.body), comments, waiting: new Set([...l.waiting, ...l.notices].map((w) => w.number).concat(l.retired)), act: process.argv.includes('--act'), max: MAX_STALE_DISPATCH })
+      : planStale({ prs: sf, marker: readStaleMarker(self?.body), comments, waiting: new Set([...l.waiting, ...l.notices].map((w) => w.number).concat(l.retired)), act: process.argv.includes('--act') && staleDue(), max: MAX_STALE_DISPATCH })
     const act = process.argv.includes('--act') && !paused
     l.budget = budgetLine(budget, paused)
     l.batch = batchLine({ read: readDone.length, skipped: plan.skipped.length, deferred: plan.deferred.length + plan.read.length - readDone.length, calls: callsSpent(), notModified: notModifiedCount() })
     l.seenMarker = seenMarker(paused ? seen : recordSeen({ prs: agentPrs.map((p) => ({ number: p.number, headSha: p.head?.sha, updated_at: p.updated_at })), read: readDone, seen }))
     // The merge loop (#999): merge-main into a conflicting agent PR and migration renumbers; the owner still merges. Its
-    // actions need issue-agent.yml's merge-main mode, so they are planned only with OSBORN_MERGE_LOOP=on and only while the
+    // actions need issue-agent.yml's merge-main mode, so they are planned only while the
     // checked-out issue-agent.yml lists that mode (a dispatch of an unknown mode is a 422 and the head would be recorded as
     // sent). One dispatch per PR per pass: a PR the stale pass acts on gets neither.
-    const loopAct = act && /^on$/i.test(process.env.OSBORN_MERGE_LOOP ?? '') && hasMergeMainMode()
+    const loopAct = act && hasMergeMainMode()
     const byPr = new Map<number, any>(sf.map((x) => [x.number, x]))
     const live = agentRuns.filter((x) => x.status !== 'completed')
     const titleOf = new Map<number, string>(items.map((i) => [i.number, i.title]))
-    const busy = (p) => {
+    const liveRun = (p) => {
       const issue = linkedIssue(p)
       return agentRunLive({ pr: p.number, issue, liveTitles: live.map((x) => x.display_title), liveEventTitles: live.filter((x) => x.event !== 'workflow_dispatch').map((x) => x.display_title),
-        targetTitles: [p.title, issue ? titleOf.get(issue) ?? '' : ''], comments: [...(comments[p.number] ?? []), ...(issue && issue !== p.number ? comments[issue] ?? [] : [])] })
+        targetTitles: [p.title, issue ? titleOf.get(issue) ?? '' : ''], comments: threadComments({ ...p, headRef: p.head?.ref }, comments) })
     }
-    const loopPrs = agentPrs.map((p) => ({ number: p.number, agent: true, headSha: p.head?.sha, busy: loopAct && (busy(p) || !!humanTouch({ commits: byPr.get(p.number)?.commits, runs: byPr.get(p.number)?.runs })),
+    const loopPrs = agentPrs.map((p) => ({ number: p.number, agent: true, headSha: p.head?.sha, live: loopAct && liveRun(p), human: loopAct && !!humanTouch({ commits: byPr.get(p.number)?.commits, runs: byPr.get(p.number)?.runs }),
       conflict: conflicts.has(p.number) ? true : typeof facts?.get(p.number)?.mergeable === 'boolean' ? false : byPr.get(p.number)?.conflict ?? null }))
     const order = l.order.map((e) => e.number)
     const taken = new Set<number>(s.actions.map((a) => a.pr))

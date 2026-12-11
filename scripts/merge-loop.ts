@@ -16,8 +16,8 @@ export const readMergeMainMarker = (body: unknown): MergeMainMarker => {
 }
 export const mergeMainMarker = (m: MergeMainMarker) => jsonMarker('merge-main', m)
 
-/** `busy`: an issue-agent run for it is queued or running. */
-export type ConflictFacts = { number: number; agent: boolean; headSha: string; conflict: boolean | null; busy: boolean }
+/** `live`: an issue-agent run for it is queued or running; `human`: a person pushed or triggered a run on it, so the loop leaves it alone. */
+export type ConflictFacts = { number: number; agent: boolean; headSha: string; conflict: boolean | null; live: boolean; human: boolean }
 
 /**
  * `order` is the ledger's merge order (PR numbers). A conflicting agent PR (mergeable false) gets one merge-main dispatch
@@ -32,8 +32,8 @@ export function planMergeMain({ prs, order, marker, skip = new Set<number>(), ac
   const next: MergeMainMarker = { sent: Object.fromEntries(Object.entries(marker.sent).filter(([k]) => open.has(k))), renumbered: Object.fromEntries(Object.entries(marker.renumbered).filter(([k]) => open.has(k))) }
   const r = rank(order)
   const conflicting = prs.filter((p) => p.agent && p.conflict === true).sort((a, b) => r(a.number) - r(b.number))
-  const held = conflicting.some((p) => next.sent[p.number] === p.headSha && p.busy)
-  const target = held ? undefined : conflicting.find((p) => !p.busy && !skip.has(p.number) && next.sent[p.number] !== p.headSha)
+  const held = conflicting.some((p) => next.sent[p.number] === p.headSha && p.live)
+  const target = held ? undefined : conflicting.find((p) => !p.live && !p.human && !skip.has(p.number) && next.sent[p.number] !== p.headSha)
   if (!target) return { actions: none, marker: next }
   next.sent[target.number] = target.headSha
   return { actions: [{ action: 'merge-main' as const, pr: target.number, sha: target.headSha, attempt: 1 }], marker: next }
@@ -64,13 +64,13 @@ export function migrationClashes({ files, mainNumbers, order }: { files: Record<
   return out
 }
 /** One renumber dispatch per agent PR head: a PR already dispatched at this head, one with a live run, or one in `skip` (another action this pass) is left. */
-export function planRenumber({ clashes, prs, marker, skip = new Set<number>() }: { clashes: { pr: number; number: number; renumberTo: number }[]; prs: { number: number; agent: boolean; headSha: string; busy: boolean }[]; marker: MergeMainMarker; skip?: Set<number> }) {
+export function planRenumber({ clashes, prs, marker, skip = new Set<number>() }: { clashes: { pr: number; number: number; renumberTo: number }[]; prs: { number: number; agent: boolean; headSha: string; live: boolean; human: boolean }[]; marker: MergeMainMarker; skip?: Set<number> }) {
   const next = { ...marker, renumbered: { ...marker.renumbered } }
   const by = new Map(prs.map((p) => [p.number, p]))
   const actions: { action: 'renumber'; pr: number; sha: string; attempt: number }[] = []
   for (const c of clashes) {
     const p = by.get(c.pr)
-    if (!p?.agent || !p.headSha || p.busy || skip.has(c.pr) || next.renumbered[c.pr] === p.headSha || actions.some((a) => a.pr === c.pr)) continue
+    if (!p?.agent || !p.headSha || p.live || p.human || skip.has(c.pr) || next.renumbered[c.pr] === p.headSha || actions.some((a) => a.pr === c.pr)) continue
     next.renumbered[c.pr] = p.headSha
     actions.push({ action: 'renumber', pr: c.pr, sha: p.headSha, attempt: c.renumberTo })
   }
