@@ -249,6 +249,9 @@ async function main() {
     deps: w7.deps, tokens: { src: SRC, dst: DST }, srcOrg: 'old', approved: new Set<GatedStep>(['confirm', 'cutover']),
     notify: async (n) => { n7.push(n) },
     cutover: { store: st7.s, secret: KEY, deployLive: async () => { throw new Error('network') }, sleep: async () => {} },
+    // Same frozen clock as the run() above that wrote the mark: on the real clock
+    // the mark reads as stale once the day moves past the 48 h window.
+    now: () => new Date('2026-12-08T00:00:00Z'),
   })
   assert.equal(r7.status, 'failed')
   assert.equal(st7.rows[0].server_url, 'changed-after-backup', 'no restore when nothing was written')
