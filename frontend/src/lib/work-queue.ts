@@ -71,22 +71,27 @@ export function failingPrs(nodes: any[], owner?: string): WorkQueueItem[] {
 }
 
 /**
- * Pure: issue-agent workflow runs -> queued runs, and runs that stopped (failed or timed out) with no newer success for the
- * same title. The item number comes from the run's PR, else from the title of a dispatched run only (the App sets those).
+ * Pure: issue-agent workflow runs -> queued runs, and runs that stopped (failed or timed out) with no newer success or active run for the
+ * same item (matched by number, else by exact title). The item number comes from the run's PR, else from the title of a dispatched run only (the App sets those).
  * `trusted(number)` marks the items idle adoption may take; without it none are.
  */
 export function agentRunItems(runs: any[], nowMs: number, trusted?: (number: number) => boolean): WorkQueueItem[] {
   const list = (Array.isArray(runs) ? runs : []).filter((r) => Number.isInteger(r?.id))
   const out: WorkQueueItem[] = []
-  for (const r of list) {
+  const numberOf = (r: any): number | undefined => {
     const titled = r.event === 'workflow_dispatch' ? Number(/(?:pr|issue)-(\d+)/.exec(String(r.display_title))?.[1]) : undefined
     const num = r.pull_requests?.[0]?.number ?? titled
-    const number = Number.isInteger(num) && num > 0 ? num : undefined
+    return Number.isInteger(num) && num > 0 ? num : undefined
+  }
+  for (const r of list) {
+    const number = numberOf(r)
     const base = { number, adoptable: number !== undefined && !!trusted?.(number), runId: r.id as number, title: clean(r.display_title || r.name, 120), url: String(r.html_url), since: String(r.created_at ?? '') }
     if (r.status === 'queued') { out.push({ kind: 'queued-run', ...base, detail: 'agent run queued, not started' }); continue }
     if (r.status !== 'completed' || (r.conclusion !== 'failure' && r.conclusion !== 'timed_out')) continue
     if (nowMs - Date.parse(r.updated_at ?? r.created_at) > STOPPED_WINDOW_MS) continue
-    const newerOk = list.some((o) => o.display_title === r.display_title && o.conclusion === 'success' && Date.parse(o.created_at) > Date.parse(r.created_at))
+    // Run titles embed the try or sha, so a newer success or active run is matched by item number (by title only when a run has none).
+    const newerOk = list.some((o) => (number !== undefined ? numberOf(o) === number : o.display_title === r.display_title)
+      && (o.conclusion === 'success' || o.status !== 'completed') && Date.parse(o.created_at) > Date.parse(r.created_at))
     if (!newerOk) out.push({ kind: 'stopped-run', ...base, detail: `agent run ${r.conclusion === 'timed_out' ? 'timed out' : 'failed'} without a hand-off` })
   }
   return out
