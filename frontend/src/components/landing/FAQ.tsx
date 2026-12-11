@@ -79,6 +79,7 @@ export default function FAQ() {
                   style={{
                     maxHeight: isOpen ? 320 : 0,
                     opacity: isOpen ? 1 : 0,
+                    visibility: isOpen ? 'visible' : 'hidden',
                   }}
                 >
                   <p className="pb-5 pr-8 text-[var(--text-secondary)] text-[15px] leading-[1.65]">

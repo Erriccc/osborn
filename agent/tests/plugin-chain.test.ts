@@ -32,10 +32,20 @@ assert.match(ctx.additionalContext, /steward/)
 assert.doesNotMatch(ctx.additionalContext, /^---/, 'frontmatter is not printed')
 
 run('post-tool', { tool_input: { subagent_type: 'tester' } })
+// A plugin-namespaced writer owes the same chain (#868).
+{
+  const pre = `p${Date.now()}`
+  const r = spawnSync('python3', ['-I', CHAIN, 'post-tool'], { input: JSON.stringify({ session_id: pre, tool_input: { subagent_type: 'osborn:writer' } }), encoding: 'utf-8', env: { PATH: process.env.PATH } })
+  const c = JSON.parse(r.stdout).hookSpecificOutput.additionalContext
+  assert.ok(/tester/.test(c) && /steward/.test(c) && /reviewer/.test(c), 'osborn:writer owes tester, steward, reviewer')
+  assert.match(c, /`osborn:steward`/, 'the chain prompt names the plugin agent')
+  const stop = spawnSync('python3', ['-I', CHAIN, 'stop'], { input: JSON.stringify({ session_id: pre }), encoding: 'utf-8', env: { PATH: process.env.PATH || '' } })
+  assert.match(stop.stderr, /osborn:tester/, 'the stop gate names plugin agents')
+}
 for (let i = 1; i <= 3; i++) {
   const s = run('stop', {})
   assert.equal(s.code, 2, `block ${i}`)
-  assert.match(s.err, /steward, reviewer/)
+  assert.match(s.err, /osborn:steward, osborn:reviewer/)
 }
 assert.equal(run('stop', {}).code, 0, 'at most 3 blocks')
 

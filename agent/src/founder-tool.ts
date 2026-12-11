@@ -1,9 +1,9 @@
 /** The hub's `founder` tools (#885) as an in-process SDK MCP server, merged with dispatch in `hubTools` (index.ts). A background slot never has them. */
 import { createSdkMcpServer, tool, type McpServerConfig } from '@anthropic-ai/claude-agent-sdk'
 import { z } from 'zod'
-import { FOUNDER_SERVER, type FounderAnswers } from './founder-queue.js'
+import { FOUNDER_SERVER, type FounderAnswers, type WorkTaker } from './founder-queue.js'
 
-export function founderServers(answers: FounderAnswers): () => Record<string, McpServerConfig> {
+export function founderServers(answers: FounderAnswers, work?: WorkTaker): () => Record<string, McpServerConfig> {
   const text = (t: string) => ({ content: [{ type: 'text' as const, text: t }] })
   return () => ({
     [FOUNDER_SERVER]: createSdkMcpServer({
@@ -15,6 +15,14 @@ export function founderServers(answers: FounderAnswers): () => Record<string, Mc
         tool('confirm', 'Post the drafted answer. Only works when the user\'s very next turn after the read-back was a yes.',
           { number: z.number().int().describe('the issue or PR number') },
           async ({ number }) => text(await answers.confirm(number))),
+        ...(work ? [
+          tool('take', "Take a work-queue item to fix here: posts a 'taken locally' comment that asks cloud agents to skip it. Pass the run id too only to cancel that item's own queued run.",
+            { number: z.number().int().describe('the issue or PR number'), runId: z.number().int().optional().describe("the item's own queued run id") },
+            async ({ number, runId }) => text(await work.take({ number, runId }))),
+          tool('release', 'Release a taken item (posts a fixed note; no free text).',
+            { number: z.number().int().describe('the issue or PR number') },
+            async ({ number }) => text(await work.release(number, ''))),
+        ] : []),
       ],
     }),
   })

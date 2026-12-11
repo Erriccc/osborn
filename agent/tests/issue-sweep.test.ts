@@ -473,5 +473,13 @@ assert.deepEqual(continueDecision({ ...base, trigger: 'merge-main', moved: false
   assert.equal(live({ comments: [{ user: { login: 'Erriccc' }, body: '/agent go', created_at: new Date(now - 10 * 60e3).toISOString() }] }), true)
   assert.equal(live({}), false)
 }
+{
+  // A live call's "taken"/"released" marker, posted with the owner's token, is never an owner instruction or objection (#993).
+  const at = (m: number) => new Date(Date.UTC(2026, 11, 1, 0, m)).toISOString()
+  const mk = (login: string, body: string, m: number) => ({ user: { login }, body, created_at: at(m) })
+  const marker = mk('Erriccc', '<!-- osborn-local:taken -->\nAutomated note', 2)
+  assert.deepEqual(ownerCommentsToHandle([mk('Erriccc', 'do A', 1), marker]).map((c) => c.body), ['do A'], 'ownerCommentsToHandle skips markers')
+  assert.ok(proofPosted([mk('osborn-voice-native[bot]', `${PROOF_MARKER}\nproof`, 1), marker]), 'a marker after the proof is no objection')
+}
 console.log('issue-sweep ok')
 
