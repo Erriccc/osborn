@@ -197,8 +197,9 @@ export async function takeItem(repo: string, input: { number: number; runId?: nu
   try {
     const owner = repo.split('/')[0]
     let all: CommentLike[] = []
+    const readSignal = AbortSignal.timeout(TIMEOUT_MS) // one budget for the whole read, not one per page
     for (let page = 1; page <= 30; page++) {
-      const res = await fetchFn(`${GITHUB_API}/repos/${repo}/issues/${input.number}/comments?per_page=100&page=${page}`, { headers: ghHeaders(tok), signal: AbortSignal.timeout(TIMEOUT_MS) })
+      const res = await fetchFn(`${GITHUB_API}/repos/${repo}/issues/${input.number}/comments?per_page=100&page=${page}`, { headers: ghHeaders(tok), signal: readSignal })
       if (!res.ok) return { ok: false, error: `github ${res.status}` }
       const batch = await res.json()
       if (!Array.isArray(batch)) break
@@ -213,7 +214,11 @@ export async function takeItem(repo: string, input: { number: number; runId?: nu
     const c = await fetchFn(`${GITHUB_API}/repos/${repo}/issues/${input.number}/comments`, { method: 'POST', headers: { ...ghHeaders(tok), 'Content-Type': 'application/json' }, body: JSON.stringify({ body: `${TAKEN_MARKER}\n${TAKE_TEXT}` }), signal: AbortSignal.timeout(TIMEOUT_MS) })
     if (!c.ok) return { ok: false, error: `github ${c.status}` }
     commented = true
-  } catch { return { ok: false, error: 'github unavailable' } }
+  } catch {
+    // The request may have reached GitHub before our side timed out: report the take as made, so a retry is not
+    // refused as "already taken" by our own marker (a release posts its note either way).
+    commented = true
+  }
   // Once the marker is posted the take stands (so it is released later), even when the cancel below fails.
   try {
     if (input.runId) {

@@ -269,12 +269,12 @@ await t('issue-agent workflow: an owner /agent comment skips the "taken locally"
   assert.match(yml, /if \[ "\$EVENT" != issue_comment \] && taken_locally "\$NUM"; then/)
 })
 
-await t('issue-agent workflow: a dispatch start checks the marker of every issue it covers, before it returns', async () => {
+await t('issue-agent workflow: a coordinator dispatch start (attempt 2) checks the marker of each issue it covers, before it returns', async () => {
   const { readFileSync } = await import('node:fs')
   const yml = readFileSync(new URL('../../.github/workflow-proposals/issue-agent.yml', import.meta.url), 'utf8')
   const fn = yml.indexOf('taken_locally() {')
   const start = yml.indexOf('"$MODE" = start ]; then')
-  const check = yml.indexOf('if taken_locally "$n"; then')
+  const check = yml.indexOf('&& taken_locally "$n"; then')
   const startEnd = yml.indexOf('exit 0\n          fi', start)
   assert.ok(fn > 0 && fn < start, 'the check is defined before the start branch')
   assert.ok(check > start && check < startEnd, 'the start branch asks it for each issue before its own exit')
