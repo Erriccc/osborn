@@ -419,7 +419,7 @@ export function renderLedger(l, duplicates: number[][], url = `https://github.co
     ? `<details>\n<summary><b>${h} (${a.length})</b></summary>\n\n${a.join('\n')}\n\n</details>`
     : `## ${h} (${a.length})\n${a.length ? a.join('\n') : 'none'}`
   return [
-    l.staleMarker ? `${LEDGER_MARKER}\n${l.staleMarker}${l.seenMarker ? `\n${l.seenMarker}` : ''}${l.mergeMainMarker ? `\n${l.mergeMainMarker}` : ''}` : LEDGER_MARKER,
+    l.staleMarker ? `${LEDGER_MARKER}\n${l.staleMarker}${l.seenMarker ? `\n${l.seenMarker}` : ''}${l.mergeMainMarker ? `\n${l.mergeMainMarker}` : ''}${l.staleAtMarker ? `\n${l.staleAtMarker}` : ''}` : LEDGER_MARKER,
     ...(l.budget ? [l.budget] : []),
     ...(l.batch ? [l.batch] : []),
     sec('Merge now', now_),
@@ -983,7 +983,9 @@ else if (isMain) try {
     // A low installation budget pauses the stale-PR pass: no facts are read (about 4 calls per PR) and nothing is dispatched; the marker is kept.
     const paused = !!budget && lowBudget(budget)
     // The sweep runs every 5 minutes for the merge loop; the stale-PR pass keeps its hourly cap (#980): a scheduled run acts only in the hour's first window.
-    const staleDue = () => process.env.GITHUB_EVENT_NAME !== 'schedule' || new Date().getUTCMinutes() < 5
+    // Late scheduled runs cannot skip the hour: due when the last stale pass is 55+ minutes old, whatever the wall clock says.
+    const lastStale = Date.parse(readJsonMarker('stale-at', self?.body)?.at ?? '')
+    const staleDue = () => process.env.GITHUB_EVENT_NAME !== 'schedule' || !(Date.now() - lastStale < 55 * 60_000)
     const seen = readSeen(self?.body)
     const agentPrs = openPrs.filter((p) => isBot(p.user?.login) && isAgentPr(p))
     const plan = planReads({ prs: agentPrs.map((p) => ({ number: p.number, headSha: p.head?.sha, updated_at: p.updated_at })), seen })
@@ -1026,6 +1028,7 @@ else if (isMain) try {
     l.waiting = [...l.waiting, ...s.waiting].sort(byUnlock)
     l.acted = s.acted
     l.staleMarker = staleMarker(s.marker)
+    l.staleAtMarker = jsonMarker('stale-at', { at: new Date(act && staleDue() ? Date.now() : Number.isNaN(lastStale) ? 0 : lastStale).toISOString() })
     let body = renderLedger(l, r.duplicates)
     if (body.length > 65000) body = `${((cut) => cut + ((cut.match(/<details>/g) ?? []).length > (cut.match(/<\/details>/g) ?? []).length ? '\n\n</details>' : ''))(body.slice(0, 64000))}\n\n(truncated at GitHub's body limit: run \`npx tsx scripts/issue-sweep.ts --ledger\` for the full list)`
     if (!process.argv.includes('--write')) console.log(process.argv.includes('--json') ? JSON.stringify(l, null, 2) : body)
