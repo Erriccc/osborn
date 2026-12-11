@@ -91,7 +91,9 @@ def handle(event, data, skip=frozenset()):
     st = load(session)
     if event == "post-tool":
         tin = data.get("tool_input") or {}
-        agent = ALIASES.get(tin.get("subagent_type") or "", tin.get("subagent_type") or "")
+        raw = tin.get("subagent_type") or ""
+        agent = raw.removeprefix("osborn:")
+        agent = ALIASES.get(agent, agent)
         st["owed"] = [s for s in st["owed"] if s != agent]
         done = st.setdefault("done", [])
         if agent and agent not in done:
@@ -106,7 +108,7 @@ def handle(event, data, skip=frozenset()):
             for s in steps:
                 if s not in st["owed"] and s not in skip and s not in done:
                     st["owed"].append(s)
-            out = body.replace("{{agent}}", agent)
+            out = body.replace("{{agent}}", raw if raw.startswith("osborn:") else agent)
         if not st["owed"]:
             st["blocks"] = 0
         save(session, st)
@@ -117,7 +119,7 @@ def handle(event, data, skip=frozenset()):
         if st["owed"] and st["blocks"] < MAX_BLOCKS:
             st["blocks"] += 1
             save(session, st)
-            msg = prompt_text("chain-stop-gate.md").replace("{{owed}}", ", ".join(st["owed"]))
+            msg = prompt_text("chain-stop-gate.md").replace("{{owed}}", ", ".join("osborn:" + o for o in st["owed"]))
             return 2, "", msg.replace("{{block}}", str(st["blocks"])).replace("{{max}}", str(MAX_BLOCKS))
         if st.get("done"):
             st["done"] = []

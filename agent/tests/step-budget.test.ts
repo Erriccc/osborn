@@ -37,7 +37,7 @@ const dir = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'prompts'
 assert.doesNotMatch(prompt, /your 3rd tool call/)
 assert.doesNotMatch(reminder, /Call 3 max|\{\{\w+\}\}/)
 assert.match(reminder, new RegExp(`at most ${MAIN_DIRECT_CALL_CAP} direct tool calls per turn`, "i"))
-for (const a of ['researcher', 'reasoner', 'planner', 'writer', 'tester', 'steward', 'reviewer']) assert.ok(reminder.includes(`'${a}'`), `reminder names ${a}`)
+for (const a of ['researcher', 'reasoner', 'planner', 'writer', 'tester', 'steward', 'reviewer']) assert.ok(reminder.includes(`'osborn:${a}'`), `reminder names ${a}`)
 assert.doesNotMatch(reminder, /At most 3 delegations/)
 for (const p of [prompt, research]) assert.match(p, /at most 3 background delegations running at once; the writer chain keeps its own order \(writer with its tester/)
 const fallback = getDirectModeResearchPrompt(null)

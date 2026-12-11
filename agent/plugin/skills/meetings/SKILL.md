@@ -35,7 +35,7 @@ The main orchestrator agent has a **budget of 3 direct tool calls per turn**, an
 
 ```
 Task(
-  subagent_type: 'writer',
+  subagent_type: 'osborn:writer',
   run_in_background: true,   // silent — don't block voice
   description: 'update meeting-todos.md',
   prompt: '<the full instructions below: workspace path, bot ID, what to fetch/parse/write>'
