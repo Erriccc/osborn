@@ -9,7 +9,7 @@ import { FOLLOW_THROUGH_LABEL, REPO } from '../frontend/src/lib/github-issue-mir
 import { APP_BOT, BOTS, isBot, isLocalMarker, openQuestion as openQuestionFor, isNotice, decidedByDocs, answeredElsewhere, questionLine } from '../frontend/src/lib/owner-questions.js'
 import { planReads, readSeen, seenMarker, recordSeen, countCall, callsSpent, overCap, batchLine } from './batch-window.js'
 import { fromNode, readPrFacts, etagGet, fileStore, ghExec, jsonMarker, readJsonMarker } from './gh-batch.js'
-import { planReady, planMergeMain, readMergeMainMarker, mergeMainMarker, migrationClashes, planRenumber, orderAfter, MIGRATION_DIR } from './merge-loop.js'
+import { planReady, planMergeMain, readMergeMainMarker, mergeMainMarker, migrationClashes, planRenumber, orderAfter, sharedFiles, MIGRATION_DIR } from './merge-loop.js'
 import { RateLimitError, isLimitError, withBackoff, readBudget, budgetLine, lowBudget, floorBudget, MAX_STALE_DISPATCH } from './gh-limit.js'
 
 export const DAY = 864e5
@@ -103,11 +103,15 @@ export const groupComments = (all: any[]): Record<number, any[]> => {
   return out
 }
 
+/** The `#N` keyword lists, one place: what names an issue, what orders PRs, what names an epic. */
+const ISSUE_KEYS = 'fixes|closes(?: on proof)?|resolves|refs'
+const DEPENDS_KEYS = 'depends on|blocked by|based on|stacked on|builds on'
+const EPIC_KEYS = 'part of|parent|epic|child of'
 /** The issue a PR works on: its auto/<n>-* branch, else the first Fixes|Closes|Resolves|Refs|Closes on proof: #n (as agent-ci-retry, the prompt and issue-agent.yml's target job). */
 export function linkedIssue(pr: { head?: { ref?: string }; body?: string }): number | null {
   const b = branchIssue(pr.head?.ref ?? '')
   if (b) return b
-  return targets(pr.body ?? '', 'fixes|closes(?: on proof)?|resolves|refs')[0] ?? null
+  return targets(pr.body ?? '', ISSUE_KEYS)[0] ?? null
 }
 
 /** The owner's `/agent` comments: each starts a run and answers any stop. */
@@ -159,7 +163,7 @@ export function claimedItems(body: string): string[] {
 /** `<keyword> #N` targets in a PR body (comments removed): `Depends on|Blocked by|...` order PRs; `Refs`, `Fixes`... name its issue. */
 const targets = (body: string, keywords: string): number[] => [...stripComments(body).matchAll(new RegExp(`\\b(?:${keywords}):?\\s+#(\\d+)\\b`, 'gi'))].map((m) => +m[1])
 /** `Depends on|Blocked by|Based on #N` targets: the PR must merge after those. */
-const dependsOn = (body: string) => targets(body, 'depends on|blocked by|based on|stacked on|builds on')
+const dependsOn = (body: string) => targets(body, DEPENDS_KEYS)
 /** The verdict text in the PR body's "## Steward" section (the author's word, not read from the head commit). `agent` is an `auto/<n>-*` PR (`isAgentPr`); a same-repo PR on another branch, such as an owner `/agent` one, needs the verdict in its body. For an agent PR a passing agent-review check on the head counts too: it is the steward and reviewer run fresh in CI, and the issue agent need not copy its verdict into the body. */
 export const signedOff = (body: string, st?: Record<string, string> | null, agent = false): boolean =>
   /\b(CLEAN|REFACTORED|BLOCK-resolved)\b/.test(bodySection(body, 'Steward')) || (agent && st?.['agent-review'] === 'pass')
@@ -183,7 +187,7 @@ const plainLine = (p: { title: string; body?: string }, max = 140) => {
  * Order: ready (not draft, CI green, steward signed off) before still-checking before the rest; inside a group, the PR that
  * unblocks more (PRs built on it, issues it closes) first, then the oldest; a PR never precedes an open PR it depends on.
  */
-export function mergeOrder({ openPrs, items = [] as any[], comments = {} as Record<number, any[]>, checks = {} as Record<string, Record<string, string> | null>, closing = new Map<number, number[]>(), owner = OWNER, after = {} as Record<number, number[]> }: { openPrs: any[]; items?: any[]; comments?: Record<number, any[]>; checks?: Record<string, Record<string, string> | null>; closing?: Map<number, number[]>; owner?: string; after?: Record<number, number[]> }) {
+export function mergeOrder({ openPrs, items = [] as any[], comments = {} as Record<number, any[]>, checks = {} as Record<string, Record<string, string> | null>, closing = new Map<number, number[]>(), owner = OWNER, files = {} as Record<number, string[]>, mergedPrs = [] as any[], after = {} as Record<number, number[]>, closedNums = [] as number[] }: { closedNums?: number[]; openPrs: any[]; items?: any[]; comments?: Record<number, any[]>; checks?: Record<string, Record<string, string> | null>; closing?: Map<number, number[]>; owner?: string; files?: Record<number, string[]>; mergedPrs?: any[]; after?: Record<number, number[]> }) {
   const open = new Set(openPrs.map((p) => p.number))
   // A fork's branch names (its `main` too) are not this repo's: only a same-repo head can be stacked on or get a note.
   const headOf = new Map<string, number>(openPrs.filter((p) => p.head?.ref && sameRepo(p)).map((p) => [p.head.ref, p.number]))
@@ -214,7 +218,7 @@ export function mergeOrder({ openPrs, items = [] as any[], comments = {} as Reco
     const group = mark === 'ready' ? 0 : /CI red|blocked|waiting|findings/.test(mark) ? 2 : 1
     const closes = [...new Set(closing.get(p.number) ?? [])]
     return { number: p.number, title: p.title, line: plainLine(p), draft: !!p.draft, agent, ci,
-      created_at: p.created_at, mark, ready: mark === 'ready', group, blockedBy, goesAfter, closes, worksOn: issue && !closes.includes(issue) ? [issue] : [], unblocks: [] as number[] }
+      created_at: p.created_at, mark, ready: mark === 'ready', group, blockedBy, goesAfter, closes, worksOn: issue && !closes.includes(issue) ? [issue] : [], unblocks: [] as number[], related: relatedOf(p.number, { openPrs, items, files, closes, mergedPrs, closedNums }) }
   })
   const byNum = new Map(entries.map((e) => [e.number, e]))
   // PRs that wait on this one, directly or through others.
@@ -231,24 +235,28 @@ export function mergeOrder({ openPrs, items = [] as any[], comments = {} as Reco
   }
   return order.map((e, i) => ({ ...e, position: i + 1, total: order.length, why: whyHere(e, reach(e.number).size) }))
 }
-const refList = (a: number[]) => a.map((n) => `#${n}`).join(', ')
+/** `a, b and N more`: the first `max` of `a`; `total` when more exist than were passed. */
+const more = (a: string[], max = 6, total = a.length) => { const shown = a.slice(0, max); return `${shown.join(', ')}${total > shown.length ? ` and ${total - shown.length} more` : ''}` }
+const refList = (a: number[], max = Infinity, total = a.length) => more(a.map((n) => `#${n}`), max, total)
 const whyHere = (e: { ci?: string; ready: boolean; mark: string; blockedBy: number[]; goesAfter?: number[]; unblocks: number[]; closes: number[]; worksOn: number[] }, reach: number) => {
   const parts = [] as string[]
   if (e.blockedBy.length) parts.push(`merges after ${refList(e.blockedBy)}`)
   else if (e.ready) parts.push(`${e.ci === 'green' ? 'CI green' : 'no CI ran'} and steward verdict in the PR body or agent-review passed`)
   else parts.push(e.mark.replace('not ready: ', ''))
   if (e.goesAfter?.length) parts.push(`after ${refList(e.goesAfter)} (same files)`)
-  if (e.unblocks.length) parts.push(`unblocks ${refList(e.unblocks)}${reach > e.unblocks.length ? ` and ${reach - e.unblocks.length} more` : ''}`)
+  if (e.unblocks.length) parts.push(`unblocks ${refList(e.unblocks, Infinity, reach)}`)
   if (e.closes.length) parts.push(`closes ${refList(e.closes)}`)
   if (e.worksOn.length) parts.push(`works on ${refList(e.worksOn)}`)
   return parts.join('; ')
 }
 
 /** The one marker comment on an agent PR: its place in the merge order. No timestamps, so an unchanged order edits nothing. */
-const mergeNote = (e: { position: number; total: number; mark: string; why: string; blockedBy: number[]; unblocks: number[]; closes: number[]; worksOn: number[] }) => [
+const mergeNote = (e: { position: number; total: number; mark: string; why: string; blockedBy: number[]; unblocks: number[]; closes: number[]; worksOn: number[]; related?: ReturnType<typeof relatedOf>; asks?: { number: number; text: string }[] }, carried?: { pr: number; text: string }[]) => [
   MERGE_MARKER,
   `**Merge order: ${e.position} of ${e.total} open PRs. Status: ${e.mark}.**`,
   `Why here: ${e.why}.`,
+  ...(e.related ? [relatedLine(e.related, carried)] : []).filter(Boolean),
+  ...(e.asks?.length ? [asksLine(e.asks)] : []),
   'Edited in place by the backlog-ledger workflow; the full list is in the Backlog ledger issue.',
 ].join('\n\n')
 
@@ -256,9 +264,12 @@ const mergeNote = (e: { position: number; total: number; mark: string; why: stri
 export function planNotes(order: any[], comments: Record<number, any[]>) {
   const plan = [] as { pr: number; action: 'create' | 'update'; id?: number; body: string }[]
   for (const e of order.filter((x) => x.agent)) {
-    const body = mergeNote(e)
     const prior = (comments[e.number] ?? []).filter((c) => isBot(c.user?.login) && String(c.body ?? '').includes(MERGE_MARKER))
       .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))[0]
+    // A PR whose file list was not read says nothing about shared files: the note keeps its old "same files" entry for it, the rest is rebuilt.
+    const old = e.related?.unread?.length ? /^Related: .*?same files as .*$/m.exec(String(prior?.body))?.[0].replace(/^.*?same files as /, '') ?? '' : ''
+    const kept = [...old.matchAll(/`#(\d+)` \((?:`[^`]*`|, | and \d+ more)*\)/g)].map((m) => ({ pr: +m[1], text: m[0] })).filter((x) => e.related.unread.includes(x.pr) && !e.related.sameFiles.some((y) => y.pr === x.pr))
+    const body = mergeNote(e, kept)
     if (!prior) plan.push({ pr: e.number, action: 'create', body })
     else if (prior.body !== body) plan.push({ pr: e.number, action: 'update', id: prior.id, body })
   }
@@ -302,13 +313,52 @@ export function overlappingPrs(openPrs: any[], threshold = 0.5): number[][] {
 export const closeNow = (close: any[] = [], leftovers: any[] = [], order: any[] = []) =>
   close.filter((c) => !leftovers.some((x) => x.number === c.number) && !order.some((e) => [...e.closes, ...e.worksOn].includes(c.number)))
 
+// ---- Related (#783): derived each run from #N links, closing references, branch names and shared changed files; nothing stored. ----
+const RELATED_KEYS = `${ISSUE_KEYS}|${EPIC_KEYS}|found while working on`
+/** The epic an issue or PR belongs to: `Part of|Parent|Epic|Child of #E` in its body. */
+export const epicOf = (x: { body?: string } | undefined): number | null => targets(x?.body ?? '', EPIC_KEYS)[0] ?? null
+/** Open same-repo PRs on epic `e`, except `skip`. */
+const prsOnEpic = (e: number, openPrs: any[], items: any[], skip = -1) => openPrs.filter((q) => q.number !== skip && sameRepo(q) && prEpic(q, items) === e)
+/** A PR's epic: its own body, else its issue's. */
+const prEpic = (p: any, items: any[]) => { const i = linkedIssue(p); return epicOf(p) ?? (i ? epicOf(items.find((x) => x.number === i)) : null) }
+/** Every PR number known: open, merged and closed (a number in a link that is one of these is a PR, not an issue). */
+const prNumbers = (openPrs: any[], mergedPrs: any[], closedNums: number[]) => new Set([...openPrs, ...mergedPrs].map((x) => x.number).concat(closedNums))
+/** What a PR is connected to: issues it names or closes, its epic, open sibling PRs on the same epic or issue, open PRs changing the same files. `files`: {[pr]: changed paths}. */
+export function relatedOf(n: number, { openPrs = [] as any[], items = [] as any[], files = {} as Record<number, string[]>, closes = [] as number[], mergedPrs = [] as any[], closedNums = [] as number[] }) {
+  const p = openPrs.find((x) => x.number === n)
+  if (!p) return { issues: [], epic: null, siblings: [], sameFiles: [], unread: [] as number[] }
+  const prNums = prNumbers(openPrs, mergedPrs, closedNums)
+  const issue = linkedIssue(p), epic = prEpic(p, items)
+  const issues = [...new Set([...targets(p.body ?? '', RELATED_KEYS), ...(issue ? [issue] : []), ...closes])].filter((x) => x !== n && x !== epic && !prNums.has(x)).sort((a, b) => a - b)
+  const others = openPrs.filter((q) => q.number !== n && sameRepo(q))
+  const onEpic = new Set(epic ? prsOnEpic(epic, openPrs, items, n).map((q) => q.number) : [])
+  const siblings = others.filter((q) => onEpic.has(q.number) || (!!issue && linkedIssue(q) === issue)).map((q) => q.number).sort((a, b) => a - b)
+  const sameFiles = others.map((q) => ({ pr: q.number, files: sharedFiles(files[n] ?? [], files[q.number] ?? []).sort() })).filter((x) => x.files.length).sort((a, b) => a.pr - b.pr)
+  // PRs whose shared files are unknown: every other PR when this one's list is unread, else only those whose own list is.
+  const unread = others.filter((q) => !files[n] || !files[q.number]).map((q) => q.number).sort((a, b) => a - b)
+  return { issues, epic, siblings, sameFiles, unread }
+}
+/** One line for the merge-order note; '' when the PR is connected to nothing. */
+export function relatedLine(r: ReturnType<typeof relatedOf>, carried: { pr: number; text: string }[] = []): string {
+  const same = [...r.sameFiles.map((x) => ({ pr: x.pr, text: `\`#${x.pr}\` (${more(x.files.map((f) => `\`${f}\``), 2)})` })), ...carried].sort((a, b) => a.pr - b.pr)
+  const parts = [
+    r.issues.length ? `issues ${more(r.issues.map((x) => `#${x}`))}` : '',
+    r.epic ? `epic #${r.epic}` : '',
+    r.siblings.length ? `sibling PRs ${more(r.siblings.map((x) => `\`#${x}\``))}` : '',
+    same.length ? `same files as ${more(same.map((x) => x.text), 4)}` : '',
+  ].filter(Boolean)
+  return parts.length ? `Related: ${parts.join('; ')}.` : ''
+}
+/** Open owner questions on the issues a PR is related to (#783): quoted in one line each; an answered one is already retired from the waiting rows, so it never shows. */
+const asksLine = (a: { number: number; text: string }[]) => `Open on issues: ${more(a.map((x) => `#${x.number}${x.text ? ` "${x.text}"` : ' (needs:founder)'}`), 3)}.`
+
 /**
  * items: open issues AND PRs (the issues API shape: number, title, created_at, labels, pull_request?);
  * openPrs: open PRs {number,title,body,draft,created_at,head,base}; mergedPrs: {number,title,body,merged_at};
  * comments: {[number]: [{user:{login},body,created_at}]}; checks: {[head sha]: checkStates}.
  * Waiting on you: openQuestion(), plus `needs:founder`.
  */
-export function ledger({ items, openPrs = [] as any[], mergedPrs = [] as any[], comments = {} as Record<number, any[]>, checks = {} as Record<string, Record<string, string> | null>, closing = new Map<number, number[]>(), owner = OWNER, skip = [] as number[], decided = new Set<number>(), after = {} as Record<number, number[]> }) {
+export function ledger({ items, openPrs = [] as any[], mergedPrs = [] as any[], comments = {} as Record<number, any[]>, checks = {} as Record<string, Record<string, string> | null>, closing = new Map<number, number[]>(), owner = OWNER, skip = [] as number[], decided = new Set<number>(), files = {} as Record<number, string[]>, after = {} as Record<number, number[]>, closedNums = [] as number[] }) {
   const own = new Set(skip)
   const live = items.filter((i) => !own.has(i.number))
   const waiting = []
@@ -324,15 +374,25 @@ export function ledger({ items, openPrs = [] as any[], mergedPrs = [] as any[], 
     if (!open && !founder) continue
     const line = open ? questionLine(q) : ''
     const openPr = i.pull_request ? openPrs.find((p) => p.number === i.number) : null
-    const row = { number: i.number, title: openPr ? plainLine(openPr) : i.title, pr: !!i.pull_request, since: open ? q.created_at : i.created_at, question: line.trim() ? quote(line) : null, needsFounder: founder }
+    const row = { number: i.number, title: openPr ? plainLine(openPr) : i.title, pr: !!i.pull_request, since: open ? q.created_at : i.created_at, question: line.trim() ? quote(line) : null, ask: line.trim() ? quote(line, 120).replace(/"/g, "'") : '', needsFounder: founder }
     if (open && isNotice(q) && !founder) { notices.push(row); continue }
     waiting.push(row)
   }
   const bySince = (a, b) => Date.parse(a.since) - Date.parse(b.since)
   notices.sort(bySince)
-  const order = mergeOrder({ openPrs, items, comments, checks, closing, owner, after })
-  for (const w of waiting) { w.kind = askKind(w); w.unlocks = unlocksOf(w.number, { order, openPrs, items: live }) }
+  const order = mergeOrder({ openPrs, items, comments, checks, closing, owner, files, mergedPrs, after, closedNums })
+  for (const w of waiting) {
+    w.kind = askKind(w); w.unlocks = unlocksOf(w.number, { order, openPrs, items: live })
+    // Group by epic (#783): the issue's own `Part of #E`, and the other open PRs on that epic beside what the answer unlocks.
+    const item = live.find((x) => x.number === w.number)
+    w.epic = epicOf(item) ?? null
+    w.epicTitle = w.epic ? (items.find((x) => x.number === w.epic)?.title ?? '') : ''
+    w.sameEpic = w.epic ? prsOnEpic(w.epic, openPrs, items, w.number).filter((p) => !w.unlocks.prs.includes(p.number)).map((p) => p.number).sort((a, b) => a - b) : []
+  }
   waiting.sort(byUnlock)
+  // Two-way (#783): the PR's note carries the open questions on its related issues (built from the rows above, no extra reads); the issue's row carries each PR's status (renderLedger).
+  const askOn = new Map<number, string>(waiting.filter((w) => !w.pr).map((w) => [w.number, w.ask]))
+  for (const e of order) e.asks = [...new Set([...e.related.issues, ...(e.related.epic ? [e.related.epic] : [])])].filter((x) => askOn.has(x)).map((x) => ({ number: x, text: askOn.get(x)! }))
   const inPr = new Map<number, number>()
   for (const p of openPrs) { const n = linkedIssue(p); if (n && !inPr.has(n)) inPr.set(n, p.number) }
   const openIssues = new Map<number, any>(live.filter((i) => !i.pull_request).map((i) => [i.number, i]))
@@ -353,13 +413,26 @@ export function renderLedger(l, duplicates: number[][], url = `https://github.co
   const link = (n: number, pr = false) => `[#${n}](${url}/${pr ? 'pull' : 'issues'}/${n})`
   const t = (s: string) => quote(s, 200)
   const merge = (l.order ?? []).map((e) => `${e.position}. ${link(e.number, true)} ${t(e.line)}: **${e.mark}**${e.draft && !e.mark.includes('draft') ? ' (draft)' : ''}.\n   Why here: ${e.why}.`)
+  const st = new Map<number, string>((l.order ?? []).map((e) => [e.number, e.mark]))
+  const prLink = (x: number) => `${link(x, true)}${st.has(x) ? ` (${st.get(x)})` : ''}`
   const unlock = (w) => {
     const u = w.unlocks, n = (u?.prs.length ?? 0) + (u?.issues.length ?? 0)
-    return n ? `\n  Unlocks ${n}: ${[...u.prs.map((x) => link(x, true)), ...u.issues.map((x) => link(x))].join(', ')}` : ''
+    return n ? `\n  Unlocks ${n}: ${[...u.prs.map(prLink), ...u.issues.map((x) => link(x))].join(', ')}` : ''
   }
-  const row = (w) => `- ${link(w.number, w.pr)} ${t(w.title)}: **waiting on you** (since ${w.since.slice(0, 10)}${w.needsFounder ? ', needs:founder' : ''})${w.question ? `\n  > ${w.question}` : ''}${w.note ? `\n  > ${quote(w.note)}` : ''}${unlock(w)}`
-  const waiting = l.waiting.filter((w) => w.kind !== 'physical').map(row)
-  const physical = l.waiting.filter((w) => w.kind === 'physical').map(row)
+  const row = (w) => `- ${link(w.number, w.pr)} ${t(w.title)}: **waiting on you** (since ${w.since.slice(0, 10)}${w.needsFounder ? ', needs:founder' : ''})${w.question ? `\n  > ${w.question}` : ''}${w.note ? `\n  > ${quote(w.note)}` : ''}${unlock(w)}${w.sameEpic?.length ? `\n  Same epic, open PRs: ${w.sameEpic.map(prLink).join(', ')}` : ''}`
+  // One epic's rows sit together under its name (at the place of its first row), so one answer shows everything it unblocks.
+  const byEpic = (ws: any[]) => {
+    const seen = new Set<number>()
+    return ws.flatMap((w) => {
+      if (!w.epic) return [row(w)]
+      if (seen.has(w.epic)) return []
+      seen.add(w.epic)
+      const g = ws.filter((x) => x.epic === w.epic)
+      return [`**Epic ${link(w.epic)}${w.epicTitle ? ` ${t(w.epicTitle)}` : ''}** (${g.length} waiting)\n${g.map(row).join('\n')}`]
+    })
+  }
+  const waiting = byEpic(l.waiting.filter((w) => w.kind !== 'physical'))
+  const physical = byEpic(l.waiting.filter((w) => w.kind === 'physical'))
   const now_ = (l.mergeNow ?? []).map((e) => `- ${link(e.number, true)} ${t(e.line)}${e.unblocks.length ? ` (unblocks ${refList(e.unblocks)})` : ''}`)
   const closeNowRows = (l.closeNow ?? []).map((c) => `- ${link(c.number)} ${t(c.title)}: ${[...c.prs.map((p) => `${p.how} in ${link(p.pr, true)}`), ...(c.proof ? ['proof posted'] : []), 'no unchecked leftovers, no open PR on it'].join(', ')}`)
   const overlaps = (l.overlaps ?? []).map((g) => `- ${g.map((n) => link(n, true)).join(' ')}: one piece of work, pick one or merge them in order`)
@@ -369,12 +442,12 @@ export function renderLedger(l, duplicates: number[][], url = `https://github.co
   const acted = (l.acted ?? []).map((a) => `- ${link(a.number, true)} ${t(a.title)}: ${verb[a.action] ?? a.action} (${quote(a.sig)})`)
   // A PR the sweep would restart but did not, because the installation's API budget is low or this run's dispatch cap was used: its own state, not stalled.
   const limited = (l.rateLimited ?? []).map((a) => `- ${link(a.number, true)} ${t(a.title)}: **deferred** (this run's cap of ${MAX_STALE_DISPATCH} restarts was used; ${verb[a.action] ?? a.action} next run, ${quote(a.sig)})`)
-  const left = l.leftovers.map((x) => `### ${link(x.number)} ${t(x.title)}\n${x.openPr ? `**blocked by ${link(x.openPr, true)}** (open PR)` : '**no open PR**: comment `/agent` on the issue to continue'}. Merged with Refs: ${x.prs.map((n) => link(n, true)).join(', ')}\n${x.items.map((s) => `- [ ] ${s}`).join('\n')}`)
+  const left = l.leftovers.map((x) => `### ${link(x.number)} ${t(x.title)}\n${x.openPr ? `**blocked by ${link(x.openPr, true)}** (open PR${st.has(x.openPr) ? `, ${st.get(x.openPr)}` : ''})` : '**no open PR**: comment `/agent` on the issue to continue'}. Merged with Refs: ${x.prs.map((n) => link(n, true)).join(', ')}\n${x.items.map((s) => `- [ ] ${s}`).join('\n')}`)
   const dupes = duplicates.map((g) => `- ${g.map((n) => link(n)).join(' ')}`)
   // A long section folds so the issue reads on a phone; the count stays in its header.
-  const sec = (h: string, a: string[]) => a.length > 3
-    ? `<details>\n<summary><b>${h} (${a.length})</b></summary>\n\n${a.join('\n')}\n\n</details>`
-    : `## ${h} (${a.length})\n${a.length ? a.join('\n') : 'none'}`
+  const sec = (h: string, a: string[], n = a.length) => n > 3
+    ? `<details>\n<summary><b>${h} (${n})</b></summary>\n\n${a.join('\n')}\n\n</details>`
+    : `## ${h} (${n})\n${a.length ? a.join('\n') : 'none'}`
   return [
     l.staleMarker ? `${LEDGER_MARKER}\n${l.staleMarker}${l.seenMarker ? `\n${l.seenMarker}` : ''}${l.mergeMainMarker ? `\n${l.mergeMainMarker}` : ''}` : LEDGER_MARKER,
     ...(l.budget ? [l.budget] : []),
@@ -382,8 +455,8 @@ export function renderLedger(l, duplicates: number[][], url = `https://github.co
     sec('Merge now', now_),
     `## Merge next (${merge.length})`,
     ...(merge.length ? ['In the order to merge them (ready ones first, then those that unblock the most):', merge.join('\n')] : ['none']),
-    sec('Needs you physically', physical),
-    sec('Waiting on you', waiting),
+    sec('Needs you physically', physical, l.waiting.filter((w) => w.kind === 'physical').length),
+    sec('Waiting on you', waiting, l.waiting.filter((w) => w.kind !== 'physical').length),
     sec('Workflow notices', notices),
     sec('Close now', closeNowRows),
     sec('Close?', close),
@@ -858,6 +931,8 @@ export const ghSend = (method: string, path: string, body: object) => withBackof
   JSON.parse(execFileSync('gh', ['api', '-X', method, path, '--input', '-'], { input: JSON.stringify(body), encoding: 'utf8', maxBuffer: 1 << 26 }))))
 
 const isMain = process.argv[1] === fileURLToPath(import.meta.url)
+/** The open issues, open PRs and newest 100 closed PRs every run reads. */
+const readLists = () => ({ items: gh(`repos/${REPO}/issues?state=open&per_page=100`) as any[], openPrs: gh(`repos/${REPO}/pulls?state=open&per_page=100`) as any[], closedPrs: gh(`repos/${REPO}/pulls?state=closed&per_page=100`) as any[] })
 /** A decision that hit a rate limit (after waiting for the reset) answers "limited <reset time>": never "stop", so no stop notice is posted and no try is spent. */
 const decide = (f: (argv: string[]) => string, argv: string[]) => { try { return f(argv) } catch (e) { if (isLimitError(e)) return `limited ${e instanceof RateLimitError ? new Date(e.resetAt).toISOString() : 'at an unknown time'}`; throw e } }
 if (isMain && process.argv.includes('--continue')) console.log(decide(continueCli, process.argv))
@@ -867,11 +942,9 @@ else if (isMain) try {
   // Almost no budget left: skip the whole pass (a read now would only fail and burn what the running workers need).
   if (budget && floorBudget(budget) && process.argv.includes('--ledger')) { console.log(`${budgetLine(budget, true)}; the ledger pass is skipped until then.`); process.exit(0) }
   const config = readConfig()
-  const items = gh(`repos/${REPO}/issues?state=open&per_page=100`)
+  const { items, openPrs, closedPrs } = readLists()
   const issues = items.filter((i) => !i.pull_request)
-  const closedPrs = gh(`repos/${REPO}/pulls?state=closed&per_page=100`)
   const prs = closedPrs.filter((p) => p.merged_at)
-  const openPrs = gh(`repos/${REPO}/pulls?state=open&per_page=100`)
   // A branch whose PR is closed or merged is no longer a claim (the repo does not delete branches on merge); sweep() applies it.
   const closedRefs = closedPrs.map((p) => p.head?.ref)
   const branches = gh(`repos/${REPO}/branches?per_page=100`).map((b) => b.name)
@@ -900,18 +973,23 @@ else if (isMain) try {
       checks[p.head?.sha] = g && g.headSha === p.head?.sha ? checkStates(g.checkRuns, g.statuses) : headStates(p.head?.sha)
     }
     const docs = (() => { try { return readdirSync(new URL('../docs/design/', import.meta.url)).filter((f) => f.endsWith('.md')) } catch { return [] } })().map((f) => readFileSync(new URL(`../docs/design/${f}`, import.meta.url), 'utf8'))
-    // The files each open PR touches (one call per PR, skipped past the call cap): shared files order PRs, new migrations are checked for number clashes.
-    const files: Record<number, string[]> = {}
-    for (const p of openPrs) if (sameRepo(p) && !overCap()) files[p.number] = tryGh(() => gh(`repos/${REPO}/pulls/${p.number}/files?per_page=100`).map((f) => String(f.filename)), [])
-    const created = Object.fromEntries(openPrs.map((p) => [p.number, p.created_at]))
-    const l: any = ledger({ items, openPrs, mergedPrs: prs, comments, checks, closing: closingRefs('OPEN'), skip, decided: decidedByDocs(docs), after: orderAfter(files, created) })
+    // Changed paths of each open PR (a list cut at 100 files is partial but used), for "same files" in the merge-order note and the merge order: from the GraphQL batch above; a PR it missed is read over REST unless the budget is low. An unread list is left out (the note keeps its old entry for that PR).
+    const paused = !!budget && lowBudget(budget)
+    const allFiles: Record<number, string[]> = {}
+    for (const p of openPrs) if (sameRepo(p)) {
+      const gf = facts?.get(p.number)
+      const g = gf?.files
+      const fs = g ?? (facts?.has(p.number) || paused || overCap() ? null : tryGh(() => gh(`repos/${REPO}/pulls/${p.number}/files?per_page=100`), null)?.map((f) => f.filename))
+      if (!fs) continue
+      allFiles[p.number] = fs
+    }
+    const l: any = ledger({ items, openPrs, mergedPrs: prs, comments, checks, closing: closingRefs('OPEN'), skip, decided: decidedByDocs(docs), files: allFiles, closedNums: closedPrs.map((p) => p.number), after: orderAfter(allFiles,Object.fromEntries(openPrs.map((p) => [p.number, p.created_at]))) })
     const closing = closingRefs()
     l.close = linkedByMergedPrs(items.filter((i) => !skip.includes(i.number)), prs.map((p) => ({ number: p.number, body: p.body, closing: closing.get(p.number) ?? [] })), comments)
     l.mergeNow = mergeNow(l.order)
     l.closeNow = closeNow(l.close, l.leftovers, l.order)
     // --act only on the hourly or manual run; a merge-triggered run keeps the marker and dispatches nothing.
     // A low installation budget pauses the stale-PR pass: no facts are read (about 4 calls per PR) and nothing is dispatched; the marker is kept.
-    const paused = !!budget && lowBudget(budget)
     const seen = readSeen(self?.body)
     const agentPrs = openPrs.filter((p) => isBot(p.user?.login) && isAgentPr(p))
     const plan = planReads({ prs: agentPrs.map((p) => ({ number: p.number, headSha: p.head?.sha, updated_at: p.updated_at })), seen })
@@ -931,7 +1009,7 @@ else if (isMain) try {
     const mergeMain = planMergeMain({ prs: openPrs.filter((p) => isBot(p.user?.login) && isAgentPr(p)).map((p) => ({ number: p.number, agent: true, headSha: p.head?.sha, conflict: byPr.get(p.number)?.conflict ?? null, busy: false })),
       order: l.order.map((e) => e.number), mainSha, marker: mm, skip: new Set(s.actions.map((a) => a.pr)), act })
     const mainNumbers = tryGh(() => ghOne(`repos/${REPO}/contents/${MIGRATION_DIR}`), [] as any[]).map((f: any) => +String(f.name).split('_')[0]).filter(Number.isInteger)
-    const added = Object.fromEntries(Object.entries(files).map(([n, fs]) => [n, fs.filter((f) => f.startsWith(MIGRATION_DIR))]).filter(([, fs]) => (fs as string[]).length))
+    const added = Object.fromEntries(Object.entries(allFiles).map(([n, fs]) => [n, fs.filter((f) => f.startsWith(MIGRATION_DIR))]).filter(([, fs]) => (fs as string[]).length))
     // A migration already on main is not a clash with itself: only files a PR adds count, and main's own are the taken set.
     const clashes = migrationClashes({ files: added as Record<number, string[]>, mainNumbers, order: l.order.map((e) => e.number) })
     const renumber = planRenumber({ clashes: act ? clashes : [], heads: Object.fromEntries(openPrs.map((p) => [p.number, p.head?.sha])), marker: mergeMain.marker })
