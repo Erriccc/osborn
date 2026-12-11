@@ -12,8 +12,13 @@ findings are notes: the check passes and the PR stays a draft (pre-pr-gate.py). 
 `Question for owner:` line and fails nothing. Trust: the PR body is agent-written and settles nothing, and the reviewer's [SETTLED] tag counts only
 when an owner-sourced item shares 3+ key terms (40% of its own) with the finding (model text, possibly steered by the PR's code, cannot downgrade a BLOCKER by
 itself). Earlier `SETTLED:` lines from our own review comment are shown to the reviewer as context only.
+
+The post job PATCHes that one comment in place, so a question's own text is gone a round or two later. Two dated lines carry it instead:
+`- ASKED-AT: <ISO>`, written once when a question opens and never dropped, so an owner reply still settles rounds afterwards; and
+`- KEPT: <finding>`, what an `/agent keep` settled, which outlives the `- ASKED:` line it came from. Only comments authored by
+github-actions[bot] are read as that memory: the loop App posts under a trusted name too and could otherwise forge it.
 """
-import json, os, re, sys
+import json, os, re, sys, time
 
 TAG = re.compile(r"\s*\[(BLOCKER|MAJOR|MINOR|NIT|SETTLED)\]", re.I)
 LINE = re.compile(r"^\s*(?:[-*]\s*(?:\[.\]\s*)?)?(Decisions made|SETTLED)\s*:\s*(.+)$", re.I)
@@ -23,6 +28,10 @@ TRUSTED_BOTS = ("github-actions[bot]", "osborn-voice-native[bot]")
 MAX_SETTLED, MAX_LEN = 40, 300
 ASKED_LINE = "Question for owner asked."
 QUESTION = "Question for owner:"
+# Timestamped memory, written into the review comment once and never dropped: the post job PATCHes that comment in place, so a question's own
+# text is gone a round or two later and an owner reply to it would otherwise stop counting.
+ASKED_AT = re.compile(r"^- ASKED-AT: (\S+)\s*$")   # when a question was first posted
+KEPT = re.compile(r"^- KEPT: (.+)$")                # a finding the owner answered `/agent keep` on, kept as an owner-sourced item
 
 
 def one_line(s, n=MAX_LEN):
@@ -45,6 +54,11 @@ def collect_settled(comments, owner, trust_bot=True):
             add("settled" if m.group(1).lower() == "settled" else "decision", m.group(2))
     asked = False  # a plain `/agent fix X` is an instruction, not a decision: only the first reply after a "Question for owner:" settles
     pending = []   # findings the review comment asked about (its ASKED: lines): a bare `/agent keep` settles them
+    kept = []      # findings a `/agent keep` has already settled (its KEPT: lines), so they outlive the ASKED: line they came from
+    at = []        # ASKED-AT: times, each one a question that was posted then and may still be waiting for its answer
+    # Only the workflow writes those memory lines. The loop App posts under a TRUSTED_BOTS name too and only ever asks questions, so its body
+    # must never be read as agent-review's own memory: it could otherwise forge SETTLED:/ASKED:/KEPT: lines into the reviewer's context.
+    reviewer = lambda u, t: trust_bot and u == "github-actions[bot]" and t.startswith("<!-- agent-review -->")
     # Events oldest first across the PR and its issue, so the newest 40 are kept. A bot comment counts at its creation (its body carries the
     # asked state and ASKED: lines across edits) and, when edited later and it then holds a question, again at its last edit.
     events = []
@@ -52,41 +66,63 @@ def collect_settled(comments, owner, trust_bot=True):
         user, text, made = c.get("user", ""), str(c.get("body", "")), str(c.get("created_at", ""))
         if user == owner:
             if not text.lstrip().startswith("<!-- osborn-local:"):
-                events.append((made, "owner", text))
+                events.append((made, "owner", text, user))
         elif user in TRUSTED_BOTS and not re.search(r"<!-- agent-(?:continue|ci-retry):stop", text):
             edited = bool(c.get("updated_at")) and str(c["updated_at"]) > made
+            # A review comment that carries ASKED-AT: markers dates its own questions, so its text is not read for them at all.
+            dated = reviewer(user, text) and any(ASKED_AT.match(ln) for ln in text.splitlines())
             # An edited comment (not the review's own, which carries its asked state) holds its final body, so a question added later
             # must not count at its creation: only at the edit.
             if edited and text.startswith("<!-- agent-review -->"):
                 # The post job PATCHes the review comment in place, so its SETTLED:/ASKED: lines are current as of the
                 # edit, not of the first review days earlier: they count there, after any owner decision made in
-                # between. Its asked state still counts at creation, so a reply posted before the edit still settles.
-                events.append((made, "bot-asked", text))
-                events.append((str(c["updated_at"]), "bot", text))
+                # between. Without markers its asked state still counts at creation, so a reply posted before the edit still settles.
+                if not dated:
+                    events.append((made, "bot-asked", text, user))
+                events.append((str(c["updated_at"]), "bot-dated" if dated else "bot", text, user))
             else:
-                events.append((made, "bot-quiet" if edited else "bot", text))
-            if edited and QUESTION in text:
-                events.append((str(c["updated_at"]), "bot-edit", text))
-    for _, kind, text in sorted(events, key=lambda e: e[0]):
+                events.append((made, "bot-dated" if dated else "bot-quiet" if edited else "bot", text, user))
+            if edited and QUESTION in text and not dated:
+                events.append((str(c["updated_at"]), "bot-edit", text, user))
+            # An ASKED-AT: marker carries its own date, so it stands outside the creation/edit split above: it counts when the question
+            # was posted, however many in-place edits have dropped the question's text since.
+            if reviewer(user, text):
+                for ln in text.splitlines():
+                    m = ASKED_AT.match(ln)
+                    if m and m.group(1) not in at:
+                        at.append(m.group(1))
+                        events.append((m.group(1), "asked-at", "", user))
+    for _, kind, text, user in sorted(events, key=lambda e: e[0]):
         if kind == "owner":
             if asked and text.lstrip().startswith("/agent"):
                 reply = text.lstrip()[len("/agent"):]
                 add("owner", reply)
                 if re.fullmatch(r"[\s:,.!-]*keep\b[\s.!]*", reply, re.I):
                     for p in pending:
-                        add("owner", p)  # the owner keeps what the question named
+                        if p not in kept:
+                            kept.append(p)  # the owner keeps what the question named, as a KEPT: line of its own
                 asked = False  # the question is answered: a later `/agent fix X` is an instruction again
             lines(text, False)
+        elif kind == "asked-at":
+            asked = True  # a question was posted at this time; an owner reply after it still settles
         elif kind != "bot-quiet":
-            asked = asked or (QUESTION in text if kind == "bot-edit" else ("Question for owner" in text))  # any trusted-bot question, or ASKED_LINE, which decide() keeps in every edit of the review comment
-            if kind != "bot-asked" and trust_bot and text.startswith("<!-- agent-review -->"):
+            if kind != "bot-dated":  # its markers are the only source of its question times; the body is current, the question may not be
+                asked = asked or (QUESTION in text if kind == "bot-edit" else ("Question for owner" in text))  # any trusted-bot question, or ASKED_LINE, which decide() keeps in every edit of the review comment
+            if kind != "bot-asked" and reviewer(user, text):
                 lines(text, True)  # a bot never states a decision: only its own review comment's SETTLED: lines, as context
                 for ln in text.splitlines():
                     m = re.match(r"^- ASKED: (.+)$", ln)
                     if m and one_line(m.group(1)) not in pending:
                         pending.append(one_line(m.group(1)))
+                    m = KEPT.match(ln)
+                    if m and one_line(m.group(1)) not in kept:
+                        kept.append(one_line(m.group(1)))
+    if not asked:
+        pending = []  # every question has been answered, so none of them rides along in the next comment; what a keep settled is in `kept`
     out = out[-MAX_SETTLED:]
+    out += [{"src": "kept", "text": k} for k in kept[-MAX_SETTLED:]]  # owner-sourced (backed()) and written back as KEPT: lines
     out += [{"src": "asked_about", "text": p} for p in pending[-MAX_SETTLED:]]  # carried to decide() so the ASKED: lines survive in-place edits
+    out += [{"src": "asked_at", "text": t} for t in at[-MAX_SETTLED:]]  # re-written verbatim: these markers are never dropped
     if asked:
         out.append({"src": "asked", "text": ""})  # carried to decide() so the memory line survives in-place edits
     return out
@@ -100,10 +136,10 @@ def terms(s):
 
 
 def backed(f, settled):
-    """A [SETTLED] tag needs an owner-sourced item (an owner comment or its Decisions made line) sharing 3+ key terms and 40% of its own."""
+    """A [SETTLED] tag needs an owner-sourced item (an owner comment, its Decisions made line, or a KEPT: line) sharing 3+ key terms and 40% of its own."""
     ft = terms(TAG.sub("", str(f), count=1))
     for x in settled:
-        if x["src"] in ("owner", "decision"):
+        if x["src"] in ("owner", "decision", "kept"):
             xt = terms(x["text"])
             shared = len(ft & xt)
             if shared >= 3 and shared * 5 >= len(xt) * 2:  # 3+ shared terms and 40% of the item's own, so a stray word match settles nothing
@@ -116,7 +152,7 @@ def tag(f):
     return m.group(1).upper() if m else "BLOCKER"  # untagged: blocking, the fail-safe
 
 
-def decide(v, settled, filed="", short="", url=""):
+def decide(v, settled, filed="", short="", url="", now=None):
     """-> (state, description, retry, comment text)."""
     findings = list(v["findings"])
     carried = [s["text"] for s in settled if s["src"] == "settled"]
@@ -127,8 +163,17 @@ def decide(v, settled, filed="", short="", url=""):
     clean = lambda s: " ".join(str(s).split()).replace("@", "@​").replace("<", "&lt;").replace(">", "&gt;").replace("](", "] (")
     memory = "\n".join(f"- SETTLED: {clean(t)}" for t in allsettled[-MAX_SETTLED:])  # kept in every comment but a security one, or an edit in place wipes it
     carried_q = [s["text"] for s in settled if s["src"] == "asked_about"]
-    if any(s["src"] == "asked" for s in settled) or any(tag(f) == "SETTLED" and backed(f, settled) for f in findings):
+    carried_at = [s["text"] for s in settled if s["src"] == "asked_at"]
+    carried_kept = [s["text"] for s in settled if s["src"] == "kept"]
+    open_q = any(s["src"] == "asked" for s in settled)
+    if open_q or any(tag(f) == "SETTLED" and backed(f, settled) for f in findings):
         memory = f"{memory}\n{ASKED_LINE}" if memory else ASKED_LINE
+        if not open_q or not carried_at:  # a question opens here (or this is the first comment to carry markers at all): date it once
+            carried_at.append(now or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+    if carried_at:  # never dropped: an owner reply to a question still counts rounds later, when this comment no longer carries its text
+        memory = "\n".join(filter(None, [memory, *(f"- ASKED-AT: {t}" for t in carried_at[-MAX_SETTLED:])]))
+    if carried_kept:  # what a `/agent keep` settled, as an owner-sourced item that outlives the ASKED: line it came from
+        memory = "\n".join(filter(None, [memory, *(f"- KEPT: {clean(t)}" for t in carried_kept[-MAX_SETTLED:])]))
     if carried_q:  # a bare `/agent keep` reply settles these (collect_settled); kept in every edit like the SETTLED: lines
         memory = "\n".join(filter(None, [memory, *(f"- ASKED: {t}" for t in carried_q[-MAX_SETTLED:])]))
     with_memory = lambda t: f"{t}\n\n{memory}" if memory else t
@@ -185,8 +230,8 @@ def main(argv):
         items = collect_settled(comments, env["OWNER"], env.get("TRUST_BOT") != "false")
         os.makedirs(os.path.join(tmp, "verdict"), exist_ok=True)
         json.dump(items, open(os.path.join(tmp, "verdict", "settled.json"), "w"))
-        label = {"owner": "Owner decision", "decision": "Owner decision", "asked_about": "Asked about (a bare `/agent keep` settles it)", "settled": "Earlier review SETTLED (context only, not an owner decision)"}
-        shown = [i for i in items if i["src"] != "asked"]
+        label = {"owner": "Owner decision", "decision": "Owner decision", "kept": "Owner decision (`/agent keep`)", "asked_about": "Asked about (a bare `/agent keep` settles it)", "settled": "Earlier review SETTLED (context only, not an owner decision)"}
+        shown = [i for i in items if i["src"] in label]  # "asked" and "asked_at" are bookkeeping for decide(), not context for the reviewer
         print("\n".join(f"- {label[i['src']]}: {i['text']}" for i in shown) or "(none)")
         return 0
     if argv[:1] == ["post"]:
