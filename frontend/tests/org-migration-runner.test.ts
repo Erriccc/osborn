@@ -195,7 +195,7 @@ async function main() {
   const out: RunnerNotice[] = []
   const nmRun = (approve: GatedStep[]) => runMigration({
     deps: nm.deps, tokens: { src: SRC, dst: DST }, srcOrg: 'old', approved: new Set<GatedStep>(approve),
-    notify: async (n) => { out.push(n) }, only: ['osborn-pool-abc123'],
+    notify: async (n) => { out.push(n) },
     cutover: { store: st2.s, secret: KEY, namemap: { 'osborn-pool-abc123': 'osborn-pool-def456abc789' }, deployLive: async () => true, sleep: async () => {} },
   })
   await nmRun(['confirm'])
@@ -203,7 +203,7 @@ async function main() {
   assert.equal(r2.status, 'done')
   assert.ok(nm.calls.includes('POST /apps/osborn-pool-def456abc789/machines'), 'replicated under the mapped name')
   assert.equal(st2.pool[0].app_name, 'osborn-pool-def456abc789')
-  assert.equal(st2.rows[0].sandbox_id, 'osborn-alice-n', 'sprite app outside `only` is untouched')
+  assert.equal(st2.rows[0].sandbox_id, 'osborn-alice-k', 'the sprite app keeps the rule name (the cutover backup needs an instance row)')
   assert.ok(!JSON.stringify(out).includes('osborn-pool'), 'notices name no app')
 
   // A failed cutover restores the rows from the backup (the write fails once; the restore's own writes go through).
