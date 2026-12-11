@@ -112,6 +112,7 @@ import { PHONE_CODE_HANGUP_GRACE_MS, PHONE_CODE_TIMEOUT_MS, addCodeDigit, checkP
 import { alwaysScope, answerPending, answerPendingWithoutId, approvalModeAnnouncement, approvalModeLabel, autoApproval, describePermission, isAlwaysAllowed, isApprovalMode, newSessionAllows, phoneApprovalPrompt, speakablePermission, type ApprovalMode, type PermissionAnswer } from './approval-policy.js'
 import { filingOffer, filingRepo, projectRepo, sweepDue } from './loops-flush.js'
 import { filerApiKey, filerDailyCap } from './issue-filer.js'
+import { matchTimeBoxCommand, validMinutes, startTimeBox, nextPhase, sayRemaining, remainingMs, getTimeBoxWarningNote, getTimeBoxExpiryNote, type TimeBox } from './time-box.js'
 import { matchFilingCommand, planFiling, filingAnswer, sayFilingChanged, noRepoNotice, type FilingPending } from './filing-voice.js'
 import { isFilingQuestion, sayFiling, matchVoiceAction, phoneMayChangeMode, promptHeard, sayBlocked, sayModeChanged, sayOutputs, saySessions, sayStatus, saySwitchOutcome, type SessionChoice, type VoiceAction } from './phone-voice-actions.js'
 import { readVolumeSyncStatus } from './volume-sync-status.js'
@@ -8110,6 +8111,11 @@ async function main() {
         const parks = KEEP_WARM && !activeMeetingBotId && !!warmParkKey(currentLLM as any)
         await sendToFrontend({ type: 'busy_state', idle: ((busy?.idle ?? true) || !!busy?.permissionPending) && !demotedBusy(), capMin: parks ? IDLE_EXIT_GRACE_MS / 60000 : 0, phone: isWatchBridgeEnabled() }, opts.sender)
       }
+      else if (data.type === 'set_time_box') {
+        // The app's session-length pick (#1046): 10, 20, 30 or 40 minutes, or null to clear.
+        const minutes = validMinutes(data.minutes)
+        if (minutes || data.minutes === null) setTimeBox(minutes)
+      }
       else if (data.type === 'keep_working') {
         keepWorkingRequested = true
         console.log('🏃 [KEEP-WORKING] requested — the next hang-up keeps the agent working')
@@ -8920,6 +8926,34 @@ async function main() {
     } catch {}
   }
 
+  // Time-boxed session (#1046): "time box this session to 20 minutes" or the app's set_time_box; one budget per process.
+  let timeBox: TimeBox | null = null
+  function setTimeBox(minutes: number | null): void {
+    timeBox = minutes ? startTimeBox(minutes, Date.now()) : null
+    void sendToFrontend({ type: 'time_box', minutes, startedAt: timeBox?.startedAt ?? null })
+  }
+  function takeTimeBoxCommand(text: string): boolean {
+    const cmd = matchTimeBoxCommand(text)
+    if (!cmd) return false
+    const say = (line: string) => void (currentSession as any)?.say?.(line)
+    if (cmd.kind === 'ask') say(sayRemaining(timeBox, Date.now()))
+    else if (cmd.kind === 'cancel') { setTimeBox(null); say('Time box cleared.') }
+    else { setTimeBox(cmd.minutes); say(`Okay, ${cmd.minutes} minutes. I will warn you at five minutes left and hand off anything unfinished at the end.`) }
+    return true
+  }
+  setInterval(() => {
+    try {
+      const b = timeBox
+      if (!b || !currentLLM) return
+      const now = Date.now()
+      const phase = nextPhase(b, now)
+      if (phase === 'none') return
+      if (phase === 'warn') { b.warned = true; (currentLLM as any).sendPrompt?.(getTimeBoxWarningNote(b, now)) }
+      else { b.expired = true; (currentLLM as any).sendPrompt?.(getTimeBoxExpiryNote(b)) }
+      void sendToFrontend({ type: 'time_box', minutes: b.minutes, startedAt: b.startedAt, remainingMs: remainingMs(b, now), phase })
+    } catch (err) { console.warn(`⚠️ Time box tick failed: ${(err as Error).message}`) }
+  }, 15_000).unref()
+
   /** Spoken commands handled before the model turn: the phone actions, then "shh" (#587, any room; the gate's 'state' event tells the frontend). */
   function takeVoiceCommand(text: string): boolean {
     mailDrafts.noteUserTurn(text)
@@ -8931,6 +8965,7 @@ async function main() {
       return true
     }
     if (takeFilingCommand(text)) return true
+    if (takeTimeBoxCommand(text)) return true
     // On a call the caller gets no confirmation and has no voice way off: the classifier would drop directed speech.
     if (inPhoneRoom() || !isShhCue(text)) return false
     console.log('🤫 [shh] side-conversation filter on, no reply')
