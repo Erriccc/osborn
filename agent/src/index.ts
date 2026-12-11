@@ -43,7 +43,7 @@ import { MailDrafts, mailBackendFromEnv } from './mail.js'
 import { mailServers } from './mail-tool.js'
 import { OsbornCapture, captureEnabled, setActiveCapture } from './osborn-capture.js'
 import { captureServers } from './osborn-capture-tool.js'
-import { FounderAnswers, WorkTaking, frontendFounderClient, unreadItems, unreadWork, workKey, getFounderQueueNote, type FounderItem } from './founder-queue.js'
+import { FounderAnswers, WorkTaking, frontendFounderClient, unreadItems, unreadWork, workKey, getFounderQueueNote, FOUNDER_NOTE_MAX, type FounderItem } from './founder-queue.js'
 import { newCanvasKey, secretMatches, withCanvasKey, canvasRouteAllowed, ttsLineSig } from './canvas-key.js'
 import httpProxy from 'http-proxy'
 import { createRequire } from 'node:module'
@@ -85,7 +85,7 @@ import { makeOfferer } from './loops-offer.js'
 import { canDemote, decideNextSession, planSwitch, resolveSessionCwd, keepNonConversationItems, recoverySessionId as pickRecoverySessionId, warmParkKey, sessionMessagesDir, createSwitchGuard, scanSlugCwd, connectWorkingDir } from './session-switch.js'
 import { confirmGate, dryRunKey, REWIND_PREVIEW_TTL_MS, type RewindPreviewed } from './rewind-confirm.js'
 import { createSmitheryProxy, destroySmitheryProxy, parseSmitheryUrl, isSmitheryUrl, SmitheryAuthorizationError } from './smithery-proxy.js'
-import { getWorkQueueNote, getAdoptionNote, NO_OWNER_QUESTION_NOTE, DIRECT_MODE_PROMPT, PHONE_PERMISSION_DENIED, getSpokeReport, getUndeliveredNote, getInterruptedWorkNote, getNoiseCancelNote, getDroppedUnspokenNote, getUnheardGapNote, getOpenPointsNote } from './prompts.js'
+import { getWorkQueueNote, WORK_NOTE_MAX, getAdoptionNote, NO_OWNER_QUESTION_NOTE, DIRECT_MODE_PROMPT, PHONE_PERMISSION_DENIED, getSpokeReport, getUndeliveredNote, getInterruptedWorkNote, getNoiseCancelNote, getDroppedUnspokenNote, getUnheardGapNote, getOpenPointsNote } from './prompts.js'
 import { MCP_CATALOG, readApprovalMode, isProjectMode, projectModeOf, readPublicSince, writeApprovalMode, writeProjectMode, writeCrossProjectRecall, isRepoSlug, type ProjectMode } from './config.js'
 import { launchLibraryOnSessionEnd, launchLibrarySweep, librarySweepHealth, setLibraryLiveSessions, isContentLensEnabled, launchLoopsFlush, flushLastSessionThenExit } from './content/lens-launch.js'
 import { hasContentModelKey } from './content/content-llm.js'
@@ -3786,8 +3786,9 @@ async function main() {
       const fresh = unreadItems(items, founderTold)
       const work = queue ? unreadWork(queue.filter((w) => !(w.number && workTaking.taken.has(w.number))), workTold) : []  // #993: the same pause read-out carries the work queue
       if ((!fresh.length && !work.length) || !hubIdle()) return  // the user started talking, or a video started, during the read: next gap
-      for (const i of items) founderTold.set(i.number, founderRead)
-      for (const w of work) workTold.add(workKey(w))
+      // Mark only what the note names; the rest is offered at the next pause.
+      for (const i of fresh.slice(0, FOUNDER_NOTE_MAX)) founderTold.set(i.number, founderRead)
+      for (const w of work.slice(0, WORK_NOTE_MAX)) workTold.add(workKey(w))
       noticeTimes.push(Date.now())
       const ctx = new llm.ChatContext()
       ctx.addMessage({ role: 'user', content: [fresh.length ? getFounderQueueNote(fresh) : NO_OWNER_QUESTION_NOTE, work.length ? getWorkQueueNote(work) : ''].filter(Boolean).join('\n') })

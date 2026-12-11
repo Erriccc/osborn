@@ -117,7 +117,7 @@ await t('frontend client: reads strictly, never sends without a token', async ()
 
 // ── work queue and taking (#993) ──
 const { WorkTaking, unreadWork, workKey } = await import('../src/founder-queue.js')
-const { getWorkQueueNote, getAdoptionNote } = await import('../src/prompts.js')
+const { getWorkQueueNote, getAdoptionNote, WORK_NOTE_MAX } = await import('../src/prompts.js')
 const w = (o: any = {}) => ({ kind: 'failing-pr' as const, number: 12, title: 'Fix it', url: 'https://github.com/o/r/pull/12', since: '2026-12-01T00:00:00Z', detail: 'failing: typecheck', ...o })
 
 await t('work queue note: one quoted line each, link, take/release instructions, overflow counted', () => {
@@ -126,6 +126,13 @@ await t('work queue note: one quoted line each, link, take/release instructions,
   assert.ok(!/\u202e/.test(n))
   assert.match(n, /\(2 more\)/)
   assert.match(n, /mcp__founder__take/)
+})
+
+await t('work queue note: never reads links aloud; item 6+ stays unread when only five are named', () => {
+  const items = Array.from({ length: 7 }, (_, i) => w({ number: 30 + i }))
+  assert.match(getWorkQueueNote(items), /never read a link/)
+  const told = new Set(items.slice(0, WORK_NOTE_MAX).map(workKey))
+  assert.deepEqual(unreadWork(items, told).map((i) => i.number), [35, 36])
 })
 
 await t('unreadWork: told items are not repeated', () => {
