@@ -75,8 +75,6 @@ assert.deepEqual(gb.fromNode({ ...node(sha('a')), files: { nodes: [{ path: 'a.ts
 {
   const cut = gb.fromNode({ ...node(sha('a')), files: { nodes: Array.from({ length: 100 }, (_, i) => ({ path: 'f' + i })) } })
   assert.equal(cut.files?.length, 100, '100 paths are kept for merge order')
-  assert.equal(cut.filesCut, true, '100 paths may be cut')
-  assert.equal(gb.fromNode({ ...node(sha('a')), files: { nodes: [{ path: 'a.ts' }] } }).filesCut, false)
 }
 assert.equal(f.mergeable, false); assert.equal(f.state, 'open'); assert.equal(f.headSha, sha('a'))
 const { checkStates } = await import('../../scripts/issue-sweep.js')

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { parseClaim } from '../src/claim.js'
 import { sweep, render, refs, ledger, renderLedger, refsOnly, notDone, findLedger, writeLedger, mergeOrder, isAgentPr, planNotes, writeNotes, ciState, signedOff, MERGE_MARKER, quote, groupComments, openQuestion, continueDecision, ciPending, ownerCommentsToHandle, LEDGER_MARKER, LEDGER_TITLE,
-  linkedByMergedPrs, proofPosted, PROOF_MARKER, isNotice, decidedByDocs, mergeNow, closeNow, overlappingPrs, relatedOf, relatedLine, relatedToIssue, epicOf } from '../../scripts/issue-sweep.js'
+  linkedByMergedPrs, proofPosted, PROOF_MARKER, isNotice, decidedByDocs, mergeNow, closeNow, overlappingPrs, relatedOf, relatedLine, epicOf } from '../../scripts/issue-sweep.js'
 
 const now = Date.parse('2026-11-24T00:00:00Z')
 const d = (n: number) => new Date(now - n * 864e5).toISOString()
@@ -467,11 +467,6 @@ for (const item of ['wire the API', 'tests', 'agent-review did not run', 'checks
   const md = renderLedger(lw, [], 'https://github.com/o/r', new Date(now))
   assert.match(md, /## Waiting on you \(2\)\n\*\*Epic \[#200\]\(https:\/\/github\.com\/o\/r\/issues\/200\) Ledger epic\*\* \(2 waiting\)\n- \[#201\]/)
   assert.match(md, /Unlocks 1: \[#301\][^\n]*\n {2}Same epic, open PRs: \[#302\]\([^)]*\) \([^)]*\), \[#303\]/)
-  // The reply to an owner /agent on an issue ends with the PRs and issues linked to it.
-  const mp = [{ number: 290, title: 'Earlier piece', body: 'Refs #201', merged_at: d(2) }]
-  assert.equal(relatedToIssue(201, { items: its, openPrs: ps, mergedPrs: mp }), 'Related to #201:\n- PRs that refer to it: #290 (merged) Earlier piece; #301 (open) PR 301\n- Linked issues: #200 Ledger epic')
-  assert.equal(relatedToIssue(200, { items: its, openPrs: ps, mergedPrs: [] }), 'Related to #200:\n- PRs that refer to it: #303 (open) PR 303\n- Linked issues: #201 First piece; #202 Second piece')
-  assert.equal(relatedToIssue(77, { items: its, openPrs: ps }), 'Related to #77:\n- PRs that refer to it: none\n- Linked issues: none')
 }
 // Two-way (#783): an issue row shows each open PR's status; a PR's note quotes the open questions on its related issues; an answered one clears.
 {

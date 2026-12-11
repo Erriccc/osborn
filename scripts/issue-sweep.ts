@@ -314,18 +314,20 @@ export const closeNow = (close: any[] = [], leftovers: any[] = [], order: any[] 
   close.filter((c) => !leftovers.some((x) => x.number === c.number) && !order.some((e) => [...e.closes, ...e.worksOn].includes(c.number)))
 
 // ---- Related (#783): derived each run from #N links, closing references, branch names and shared changed files; nothing stored. ----
-const RELATED_KEYS = `${ISSUE_KEYS}|${EPIC_KEYS}|${DEPENDS_KEYS}|found while working on`
+const RELATED_KEYS = `${ISSUE_KEYS}|${EPIC_KEYS}|found while working on`
 /** The epic an issue or PR belongs to: `Part of|Parent|Epic|Child of #E` in its body. */
 export const epicOf = (x: { body?: string } | undefined): number | null => targets(x?.body ?? '', EPIC_KEYS)[0] ?? null
 /** Open same-repo PRs on epic `e`, except `skip`. */
 const prsOnEpic = (e: number, openPrs: any[], items: any[], skip = -1) => openPrs.filter((q) => q.number !== skip && sameRepo(q) && prEpic(q, items) === e)
 /** A PR's epic: its own body, else its issue's. */
 const prEpic = (p: any, items: any[]) => { const i = linkedIssue(p); return epicOf(p) ?? (i ? epicOf(items.find((x) => x.number === i)) : null) }
+/** Every PR number known: open, merged and closed (a number in a link that is one of these is a PR, not an issue). */
+const prNumbers = (openPrs: any[], mergedPrs: any[], closedNums: number[]) => new Set([...openPrs, ...mergedPrs].map((x) => x.number).concat(closedNums))
 /** What a PR is connected to: issues it names or closes, its epic, open sibling PRs on the same epic or issue, open PRs changing the same files. `files`: {[pr]: changed paths}. */
 export function relatedOf(n: number, { openPrs = [] as any[], items = [] as any[], files = {} as Record<number, string[]>, closes = [] as number[], mergedPrs = [] as any[], closedNums = [] as number[] }) {
   const p = openPrs.find((x) => x.number === n)
   if (!p) return { issues: [], epic: null, siblings: [], sameFiles: [], unread: [] as number[] }
-  const prNums = new Set([...openPrs, ...mergedPrs].map((x) => x.number).concat(closedNums))
+  const prNums = prNumbers(openPrs, mergedPrs, closedNums)
   const issue = linkedIssue(p), epic = prEpic(p, items)
   const issues = [...new Set([...targets(p.body ?? '', RELATED_KEYS), ...(issue ? [issue] : []), ...closes])].filter((x) => x !== n && x !== epic && !prNums.has(x)).sort((a, b) => a - b)
   const others = openPrs.filter((q) => q.number !== n && sameRepo(q))
@@ -349,19 +351,6 @@ export function relatedLine(r: ReturnType<typeof relatedOf>, carried: { pr: numb
 }
 /** Open owner questions on the issues a PR is related to (#783): quoted in one line each; an answered one is already retired from the waiting rows, so it never shows. */
 const asksLine = (a: { number: number; text: string }[]) => `Open on issues: ${more(a.map((x) => `#${x.number}${x.text ? ` "${x.text}"` : ' (needs:founder)'}`), 3)}.`
-/** What an owner `/agent` on issue `n` should end with: the PRs (open and merged) that refer to it, and the issues linked to it (its references, its epic, issues that refer to or belong to it). Plain text, one block. */
-export function relatedToIssue(n: number, { openPrs = [] as any[], mergedPrs = [] as any[], items = [] as any[], closedNums = [] as number[] }): string {
-  const issue = items.find((i) => i.number === n && !i.pull_request)
-  const names = (b: string) => refs(stripComments(b ?? ''))
-  const prs = [...openPrs.map((p) => ({ p, state: 'open' })), ...mergedPrs.map((p) => ({ p, state: 'merged' }))]
-    .filter(({ p }) => p.number !== n && (linkedIssue(p) === n || names(p.body).includes(n)))
-    .sort((a, b) => a.p.number - b.p.number).map(({ p, state }) => `#${p.number} (${state}) ${quote(p.title, 100)}`)
-  const prNums = new Set([...openPrs, ...mergedPrs].map((p) => p.number).concat(closedNums))
-  const linked = new Set<number>([...names(issue?.body ?? ''), ...(epicOf(issue) ? [epicOf(issue)!] : [])])
-  for (const i of items) if (!i.pull_request && i.number !== n && (names(i.body).includes(n) || epicOf(i) === n)) linked.add(i.number)
-  const issues = [...linked].filter((x) => x !== n && !prNums.has(x)).sort((a, b) => a - b).map((x) => `#${x}${items.find((i) => i.number === x) ? ` ${quote(items.find((i) => i.number === x).title, 100)}` : ''}`)
-  return [`Related to #${n}:`, `- PRs that refer to it: ${prs.length ? prs.join('; ') : 'none'}`, `- Linked issues: ${issues.length ? issues.join('; ') : 'none'}`].join('\n')
-}
 
 /**
  * items: open issues AND PRs (the issues API shape: number, title, created_at, labels, pull_request?);
@@ -946,13 +935,7 @@ const isMain = process.argv[1] === fileURLToPath(import.meta.url)
 const readLists = () => ({ items: gh(`repos/${REPO}/issues?state=open&per_page=100`) as any[], openPrs: gh(`repos/${REPO}/pulls?state=open&per_page=100`) as any[], closedPrs: gh(`repos/${REPO}/pulls?state=closed&per_page=100`) as any[] })
 /** A decision that hit a rate limit (after waiting for the reset) answers "limited <reset time>": never "stop", so no stop notice is posted and no try is spent. */
 const decide = (f: (argv: string[]) => string, argv: string[]) => { try { return f(argv) } catch (e) { if (isLimitError(e)) return `limited ${e instanceof RateLimitError ? new Date(e.resetAt).toISOString() : 'at an unknown time'}`; throw e } }
-if (isMain && process.argv.includes('--related')) {
-  // `--related <n>`: what an owner `/agent` on issue n should end its reply with (#783).
-  const n = +process.argv[process.argv.indexOf('--related') + 1]
-  if (!Number.isInteger(n) || n < 1) throw new Error('usage: issue-sweep.ts --related <issue number>')
-  const { items, openPrs, closedPrs } = readLists()
-  console.log(relatedToIssue(n, { items, openPrs, mergedPrs: closedPrs.filter((p) => p.merged_at), closedNums: closedPrs.map((p) => p.number) }))
-} else if (isMain && process.argv.includes('--continue')) console.log(decide(continueCli, process.argv))
+if (isMain && process.argv.includes('--continue')) console.log(decide(continueCli, process.argv))
 else if (isMain && process.argv.includes('--wrapup')) console.log(decide(wrapupCli, process.argv))
 else if (isMain) try {
   const budget = readBudget()
