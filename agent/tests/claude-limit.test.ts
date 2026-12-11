@@ -1,5 +1,5 @@
 // Claude usage limit -> one re-dispatch on the OpenRouter Flash fallback (#1011): detection, the dispatch plan, and the
-// issue-agent workflow proposal that wires them (checked as parsed YAML).
+// issue-agent workflow that wires them (checked as parsed YAML).
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { parse as parseYaml } from 'yaml'
@@ -42,9 +42,7 @@ assert.equal(planFallback({ event: 'workflow_dispatch', mode: 'start', pr: '5', 
 assert.equal(planFallback({ event: 'issues', issue: '703' }, detectClaudeLimit('gh: API rate limit exceeded (HTTP 403)')), null, 'a GitHub API limit never falls back')
 
 // The workflow: the fallback step has no OAuth token, uses the pinned preset and acceptEdits, and a fallback run cannot dispatch.
-// Read the live workflow once it carries the change, else the pending proposal (/apply-workflows moves it).
-const live = readFileSync(new URL('../../.github/workflows/issue-agent.yml', import.meta.url), 'utf8')
-const wf = parseYaml(live.includes('fallback-dispatch') ? live : readFileSync(new URL('../../.github/workflow-proposals/issue-agent.yml', import.meta.url), 'utf8'))
+const wf = parseYaml(readFileSync(new URL('../../.github/workflows/issue-agent.yml', import.meta.url), 'utf8'))
 const claude = wf.jobs.agent.steps.find((s: any) => s.id === 'claude')
 const w = claude.with
 assert.equal(FALLBACK_MODEL, '@preset/ds-flex'); assert.equal(FALLBACK_PERMISSION_MODE, 'acceptEdits')
