@@ -1,12 +1,13 @@
 {
   "name": "osborn",
-  "version": "0.9.329",
+  "version": "0.9.330",
   "description": "Voice AI coding assistant - local agent that connects to Osborn frontend",
   "type": "module",
   "bin": {
     "osborn": "bin/cli.js",
     "osborn-recall": "bin/recall.js",
-    "osborn-funding": "bin/funding.js"
+    "osborn-funding": "bin/funding.js",
+    "osborn-discover-peers": "bin/discover-peers.js"
   },
   "scripts": {
     "dev": "tsx src/index.ts",
