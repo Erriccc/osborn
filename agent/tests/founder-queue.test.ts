@@ -235,4 +235,23 @@ await t('the notice carries an open question and says it needs no label', () => 
   assert.match(note, /Question for owner/)
 })
 
+await t('a release re-runs the queued run its take cancelled, once, also from releaseAll', async () => {
+  const rel: string[] = []
+  const client: any = { take: async (i: any) => ({ commented: true, cancelled: !!i.runId }), release: async (n: number, _t: string, runId?: number) => { rel.push(`${n}:${runId ?? '-'}`); return true } }
+  const wt = new WorkTaking(() => ({ client, isPublic: () => true }))
+  await wt.take({ number: 5, runId: 9 }, { adopt: true })
+  await wt.take({ number: 6 })
+  await wt.releaseAdopted('owner spoke')
+  await wt.take({ number: 7, runId: 11 })
+  await wt.releaseAll('call ended')
+  assert.deepEqual(rel.sort(), ['5:9', '6:-', '7:11'])
+  assert.equal(wt.cancelledRuns.size, 0)
+})
+
+await t('issue-agent workflow: an owner /agent comment skips the "taken locally" check', async () => {
+  const { readFileSync } = await import('node:fs')
+  const yml = readFileSync(new URL('../../.github/workflow-proposals/issue-agent.yml', import.meta.url), 'utf8')
+  assert.match(yml, /\[ "\$EVENT" != issue_comment \] && last=\$\(gh api --paginate "repos\/\$GH_REPO\/issues\/\$NUM\/comments/)
+})
+
 console.log(`${pass} passed`)

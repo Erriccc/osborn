@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { FOUNDER_ANSWER_MAX, listFounderQueue, postFounderAnswer } from '@/lib/github-issue-mirror'
+import { FOUNDER_ANSWER_MAX, listFounderQueue, postFounderAnswer, withLabelledFounder } from '@/lib/github-issue-mirror'
 import { authorizeFollowThrough } from '@/lib/follow-through-auth'
 import { readWorkSnapshot, releaseItem, takeItem } from '@/lib/work-queue'
 import { bearerToken } from '@/lib/sync-token-auth'
@@ -11,7 +11,7 @@ import { bearerToken } from '@/lib/sync-token-auth'
  *   `{ repo, action: 'read', since? }` -> `{ items, queue }`: both reads in one pass (one GraphQL call plus one Actions list call): what waits on the owner (an unanswered "Question for owner:" comment or the label) and the work queue (#993).
  *   `{ repo, action: 'queue' }` -> `{ items: WorkQueueItem[] }`: failing PRs, queued agent runs and runs stopped without a hand-off (#993).
  *   `{ repo, action: 'take', number?, runId? }` -> `{ commented, cancelled }`: the "taken locally" comment, and a queued run cancelled.
- *   `{ repo, action: 'release', number, text }` -> `{ ok }`: the hand-off comment.
+ *   `{ repo, action: 'release', number, text, runId? }` -> `{ ok, restarted }`: the hand-off comment, and the run the take cancelled re-run.
  *   `{ repo, action: 'answer', number, text }` -> `{ url, labelRemoved, asBot }`: posts the spoken answer as a comment
  *   (the new comment re-triggers the worker) and removes the label. The agent calls it only after a spoken yes.
  */
@@ -30,7 +30,7 @@ export async function POST(request: Request) {
   if (action === 'queue' || action === 'read') {
     const snap = await readWorkSnapshot(repo, { since: action === 'read' && typeof body.since === 'string' ? body.since : null })
     if (!snap) return NextResponse.json({ error: 'github unavailable' }, { status: 503 })
-    return NextResponse.json(action === 'read' ? { items: snap.questions, queue: snap.queue } : { items: snap.queue })
+    return NextResponse.json(action === 'read' ? { items: await withLabelledFounder(repo, typeof body.since === 'string' ? body.since : null, Promise.resolve(snap.questions)), queue: snap.queue } : { items: snap.queue })
   }
   if (action === 'take') {
     const number = posInt(body.number), runId = posInt(body.runId)
@@ -41,8 +41,8 @@ export async function POST(request: Request) {
   if (action === 'release') {
     const number = posInt(body.number)
     if (!number || typeof body.text !== 'string' || body.text.length > 1000) return NextResponse.json({ error: 'invalid request' }, { status: 400 })
-    const r = await releaseItem(repo, number, body.text, fetch, auth.repoPrivate)
-    return r.ok ? NextResponse.json({ ok: true }) : NextResponse.json({ error: r.error }, { status: 502 })
+    const r = await releaseItem(repo, number, body.text, fetch, auth.repoPrivate, posInt(body.runId))
+    return r.ok ? NextResponse.json({ ok: true, restarted: r.restarted === true }) : NextResponse.json({ error: r.error }, { status: 502 })
   }
   if (action === 'list') {
     const items = await listFounderQueue(repo, typeof body.since === 'string' ? body.since : null)

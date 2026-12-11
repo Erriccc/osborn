@@ -6618,6 +6618,7 @@ async function main() {
     // A read-only viewer (#383) only watches: nothing is built, adopted or cancelled for it.
     if (isViewerIdentity(participant.identity)) { console.log(`👀 Viewer joined: ${participant.identity}`); return }
     console.log(`\n👤 User joined: ${participant.identity}`)
+    lastUserSpeechAt = Date.now()  // #993: idle adoption's silence clock starts at the join, not at process start
     keepWorkingRequested = false  // a request belongs to the hang-up it preceded
     // The meeting canvas joining as a listener = browser-parity audio path is
     // LIVE: the agent's normal session.say plays through the canvas into the

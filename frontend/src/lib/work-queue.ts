@@ -196,23 +196,35 @@ export async function takeItem(repo: string, input: { number?: number; runId?: n
   } catch { return { ok: false, error: 'github unavailable' } }
   // Once the marker is posted the take stands (so it is released later), even when the cancel below fails.
   try {
-    if (input.runId) {
-      const run = await fetchFn(`${GITHUB_API}/repos/${repo}/actions/runs/${input.runId}`, { headers: ghHeaders(tok), signal: AbortSignal.timeout(TIMEOUT_MS) })
-      const j: any = run.ok ? await run.json() : null
-      if (j?.status === 'queued' && String(j.path ?? '').split('@')[0] === `.github/workflows/${ISSUE_AGENT_FILE}`) cancelled = (await fetchFn(`${GITHUB_API}/repos/${repo}/actions/runs/${input.runId}/cancel`, { method: 'POST', headers: ghHeaders(tok), signal: AbortSignal.timeout(TIMEOUT_MS) })).ok
-    }
+    if (input.runId && (await issueAgentRun(repo, input.runId, tok, fetchFn))?.status === 'queued') cancelled = (await fetchFn(`${GITHUB_API}/repos/${repo}/actions/runs/${input.runId}/cancel`, { method: 'POST', headers: ghHeaders(tok), signal: AbortSignal.timeout(TIMEOUT_MS) })).ok
   } catch { if (!commented) return { ok: false, error: 'github unavailable' } }
   return { ok: true, cancelled, commented }
 }
 
-/** Posts the hand-off comment that releases an item. Public repos only, as in `takeItem`. */
-export async function releaseItem(repo: string, number: number, note: string, fetchFn: typeof fetch = fetch, repoPrivate = true): Promise<{ ok: boolean; error?: string }> {
+/** The run when it is one of the issue agent's (the only workflow a take may cancel or a release re-run), else null. */
+async function issueAgentRun(repo: string, runId: number, tok: string, fetchFn: typeof fetch): Promise<any | null> {
+  const run = await fetchFn(`${GITHUB_API}/repos/${repo}/actions/runs/${runId}`, { headers: ghHeaders(tok), signal: AbortSignal.timeout(TIMEOUT_MS) })
+  const j: any = run.ok ? await run.json() : null
+  return String(j?.path ?? '').split('@')[0] === `.github/workflows/${ISSUE_AGENT_FILE}` ? j : null
+}
+
+/**
+ * Posts the hand-off comment that releases an item and, when `runId` names the issue-agent run the take cancelled,
+ * re-runs it (same inputs and trigger), so the cloud work the take stopped starts again. Public repos only, as in `takeItem`.
+ */
+export async function releaseItem(repo: string, number: number, note: string, fetchFn: typeof fetch = fetch, repoPrivate = true, runId?: number): Promise<{ ok: boolean; error?: string; restarted?: boolean }> {
   if (repoPrivate) return { ok: false, error: 'not a public repo' }
   const tok = explicitToken() ?? (await githubToken(repo))
   if (!tok) return { ok: false, error: 'no GitHub token' }
   try {
     const text = await releaseNote(note)
     const c = await fetchFn(`${GITHUB_API}/repos/${repo}/issues/${number}/comments`, { method: 'POST', headers: { ...ghHeaders(tok), 'Content-Type': 'application/json' }, body: JSON.stringify({ body: `${RELEASED_MARKER}\n${RELEASE_TEXT}${text ? ` ${text}` : ''}` }), signal: AbortSignal.timeout(TIMEOUT_MS) })
-    return c.ok ? { ok: true } : { ok: false, error: `github ${c.status}` }
+    if (!c.ok) return { ok: false, error: `github ${c.status}` }
+    let restarted = false
+    try {
+      const run = runId ? await issueAgentRun(repo, runId, tok, fetchFn) : null
+      if (run?.status === 'completed' && run.conclusion === 'cancelled') restarted = (await fetchFn(`${GITHUB_API}/repos/${repo}/actions/runs/${runId}/rerun`, { method: 'POST', headers: ghHeaders(tok), signal: AbortSignal.timeout(TIMEOUT_MS) })).ok
+    } catch { /* the release stands; the sweep still sees the stopped item */ }
+    return { ok: true, restarted }
   } catch { return { ok: false, error: 'github unavailable' } }
 }

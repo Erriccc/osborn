@@ -131,8 +131,9 @@ jobs:
           fi
           # Taken by a live call (#993): while its newest marker comment on this issue or PR says "taken" (and is under 6 hours
           # old), no cloud run starts; the call's hand-off comment ("released") or the 6 hour limit frees it. Only the owner's
-          # or the App's markers count: anyone can comment on a public repo.
-          last=$(gh api --paginate "repos/$GH_REPO/issues/$NUM/comments?per_page=100" \
+          # or the App's markers count: anyone can comment on a public repo. An owner /agent comment (the only comment that
+          # reaches this job) always runs.
+          [ "$EVENT" != issue_comment ] && last=$(gh api --paginate "repos/$GH_REPO/issues/$NUM/comments?per_page=100" \
             --jq '.[] | select((.user.login == "Erriccc" or .user.login == "osborn-voice-native[bot]") and (.body | startswith("<!-- osborn-local:"))) | [.created_at, (.body | split("\n")[0])] | @tsv' | tail -1)
           if [[ "$last" == *"osborn-local:taken"* ]]; then
             age=$(( $(date +%s) - $(date -d "${last%%$'\t'*}" +%s) ))

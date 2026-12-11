@@ -523,11 +523,50 @@ export interface FounderItem {
 /**
  * What waits on the owner: every unanswered "Question for owner:" on open issues and PRs (the ledger's rules, one
  * shared copy in owner-questions.ts) plus the needs:founder label, with their comments newer than `since`.
- * One GraphQL call (work-queue.ts). Null on any failure.
+ * One GraphQL call (work-queue.ts), plus the label read below, whose scope is not limited to the snapshot's window. Null on any failure.
  */
 export async function listFounderQueue(repo: string, since: string | null): Promise<FounderItem[] | null> {
   // Reading works with an App token (#949); only answering needs the explicit one (see postFounderAnswer).
-  return (await readWorkSnapshot(repo, { since, runs: false }))?.questions ?? null
+  return withLabelledFounder(repo, since, readWorkSnapshot(repo, { since, runs: false }).then((s) => s?.questions ?? null))
+}
+
+/** Pure: the snapshot's questions, plus every labelled item it did not include (an older one outside its window). */
+export const mergeFounderItems = (questions: FounderItem[], labelled: FounderItem[] | null): FounderItem[] => {
+  const seen = new Set(questions.map((q) => q.number))
+  return [...questions, ...(labelled ?? []).filter((i) => !seen.has(i.number))]
+}
+
+/** `questions` (the snapshot's read) merged with the full needs:founder label read, both in parallel. Null when `questions` is. */
+export async function withLabelledFounder(repo: string, since: string | null, questions: Promise<FounderItem[] | null>): Promise<FounderItem[] | null> {
+  const [q, labelled] = await Promise.all([questions, labelledFounderItems(repo, since)])
+  return q ? mergeFounderItems(q, labelled) : null
+}
+
+/** Open issues and PRs labelled needs:founder, with their comments newer than `since`. Null on any failure. */
+async function labelledFounderItems(repo: string, since: string | null): Promise<FounderItem[] | null> {
+  const tok = await githubToken(repo)
+  if (!tok) return null
+  try {
+    const res = await fetch(`${GITHUB_API}/repos/${repo}/issues?labels=${encodeURIComponent(FOUNDER_LABEL)}&state=open&sort=updated&direction=desc&per_page=20`, { headers: ghJson(tok), ...withTimeout(FOLLOW_UP_FETCH_MS) })
+    if (!res.ok) return null
+    const rows = (await res.json()) as IssueRow[]
+    if (!Array.isArray(rows)) return null
+    const sinceQ = since && !Number.isNaN(Date.parse(since)) ? `&since=${encodeURIComponent(new Date(since).toISOString())}` : ''
+    return await Promise.all(rows.filter((it) => typeof it.title === 'string').map(async (it): Promise<FounderItem> => {
+      let comments: FounderItem['comments'] = []
+      try {
+        const c = await fetch(`${GITHUB_API}/repos/${repo}/issues/${it.number}/comments?per_page=100${sinceQ}`, { headers: ghJson(tok), ...withTimeout(FOLLOW_UP_FETCH_MS) })
+        const list = c.ok ? ((await c.json()) as Array<{ user?: { login?: string }; created_at?: string; body?: string }>) : []
+        comments = (Array.isArray(list) ? list : [])
+          .filter((x) => typeof x.body === 'string' && typeof x.created_at === 'string' && (!since || Date.parse(x.created_at) > Date.parse(since)))
+          .slice(-3)
+          .map((x) => ({ author: String(x.user?.login ?? '').slice(0, 60), at: x.created_at!, text: redactSecrets(x.body!).replace(/\s+/g, ' ').trim().slice(0, FOUNDER_COMMENT_MAX) }))
+      } catch {}
+      return { number: it.number, kind: it.pull_request ? 'pr' : 'issue', title: it.title!.slice(0, 200), url: hitOf(repo, it).url, updatedAt: (it as any).updated_at ?? '', comments }
+    }))
+  } catch {
+    return null
+  }
 }
 
 export type FounderAnswerResult = { ok: true; url: string; labelRemoved: boolean; asBot: boolean } | { ok: false; error: string }

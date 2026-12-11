@@ -151,11 +151,30 @@ const gh = (opts: { run?: any } = {}) => {
 }
 {
   const { log, f } = gh()
-  assert.deepEqual(await releaseItem('o/r', 5, 'Fixed in /Users/someone/dev/osborn/agent/src/x.ts, ping me at a.person@example.com', f, false), { ok: true })
+  assert.deepEqual(await releaseItem('o/r', 5, 'Fixed in /Users/someone/dev/osborn/agent/src/x.ts, ping me at a.person@example.com', f, false), { ok: true, restarted: false })
   const body = JSON.parse(log.find((l) => l.method === 'POST')!.body!).body
   assert.ok(body.startsWith(RELEASED_MARKER) && /Automated/.test(body))
   assert.doesNotMatch(body, /\/Users\/someone|a\.person@example\.com/, 'local paths and emails are scrubbed')
   assert.match(body, /<path>/)
   assert.match(body, /<email>/)
+}
+{
+  // A release re-runs the issue-agent run its take cancelled; never another workflow's, never one that is not cancelled.
+  const { log, f } = gh({ run: { status: 'completed', conclusion: 'cancelled', path: '.github/workflows/issue-agent.yml' } })
+  assert.deepEqual(await releaseItem('o/r', 5, 'done', f, false, 9), { ok: true, restarted: true })
+  assert.ok(log.some((l) => l.method === 'POST' && l.url.endsWith('/actions/runs/9/rerun')))
+  for (const run of [{ status: 'completed', conclusion: 'cancelled', path: '.github/workflows/deploy.yml' }, { status: 'completed', conclusion: 'success', path: '.github/workflows/issue-agent.yml' }]) {
+    const g = gh({ run })
+    assert.deepEqual(await releaseItem('o/r', 5, 'done', g.f, false, 9), { ok: true, restarted: false })
+    assert.ok(!g.log.some((l) => l.url.endsWith('/rerun')))
+  }
+}
+{
+  // The founder queue keeps an old needs:founder item the snapshot's window missed (the label read's scope).
+  const { mergeFounderItems } = await import('../src/lib/github-issue-mirror')
+  const it = (number: number) => ({ number, kind: 'issue' as const, title: `t${number}`, url: `https://github.com/o/r/issues/${number}`, updatedAt: '', comments: [] })
+  const merged = mergeFounderItems([{ ...it(900), question: 'q' }], [it(900), it(12)])
+  assert.deepEqual(merged.map((i) => i.number), [900, 12], 'old labelled item kept, no duplicate')
+  assert.equal(merged[0].question, 'q')
 }
 console.log('work-queue: ok')
