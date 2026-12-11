@@ -111,7 +111,8 @@ import { SlotRegistry, buildSlotEnv, cleanUpSlotOnFailure, moveListeners, type S
 import { PHONE_CODE_HANGUP_GRACE_MS, PHONE_CODE_TIMEOUT_MS, addCodeDigit, checkPhoneCode, heldCode, isPhoneLinePlayer as isLinePlayer, offerPhoneCode, phoneCallerAdmission, phoneCodeAction, removePhoneCaller } from './phone-code.js'
 import { alwaysScope, answerPending, answerPendingWithoutId, approvalModeAnnouncement, approvalModeLabel, autoApproval, describePermission, isAlwaysAllowed, isApprovalMode, newSessionAllows, phoneApprovalPrompt, speakablePermission, type ApprovalMode, type PermissionAnswer } from './approval-policy.js'
 import { filingOffer, filingRepo, projectRepo, sweepDue } from './loops-flush.js'
-import { filerApiKey, filerDailyCap } from './issue-filer.js'
+import { filerDailyCap } from './issue-filer.js'
+import { filerRoute } from './filer-model.js'
 import { matchFilingCommand, planFiling, filingAnswer, sayFilingChanged, noRepoNotice, type FilingPending } from './filing-voice.js'
 import { isFilingQuestion, sayFiling, matchVoiceAction, phoneMayChangeMode, promptHeard, sayBlocked, sayModeChanged, sayOutputs, saySessions, sayStatus, saySwitchOutcome, type SessionChoice, type VoiceAction } from './phone-voice-actions.js'
 import { readVolumeSyncStatus } from './volume-sync-status.js'
@@ -406,7 +407,7 @@ let founderNudgeHook: ((repo: string) => boolean) | null = null
 /** Whether the project files to GitHub and where: the follow-through route's own target (`filingRepo`). */
 const filingState = (cwd: string) => {
   const offer = filingOffer(cwd)
-  return { on: projectModeOf(cwd) === 'public', ...filingRepo(cwd), ...(offer ? { offer } : {}), ...(filerDailyCap() && !filerApiKey() ? { blocked: 'no-key' as const } : {}) }
+  return { on: projectModeOf(cwd) === 'public', ...filingRepo(cwd), ...(offer ? { offer } : {}), ...(filerDailyCap() && !filerRoute() ? { blocked: 'no-key' as const } : {}) }
 }
 /**
  * The one writer of a project's filing setting (Settings route, the Privacy picker, voice): a {repo} links and turns
