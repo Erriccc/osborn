@@ -3,7 +3,9 @@ import { checkSandboxClaim, serviceClient } from '@/lib/sandbox-claims'
 import { lookupSandbox } from '@/lib/connect-agent'
 import { isAdminEmail } from '@/lib/admin'
 import { accountEmail } from '@/lib/phone-code'
-import { nudgeLimiter, pingRepo, verifyGithubSignature } from '@/lib/github-webhook'
+import { nudgeLimiter, pingRepo } from '@/lib/github-webhook'
+import { verifyHubSignature } from '@/lib/standard-webhook'
+import { agentFetch, type InstanceRow } from '@/lib/agent-fetch'
 
 /**
  * /api/github/webhook — GitHub App webhook (#993). A trigger only: a signed delivery for a watched event tells
@@ -13,32 +15,24 @@ import { nudgeLimiter, pingRepo, verifyGithubSignature } from '@/lib/github-webh
  * machine whose live session is not on that repo drops the ping.
  */
 
-type Row = { user_id: string; sandbox_id: string | null; sync_token: string | null }
-
 async function nudge(repo: string): Promise<void> {
   const admin = serviceClient()
   if (!admin) return
   const { data } = await admin.from('instances').select('user_id, sandbox_id, sync_token').not('sandbox_id', 'is', null).not('sync_token', 'is', null).limit(500)
-  await Promise.all(((data ?? []) as Row[]).map(async (row) => {
+  await Promise.all(((data ?? []) as InstanceRow[]).map(async (row) => {
     try {
       if (!row.sandbox_id || !row.sync_token || !isAdminEmail(await accountEmail(admin, row.user_id))) return
       if ((await checkSandboxClaim(null, row.sandbox_id, row.user_id)) !== 'mine') return
       const sb = await lookupSandbox(row.user_id, row.sandbox_id)
       if (!sb?.previewUrl || sb.status !== 'running') return
-      await fetch(`${sb.previewUrl}/founder-nudge`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${row.sync_token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ repo }),
-        signal: AbortSignal.timeout(5000),
-        cache: 'no-store',
-      })
+      await agentFetch(sb.previewUrl, row.sync_token, { path: '/founder-nudge', method: 'POST', body: JSON.stringify({ repo }) }, 5000)
     } catch (e) { console.warn(`[github-webhook] nudge failed: ${(e as Error).message}`) }
   }))
 }
 
 export async function POST(request: Request) {
   const body = await request.text()
-  if (!verifyGithubSignature(body, request.headers.get('x-hub-signature-256'), process.env.GITHUB_WEBHOOK_SECRET)) {
+  if (!verifyHubSignature(body, request.headers.get('x-hub-signature-256'), process.env.GITHUB_WEBHOOK_SECRET)) {
     return NextResponse.json({ error: 'invalid signature' }, { status: 401 })
   }
   let payload: unknown

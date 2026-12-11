@@ -6,7 +6,7 @@ export const APP_BOT = 'osborn-voice-native[bot]'
 export const BOTS = ['github-actions[bot]', APP_BOT]
 export const isBot = (login: unknown) => BOTS.includes(String(login))
 export const QUESTION = 'Question for owner:'
-export const FOUNDER_LABEL_NAME = 'needs:founder'
+export const FOUNDER_LABEL = 'needs:founder'
 
 /** The live call's take/release comments (#993) start with this marker: automated, never the owner's answer to anything. */
 export const LOCAL_MARKER = '<!-- osborn-local:'
@@ -43,7 +43,7 @@ export const openQuestion = <C extends CommentLike>(comments: C[], owner: string
 /** A workflow stop notice (automatic continuing stopped, a CI fix that failed again): a status for the owner, not a question to decide. */
 export const isNotice = (c: any) => isBot(c?.user?.login) && /<!-- agent-(?:continue|ci-retry):stop/.test(String(c?.body ?? ''))
 
-/** Issue numbers named in the same blank-line block as a "(chosen)" option of a design doc: only that question is decided. */
+/** Issue numbers named in the same blank-line block as a "(chosen)" option of a design doc: only that question is decided (the same rule as `decided` in agent/src/claim.ts). */
 export const decidedByDocs = (docs: string[]): Set<number> => new Set(docs.flatMap((d) => d.split(/\n\s*\n/).filter((b) => /\(chosen\)/i.test(b)).flatMap((b) => [...b.matchAll(/(?<![\w/])#(\d+)\b/g)].map((m) => +m[1]))))
 
 /**

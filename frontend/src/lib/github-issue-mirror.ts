@@ -21,8 +21,8 @@
 // closed opens a fresh issue, which is the intended "it's back" signal.)
 
 import { createHash } from 'crypto'
-import { redactSecrets } from './redactSecrets'
 import { readWorkSnapshot } from './work-queue'
+import { FOUNDER_LABEL } from './owner-questions'
 import { GITHUB_API, appTokenPermissions, explicitToken, ghHeaders, githubToken, githubTokenConfigured } from './github-app-token'
 
 export type MirrorReportType = 'bug' | 'feature'
@@ -503,8 +503,6 @@ async function fileFollowUpOnce(repo: string, item: FollowUpItem): Promise<Follo
 
 // ── needs:founder queue (#885) ──────────────────────────────────────────────
 
-export const FOUNDER_LABEL = 'needs:founder'
-const FOUNDER_COMMENT_MAX = 600
 export const FOUNDER_ANSWER_MAX = 2000
 
 /** The wire shape of POST /api/follow-through/founder `list`; the agent reads it as `FounderItem` in founder-queue.ts. */

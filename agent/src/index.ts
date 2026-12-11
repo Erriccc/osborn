@@ -85,7 +85,7 @@ import { makeOfferer } from './loops-offer.js'
 import { canDemote, decideNextSession, planSwitch, resolveSessionCwd, keepNonConversationItems, recoverySessionId as pickRecoverySessionId, warmParkKey, sessionMessagesDir, createSwitchGuard, scanSlugCwd, connectWorkingDir } from './session-switch.js'
 import { confirmGate, dryRunKey, REWIND_PREVIEW_TTL_MS, type RewindPreviewed } from './rewind-confirm.js'
 import { createSmitheryProxy, destroySmitheryProxy, parseSmitheryUrl, isSmitheryUrl, SmitheryAuthorizationError } from './smithery-proxy.js'
-import { DIRECT_MODE_PROMPT, PHONE_PERMISSION_DENIED, getSpokeReport, getUndeliveredNote, getInterruptedWorkNote, getNoiseCancelNote, getDroppedUnspokenNote, getUnheardGapNote, getOpenPointsNote } from './prompts.js'
+import { getWorkQueueNote, getAdoptionNote, NO_OWNER_QUESTION_NOTE, DIRECT_MODE_PROMPT, PHONE_PERMISSION_DENIED, getSpokeReport, getUndeliveredNote, getInterruptedWorkNote, getNoiseCancelNote, getDroppedUnspokenNote, getUnheardGapNote, getOpenPointsNote } from './prompts.js'
 import { MCP_CATALOG, readApprovalMode, isProjectMode, projectModeOf, readPublicSince, writeApprovalMode, writeProjectMode, writeCrossProjectRecall, isRepoSlug, type ProjectMode } from './config.js'
 import { launchLibraryOnSessionEnd, launchLibrarySweep, librarySweepHealth, setLibraryLiveSessions, isContentLensEnabled, launchLoopsFlush, flushLastSessionThenExit } from './content/lens-launch.js'
 import { hasContentModelKey } from './content/content-llm.js'
@@ -3779,7 +3779,7 @@ async function main() {
       founderLastAt = now  // a failed read waits out the gap too
       // One snapshot when the client has it (#993), else the two separate reads.
       const snap = client.read ? await client.read(founderRead) : null
-      const [items, queue] = snap ? [snap.items, snap.queue] : await Promise.all([client.list(founderRead), client.queue?.() ?? Promise.resolve(null)])
+      const [items, queue] = snap ? [snap.items, snap.queue] : [await client.list(founderRead), null]
       if (!items) return
       founderRead = new Date(now).toISOString()
       founderItems = items
@@ -3790,14 +3790,15 @@ async function main() {
       for (const w of work) workTold.add(workKey(w))
       noticeTimes.push(Date.now())
       const ctx = new llm.ChatContext()
-      ctx.addMessage({ role: 'user', content: [fresh.length ? getFounderQueueNote(fresh) : '[NOTIFICATION] Nothing needs an owner answer, but the repo has unhandled work.', work.length ? getWorkQueueNote(work) : ''].filter(Boolean).join('\n') })
+      ctx.addMessage({ role: 'user', content: [fresh.length ? getFounderQueueNote(fresh) : NO_OWNER_QUESTION_NOTE, work.length ? getWorkQueueNote(work) : ''].filter(Boolean).join('\n') })
       currentLLM.chat({ chatCtx: ctx })
     } catch (err) { console.warn(`⚠️ Founder queue surfacing failed: ${(err as Error).message}`) }
   }
   setInterval(() => { void surfaceFounderQueue() }, 30_000).unref()
-  // Idle adoption (#993): a silent call with nothing running takes the oldest unhandled queue item (a stalled run first),
-  // posts "taken locally", cancels its queued issue-agent run (never a running one) and works it; the user speaking or the
-  // call ending releases it. Public-mode projects only, and only items with an issue or PR number.
+  // Idle adoption (#993), opt-in (OSBORN_IDLE_ADOPT=on): a call whose user has been silent for 2 minutes, with nothing
+  // running, takes the oldest unhandled queue item the frontend marked adoptable (a stalled run first), posts "taken
+  // locally" and works it; the user speaking or the call ending releases it. It never cancels a queued run (a release
+  // could not bring it back). Public-mode projects only, and only items with an issue or PR number.
   const ADOPT_SILENCE_MS = 2 * 60_000
   const ADOPT_GAP_MS = 10 * 60_000
   let lastAdoptAt = 0
@@ -3805,7 +3806,9 @@ async function main() {
   async function adoptIdleWork(): Promise<void> {
     try {
       const now = Date.now()
-      if (process.env.OSBORN_IDLE_ADOPT === 'off' || process.env.OSBORN_FOUNDER_QUEUE === 'off') return
+      if (!envFlagOn(process.env.OSBORN_IDLE_ADOPT) || process.env.OSBORN_FOUNDER_QUEUE === 'off') return
+      // The silence clock starts when someone is in the room, not when the process started.
+      if (!activeRoom || peopleIn(activeRoom) === 0) { lastUserSpeechAt = now; return }
       if (!hubIdle() || inPhoneRoom() || workTaking.taken.size || now - lastUserSpeechAt < ADOPT_SILENCE_MS || now - lastAdoptAt < ADOPT_GAP_MS) return
       if (!workTaking.canPost()) return  // an incognito project posts nothing
       const client = founderClient()
@@ -3818,7 +3821,7 @@ async function main() {
       const pick = queue.find((w) => w.kind === 'stopped-run') ?? queue[0]
       if (!hubIdle() || Date.now() - lastUserSpeechAt < ADOPT_SILENCE_MS) return  // the user spoke during the read
       adoptedEver.add(workKey(pick))
-      const res = await workTaking.take({ number: pick.number, runId: pick.runId }, { adopt: true })
+      const res = await workTaking.take({ number: pick.number }, { adopt: true })
       if (!res.startsWith('Taken')) return
       if (!hubIdle()) { await workTaking.releaseAdopted('The owner spoke before work started; released untouched.'); return }
       noticeTimes.push(Date.now())
@@ -7068,6 +7071,7 @@ async function main() {
       sess.on('user_state_changed' as any, (ev: any) => {
         const prev = userState
         userState = ev.newState
+        if (ev.newState === 'speaking') lastUserSpeechAt = Date.now()  // idle adoption (#993) waits for real quiet
         if (ev.newState !== 'away') markUserState(ev.newState === 'speaking') // away is the idle timeout, not a stop
         if (ev.newState !== 'away' && speechTimelineHold()) {
           // #581: a long ramble gets a longer end-of-turn gap; a short turn keeps the base (#579)

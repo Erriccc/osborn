@@ -3,7 +3,7 @@
 // make cloud agents skip an item (the issue-agent workflow looks for TAKEN_MARKER). SERVER ONLY. Never throws.
 import { GITHUB_API, explicitToken, ghHeaders, githubToken } from './github-app-token'
 import { redactSecrets } from './redactSecrets'
-import { FOUNDER_LABEL_NAME, LOCAL_MARKER, answeredElsewhere, decidedByDocs, isBot, isNotice, openQuestion, questionLine, takenByLiveCall, type CommentLike } from './owner-questions'
+import { FOUNDER_LABEL, LOCAL_MARKER, answeredElsewhere, decidedByDocs, isBot, isNotice, openQuestion, questionLine, takenByLiveCall, type CommentLike } from './owner-questions'
 import type { FounderItem } from './github-issue-mirror'
 
 export const TAKEN_MARKER = `${LOCAL_MARKER}taken -->`
@@ -12,7 +12,8 @@ export const RELEASED_MARKER = `${LOCAL_MARKER}released -->`
 const ISSUE_AGENT_FILE = 'issue-agent.yml'
 const TIMEOUT_MS = 10_000
 const STOPPED_WINDOW_MS = 3 * 24 * 3600_000
-export const WORK_QUEUE_MAX = 20
+const WORK_QUEUE_MAX = 20
+const FOUNDER_COMMENT_MAX = 600
 
 export interface WorkQueueItem {
   kind: 'failing-pr' | 'queued-run' | 'stopped-run'
@@ -40,6 +41,8 @@ const ITEM = `number title url author{login __typename} createdAt updatedAt labe
 const QUERY = `query($o:String!,$n:String!){repository(owner:$o,name:$n){` +
   `pullRequests(states:OPEN,first:50,orderBy:{field:UPDATED_AT,direction:ASC}){nodes{${ITEM} isDraft isCrossRepository commits(last:1){nodes{commit{statusCheckRollup{contexts(first:50){nodes{__typename ... on CheckRun{name conclusion} ... on StatusContext{context state}}}}}}}}}` +
   ` issues(states:OPEN,first:100,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{${ITEM}}}` +
+  ` labelledIssues:issues(states:OPEN,labels:["${FOUNDER_LABEL}"],first:50,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{${ITEM}}}` +
+  ` labelledPrs:pullRequests(states:OPEN,labels:["${FOUNDER_LABEL}"],first:50,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{${ITEM}}}` +
   ` design:object(expression:"HEAD:docs/design"){... on Tree{entries{name object{... on Blob{text}}}}}}}`
 
 /** A GraphQL author as a REST login (a bot's login gets its `[bot]` suffix). */
@@ -91,7 +94,6 @@ export function agentRunItems(runs: any[], nowMs: number, trusted?: (number: num
 export const orderQueue = (items: WorkQueueItem[]): WorkQueueItem[] =>
   [...items].sort((a, b) => (Date.parse(a.since) || 0) - (Date.parse(b.since) || 0)).slice(0, WORK_QUEUE_MAX)
 
-const COMMENT_MAX = 600
 
 /** GraphQL comment nodes -> the REST shape the shared question rules read (a bot's login gets its `[bot]` suffix). */
 const restComments = (node: any): CommentLike[] => (node?.comments?.nodes ?? []).filter((c: any) => c && typeof c.createdAt === 'string')
@@ -112,11 +114,11 @@ export function waitingOnOwner(issueNodes: any[], prNodes: any[], docs: string[]
   for (const { n, pr } of nodes) {
     const q = openQuestion(comments[n.number], owner)
     const asked = !!q && !isNotice(q) && !answeredElsewhere(n.number, q, { comments, decided, owner })
-    const labelled = (n.labels?.nodes ?? []).some((l: any) => l?.name === FOUNDER_LABEL_NAME)
+    const labelled = (n.labels?.nodes ?? []).some((l: any) => l?.name === FOUNDER_LABEL)
     if (!asked && !labelled) continue
     const fresh = comments[n.number].filter((c) => !since || Date.parse(c.created_at) > Date.parse(since)).slice(-3)
-      .map((c) => ({ author: String(c.user?.login ?? '').slice(0, 60), at: c.created_at, text: clean(c.body, COMMENT_MAX) }))
-    const item: FounderItem = { number: n.number, kind: pr ? 'pr' : 'issue', title: clean(n.title, 200), url: String(n.url), updatedAt: String(n.updatedAt ?? ''), comments: fresh, ...(asked ? { question: clean(questionLine(q!), COMMENT_MAX) } : {}) }
+      .map((c) => ({ author: String(c.user?.login ?? '').slice(0, 60), at: c.created_at, text: clean(c.body, FOUNDER_COMMENT_MAX) }))
+    const item: FounderItem = { number: n.number, kind: pr ? 'pr' : 'issue', title: clean(n.title, 200), url: String(n.url), updatedAt: String(n.updatedAt ?? ''), comments: fresh, ...(asked ? { question: clean(questionLine(q!), FOUNDER_COMMENT_MAX) } : {}) }
     rows.push({ at: asked ? q!.created_at : String(n.createdAt ?? ''), item })
   }
   return rows.sort((a, b) => (Date.parse(a.at) || 0) - (Date.parse(b.at) || 0)).map((r) => r.item)
@@ -127,6 +129,8 @@ export function waitingOnOwner(issueNodes: any[], prNodes: any[], docs: string[]
  * repo slug's owner: for an org repo no person matches it, so only the App's markers count (fails safe: nothing skipped wrongly).
  */
 export const notTaken = (nodes: any[], owner: string, nowMs: number): any[] => (Array.isArray(nodes) ? nodes : []).filter((n) => !takenByLiveCall(restComments(n), owner, nowMs))
+
+const uniqueByNumber = (...lists: any[][]): any[] => [...new Map(lists.flatMap((l) => (Array.isArray(l) ? l : [])).map((n) => [n?.number, n])).values()]
 
 export interface WorkSnapshot { questions: FounderItem[]; queue: WorkQueueItem[] }
 
@@ -154,52 +158,48 @@ export async function readWorkSnapshot(repo: string, { since = null, runs = true
     const trusted = new Set<number>([...issueNodes.filter((n: any) => trustedAuthor(n, owner)), ...prNodes.filter((n: any) => adoptablePr(n, owner))].map((n: any) => n.number))
     const docs = (repoNode.design?.entries ?? []).filter((e: any) => /\.md$/.test(String(e?.name)) && typeof e?.object?.text === 'string').map((e: any) => e.object.text as string)
     return {
-      questions: waitingOnOwner(repoNode.issues?.nodes, repoNode.pullRequests?.nodes, docs, owner, since),
+      // The label's own lists keep a needs:founder item that fell out of the newest 100 issues or the oldest 50 PRs.
+      questions: waitingOnOwner(uniqueByNumber(issueNodes, repoNode.labelledIssues?.nodes), uniqueByNumber(prNodes, repoNode.labelledPrs?.nodes), docs, owner, since),
       queue: runs ? orderQueue([...failingPrs(notTaken(prNodes, owner, nowMs), owner), ...agentRunItems(r?.workflow_runs, nowMs, (n) => trusted.has(n))]) : [],
     }
   } catch { return null }
 }
 
-/** The queue, or null when GitHub cannot be read. */
-export async function listWorkQueue(repo: string, fetchFn: typeof fetch = fetch, nowMs = Date.now()): Promise<WorkQueueItem[] | null> {
-  return (await readWorkSnapshot(repo, {}, fetchFn, nowMs))?.queue ?? null
-}
-
 export type TakeResult = { ok: true; cancelled: boolean; commented: boolean } | { ok: false; error: string }
 
-const TAKE_TEXT = 'Automated note, not an answer from the owner: a live Osborn call took this to work on locally. Cloud agents skip it until it is released.'
+const TAKE_TEXT = 'Automated note, not an answer from the owner: a live Osborn call took this to work on locally. Cloud agents are asked to skip it until it is released.'
 const RELEASE_TEXT = 'Automated note, not an answer from the owner: the live Osborn call released this.'
 
 /**
  * The hand-off as it may go public: follow-through's scrub (secrets, local paths, emails), one line. Imported lazily:
  * follow-through -> github-issue-mirror -> work-queue would be an import cycle at load time.
  */
-export const releaseNote = async (note: unknown): Promise<string> => (await import('./follow-through')).scrubText(String(note ?? '').replace(/[\u0000-\u001f\u007f-\u009f]/g, ' '))
+const releaseNote = async (note: unknown): Promise<string> => (await import('./follow-through')).scrubText(String(note ?? '').replace(/[\u0000-\u001f\u007f-\u009f]/g, ' '))
 
 /**
  * Takes an item for the live call: posts the "taken locally" marker comment on its issue or PR (so cloud agents skip
- * it) and, when `runId` names an issue-agent run that is still QUEUED, cancels it (a running one, or another
- * workflow's, is never cancelled). Public repos only: `repoPrivate` is `authorizeFollowThrough`'s read; the default posts nothing.
+ * it) and, when `runId` names this item's own issue-agent run that is still QUEUED, cancels it (a running one, another
+ * workflow's, or another item's is never cancelled). Public repos only: `repoPrivate` is `authorizeFollowThrough`'s read; the default posts nothing.
  */
-export async function takeItem(repo: string, input: { number?: number; runId?: number }, fetchFn: typeof fetch = fetch, repoPrivate = true): Promise<TakeResult> {
+export async function takeItem(repo: string, input: { number: number; runId?: number }, fetchFn: typeof fetch = fetch, repoPrivate = true): Promise<TakeResult> {
   if (repoPrivate) return { ok: false, error: 'not a public repo' }
   const tok = explicitToken() ?? (await githubToken(repo))
   if (!tok) return { ok: false, error: 'no GitHub token' }
   let commented = false
   let cancelled = false
   try {
-    if (input.number) {
-      const c = await fetchFn(`${GITHUB_API}/repos/${repo}/issues/${input.number}/comments`, { method: 'POST', headers: { ...ghHeaders(tok), 'Content-Type': 'application/json' }, body: JSON.stringify({ body: `${TAKEN_MARKER}\n${TAKE_TEXT}` }), signal: AbortSignal.timeout(TIMEOUT_MS) })
-      if (!c.ok) return { ok: false, error: `github ${c.status}` }
-      commented = true
-    }
+    const c = await fetchFn(`${GITHUB_API}/repos/${repo}/issues/${input.number}/comments`, { method: 'POST', headers: { ...ghHeaders(tok), 'Content-Type': 'application/json' }, body: JSON.stringify({ body: `${TAKEN_MARKER}\n${TAKE_TEXT}` }), signal: AbortSignal.timeout(TIMEOUT_MS) })
+    if (!c.ok) return { ok: false, error: `github ${c.status}` }
+    commented = true
   } catch { return { ok: false, error: 'github unavailable' } }
   // Once the marker is posted the take stands (so it is released later), even when the cancel below fails.
   try {
     if (input.runId) {
       const run = await fetchFn(`${GITHUB_API}/repos/${repo}/actions/runs/${input.runId}`, { headers: ghHeaders(tok), signal: AbortSignal.timeout(TIMEOUT_MS) })
       const j: any = run.ok ? await run.json() : null
-      if (j?.status === 'queued' && String(j.path ?? '').split('@')[0] === `.github/workflows/${ISSUE_AGENT_FILE}`) cancelled = (await fetchFn(`${GITHUB_API}/repos/${repo}/actions/runs/${input.runId}/cancel`, { method: 'POST', headers: ghHeaders(tok), signal: AbortSignal.timeout(TIMEOUT_MS) })).ok
+      // Only the taken item's own run: a run for another issue or PR is never cancelled by this take.
+      const runNumber = j?.pull_requests?.[0]?.number ?? Number(/(?:pr|issue)-(\d+)/.exec(String(j?.display_title))?.[1])
+      if (j?.status === 'queued' && runNumber === input.number && String(j.path ?? '').split('@')[0] === `.github/workflows/${ISSUE_AGENT_FILE}`) cancelled = (await fetchFn(`${GITHUB_API}/repos/${repo}/actions/runs/${input.runId}/cancel`, { method: 'POST', headers: ghHeaders(tok), signal: AbortSignal.timeout(TIMEOUT_MS) })).ok
     }
   } catch { if (!commented) return { ok: false, error: 'github unavailable' } }
   return { ok: true, cancelled, commented }

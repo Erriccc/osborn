@@ -116,7 +116,8 @@ await t('frontend client: reads strictly, never sends without a token', async ()
 })
 
 // ── work queue and taking (#993) ──
-const { WorkTaking, unreadWork, workKey, getWorkQueueNote, getAdoptionNote } = await import('../src/founder-queue.js')
+const { WorkTaking, unreadWork, workKey } = await import('../src/founder-queue.js')
+const { getWorkQueueNote, getAdoptionNote } = await import('../src/prompts.js')
 const w = (o: any = {}) => ({ kind: 'failing-pr' as const, number: 12, title: 'Fix it', url: 'https://github.com/o/r/pull/12', since: '2026-12-01T00:00:00Z', detail: 'failing: typecheck', ...o })
 
 await t('work queue note: one quoted line each, link, take/release instructions, overflow counted', () => {

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHmac } from 'node:crypto'
-import { NUDGE_GAP_MS, pingRepo, verifyGithubSignature } from '../src/lib/github-webhook'
+import { NUDGE_GAP_MS, pingRepo } from '../src/lib/github-webhook'
+import { verifyHubSignature as verifyGithubSignature } from '../src/lib/standard-webhook'
 import { createRateLimiter } from '../src/lib/demo-rate-limit'
 
 const secret = 's3cret'

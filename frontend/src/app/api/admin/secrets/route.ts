@@ -4,6 +4,7 @@ import { serviceClient } from '@/lib/sandbox-claims'
 import { wakeUserAgent, lookupSandbox } from '@/lib/connect-agent'
 import { pickWritableValues, splitByWriteChannel, validateProviderPin, tallyOutcomes } from '@/lib/admin-secrets'
 import { setMachineEnv, isMachinesConfigured } from '@/lib/machines'
+import { agentFetch, type InstanceRow } from '@/lib/agent-fetch'
 
 /**
  * /api/admin/secrets — read and change the model-provider keys and routing on
@@ -31,27 +32,6 @@ import { setMachineEnv, isMachinesConfigured } from '@/lib/machines'
  */
 
 export const dynamic = 'force-dynamic'
-
-const AGENT_TIMEOUT_MS = 15_000
-
-interface InstanceRow { user_id: string; sandbox_id: string | null; sync_token: string | null }
-
-/** One agent call with a hard timeout — one unreachable machine must not hang the fleet request. */
-async function agentFetch(agentUrl: string, token: string, init: RequestInit & { path: string }) {
-  try {
-    const res = await fetch(`${agentUrl}${init.path}`, {
-      ...init,
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      signal: AbortSignal.timeout(AGENT_TIMEOUT_MS),
-      cache: 'no-store',
-    })
-    const body = await res.json().catch(() => null)
-    return { ok: res.ok, status: res.status, body }
-  } catch (e) {
-    const name = (e as Error).name
-    return { ok: false, status: 0, body: null, error: name === 'TimeoutError' || name === 'AbortError' ? 'timeout' : (e as Error).message }
-  }
-}
 
 async function loadInstances(userIds?: string[]) {
   const sb = serviceClient()
