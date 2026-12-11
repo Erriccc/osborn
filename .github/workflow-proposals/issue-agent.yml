@@ -104,7 +104,7 @@ jobs:
         run: |
           # Taken by a live call (#993): true while the newest marker comment on issue or PR $1 says "taken" and is under 6
           # hours old. Only the owner's or the App's markers count: anyone can comment on a public repo. Every automatic
-          # start (fan-out and coordinator starts included) asks it; the owner's own /agent comment never does.
+          # start asks it, a coordinator's included; the owner's own /agent comment and its /agent each fan-out (attempt 1) never do.
           taken_locally() {
             local last age
             last=$(gh api --paginate "repos/$GH_REPO/issues/$1/comments?per_page=100" \
@@ -124,7 +124,7 @@ jobs:
               ok=$(gh api "repos/$GH_REPO/issues/$n" --jq '.state == "open" and .pull_request == null and
                 (.user.login == "Erriccc" or .user.login == "osborn-voice-native[bot]" or .user.login == "github-actions[bot]")')
               [ "$ok" = true ] || { echo "#$n is not an open owner- or bot-written issue, so no run."; exit 0; }
-              if taken_locally "$n"; then echo "#$n is taken locally by a live call, so no run."; exit 0; fi
+              if [ "$ATTEMPT" != 1 ] && taken_locally "$n"; then echo "#$n is taken locally by a live call, so no run."; exit 0; fi
             done
             # Depth: attempt 1 is an /agent each start, 2 a coordinator's; a coordinator's start never follows through again.
             printf 'issue=%s\npr=\ncluster=%s\ncoordinate=%s\n' "$NUM" "$([ "$REASON" = - ] || echo "$REASON")" "$([ "$ATTEMPT" = 1 ] && echo true)" >> "$GITHUB_OUTPUT"; exit 0

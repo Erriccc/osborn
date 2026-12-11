@@ -142,6 +142,8 @@ const gh = (opts: { run?: any; comments?: any[] } = {}) => {
   assert.ok(!log.some((l) => l.method === 'POST'), 'nothing posted or cancelled')
   const stale = gh({ comments: [rc('o', TAKEN_MARKER, new Date(Date.now() - 7 * 3600_000).toISOString())] })
   assert.equal((await takeItem('o/r', { number: 5 }, stale.f, false)).ok, true, 'a lapsed marker does not block')
+  const own = gh({ comments: [rc('o', TAKEN_MARKER, new Date(Date.now() - 3600_000).toISOString())] })
+  assert.equal((await takeItem('o/r', { number: 5 }, own.f, false)).ok, true, 'a marker over 5 minutes old (a crashed call) does not block a retake')
   const released = gh({ comments: [...fresh, rc('o', RELEASED_MARKER, new Date().toISOString())] })
   assert.equal((await takeItem('o/r', { number: 5 }, released.f, false)).ok, true, 'a released marker does not block')
 }

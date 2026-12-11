@@ -132,11 +132,7 @@ export function waitingOnOwner(issueNodes: any[], prNodes: any[], docs: string[]
  */
 export const notTaken = (nodes: any[], owner: string, nowMs: number): any[] => (Array.isArray(nodes) ? nodes : []).filter((n) => !takenByLiveCall(restComments(n), owner, nowMs))
 
-/** Numbers of the issues and PRs with a live "taken" marker: their queued and stopped runs are neither offered nor adopted. */
-export const takenNumbers = (nodes: any[], owner: string, nowMs: number): Set<number> =>
-  new Set((Array.isArray(nodes) ? nodes : []).filter((n) => takenByLiveCall(restComments(n), owner, nowMs)).map((n) => n.number))
-
-const uniqueByNumber =(...lists: any[][]): any[] => [...new Map(lists.flatMap((l) => (Array.isArray(l) ? l : [])).map((n) => [n?.number, n])).values()]
+const uniqueByNumber = (...lists: any[][]): any[] => [...new Map(lists.flatMap((l) => (Array.isArray(l) ? l : [])).map((n) => [n?.number, n])).values()]
 
 export interface WorkSnapshot { questions: FounderItem[]; queue: WorkQueueItem[] }
 
@@ -162,7 +158,9 @@ export async function readWorkSnapshot(repo: string, { since = null, runs = true
     const issueNodes = Array.isArray(repoNode.issues?.nodes) ? repoNode.issues.nodes : []
     // A run's item may be adopted only when it names an open issue or PR this snapshot shows as trusted.
     const trusted = new Set<number>([...issueNodes.filter((n: any) => trustedAuthor(n, owner)), ...prNodes.filter((n: any) => adoptablePr(n, owner))].map((n: any) => n.number))
-    const taken = takenNumbers(uniqueByNumber(issueNodes, prNodes), owner, nowMs)
+    const items = uniqueByNumber(issueNodes, prNodes)
+    const free = new Set<number>(notTaken(items, owner, nowMs).map((n: any) => n.number))
+    const taken = new Set<number>(items.map((n: any) => n.number).filter((n: number) => !free.has(n)))
     const docs = (repoNode.design?.entries ?? []).filter((e: any) => /\.md$/.test(String(e?.name)) && typeof e?.object?.text === 'string').map((e: any) => e.object.text as string)
     return {
       // The label's own lists keep a needs:founder item that fell out of the newest 100 issues or the oldest 50 PRs.
@@ -174,6 +172,7 @@ export async function readWorkSnapshot(repo: string, { since = null, runs = true
 
 export type TakeResult = { ok: true; cancelled: boolean; commented: boolean } | { ok: false; error: string }
 
+const TAKE_RACE_MS = 5 * 60_000
 const TAKE_TEXT = 'Automated note, not an answer from the owner: a live Osborn call took this to work on locally. Cloud agents are asked to skip it until it is released.'
 const RELEASE_TEXT = 'Automated note, not an answer from the owner: the live Osborn call released this.'
 
@@ -198,7 +197,7 @@ export async function takeItem(repo: string, input: { number: number; runId?: nu
   try {
     const owner = repo.split('/')[0]
     let all: CommentLike[] = []
-    for (let page = 1; page <= 10; page++) {
+    for (let page = 1; page <= 30; page++) {
       const res = await fetchFn(`${GITHUB_API}/repos/${repo}/issues/${input.number}/comments?per_page=100&page=${page}`, { headers: ghHeaders(tok), signal: AbortSignal.timeout(TIMEOUT_MS) })
       if (!res.ok) return { ok: false, error: `github ${res.status}` }
       const batch = await res.json()
@@ -206,7 +205,9 @@ export async function takeItem(repo: string, input: { number: number; runId?: nu
       all = all.concat(batch)
       if (batch.length < 100) break
     }
-    if (takenByLiveCall(all, owner, Date.now())) return { ok: false, error: 'already taken' }
+    // Only a recent marker refuses: that is a race with another live call. An older one may be this call's own,
+    // left by a crash or a failed release, and the snapshot filter already hides taken items from adoption.
+    if (takenByLiveCall(all, owner, Date.now(), TAKE_RACE_MS)) return { ok: false, error: 'already taken' }
   } catch { return { ok: false, error: 'github unavailable' } }
   try {
     const c = await fetchFn(`${GITHUB_API}/repos/${repo}/issues/${input.number}/comments`, { method: 'POST', headers: { ...ghHeaders(tok), 'Content-Type': 'application/json' }, body: JSON.stringify({ body: `${TAKEN_MARKER}\n${TAKE_TEXT}` }), signal: AbortSignal.timeout(TIMEOUT_MS) })
