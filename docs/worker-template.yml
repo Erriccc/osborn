@@ -6,7 +6,7 @@
 # Which Osborn version: the repo variable OSBORN_PIN (a full commit sha) wins if set. Else the newest
 # release tag agent-v* (publish-agent.yml; restrict who may push it with a tag ruleset) of Erriccc/osborn (by semver) whose commit has scripts/worker-sync.mjs.
 # Else OSBORN_FALLBACK below: set it, after this PR merges, to a main commit that contains scripts/worker-sync.mjs.
-# Starts when the owner opens an issue, or comments "/agent" on an issue or PR. No label starts a run.
+# Starts when the owner opens an issue, or comments "/agent" on an issue or PR. No label starts a run here (this repo's own issue agent also starts on the owner's agent:go label, docs/issue-roles-and-batching.md).
 # Refuses to run on a PR from a fork, and when no ruleset blocks direct pushes to the default branch.
 name: osborn-worker
 

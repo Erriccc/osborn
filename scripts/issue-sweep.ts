@@ -550,7 +550,7 @@ function wrapupCli(argv: string[]) {
   const d = wrapupDecision({ branch, pr: +pr, issue: issue ? +issue : null, sha, ...h,
     prComments: gh(`repos/${REPO}/issues/${pr}/comments?per_page=100`), issueComments: issue ? gh(`repos/${REPO}/issues/${issue}/comments?per_page=100`) : [],
     dispatchedTitles: dispatchedRuns().map((r) => r.display_title), liveTitles: live.map((r) => r.display_title),
-    liveEventTitles: live.filter((r) => r.event !== 'workflow_dispatch').map((r) => r.display_title),
+    liveEventTitles: live.filter((r) => r.event !== 'workflow_dispatch' && !(r.event === 'issues' && r.conclusion === 'skipped')).map((r) => r.display_title),
     targetTitles: [pr, issue].filter(Boolean).map((n) => ghOne(`repos/${REPO}/issues/${n}`).title) })
   return d.action === 'wrapup' ? 'wrapup' : `skip ${d.reason}`
 }
