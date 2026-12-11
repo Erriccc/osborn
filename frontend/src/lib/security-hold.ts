@@ -5,7 +5,7 @@
 // and the next flush asks again; only the screen or an explicit HOLD records a hold. A held item is never posted.
 import { SECURITY_RE } from './follow-through'
 import type { FollowUpItem } from './github-issue-mirror'
-import { LOW_REASONING, resolveTextProvider } from './model-provider'
+import { completeText } from './model-provider'
 
 /** Wider than SECURITY_RE: anything that may touch accounts, access, secrets or data exposure. */
 const WIDE_RE = /\b(?:passwords?|passwd|credentials?|secrets?|tokens?|2fa|mfa|auth(?:n|z|enticat\w*|oriz\w*)?|log[- ]?in bypass|bypass(?:es|ed|ing)? (?:the )?(?:log[- ]?in|sign[- ]?in)|skip(?:s|ped|ping)? (?:the )?(?:log[- ]?in|sign[- ]?in)|\w*injection|saniti[sz]\w*|malware|backdoors?|phishing|ransomware|brute[- ]?forc\w*|pen-?test\w*|permissions?|access control|encrypt\w*|decrypt\w*|certificates?|session hijack\w*|hijack\w*|takeovers?|take(?:s|n)? over|taking over|took over|unauthenticated|unauthori[sz]ed|public buckets?|cors|csp|rls|leak\w*|breach\w*|disclos\w*|private keys?|ssh keys?|env files?|impersonat\w*|spoof\w*|admin\w*|anyone can|other (?:users?|people|accounts?)'?s?'? (?:data|accounts?|files?|messages?|sessions?)|denial of service|ddos)\b/i
@@ -63,26 +63,7 @@ function parseAnswer(answer: unknown, count: number): { safe: Set<number>; hold:
 export const CLASSIFIER_TIMEOUT_MS = 6_000
 
 /** The default classifier: one chat-completions call; returns the raw answer text, or null on any failure. */
-async function modelClassify(system: string, user: string, signal: AbortSignal): Promise<string | null> {
-  const p = resolveTextProvider()
-  if (!p) return null
-  const res = await fetch(p.url, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${p.key}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      model: p.model,
-      ...LOW_REASONING,
-      temperature: 0,
-      max_tokens: 400,
-      messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
-    }),
-    signal,
-  })
-  if (!res.ok) return null
-  const data = (await res.json()) as { choices?: Array<{ message?: { content?: unknown } }> }
-  const content = data?.choices?.[0]?.message?.content
-  return typeof content === 'string' ? content : null
-}
+const modelClassify = (system: string, user: string, signal: AbortSignal) => completeText(system, user, { maxTokens: 400, signal })
 
 export interface SecurityHoldDeps {
   /** Replaces the model call: gets the system prompt and the numbered items, returns the raw answer (null = no answer). */

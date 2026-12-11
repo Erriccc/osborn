@@ -405,6 +405,12 @@ let canvasKey: string | null = null
 let projectDirHook: (() => string) | null = null
 // GitHub webhook ping (#993): true when the live session's project files to that repo and a founder read was started.
 let founderNudgeHook: ((repo: string) => boolean) | null = null
+/** The /project-filing reply: `repo` is the server's confirmed link; the origin or local link is only `offer` (#653). */
+async function filingReply(dir: string) {
+  const { repo: suggested, via: _via, ...state } = filingState(dir)
+  const linked = await linkedFilingState(dir)
+  return { ...state, ...(linked.repo ? { repo: linked.repo } : {}), ...(!linked.repo && suggested && !state.offer ? { offer: suggested } : {}), dir }
+}
 /**
  * Whether the project files to GitHub, its project id and the repo a link would be offered for (`suggestedRepo`: the
  * origin, else the locally confirmed repo). The filing target is the server's confirmed link (#653): `linkedFilingState`.
@@ -428,14 +434,14 @@ async function linkedFilingState(cwd: string): Promise<{ on: boolean; repo?: str
  * The one writer of a project's filing setting (Settings route, the Privacy picker, voice): a {repo} links and turns
  * filing on, a {mode} sets it, and public with no repo to file to is refused.
  */
-function applyProjectFiling(dir: string, c: { mode: ProjectMode } | { repo: string }): { ok: true } | { ok: false; status: 400 | 409 | 500; error: string } {
+function applyProjectFiling(dir: string, c: { mode: ProjectMode } | { repo: string }, serverLinked = false): { ok: true } | { ok: false; status: 400 | 409 | 500; error: string } {
   if ('repo' in c) {
     if (!isRepoSlug(c.repo)) return { ok: false, status: 400, error: 'repo must look like owner/name' }
     if (!writeProjectMode(dir, 'public', undefined, undefined, c.repo)) return { ok: false, status: 500, error: 'config.yaml could not be written' }
   } else {
     // Public needs a repo to file to (a local link or the origin); the server link itself is confirmed through {repo}.
     const offered = c.mode === 'public' ? filingState(dir) : undefined
-    if (offered && !offered.repo) return { ok: false, status: 409, error: 'no repo to file to: confirm one first' }
+    if (offered && !offered.repo && !serverLinked) return { ok: false, status: 409, error: 'no repo to file to: confirm one first' }
     if (!writeProjectMode(dir, c.mode)) return { ok: false, status: 500, error: 'config.yaml could not be written' }
   }
   console.log(`🕶️ Project filing: ${JSON.stringify(filingState(dir))}`)
@@ -986,9 +992,7 @@ function startApiServer(workingDir: string, port: number): void {
       if (req.method === 'GET') {
         if (storeRefused(true)) return
         // `repo` is the server's confirmed link; the origin or local link is only `offer` (#653).
-        const { repo: _suggested, via: _via, ...state } = filingState(dir)
-        const linked = await linkedFilingState(dir)
-        return reply(200, { ...state, ...(linked.repo ? { repo: linked.repo } : {}), ...(!linked.repo && _suggested && !state.offer ? { offer: _suggested } : {}), dir })
+        return reply(200, await filingReply(dir))
       }
       if (req.method !== 'POST') return reply(405, { error: 'method not allowed' })
       if (storeRefused()) return
@@ -1002,10 +1006,10 @@ function startApiServer(workingDir: string, port: number): void {
         if ('detail' in linked && !SERVER_LINK_UNAVAILABLE.test(linked.detail)) return reply(409, { error: `could not confirm ${body.repo} on the server: ${linked.detail}` })
       }
       const applied = body?.repo !== undefined ? applyProjectFiling(dir, { repo: body.repo })
-        : isProjectMode(body?.mode) ? applyProjectFiling(dir, { mode: body.mode }) : null
+        : isProjectMode(body?.mode) ? applyProjectFiling(dir, { mode: body.mode }, body.mode === 'public' && !!(await linkedFilingState(dir)).repo) : null
       if (!applied) return reply(400, { error: 'send {mode} or {repo}' })
       if ('error' in applied) return reply(applied.status, { error: applied.error })
-      return reply(200, { ...filingState(dir), dir })
+      return reply(200, await filingReply(dir))
     }
 
     if (url.pathname === '/backlog') {
@@ -3848,10 +3852,10 @@ async function main() {
       if (!workTaking.canPost()) return  // an incognito project posts nothing
       // The approval mode decides, as for the model's own take (an MCP call is a high tier: only allow-all approves it); never prompts.
       if (!autoApproval(approvalMode, 'mcp__founder__take', {}, (currentLLM as any)?.workingDirectory).approve) return
+      lastAdoptAt = now  // a failed or empty read waits out the gap too
       await refreshFounderRepo()
       const client = founderClient()
       if (!client?.queue) return
-      lastAdoptAt = now  // a failed read waits out the gap too
       // Only items with an issue or PR to release on (a run with no number could be cancelled but never handed back), and
       // only ones the frontend marked adoptable (trusted author, same repo); the read-out still lists the rest.
       const queue = (await client.queue())?.filter((w) => !adoptedEver.has(workKey(w)) && w.number && w.adoptable)
@@ -8998,7 +9002,15 @@ async function main() {
   const sayLine = (line: string) => void (currentSession as any)?.say?.(line)
   /** The confirmed server link or create (#653); with `andPublic`, a linked repo is also saved locally, which turns filing on. */
   async function confirmServerLink(dir: string, change: LinkPending, andPublic: boolean): Promise<void> {
-    const res = await runLinkPending(change, projectRepo)
+    let lastDetail = ''
+    const res = await runLinkPending(change, async (b) => { const r = await projectRepo(b); lastDetail = 'detail' in r ? r.detail : ''; return r })
+    // Like Settings: a server out of reach or not for this account keeps the local link (a suggestion until a server link exists).
+    if (!res.ok && andPublic && change.kind === 'server-link' && SERVER_LINK_UNAVAILABLE.test(lastDetail)) {
+      const saved = applyProjectFiling(dir, { repo: change.repo })
+      sendToFrontend({ type: 'project_mode', mode: projectModeOf(dir), ...('error' in saved ? { error: saved.error } : {}) })
+      sayLine(!('error' in saved) ? `I could not confirm ${change.repo} on the server, so I saved it on this machine only. Filing is on.` : res.say)
+      return
+    }
     console.log(`🕶️ Project link: ${JSON.stringify({ projectId: change.projectId, kind: change.kind, ok: res.ok, repo: res.repo ?? null })}`)
     if (res.ok && res.repo && andPublic) {
       const saved = applyProjectFiling(dir, { repo: res.repo })
