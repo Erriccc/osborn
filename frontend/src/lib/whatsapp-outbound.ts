@@ -5,8 +5,8 @@
  * So the free-form text is tried first and the template (one body variable, META_WA_NOTIFY_TEMPLATE)
  * is the fallback. The window is Meta's to judge, so nothing is stored here to drift out of date.
  */
-import { postWhatsApp, whatsappAuthMessage, whatsappMessageId } from '@/lib/phone'
-import { HIDDEN } from '@/lib/moment-clip'
+import { postWhatsApp, whatsappBodyTemplateMessage, whatsappMessageId } from '@/lib/phone'
+import { HIDDEN } from '@/lib/hidden-chars'
 
 /** A template body variable may not hold newlines, tabs or runs of spaces, and is capped (Meta: 1024). */
 export const NOTICE_MAX = 900
@@ -44,7 +44,7 @@ export async function sendNotice(
     if (first.ok) return { ok: true, via: 'text' }
     if (!isOutsideWindow(first.body)) return { ok: false, reason: 'refused' }
     if (!cfg.template) return { ok: false, reason: 'window' }
-    const second = await post(whatsappAuthMessage(toDigits, text, cfg.template, cfg.language, false))
+    const second = await post(whatsappBodyTemplateMessage(toDigits, text, cfg.template, cfg.language))
     return second.ok ? { ok: true, via: 'template' } : { ok: false, reason: 'refused' }
   } catch {
     return { ok: false, reason: 'error' }

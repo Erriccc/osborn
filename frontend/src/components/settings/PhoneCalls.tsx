@@ -74,7 +74,7 @@ export default function PhoneCalls({ supabase, user, consentAt, onUser, onConsen
         <SettingsRow label="Phone calls" sublabel={`Calls from ${verified}${SHARED_NUMBER ? ` to ${SHARED_NUMBER}` : ''} reach your Osborn`}>
           <button onClick={() => { setEditing(true); setError(null) }} className={secondaryClass}>Change</button>
         </SettingsRow>
-        <SettingsRow label="Osborn may call or text me" sublabel={consentAt ? `Agreed ${new Date(consentAt).toLocaleDateString()}. Only covers Osborn calling you` : 'Osborn may call this number with an automated voice. Calling Osborn works either way'}>
+        <SettingsRow label="Osborn may call or text me" sublabel={consentAt ? `Agreed ${new Date(consentAt).toLocaleDateString()}. Covers Osborn calling or texting you` : 'Osborn may call this number with an automated voice, or text you on WhatsApp. Calling Osborn works either way'}>
           <input type="checkbox" checked={!!consentAt} disabled={busy} onChange={toggleConsent} aria-label="Osborn may call or text me" className="h-5 w-5 accent-[var(--accent)]" />
         </SettingsRow>
         {errorLine && <div className="px-4 pb-3">{errorLine}</div>}

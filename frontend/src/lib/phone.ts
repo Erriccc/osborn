@@ -84,8 +84,8 @@ export function smsDelivery(payload: SendSmsHookPayload): { to: string; otp: str
   return { to, otp }
 }
 
-/** WhatsApp Cloud API message for an authentication template with a copy-code button. */
-export function whatsappAuthMessage(to: string, otp: string, template: string, language = 'en_US', withButton = true) {
+/** WhatsApp Cloud API message for a template whose body holds one text variable. */
+export function whatsappBodyTemplateMessage(to: string, text: string, template: string, language = 'en_US', extraComponents: object[] = []) {
   return {
     messaging_product: 'whatsapp',
     to,
@@ -93,12 +93,14 @@ export function whatsappAuthMessage(to: string, otp: string, template: string, l
     template: {
       name: template,
       language: { code: language },
-      components: [
-        { type: 'body', parameters: [{ type: 'text', text: otp }] },
-        ...(withButton ? [{ type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: otp }] }] : []),
-      ],
+      components: [{ type: 'body', parameters: [{ type: 'text', text }] }, ...extraComponents],
     },
   }
+}
+
+/** The same for an authentication template with a copy-code button. */
+export function whatsappAuthMessage(to: string, otp: string, template: string, language = 'en_US') {
+  return whatsappBodyTemplateMessage(to, otp, template, language, [{ type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: otp }] }])
 }
 
 /** Graph API version for the WhatsApp Cloud API (META_WA_GRAPH_VERSION, default v23.0). */
