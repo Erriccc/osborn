@@ -167,3 +167,42 @@ t('the settled step hands the script bot logins in the [bot] form it matches on'
   assert.equal(rows[1].editor, 'osborn-voice-native[bot]', 'and so does a Bot editor')
   assert.ok(TRUSTED.every((b) => b.endsWith('[bot]')), 'which is the form the script trusts')
 })
+
+t('a security finding hides only itself; the rest of the review is still posted (#1077)', () => {
+  // Before this, one security-flagged item sent the WHOLE report to a private advisory and the comment said only
+  // "notified privately" — so the issue agent saw no findings and, since a security verdict never retries, nothing moved.
+  const tmp = mkdtempSync(join(tmpdir(), 'agent-review-sec-'))
+  const env = { ...process.env, OWNER, RUNNER_TEMP: tmp, SHA: 'abcdef1234', RUN_URL: 'https://run', FILED: 'true', GHSA: 'GHSA-aaaa-bbbb-cccc' }
+  mkdirSync(join(tmp, 'verdict'), { recursive: true })
+  writeFileSync(join(tmp, 'verdict', 'settled.json'), '[]')
+  const run = (verdict: object) => {
+    writeFileSync(join(tmp, 'verdict', 'verdict.json'), JSON.stringify(verdict))
+    const r = spawnSync('python3', ['-I', SCRIPT, 'post'], { env, encoding: 'utf8' })
+    assert.equal(r.status, 0, r.stderr)
+    const [state, desc, retry] = String(readFileSync(join(tmp, 'status'), 'utf8')).split('\n')
+    return { state, desc, retry, comment: String(readFileSync(join(tmp, 'comment.md'), 'utf8')) }
+  }
+
+  const r = run({ verdict: 'fail', findings: ['[MINOR] the retry budget is never reset'], security: 1, settled: [] })
+  assert.match(r.comment, /the retry budget is never reset/, 'the ordinary finding is posted')
+  // The script is handed a count, never the security text, so it cannot leak one: the comment lists only the posted findings.
+  assert.equal((r.comment.match(/^- /gm) ?? []).length, 1, 'only the posted finding is listed')
+  assert.match(r.comment, /GHSA-aaaa-bbbb-cccc/, 'the comment says where to read it')
+  assert.equal(r.state, 'failure', 'an open advisory holds the check')
+  assert.match(r.desc, /^1 security finding\(s\)/)
+
+  // A blocking finding alongside one still starts a fix run: the comment carries no security text, so a retry is safe.
+  const b = run({ verdict: 'fail', findings: ['[BLOCKER] the token is read before the auth check'], security: 2, settled: [] })
+  assert.equal(b.retry, 'true', 'the posted findings are workable, so the fix run runs')
+
+  // With none, nothing changes.
+  const none = run({ verdict: 'pass', findings: [], security: 0, settled: [] })
+  assert.equal(none.state, 'success')
+  assert.doesNotMatch(none.comment, /GHSA/)
+})
+
+t('the owner clears a read advisory with `/agent security-reviewed <GHSA>`', () => {
+  // Nothing used to clear a security verdict: the PR stayed red for good once one was filed.
+  const r = round([{ user: OWNER, body: '/agent security-reviewed GHSA-aaaa-bbbb-cccc', created_at: at(1) }], ['[MINOR] a note'])
+  assert.ok(r.settled.some((s) => s.src === 'security_ok' && s.text === 'ghsa-aaaa-bbbb-cccc'), 'the reply is recorded against that advisory')
+})

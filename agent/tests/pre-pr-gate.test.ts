@@ -295,7 +295,10 @@ try {
       assert.deepEqual(s(['[MINOR] b.ts:2 y', f]), { state: 'failure', desc: '1 finding(s)', retry: 'true' }, f)
     assert.deepEqual(s([]), { state: 'failure', desc: '0 finding(s)', retry: 'true' }, 'a fail with no findings is not a pass')
     // Security still fails and never starts a fix run.
-    assert.deepEqual(s(['[MAJOR] a.ts:1 key leak'], [], { security: true }), { state: 'failure', desc: 'security finding', retry: 'false' })
+    // #1077: a security item is a count now, not a flag over the whole report. It holds the check and names its advisory,
+    // while the ordinary findings are still posted and still start their fix run.
+    assert.deepEqual(s(['[MAJOR] a.ts:1 a note'], [], { security: 1 }), { state: 'failure', desc: '1 security finding(s); 1 non-blocking finding(s)', retry: 'false' })
+    assert.deepEqual(s(['[BLOCKER] a.ts:1 wrong result'], [], { security: 1 }), { state: 'failure', desc: '1 security finding(s); 1 finding(s)', retry: 'true' })
     // A finding the reviewer tags [SETTLED] (it re-raises an owner decision, Decisions made or earlier SETTLED) is a question, not a finding.
     const settled = [{ src: 'owner', text: 'Judge UNSURE counts as FAIL, settled decision, stop changing it' },
       { src: 'settled', text: 'unsure verdict fails closed → agent/src/judge.ts:40' }]

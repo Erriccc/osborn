@@ -188,9 +188,9 @@ jobs:
             1. Run the `steward` agent (.claude/agents/steward.md) as a fresh sub-agent, in the foreground, on origin/main...<Head>. Tell it this is the agent-review job: no edits and no sign-off; what it would refactor or block on are findings.
             2. Then run the `pre-pr-reviewer` agent (.claude/agents/pre-pr-reviewer.md) the same way on the same range.
             3. Your final message is exactly one JSON object and nothing else:
-            {"verdict": "pass" or "fail", "findings": ["[BLOCKER|MAJOR|MINOR|NIT|SETTLED] <file:line> <the confirmed finding and its smallest fix>", ...], "settled": ["<point checked and dropped> -> <file:line that refuted it>", ...], "security": true or false}
+            {"verdict": "pass" or "fail", "findings": ["[BLOCKER|MAJOR|MINOR|NIT|SETTLED] <file:line> <the confirmed finding and its smallest fix>", ...], "security_findings": ["<same shape>", ...], "settled": ["<point checked and dropped> -> <file:line that refuted it>", ...]}
             "pass" only when the steward returned CLEAN and the reviewer confirmed no finding. Every steward BLOCK or refactor and every confirmed reviewer finding is one findings item.
-            Each findings item starts with its tag, as .claude/agents/pre-pr-reviewer.md defines them: [BLOCKER], [MAJOR], [MINOR] or [NIT]. Only a [BLOCKER] stops the PR: use it for a regression, a broken contract or a wrong result, never for taste or polish. A steward BLOCK is [BLOCKER]; a steward refactor is [MAJOR] or [MINOR]. An untagged item counts as [BLOCKER]. "security" is true when any finding is a vulnerability or exposes a secret; list those findings too: they are filed privately, never posted. "settled" lists the points you checked and dropped, with the pasted SETTLED lines repeated.
+            Each findings item starts with its tag, as .claude/agents/pre-pr-reviewer.md defines them: [BLOCKER], [MAJOR], [MINOR] or [NIT]. Only a [BLOCKER] stops the PR: use it for a regression, a broken contract or a wrong result, never for taste or polish. A steward BLOCK is [BLOCKER]; a steward refactor is [MAJOR] or [MINOR]. An untagged item counts as [BLOCKER]. Put a finding in "security_findings" instead of "findings" only when that one finding is a vulnerability or exposes a secret (a bypassed guard, a missing authorisation check, a leaked token); every other finding, however serious, stays in "findings". "security_findings" are filed privately and never posted; the rest are posted as usual, so they can be worked. "settled" lists the points you checked and dropped, with the pasted SETTLED lines repeated.
       # The verdict is the final message (as issue-agent.yml's result step). Security findings stay in a
       # file in this job: a job output or step env is printed in the public run log.
       - id: verdict
@@ -213,15 +213,17 @@ jobs:
           except Exception:
               v = None
           ok = isinstance(v, dict) and v.get("verdict") in ("pass", "fail") and isinstance(v.get("findings"), list) \
-              and isinstance(v.get("security"), bool)
+              and isinstance(v.get("security_findings"), list)
           if not ok:
-              v = {"verdict": "error", "findings": [], "security": False}
+              v = {"verdict": "error", "findings": [], "security_findings": []}
           findings = [str(f)[:2000] for f in v["findings"]][:50]
+          private = [str(f)[:2000] for f in v["security_findings"]][:50]
           settled = [str(x)[:300] for x in v.get("settled", []) if isinstance(x, str)][:40] if isinstance(v.get("settled", []), list) else []
-          out = {"verdict": v["verdict"], "findings": [] if v["security"] else findings, "security": v["security"], "settled": [] if v["security"] else settled}
+          # #1077: only the security items are withheld. The rest is posted, so the issue agent can see and work it.
+          out = {"verdict": v["verdict"], "findings": findings, "security": len(private), "settled": settled}
           json.dump(out, open(os.path.join(os.environ["RUNNER_TEMP"], "verdict", "verdict.json"), "w"))
-          if v["security"]:
-              open(os.path.join(os.environ["RUNNER_TEMP"], "private.md"), "w").write("\n\n".join(findings))
+          if private:
+              open(os.path.join(os.environ["RUNNER_TEMP"], "private.md"), "w").write("\n\n".join(private))
               with open(os.environ["GITHUB_OUTPUT"], "a") as f:
                   f.write("security=true\n")
           PY
@@ -258,9 +260,10 @@ jobs:
                             "description": "Head " + e["SHA"] + "\n\n" + open(os.path.join(e["RUNNER_TEMP"], "private.md")).read(),
                             "vulnerabilities": [{"package": {"ecosystem": "npm", "name": "osborn"}}]}))
           PY
-          gh api -X POST "repos/$GH_REPO/security-advisories" --input "$RUNNER_TEMP/advisory.json" --silent
+          echo "ghsa=$(gh api -X POST "repos/$GH_REPO/security-advisories" --input "$RUNNER_TEMP/advisory.json" --jq .ghsa_id)" >> "$GITHUB_OUTPUT"
     outputs:
       filed: ${{ steps.advisory.outcome == 'success' }}
+      ghsa: ${{ steps.advisory.outputs.ghsa }}
 
   # No model; checks out only scripts/agent-review.py from main: posts the status and the one marked comment from the verdict.
   post:
@@ -288,6 +291,7 @@ jobs:
           PR: ${{ needs.target.outputs.pr }}
           SHA: ${{ needs.target.outputs.sha }}
           FILED: ${{ needs.review.outputs.filed }}
+          GHSA: ${{ needs.review.outputs.ghsa }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           # Only a BLOCKER, an untagged or a security finding fails (and starts a fix run); the rules are in the script.

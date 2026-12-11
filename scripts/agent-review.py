@@ -38,6 +38,9 @@ def one_line(s, n=MAX_LEN):
     return " ".join(str(s).split())[:n]
 
 
+SEC_OK = re.compile(r"security[- ]reviewed\s+(GHSA-[0-9a-z-]+)", re.I)   # an owner `/agent security-reviewed GHSA-x` clears that advisory
+
+
 def question_line(text):
     """A `Question for owner:` line of our own. A finding that quotes the phrase must not open a phantom question."""
     return any(ln.startswith(QUESTION) for ln in str(text).splitlines())
@@ -114,6 +117,8 @@ def collect_settled(comments, owner, trust_bot=True):
                         if p not in kept:
                             kept.append(p)  # the owner keeps what the question named, as a KEPT: line of its own
                 asked = False  # the question is answered: a later `/agent fix X` is an instruction again
+            for g in SEC_OK.findall(text):
+                add("security_ok", g.lower())  # the owner has read that advisory: it stops failing the check
             lines(text, False)
         elif kind == "asked-at":
             asked = True  # a question was posted at this time; an owner reply after it still settles
@@ -164,7 +169,7 @@ def tag(f):
     return m.group(1).upper() if m else "BLOCKER"  # untagged: blocking, the fail-safe
 
 
-def decide(v, settled, filed="", short="", url="", now=None):
+def decide(v, settled, filed="", short="", url="", now=None, ghsa=""):
     """-> (state, description, retry, comment text)."""
     findings = list(v["findings"])
     carried = [s["text"] for s in settled if s["src"] == "settled"]
@@ -189,14 +194,26 @@ def decide(v, settled, filed="", short="", url="", now=None):
     if carried_q:  # a bare `/agent keep` reply settles these (collect_settled); kept in every edit like the SETTLED: lines
         memory = "\n".join(filter(None, [memory, *(f"- ASKED: {t}" for t in carried_q[-MAX_SETTLED:])]))
     with_memory = lambda t: f"{t}\n\n{memory}" if memory else t
-    if v["security"]:
-        text = "security finding, owner notified privately" if filed == "true" else \
-            "security finding; it could not be filed privately, so the owner must re-run agent-review locally"
-        return "failure", "security finding", False, text
+    # #1077: only the items the reviewer called a vulnerability or a leaked secret go to the private advisory. Everything
+    # else is posted as usual, so the issue agent can see and work it, and a fix run can start for it.
+    private = int(v.get("security") or 0)
+    if private and ghsa and any(s["src"] == "security_ok" and s["text"] == ghsa.lower() for s in settled):
+        private = 0  # the owner replied `/agent security-reviewed <GHSA>`
+    def held(state, desc, retry, text):
+        """A private advisory is named, never quoted, and holds the check until the owner has read it."""
+        if not private:
+            return state, desc, retry, text
+        where = f"a private security advisory ({ghsa})" if filed == "true" and ghsa else \
+            "a private security advisory (the repo's Security tab)" if filed == "true" else \
+            "no advisory: it could not be filed, so the owner must re-run agent-review locally"
+        note = (f"{private} finding(s) were a vulnerability or a leaked secret and are not in this comment: they are in {where}. "
+                f"Fix those from there; what is above is the rest of the review. The owner clears this with "
+                f"`/agent security-reviewed {ghsa or '<GHSA>'}`.")
+        return "failure", f"{private} security finding(s); {desc}", retry, f"{text}\n\n{note}"
     if v["verdict"] == "pass":
-        return "success", "steward and pre-PR review passed", False, with_memory(f"agent-review passed on {short} ({url}).")
+        return held("success", "steward and pre-PR review passed", False, with_memory(f"agent-review passed on {short} ({url})."))
     if v["verdict"] != "fail":
-        return "error", "review did not finish", False, with_memory(f"agent-review did not finish on {short} ({url}); re-run it.")
+        return held("error", "review did not finish", False, with_memory(f"agent-review did not finish on {short} ({url}); re-run it."))
     blocking, notes, questions = [], [], []
     kept_items = [s for s in settled if s["src"] == "kept"]
     for f in findings:
@@ -226,11 +243,11 @@ def decide(v, settled, filed="", short="", url="", now=None):
         parts.append(memory)
     text = "\n\n".join(parts)
     if blocking or not findings:
-        return "failure", f"{len(blocking)} finding(s)", True, text
+        return held("failure", f"{len(blocking)} finding(s)", True, text)
     # NIT is a note in the comment but not counted: pre-pr-reviewer.md says NIT items are not findings. The description text
     # "non-blocking finding(s)" is matched by .claude/hooks/pre-pr-gate.py (refuses `gh pr ready`) and scripts/merge-loop.ts (fullyGreen).
     n = len([f for f in notes if tag(f) != "NIT"]) + len(questions)
-    return "success", f"{n} non-blocking finding(s)" if n else "steward and pre-PR review passed", False, text
+    return held("success", f"{n} non-blocking finding(s)" if n else "steward and pre-PR review passed", False, text)
 
 
 def main(argv):
@@ -258,7 +275,7 @@ def main(argv):
             settled = json.load(open(os.path.join(tmp, "verdict", "settled.json")))
         except Exception:
             settled = []
-        state, desc, retry, text = decide(v, settled, env.get("FILED", ""), env["SHA"][:7], env["RUN_URL"])
+        state, desc, retry, text = decide(v, settled, env.get("FILED", ""), env["SHA"][:7], env["RUN_URL"], ghsa=env.get("GHSA", ""))
         open(os.path.join(tmp, "comment.md"), "w").write(f"<!-- agent-review -->\n{text}\n")
         open(os.path.join(tmp, "status"), "w").write(f"{state}\n{desc}\n{str(retry).lower()}\n")
         if retry:
