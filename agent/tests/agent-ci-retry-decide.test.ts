@@ -1,20 +1,7 @@
 // The sweep (scripts/issue-sweep.ts planCi, #1009): a red check starts a fix run per head while the fixes make progress (no try cap); green checks start
 // one wrap-up (wrapupDecision).
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { retryDecision, wrapupDecision } from '../../scripts/issue-sweep.js'
-
-// Until /apply-workflows replaces agent-ci-retry.yml, its Python `decide` step still makes this decision: run every row through both and compare.
-// The comparison drops out once the stub (no decide job) is applied.
-const wfFile = new URL('../../.github/workflows/agent-ci-retry.yml', import.meta.url)
-const wfText = existsSync(wfFile) ? readFileSync(wfFile, 'utf8') : ''
-// The Python heredoc of the decide step, dedented (a text cut, so this test needs no yaml install).
-const heredoc = /^( *)python3 -I - [^\n]*<<'PY'\n([\s\S]*?)\n\1PY\n/m.exec(wfText)
-const live = wfText.includes('decide:') && !!heredoc
-const py = live ? heredoc![2].split('\n').map((l) => l.slice(heredoc![1].length)).join('\n') : ''
 
 const HEAD = 'a'.repeat(40), OLD = 'b'.repeat(40), OLDER = 'c'.repeat(40)
 const iso = (minAgo: number) => new Date(Date.now() - minAgo * 60e3).toISOString().replace(/\.\d+Z$/, 'Z')
@@ -26,20 +13,6 @@ function decide({ comments = [] as any[], retryRuns = [] as string[], branch = '
   for (const l of failed ?? []) { const [sha, name] = l.split(' '); if (/^[0-9a-f]{40}$/.test(sha ?? '') && name && /^[\w.-]+$/.test(name)) (failedByHead[sha] ??= []).push(name) }
   failedByHead[HEAD] = [...new Set([workflow, ...(failedByHead[HEAD] ?? [])])]
   const d: any = retryDecision({ branch, head: HEAD, failedByHead, comments, retryRuns, runUrl: 'u', first: workflow, owner: 'Erriccc' })
-  if (live) {
-    const tmp = mkdtempSync(join(tmpdir(), 'ci-retry-'))
-    try {
-      const w = (f: string, rows: string[]) => writeFileSync(join(tmp, f), rows.map((r) => r + '\n').join(''))
-      w('comments.ndjson', comments.map((x) => JSON.stringify({ ...x, user: x.user.login }))); w('runs.txt', retryRuns); writeFileSync(join(tmp, 'out'), '')
-      if (failed) w('failed.txt', failed)
-      const r = spawnSync('python3', ['-I', '-', join(tmp, 'comments.ndjson'), join(tmp, 'runs.txt'), ...(failed ? [join(tmp, 'failed.txt')] : [])], { input: py, encoding: 'utf8', env: {
-        ...process.env, RUNNER_TEMP: tmp, GITHUB_OUTPUT: join(tmp, 'out'), OWNER: 'Erriccc', HEAD_SHA: HEAD, PR: '40', ISSUE: '12', BRANCH: branch, WORKFLOW: workflow, RUN_URL: 'u' } })
-      assert.equal(r.status, 0, r.stderr)
-      const out = Object.fromEntries(readFileSync(join(tmp, 'out'), 'utf8').trim().split('\n').map((l) => l.split('=')))
-      assert.equal(out.action, d.action, `agent-ci-retry.yml's Python and retryDecision agree (${workflow}, ${comments.length} comments)`)
-      if (d.action !== 'skip') assert.equal(readFileSync(join(tmp, 'retry-comment.md'), 'utf8'), d.comment, 'the same comment')
-    } finally { rmSync(tmp, { recursive: true, force: true }) }
-  }
   return { action: d.action, attempt: d.attempt ? String(d.attempt) : '', comment: d.comment ?? '', pr: d.action === 'retry' ? '40' : undefined }
 }
 const BOT = 'osborn-voice-native[bot]'

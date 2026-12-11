@@ -1,0 +1,255 @@
+name: backlog-ledger
+
+# Rewrites the one "Backlog ledger" issue (scripts/issue-sweep.ts --ledger --write):
+# Merge now / Merge next, Needs you physically, Waiting on you (#710's rule, with what each answer unlocks), Close now, Overlapping PRs, Leftovers after merge, Likely
+# duplicates. Replaces #710's unapplied waiting-on-owner.yml. On a merged agent PR
+# it also posts one "Prove on live" checklist, and after a website deploy it runs
+# merged PRs' `Live check:` lines on the hosted browser engine
+# (scripts/post-merge-check.ts). No model call; it never labels issues, and
+# closes an issue only when every Live check of a PR saying "Closes on proof: #N"
+# passed. The hourly run also lists Close? candidates and handles agent PRs idle
+# for 24h (planStale in scripts/issue-sweep.ts): the stale-act job restarts or
+# reworks them through the issue agent, updates the queue head from main, and
+# closes an agent PR once its rework PR supersedes it. The token cannot pin: the
+# owner pins the issue once.
+on:
+  pull_request:
+    types: [closed]
+  # #783: refresh as soon as the owner comments, or a "Question for owner:" is posted, so a decision shows its effect in the ledger at once (not an hour later).
+  issue_comment:
+    types: [created]
+  schedule:
+    # #1009: every 5 minutes, so the sweep also makes the CI retry, stop and rate-limit rerun decisions agent-ci-retry.yml made per failed check and the wrap-up of a green head (the ledger's own 5-minute window and concurrency group keep it one pass at a time).
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+  deployment_status:
+
+permissions: {}
+
+jobs:
+  # Its own job: the ledger's cancel-in-progress must never drop a merged PR's checklist.
+  proof:
+    if: >-
+      github.event_name == 'pull_request' && github.event.pull_request.merged == true &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      issues: write
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Proof checklist on the merged PR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: npx --yes tsx@4.23.15 scripts/post-merge-check.ts --proof "$PR"
+
+  ledger:
+    if: >-
+      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'issue_comment' &&
+       (github.event.comment.user.login == 'Erriccc' || contains(github.event.comment.body, 'Question for owner:'))) ||
+      (github.event_name == 'pull_request' && github.event.pull_request.merged == true &&
+       github.event.pull_request.head.repo.full_name == github.repository)
+    # One sweep per 5-minute window (#980): a running sweep is never cancelled (its calls are spent), one newer run waits
+    # behind it and replaces any other waiting one, so pushes, comments and merges inside a window share the next sweep.
+    # The hourly and the merge-triggered run go through the same group and window.
+    concurrency:
+      group: backlog-ledger
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      issues: write
+      contents: read
+      pull-requests: read
+      actions: write
+      checks: read
+      statuses: read
+    outputs:
+      stale: ${{ steps.ledger.outputs.stale }}
+    steps:
+      # Batching (#980): wait for the next 5-minute boundary, so triggers inside one window make at most two passes. The group
+      # (cancel-in-progress: false) holds this run and one newer pending run; the rest are cancelled before they read anything.
+      - name: Wait for the next 5-minute window
+        if: github.event_name != 'schedule'
+        run: sleep $((300 - $(date +%s) % 300))
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      # Conditional requests (#980): the etags of the lists and objects the sweep reads. An unchanged one answers 304, which costs no rate limit.
+      - id: etags
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/etags
+          key: ledger-etags-${{ github.run_id }}
+          restore-keys: ledger-etags-
+      # Stale PR actions only on the hourly or manual run; a merge-triggered run keeps the marker.
+      - name: Rewrite the Backlog ledger issue
+        id: ledger
+        env:
+          OSBORN_ETAG_DIR: ${{ runner.temp }}/etags
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPO: ${{ github.repository }}
+          OWNER: Erriccc
+          OSBORN_CI_SWEEP: 'on'
+          OSBORN_STALE_NOW: ${{ github.event_name == 'workflow_dispatch' && 'on' || '' }}
+          ACT: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '--act' || '' }}
+        run: |
+          export STALE_ACTIONS="$RUNNER_TEMP/stale-actions.txt"
+          : > "$STALE_ACTIONS"
+          npx --yes tsx@4.23.15 scripts/issue-sweep.ts --ledger --write $ACT
+          if [ -s "$STALE_ACTIONS" ]; then
+            { echo 'stale<<STALE_EOF'; cat "$STALE_ACTIONS"; echo; echo 'STALE_EOF'; } >> "$GITHUB_OUTPUT"
+          fi
+      # The cache saves a new entry per run (its key has the run id), so the one this run restored is deleted: the folder
+      # would otherwise fill the repository's 10 GB cache and evict the npm caches. The post step saves this run's entry.
+      - name: Delete the restored etag cache entry
+        if: always() && steps.etags.outputs.cache-matched-key != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          KEY: ${{ steps.etags.outputs.cache-matched-key }}
+        run: gh cache delete "$KEY" || true
+
+  # Its own job so only the App token acts and no npm code runs with it (as in
+  # issue-agent.yml's continue-dispatch). Lines are "<action> <pr> <sha> <n>":
+  # restart = a continue dispatch, rework = redo on fresh main in a new PR,
+  # update = PUT update-branch pinned to the head sha (anything but 202 there is
+  # reworked, n being that rework's attempt; a conflict is not assumed from the
+  # status), supersede = close the reworked PR if its head is still sha, n being
+  # its new PR. issue-agent.yml's target job re-checks that
+  # a dispatched PR is open and still at that sha.
+  stale-act:
+    needs: ledger
+    if: needs.ledger.outputs.stale != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: write
+      pull-requests: write
+    steps:
+      - id: app-token
+        if: vars.LOOP_APP_CLIENT_ID != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.LOOP_APP_CLIENT_ID }}
+          private-key: ${{ secrets.LOOP_APP_PRIVATE_KEY }}
+          permission-actions: write
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Restart, rework, update or close stale agent PRs
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          STALE: ${{ needs.ledger.outputs.stale }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          dispatch() {
+            gh workflow run issue-agent.yml --ref "$DEFAULT_BRANCH" -f mode="$1" -f pr="$2" -f sha="$3" -f attempt="$4" -f reason="$5" || failed=1
+          }
+          failed=0
+          # #980: the ledger step pauses the stale pass itself when the budget is low (and then writes no marker and no actions), so nothing is skipped here.
+          # Stagger only the dispatching actions, so a bulk restart does not hit CI, agent-review and the ledger in one burst.
+          first=1
+          stagger() { [ "$first" = 1 ] || sleep $((10 + RANDOM % 10)); first=0; }
+          # #1009: the CI retry's fix-run reason, the same sanitized failed-log excerpt agent-ci-retry.yml built. Log text is untrusted: trimmed,
+          # control characters removed and every < > replaced, so no tag in it can close its block in the agent's prompt.
+          ci_reason() {
+            gh run view "$1" --log-failed > "$RUNNER_TEMP/failed.log" 2>&1 || true
+            WORKFLOW="$2" RUN_URL="https://github.com/$GH_REPO/actions/runs/$1" python3 -I - "$RUNNER_TEMP/failed.log" <<'PY'
+          import os, re, sys
+          text = open(sys.argv[1], errors="replace").read()
+          text = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", text)
+          text = re.sub(r"[^\S\n]*\d{4}-\d\d-\d\dT[\d:.]+Z ", " ", text)
+          text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", text).replace("<", "‹").replace(">", "›")
+          lines = [l[:300] for l in text.splitlines() if l.strip()][-80:]
+          excerpt = "\n".join(lines)[-6000:] or "(no failed-step log available)"
+          print(f"Failed workflow: {os.environ['WORKFLOW']}\nRun: {os.environ['RUN_URL']}\n<ci-failure>\n{excerpt}\n</ci-failure>")
+          PY
+          }
+          while read -r action pr sha n run wf; do
+            [ -n "$action" ] || continue
+            [[ "$pr" =~ ^[0-9]+$ && "$sha" =~ ^[0-9a-f]{40}$ && "$n" =~ ^[1-9][0-9]*$ ]] || { echo "Bad line: $action $pr"; failed=1; continue; }
+            case "$action" in
+              # #1009: the CI decisions the sweep made (retry: attempt n, the failed run and its workflow; rerun the failed jobs of a rate-limited run).
+              retry)
+                [[ "$run" =~ ^[0-9]+$ && "$wf" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "Bad retry line: $pr"; failed=1; continue; }
+                stagger; dispatch ci-retry "$pr" "$sha" "$n" "$(ci_reason "$run" "$wf")" ;;
+              rerun)
+                [[ "$run" =~ ^[0-9]+$ ]] || { echo "Bad rerun line: $pr"; failed=1; continue; }
+                gh run rerun "$run" --failed || failed=1 ;;
+              # #1009: agent-review and every other check are green on the head: one short wrap-up run (the sweep decided it, wrapupDecision).
+              wrapup) stagger; dispatch wrapup "$pr" "$sha" 1 "Checks green on ${sha:0:7}" ;;
+              restart) stagger; dispatch continue "$pr" "$sha" "$n" "Restart: no commits, comments or runs for 24h" ;;
+              rework) stagger; dispatch rework "$pr" "$sha" "$n" "Conflicts with main: redo on fresh main" ;;
+              supersede)
+                cur=$(gh pr view "$pr" --json headRefOid -q .headRefOid) || { failed=1; continue; }
+                if [ "$cur" = "$sha" ]; then gh pr close "$pr" --comment "Superseded by #$n" || failed=1
+                else echo "PR #$pr: head moved since the sweep looked, so it is left open."; fi ;;
+              update)
+                stagger; out=$(gh api -X PUT "repos/$GH_REPO/pulls/$pr/update-branch" -f expected_head_sha="$sha" --include 2>&1) || true
+                code=$(head -n 1 <<< "$out" | awk '{print $2}')
+                if [ "$code" = 202 ]; then echo "PR #$pr: updated from $DEFAULT_BRANCH."
+                else echo "PR #$pr: update-branch answered ${code:-nothing}, so it is reworked."; stagger; dispatch rework "$pr" "$sha" "$n" "Could not update from main (HTTP ${code:-none}): redo on fresh main"; fi ;;
+              # #999: a fully green draft agent PR on main goes to ready for review; the owner merges. Only while the head is still sha.
+              ready)
+                cur=$(gh pr view "$pr" --json headRefOid,isDraft -q '.headRefOid + " " + (.isDraft|tostring)') || { failed=1; continue; }
+                if [ "$cur" = "$sha true" ]; then gh pr ready "$pr" || failed=1
+                else echo "PR #$pr: head moved or no longer a draft, so it is left alone."; fi ;;
+              # #999: main moved and this PR now conflicts: the agent merges main in (merge, never rebase) and keeps both sides' intent.
+              merge-main) stagger; dispatch ci-retry "$pr" "$sha" 1 "Merge main: main moved and this PR now conflicts. Merge origin/main into the PR branch (a merge commit, never a rebase or force push), resolve every conflict keeping both sides' intent, and push. No other change." ;;
+              # #999: the PR adds a migration whose number is already on main or in an earlier PR in the merge order.
+              renumber) stagger; dispatch ci-retry "$pr" "$sha" 1 "Merge main: this PR adds a migration whose number is already taken on main or by an earlier PR in the merge order. Renumber the migration to $n (next free number, update every reference to the file name), merge origin/main in if needed, and push. No other change." ;;
+              *) echo "Unknown action: $action"; failed=1 ;;
+            esac
+          done <<< "$STALE"
+          exit "$failed"
+
+  live-check:
+    # Railway reports each website deploy as a GitHub deployment.
+    if: >-
+      github.event_name == 'deployment_status' &&
+      github.event.deployment_status.state == 'success' &&
+      github.event.deployment.environment == 'osborn-frontend / production'
+    concurrency:
+      group: live-check
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      issues: write
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Run Live check lines on the hosted engine
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPO: ${{ github.repository }}
+          OSBORN_ENGINE_TOKEN: ${{ secrets.OSBORN_ENGINE_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          SHA: ${{ github.event.deployment.sha }}
+        run: |
+          if [ -n "$OSBORN_ENGINE_TOKEN" ]; then echo "::add-mask::$OSBORN_ENGINE_TOKEN"; fi
+          npx --yes tsx@4.23.15 scripts/post-merge-check.ts --live "$SHA"

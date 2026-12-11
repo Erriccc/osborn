@@ -342,7 +342,7 @@ const asked = (items: any[], comments: any) => mergeOrder({ openPrs: [pr(60, { d
 assert.equal(asked([issue(50, 'q', 3)], { 50: [c('github-actions[bot]', 'Question for owner: ok?', 1)] }), 'waiting on you')
 assert.equal(asked([issue(50, 'q', 3, { labels: [{ name: 'needs:founder' }] })], {}), 'waiting on you')
 assert.equal(asked([issue(50, 'q', 3)], {}), 'draft: CI green and steward signed off, mark it ready')
-// The agent never waits on CI: a hand-off of only pending checks starts no continuation (agent-ci-retry.yml follows them).
+// The agent never waits on CI: a hand-off of only pending checks starts no continuation (the CI sweep follows them).
 for (const item of ['checks pending on abc1234', 'agent-review pending on `0123456789abcdef0123456789abcdef01234567`', 'typecheck, agent-tests and frontend-lint pending on deadbee (run 1)'])
   assert.ok(ciPending(item), item)
 for (const item of ['wire the API', 'tests', 'agent-review did not run', 'checks failed on abc1234', 'pending on owner answer',
@@ -359,7 +359,7 @@ for (const item of ['wire the API', 'tests', 'agent-review did not run', 'checks
   assert.equal(continueDecision({ ...base, comments: [...pend, cc(BOTL, 'Question for owner: which?', 0.5)], ciGreen: true }).action, 'stop', 'an open question still stops')
   // A CI fix run or wrap-up that pushed is followed by CI; one that pushed nothing stops (no hard cap on fix runs).
   assert.equal(continueDecision({ ...base, trigger: 'wrapup' }).action, 'skip', 'a wrap-up that pushed: CI starts the next run')
-  // Its pushed head went green while it was live (agent-ci-retry.yml skipped the live run): the wrap-up starts here, once.
+  // Its pushed head went green while it was live (the CI sweep skips a live run): the wrap-up starts here, once.
   for (const trigger of ['ci-retry', 'wrapup']) {
     assert.deepEqual(continueDecision({ ...base, trigger, moved: true, ciGreen: true }), { action: 'wrapup' }, `${trigger} pushed, head green`)
     assert.equal(continueDecision({ ...base, trigger, moved: true, ciGreen: true, wrapupRan: true }).action, 'skip', `${trigger} pushed, wrap-up already ran`)
@@ -456,9 +456,16 @@ for (const item of ['wire the API', 'tests', 'agent-review did not run', 'checks
   // Once the marker is in the PR's comments the head is handled: one retry per head.
   p = planCi({ ...base, openPrs: [pr()], checks: { [HEAD]: red }, comments: { 40: [bot(p.posts[0].body)] }, failedOn: failed(['typecheck']) })
   assert.deepEqual(p.actions, []); assert.deepEqual(p.posts, [])
-  // A green PR gets nothing here: its wrap-up stays with agent-ci-retry.yml (#1009 scope).
-  p = planCi({ ...base, openPrs: [pr()], checks: { [HEAD]: green }, comments: {}, failedOn: failed([]) })
-  assert.deepEqual([p.actions, p.posts], [[], []], 'no wrap-up from the sweep')
+  // A green PR: the wrap-up, no retry, no comment; one per head.
+  const wrapBase = { ...base, openPrs: [pr()], checks: { [HEAD]: green }, comments: {}, failedOn: failed([]), titleOf: () => 'Fix x' }
+  p = planCi(wrapBase)
+  assert.deepEqual([p.actions, p.posts], [[{ action: 'wrapup', pr: 40, sha: HEAD, attempt: 1 }], []], 'a green PR gets its wrap-up')
+  p = planCi({ ...wrapBase, dispatched: () => [{ display_title: `Wrap-up pr-40 ${HEAD}` }] })
+  assert.deepEqual(p.actions, [], 'a head already wrapped up gets none')
+  p = planCi({ ...wrapBase, live: () => [{ display_title: 'Continue pr-40 try 1', event: 'workflow_dispatch' }] })
+  assert.deepEqual(p.actions, [], 'a live issue-agent run for the PR holds it back')
+  p = planCi({ ...wrapBase, openPrs: [pr({ head: { ref: 'feature/x', sha: HEAD, repo: { full_name: 'o/r' } } })] })
+  assert.deepEqual(p.actions, [], 'not an agent PR')
   // A repeat failure: the check that failed on the last retry's head fails again on the fix's head -> the stop question, no dispatch.
   const prior = bot(`<!-- agent-ci-retry:retry sha=${OLD} n=1 wf=typecheck -->`)
   p = planCi({ ...base, openPrs: [pr()], checks: { [HEAD]: red }, comments: { 40: [prior] }, failedOn: failed(['typecheck']) })

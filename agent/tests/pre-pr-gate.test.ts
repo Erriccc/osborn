@@ -321,10 +321,6 @@ try {
     assert.deepEqual([...gate.matchAll(/sender\.login == '([^']+\[bot\])'/g)].map((m) => m[1]).sort(), app)
     // Wildcards on the sender only: the user-report label guard (#683) uses contains() on labels.
     assert.doesNotMatch(gate, /(contains|startsWith|endsWith)\((?:[^()]|\([^()]*\))*sender\.login|sender\.login\s*==\s*'[^']*\*/, 'no wildcard bot match')
-    // Until the #1009 stub replaces it, agent-ci-retry.yml's Python still decides with its own bot list.
-    const retryFile = join(ROOT, '.github', 'workflows', 'agent-ci-retry.yml')
-    const retry = existsSync(retryFile) ? readFileSync(retryFile, 'utf8') : ''
-    if (retry.includes('decide:')) assert.deepEqual([...(retry.match(/r\["user"\] in \(([^)]*)\)/)?.[1] ?? '').matchAll(/"([^"]+)"/g)].map((m) => m[1]).sort(), [...BOTS].sort())
   })
   t('steward and review rounds converge: SETTLED carried forward, no-progress stop, escalation ladder', () => {
     const read = (...p: string[]) => readFileSync(join(ROOT, ...p), 'utf8').replace(/\s+/g, ' ')
@@ -340,7 +336,7 @@ try {
     assert.match(read('.github', 'issue-agent-prompt.md'), /Converge, don't loop, as CLAUDE.md's pre-PR section says; a disputed point goes on a "Question for owner:" line/)
   })
   t('App tokens are minted only for GitHub writes, with a GITHUB_TOKEN fallback, and never reach other steps', () => {
-    for (const f of ['issue-agent.yml', 'agent-ci-retry.yml'].filter((n) => existsSync(join(ROOT, '.github', 'workflows', n)))) {
+    for (const f of ['issue-agent.yml', 'agent-ci-retry.yml']) {
       const wf = parseYaml(readFileSync(join(ROOT, '.github', 'workflows', f), 'utf8'))
       for (const [name, job] of Object.entries<any>(wf.jobs)) {
         const steps: any[] = job.steps ?? []

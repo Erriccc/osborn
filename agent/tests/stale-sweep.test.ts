@@ -1,6 +1,6 @@
 // Close? and stale agent PR rules of the Backlog ledger sweep (scripts/issue-sweep.ts planStale, backlog-ledger.yml stale-act).
 import assert from 'node:assert/strict'
-import { readFileSync, mkdtempSync } from 'node:fs'
+import { readFileSync, mkdtempSync, existsSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import {
@@ -205,7 +205,9 @@ assert.deepEqual(renderLedger({ waiting: [], awaiting: [], leftovers: [] }, []).
 
 // backlog-ledger.yml: the ledger closes no issue and closes a PR only on a supersede line; the stale-act step dispatches
 // restart/rework, calls update-branch pinned to the sha, and reworks on any answer but 202.
-const yml = readFileSync(new URL('../../.github/workflows/backlog-ledger.yml', import.meta.url), 'utf8')
+// A pending proposal (until /apply-workflows moves it in) is the file under test.
+const proposal = new URL('../../.github/workflow-proposals/backlog-ledger.yml', import.meta.url)
+const yml = readFileSync(existsSync(proposal) ? proposal : new URL('../../.github/workflows/backlog-ledger.yml', import.meta.url), 'utf8')
 assert.ok(!/gh issue close|state=closed|-X (PATCH|POST)/.test(yml), 'the ledger workflow closes no issue')
 assert.deepEqual(yml.match(/gh pr close.*/g), ['gh pr close "$pr" --comment "Superseded by #$n" || failed=1'], 'one PR close, on a supersede line')
 const lines = yml.split('\n')
@@ -241,22 +243,14 @@ assert.deepEqual(runAct(`supersede 50 ${sha} 173`, '202', H('e')), { ok: true, c
 const bad = runAct(`restart 5 notasha 1\nrestart 5; ${sha} 1\nclose 5 ${sha} 1`)
 assert.deepEqual([bad.ok, bad.calls], [false, []], 'a malformed or unknown line dispatches nothing and fails the job')
 
-// #1009: the proposal's stale-act step also takes the CI decisions (retry, rerun) in the same line format; a wrap-up stays with agent-ci-retry.yml.
+// #1009: the stale-act step also takes the CI decisions (retry, rerun, wrapup) in the same line format.
 {
-  const prop = readFileSync(new URL('../../.github/workflow-proposals/backlog-ledger.yml', import.meta.url), 'utf8').split('\n')
-  const a = prop.findIndex((x) => x.includes('- name: Restart, rework, update or close stale agent PRs'))
-  const r = prop.findIndex((x, i) => i > a && /^ {8}run: \|$/.test(x))
-  assert.ok(a > 0 && r > a)
-  const pb: string[] = []
-  for (let i = r + 1; i < prop.length && (prop[i] === '' || prop[i].startsWith('          ')); i++) pb.push(prop[i].slice(10))
-  const script = pb.join('\n')
-  const go = (stale: string) => runAct(stale, '202', H('d'), script)
+  const go = (stale: string) => runAct(stale, '202', H('d'))
   const retry = go(`retry 5 ${sha} 2 123 typecheck`)
   assert.equal(retry.ok, true)
   assert.ok(retry.calls.includes('run view 123 --log-failed'), 'the failed log is read')
   assert.ok(retry.calls.some((c) => c.startsWith(`workflow run issue-agent.yml --ref main -f mode=ci-retry -f pr=5 -f sha=${sha} -f attempt=2 -f reason=Failed workflow: typecheck`)), 'a retry dispatches ci-retry with the sanitized reason')
-  const w = go(`wrapup 5 ${sha} 1`)
-  assert.deepEqual([w.ok, w.calls], [false, []], 'the sweep dispatches no wrap-up')
+  assert.deepEqual(go(`wrapup 5 ${sha} 1`), { ok: true, calls: [`workflow run issue-agent.yml --ref main -f mode=wrapup -f pr=5 -f sha=${sha} -f attempt=1 -f reason=Checks green on ${sha.slice(0, 7)}`] }, 'a green head gets one wrap-up run')
   assert.deepEqual(go(`rerun 5 ${sha} 1 456 agent-tests`).calls, ['run rerun 456 --failed'], 'a rate-limited run reruns only its failed jobs')
   for (const bad of [`retry 5 ${sha} 1 12x typecheck`, `retry 5 ${sha} 1 123 type;check`, `rerun 5 ${sha} 1 abc`]) {
     const b = go(bad)
