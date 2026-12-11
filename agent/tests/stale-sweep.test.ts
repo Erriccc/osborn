@@ -257,9 +257,9 @@ for (const s of selects) {
   assert.ok(s.includes('(.headRefName | startswith(\\"auto/${ISSUE_NUMBER}-\\")) and .number != ${PR_NUMBER:-0} end'), 'a rework picks the new auto/<issue>- PR, never the old one')
 }
 assert.equal(agentYml.match(/^ {10}MODE: \$\{\{ inputs\.mode \}\}$/gm)?.length, 4, 'target, before, fallback-dispatch and ci-dispatch read the dispatch mode')
-// The 60-minute stale gate: only a scheduled run inside the hour waits.
-assert.equal(staleDue({ event: 'schedule', lastAt: 1e6, now: 1e6 + 59 * 60_000 }), false)
-assert.equal(staleDue({ event: 'schedule', lastAt: 1e6, now: 1e6 + 60 * 60_000 }), true)
+// The 55-minute stale gate: only a scheduled run inside the hour waits.
+assert.equal(staleDue({ event: 'schedule', lastAt: 1e6, now: 1e6 + 54 * 60_000 }), false)
+assert.equal(staleDue({ event: 'schedule', lastAt: 1e6, now: 1e6 + 55 * 60_000 }), true)
 assert.equal(staleDue({ event: 'schedule', lastAt: NaN, now: 1e6 }), true, 'no earlier pass')
 assert.equal(staleDue({ event: 'workflow_dispatch', lastAt: 1e6, now: 1e6 + 1000 }), true)
 

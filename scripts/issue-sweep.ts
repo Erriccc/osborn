@@ -18,8 +18,8 @@ function hasMergeMainMode(): boolean {
 }
 
 export const DAY = 864e5
-/** A scheduled run acts on the stale-PR pass only when the last pass is 60+ minutes old (#980); any other event always may. */
-export const staleDue = ({ event, lastAt, now = Date.now() }: { event?: string; lastAt: number; now?: number }): boolean => event !== 'schedule' || !(now - lastAt < 60 * 60_000)
+/** A scheduled run acts on the stale-PR pass only when the last pass is 55+ minutes old (#980; 55 not 60, so an hourly cron that starts a little earlier than the last pass ended is not skipped); any other event always may. */
+export const staleDue = ({ event, lastAt, now = Date.now() }: { event?: string; lastAt: number; now?: number }): boolean => event !== 'schedule' || !(now - lastAt < 55 * 60_000)
 /** A merged PR with no linked issue keeps its own Leftovers after merge row this many days after its merge. */
 const LEFTOVER_DAYS = 14
 /** docs/issue-sweep-config.json, and the issues it parks or leaves for a founder decision (no sweep entry, no fan-out run). */
@@ -231,7 +231,7 @@ export function mergeOrder({ openPrs, items = [] as any[], comments = {} as Reco
     // The agent asks on the issue (comment and needs:founder label), not on its PR.
     const asked = [p.number, issue].some((n) => n && (openQuestion(comments[n] ?? [], owner) || [...items, ...openPrs].some((i) => i.number === n && labelNames(i).includes('needs:founder'))))
     // CI and sign-off are judged first: the issue agent opens every PR as a draft, and a draft with green CI is one click from ready.
-    const why = ci === 'red' ? 'CI red' : conflict ? 'conflicts with main' : ci === 'pending' ? 'CI running' : !sameRepo(p) ? 'fork, needs your review' : !signed ? 'no steward sign-off' : findings ? 'open findings in Not done' : ''
+    const why = ci === 'red' ? 'CI red' : !sameRepo(p) ? 'fork, needs your review' : conflict ? 'conflicts with main' : ci === 'pending' ? 'CI running' : !signed ? 'no steward sign-off' : findings ? 'open findings in Not done' : ''
     const mark = blockedBy.length ? `blocked by ${refList(blockedBy)}`
       : asked ? 'waiting on you'
       : why ? `not ready: ${why}${p.draft ? ' (draft)' : ''}`
@@ -955,7 +955,7 @@ else if (isMain) try {
     // does nothing: it ends before the GraphQL and REST reads, so the call budget stays at one sweep an hour.
     const lastStale = Date.parse(readJsonMarker('stale-at', self?.body)?.at ?? '')
     const dueNow = () => staleDue({ event: process.env.GITHUB_EVENT_NAME, lastAt: lastStale })
-    if (process.argv.includes('--act') && !dueNow() && !hasMergeMainMode()) { console.log('Not due: the hourly stale pass ran less than 60 minutes ago.'); process.exit(0) }
+    if (process.argv.includes('--act') && !dueNow() && !hasMergeMainMode()) { console.log('Not due: the hourly stale pass ran less than 55 minutes ago.'); process.exit(0) }
     const r = sweep({ issues: issues.filter((i) => !skip.includes(i.number)), prs, openPrs, branches, closedRefs, comments, config })
     // One read of each head's checks feeds the merge order and the stale sweep; unreadable (null) is not green.
     const checks: Record<string, Record<string, string> | null> = {}
@@ -986,15 +986,24 @@ else if (isMain) try {
     // --act only on the scheduled or manual run; a merge-triggered run keeps the marker and dispatches nothing.
     // A low installation budget pauses the stale-PR pass: no facts are read (about 4 calls per PR) and nothing is dispatched; the marker is kept.
     const paused = !!budget && lowBudget(budget)
-    // The stale-PR pass keeps its hourly cap (#980): the sweep runs every 5 minutes, but a scheduled run acts only when the last stale pass is 60+ minutes old.
+    // The stale-PR pass keeps its hourly cap (#980): the sweep runs every 5 minutes, but a scheduled run acts only when the last stale pass is 55+ minutes old.
     const seen = readSeen(self?.body)
     const agentPrs = openPrs.filter((p) => isBot(p.user?.login) && isAgentPr(p))
-    const plan = planReads({ prs: agentPrs.map((p) => ({ number: p.number, headSha: p.head?.sha, updated_at: p.updated_at })), seen })
+    // A pass before the hourly stale pass is due reads in full only what the merge loop needs (loopRead), so 5-minute passes stay inside the call budget.
+    const plan = planReads({ prs: agentPrs.map((p) => ({ number: p.number, headSha: p.head?.sha, updated_at: p.updated_at })), seen, maxReads: dueNow() ? undefined : 0 })
     const readDone: number[] = []
     const agentRuns = paused ? [] : recentAgentRuns()
     // A conflicting agent PR not yet sent at its head is always read in full: the loop's human-touch check needs its runs, which an unread PR lacks.
+    const live = agentRuns.filter((x) => x.status !== 'completed')
+    const titleOf = new Map<number, string>(items.map((i) => [i.number, i.title]))
+    const liveRun = (p) => {
+      const issue = linkedIssue(p)
+      return agentRunLive({ pr: p.number, issue, liveTitles: live.map((x) => x.display_title), liveEventTitles: live.filter((x) => x.event !== 'workflow_dispatch').map((x) => x.display_title),
+        targetTitles: [p.title, issue ? titleOf.get(issue) ?? '' : ''], comments: threadComments({ ...p, headRef: p.head?.ref }, comments) })
+    }
     const mmMarker = readMergeMainMarker(self?.body)
-    const loopRead = process.argv.includes('--act') && hasMergeMainMode() ? agentPrs.filter((p) => conflicts.has(p.number) && mmMarker.sent[p.number] !== p.head?.sha).map((p) => p.number) : []
+    // A PR whose issue-agent run is live is left out: the loop sends it nothing, so reading it would repeat every pass.
+    const loopRead = process.argv.includes('--act') && hasMergeMainMode() ? agentPrs.filter((p) => conflicts.has(p.number) && mmMarker.sent[p.number] !== p.head?.sha && !liveRun(p)).map((p) => p.number) : []
     const sf = paused ? [] : staleFacts(openPrs, checks, new Set([...plan.read, ...loopRead]), readDone, facts, { agentRuns })
     const s = paused
       ? { actions: [], acted: [], deferred: [], waiting: [], marker: readStaleMarker(self?.body) }
@@ -1009,14 +1018,7 @@ else if (isMain) try {
     // sent). One dispatch per PR per pass: a PR the stale pass acts on gets neither.
     const loopAct = act && hasMergeMainMode()
     const byPr = new Map<number, any>(sf.map((x) => [x.number, x]))
-    const live = agentRuns.filter((x) => x.status !== 'completed')
-    const titleOf = new Map<number, string>(items.map((i) => [i.number, i.title]))
-    const liveRun = (p) => {
-      const issue = linkedIssue(p)
-      return agentRunLive({ pr: p.number, issue, liveTitles: live.map((x) => x.display_title), liveEventTitles: live.filter((x) => x.event !== 'workflow_dispatch').map((x) => x.display_title),
-        targetTitles: [p.title, issue ? titleOf.get(issue) ?? '' : ''], comments: threadComments({ ...p, headRef: p.head?.ref }, comments) })
-    }
-    const loopPrs = agentPrs.map((p) => ({ number: p.number, agent: true, headSha: p.head?.sha, live: loopAct && liveRun(p), human: loopAct && !!humanTouch({ commits: byPr.get(p.number)?.commits, runs: byPr.get(p.number)?.runs }),
+    const loopPrs = agentPrs.map((p) => ({ number: p.number, agent: true, headSha: p.head?.sha, live: loopAct && liveRun(p), human: loopAct && (!byPr.has(p.number) || !!humanTouch({ commits: byPr.get(p.number)?.commits, runs: byPr.get(p.number)?.runs })),
       conflict: conflicts.has(p.number) ? true : typeof facts?.get(p.number)?.mergeable === 'boolean' ? false : byPr.get(p.number)?.conflict ?? null }))
     const order = l.order.map((e) => e.number)
     const taken = new Set<number>(s.actions.map((a) => a.pr))
