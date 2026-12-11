@@ -49,6 +49,7 @@ export type MirrorResult =
 // Default to this repo; overridable so forks/staging can retarget without code edits.
 export const REPO = (process.env.GITHUB_REPO || 'Erriccc/osborn').trim()
 const USER_REPORT_LABEL = 'user-report'
+const USER_REPORT_SPEC = { color: '0e8a16', description: 'Filed by a user via the in-app report form' }
 
 // GITHUB_TOKEN when set, else a GitHub App installation token (#949).
 const token = (repo: string = REPO): Promise<string | null> => githubToken(repo)
@@ -211,7 +212,7 @@ export async function mirrorReportToGitHub(report: MirrorReport): Promise<Mirror
       return { ok: true, action: 'commented', issueNumber: dup, url: `https://github.com/${REPO}/issues/${dup}` }
     }
 
-    await ensureLabel(tok, REPO, { name: USER_REPORT_LABEL, color: '0e8a16', description: 'Filed by a user via the in-app report form' })
+    await ensureLabel(tok, REPO, { name: USER_REPORT_LABEL, ...USER_REPORT_SPEC })
     const { title, body, labels } = buildIssueContent(report)
     const res = await fetch(`${GITHUB_API}/repos/${REPO}/issues`, {
       method: 'POST',
@@ -257,7 +258,7 @@ export interface FollowUpItem {
   detail?: { steps: string[]; doneWhen: string[]; tests: string[]; unfinished?: string; result?: 'PASS' | 'FAIL' }
   /** `tangent` (#884): where the conversation stood when the thread was parked, scrubbed by `cleanItem`. */
   snapshot?: { decisions: string[]; openQuestions: string[]; running: string[] }
-  /** `plan_file` (#451): the file's opening lines, scrubbed. The route passes it only for a private repo. */
+  /** `plan_file` (#451): the file's opening lines, scrubbed; the route passes it only for a private repo. `osborn_report` (#583): the capture's evidence, passed for Osborn's own repo. */
   body?: string
   /** `plan_file`: edit the issue already filed under this key instead of skipping it. */
   update?: boolean
@@ -267,11 +268,12 @@ export const FOLLOW_THROUGH_LABEL = 'follow-through'
 const PROPOSED_LABEL = 'osborn:proposed'
 const NOTED_LABEL = 'osborn:noted'
 /** The only labels a follow-up issue may carry. */
-export const FOLLOW_UP_LABELS: readonly string[] = [FOLLOW_THROUGH_LABEL, PROPOSED_LABEL, NOTED_LABEL]
+export const FOLLOW_UP_LABELS: readonly string[] = [FOLLOW_THROUGH_LABEL, PROPOSED_LABEL, NOTED_LABEL, USER_REPORT_LABEL]
 const LABEL_SPECS: Record<string, { color: string; description: string }> = {
   [FOLLOW_THROUGH_LABEL]: { color: 'c5def5', description: 'Open item kept by Osborn follow-through; a record, not a work order' },
   [PROPOSED_LABEL]: { color: 'fef2c0', description: 'The user asked for this in their own words; not yet agreed' },
   [NOTED_LABEL]: { color: 'ededed', description: 'Inferred by Osborn; not asked for or agreed' },
+  [USER_REPORT_LABEL]: USER_REPORT_SPEC,
 }
 
 /** `@name` → `@\u200dname` so GitHub links no one and no bot reacts to a mention. */
@@ -311,7 +313,7 @@ const KIND_LABEL: Record<string, string> = {
   dispatch_started: 'Unfinished agent run', dispatch_severed: 'Unfinished agent run',
   question: 'Unanswered question', permission_pending: 'Approval never given', permission_settled: 'Approval never given',
   slot_refused: 'Refused background session', queued: 'Queued, not started',
-  budget_denied: 'Work cut off', steward_block: 'Blocked change', plan_file: 'Plan file', tested_change: 'Tested change', open_loop: 'Open item', correction: 'Repeated correction',
+  budget_denied: 'Work cut off', steward_block: 'Blocked change', plan_file: 'Plan file', tested_change: 'Tested change', open_loop: 'Open item', correction: 'Repeated correction', osborn_report: 'Osborn problem captured mid-call',
 }
 
 // A plan excerpt sits between these markers, so an update replaces only it and keeps whatever a person edited around it.
@@ -349,6 +351,17 @@ export function buildTangentContent(item: FollowUpItem): { title: string; body: 
     '<sub>Recorded automatically by Osborn follow-through when the thread was parked; reply or close to dismiss.</sub>',
     `<!-- ${fingerprintToken(item.key)} do-not-remove -->`]
   return { title: `[parked] ${trim(text, 120)}`, body: lines.join('\n'), labels: [FOLLOW_THROUGH_LABEL, NOTED_LABEL], assignees: [] }
+}
+
+/** The issue for an Osborn problem captured from a project session (#583): what went wrong, the evidence quoted, inert until the owner's `/agent`. */
+export function buildCaptureContent(item: FollowUpItem): { title: string; body: string; labels: string[]; assignees: string[] } {
+  const text = neutralizeMarkdown(neutralizeMentions(trim(item.text, 200))) || 'Osborn problem'
+  const evidence = (item.body ?? '').split('\n').filter((l) => l.trim())
+  const lines: string[] = [escapeHtml(text), '', '## Evidence', '', ...(evidence.length ? evidence.map((l) => `> ${safeLine(l)}`) : ['None given.']), '',
+    "Captured mid-call by Osborn from a project session. Nothing was researched or fixed there; it waits for the owner's `/agent`.", '',
+    '<sub>Filed automatically by Osborn follow-through; reply or close to dismiss.</sub>',
+    `<!-- ${fingerprintToken(item.key)} do-not-remove -->`]
+  return { title: `[captured] ${trim(text, 120)}`, body: lines.join('\n'), labels: [FOLLOW_THROUGH_LABEL, USER_REPORT_LABEL], assignees: [] }
 }
 
 function buildFollowUpContent(item: FollowUpItem): { title: string; body: string; labels: string[]; assignees: string[] } {
@@ -469,7 +482,9 @@ async function fileFollowUpOnce(repo: string, item: FollowUpItem): Promise<Follo
     }
     const dup = (await findFollowUpByLabel(tok, repo, tokenStr, 'open-or-dismissed')) ?? (await findDuplicate(tok, repo, tokenStr, 'open-or-dismissed', FOLLOW_UP_FETCH_MS))
     if (dup) return { ok: true, action: 'skipped', url: dup.url }
-    const { title, body, labels } = item.kind === 'tested_change' && item.detail ? buildTestedChangeContent(repo, item) : item.kind === 'tangent' && item.snapshot ? buildTangentContent(item) : buildFollowUpContent(item)
+    const { title, body, labels } = item.kind === 'tested_change' && item.detail ? buildTestedChangeContent(repo, item)
+      : item.kind === 'tangent' && item.snapshot ? buildTangentContent(item)
+      : item.kind === 'osborn_report' ? buildCaptureContent(item) : buildFollowUpContent(item)
     for (const name of labels) await ensureLabel(tok, repo, { name, ...LABEL_SPECS[name] }, FOLLOW_UP_FETCH_MS)
     // No `assignees` field: a follow-up is never assigned to anyone.
     const res = await fetch(`${GITHUB_API}/repos/${repo}/issues`, {

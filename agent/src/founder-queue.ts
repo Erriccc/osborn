@@ -197,30 +197,66 @@ export class FounderAnswers {
 /** The model-facing take/release; `WorkTaking` is the one implementation (tests pass a fake client). */
 export interface WorkTaker { take(input: { number?: number; runId?: number }): Promise<string>; release(number: number, note: string): Promise<string> }
 
-/** Remembers what this call took, so a taken item is released when the user speaks and never taken twice. */
-export class WorkTaking implements WorkTaker {
-  readonly taken = new Map<number, string>()  // issue/PR number -> title
-  constructor(private readonly client: () => FounderClient | null) {}
+/** Where take/release post: the project's client, and whether that project is public right now (privacy mode, #663). */
+export interface WorkTarget { client: FounderClient; isPublic(): boolean }
 
-  async take(input: { number?: number; runId?: number }): Promise<string> {
-    const c = this.client()
-    if (!c?.take || (!input.number && !input.runId)) return 'Not taken: the queue is not reachable.'
-    const r = await c.take(input)
+const NOT_PUBLIC = 'this project is not public, so nothing is posted to GitHub'
+
+/**
+ * Remembers what this call took (and on which project's repo), so a taken item is released when the user speaks or the
+ * call ends, and never taken twice. Nothing is posted unless the project is in public mode.
+ */
+export class WorkTaking implements WorkTaker {
+  readonly taken = new Map<number, WorkTarget>()  // issue/PR number -> the project it was taken on
+  /** Taken by idle adoption (released when the user speaks), not by an ask; always a subset of `taken`. */
+  readonly adopted = new Set<number>()
+  constructor(private readonly target: () => WorkTarget | null) {}
+
+  /** True when a take could post now: a reachable queue on a public project. */
+  canPost(): boolean { const t = this.target(); return !!t?.client.take && t.isPublic() }
+
+  async take(input: { number?: number; runId?: number }, opts: { adopt?: boolean } = {}): Promise<string> {
+    const t = this.target()
+    if (!t?.client.take || (!input.number && !input.runId)) return 'Not taken: the queue is not reachable.'
+    if (!t.isPublic()) return `Not taken: ${NOT_PUBLIC}.`
+    if (input.number && this.taken.has(input.number)) return `Already taken by this call: #${input.number}.`
+    const r = await t.client.take(input)
     if (!r) return 'Not taken: GitHub could not be reached.'
-    if (input.number) this.taken.set(input.number, '')
+    if (input.number) {
+      this.taken.set(input.number, t)
+      if (opts.adopt) this.adopted.add(input.number)
+    }
     return `Taken${r.commented ? ': "taken locally" posted' : ''}${r.cancelled ? ', queued run cancelled' : ''}. Call mcp__founder__release with a one-line hand-off when done.`
   }
 
   async release(number: number, note: string): Promise<string> {
-    const c = this.client()
-    if (!c?.release) return 'Not released: the queue is not reachable.'
-    const ok = await c.release(number, redactSecrets(String(note || '')).replace(HIDDEN, '').slice(0, 600))
-    if (ok) this.taken.delete(number)
+    const t = this.taken.get(number) ?? this.target()
+    if (!t?.client.release) return 'Not released: the queue is not reachable.'
+    const wasAdopted = this.adopted.has(number)
+    this.forget(number)  // before the post, so a concurrent release (user speech, call end) never posts twice
+    if (!t.isPublic()) return `Not released: ${NOT_PUBLIC}; the marker lapses by itself after 6 hours.`
+    const ok = await t.client.release(number, redactSecrets(String(note || '')).replace(HIDDEN, '').slice(0, 600))
+    if (!ok) { this.taken.set(number, t); if (wasAdopted) this.adopted.add(number) }
     return ok ? `Released #${number}.` : 'Not released: GitHub could not be reached. Try again.'
   }
 
-  /** Releases everything still taken, with a fixed hand-off (the owner spoke, or the call ended). */
-  async releaseAll(note: string): Promise<void> {
-    for (const n of [...this.taken.keys()]) await this.release(n, note)
+  /** Releases what idle adoption took (the owner spoke). */
+  async releaseAdopted(note: string): Promise<void> {
+    for (const n of [...this.adopted]) await this.release(n, note)
   }
+
+  /**
+   * The call ended (hang-up, disconnect, idle stop): releases everything still taken, with a fixed hand-off. Forgets
+   * every item first even when GitHub cannot be reached (the marker then lapses after 6 hours), so a failed release
+   * never blocks the next call's adoption.
+   */
+  async releaseAll(note: string): Promise<void> {
+    const items = [...this.taken]
+    this.taken.clear(); this.adopted.clear()
+    for (const [n, t] of items) {
+      try { if (t.client.release && t.isPublic()) await t.client.release(n, note) } catch { /* the marker lapses after 6 hours */ }
+    }
+  }
+
+  private forget(number: number): void { this.taken.delete(number); this.adopted.delete(number) }
 }

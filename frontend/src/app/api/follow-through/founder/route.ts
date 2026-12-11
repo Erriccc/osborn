@@ -35,13 +35,13 @@ export async function POST(request: Request) {
   if (action === 'take') {
     const number = posInt(body.number), runId = posInt(body.runId)
     if (!number && !runId) return NextResponse.json({ error: 'invalid request' }, { status: 400 })
-    const r = await takeItem(repo, { number, runId })
+    const r = await takeItem(repo, { number, runId }, fetch, auth.repoPrivate)
     return r.ok ? NextResponse.json({ commented: r.commented, cancelled: r.cancelled }) : NextResponse.json({ error: r.error }, { status: 502 })
   }
   if (action === 'release') {
     const number = posInt(body.number)
     if (!number || typeof body.text !== 'string' || body.text.length > 1000) return NextResponse.json({ error: 'invalid request' }, { status: 400 })
-    const r = await releaseItem(repo, number, body.text)
+    const r = await releaseItem(repo, number, body.text, fetch, auth.repoPrivate)
     return r.ok ? NextResponse.json({ ok: true }) : NextResponse.json({ error: r.error }, { status: 502 })
   }
   if (action === 'list') {

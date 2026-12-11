@@ -8,6 +8,20 @@ export const isBot = (login: unknown) => BOTS.includes(String(login))
 export const QUESTION = 'Question for owner:'
 export const FOUNDER_LABEL_NAME = 'needs:founder'
 
+/** The live call's take/release comments (#993) start with this marker: automated, never the owner's answer to anything. */
+export const LOCAL_MARKER = '<!-- osborn-local:'
+export const isLocalMarker = (c: { body?: string } | null | undefined) => String(c?.body ?? '').trimStart().startsWith(LOCAL_MARKER)
+
+/**
+ * The newest take/release marker on an item, counted only from the owner or the loop's App: anyone can comment on a
+ * public repo. True when it says "taken" and is under `maxAgeMs` old.
+ */
+export function takenByLiveCall(comments: CommentLike[], owner: string, nowMs: number, maxAgeMs = 6 * 3600_000): boolean {
+  const last = comments.filter((c) => (c.user?.login === owner || c.user?.login === APP_BOT) && isLocalMarker(c))
+    .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at)).pop()
+  return !!last && String(last.body).trimStart().startsWith(`${LOCAL_MARKER}taken`) && nowMs - Date.parse(last.created_at) < maxAgeMs
+}
+
 /** A comment as the REST API shapes it: {user:{login}, body, created_at, updated_at?}. */
 export interface CommentLike { user?: { login?: string }; body?: string; created_at: string; updated_at?: string }
 
@@ -22,7 +36,7 @@ export const openQuestion = <C extends CommentLike>(comments: C[], owner: string
   if (qi < 0) return null
   // The agent edits its progress comment to add the question, so time it from the edit.
   const asked = askedAt(cs[qi])
-  return cs.slice(qi + 1).some((c) => c.user?.login === owner && Date.parse(c.created_at) >= asked) ? null : cs[qi]
+  return cs.slice(qi + 1).some((c) => c.user?.login === owner && !isLocalMarker(c) && Date.parse(c.created_at) >= asked) ? null : cs[qi]
 }
 
 /** A workflow stop notice (automatic continuing stopped, a CI fix that failed again): a status for the owner, not a question to decide. */
@@ -40,7 +54,7 @@ export function answeredElsewhere(number: number, q: CommentLike, { comments, de
   if (decided.has(number)) return true
   const asked = askedAt(q)
   const names = new RegExp(`(?<!\\bnot\\s)(?<!n't\\s)\\b(?:answers?|answered|decided|resolves?)\\b[^\\n.;]*#${number}\\b`, 'i')
-  return Object.entries(comments).some(([j, cs]) => +j !== number && !own?.has(+j) && cs.some((c) => c.user?.login === owner && Date.parse(c.created_at) >= asked && names.test(String(c.body ?? ''))))
+  return Object.entries(comments).some(([j, cs]) => +j !== number && !own?.has(+j) && cs.some((c) => c.user?.login === owner && !isLocalMarker(c) && Date.parse(c.created_at) >= asked && names.test(String(c.body ?? ''))))
 }
 
 /** The first line of a question comment, after "Question for owner:". */

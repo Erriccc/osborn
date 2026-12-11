@@ -3,11 +3,13 @@
 // make cloud agents skip an item (the issue-agent workflow looks for TAKEN_MARKER). SERVER ONLY. Never throws.
 import { GITHUB_API, explicitToken, ghHeaders, githubToken } from './github-app-token'
 import { redactSecrets } from './redactSecrets'
-import { FOUNDER_LABEL_NAME, answeredElsewhere, decidedByDocs, isNotice, openQuestion, questionLine, type CommentLike } from './owner-questions'
+import { FOUNDER_LABEL_NAME, LOCAL_MARKER, answeredElsewhere, decidedByDocs, isNotice, openQuestion, questionLine, takenByLiveCall, type CommentLike } from './owner-questions'
 import type { FounderItem } from './github-issue-mirror'
 
-export const TAKEN_MARKER = '<!-- osborn-local:taken -->'
-export const RELEASED_MARKER = '<!-- osborn-local:released -->'
+export const TAKEN_MARKER = `${LOCAL_MARKER}taken -->`
+export const RELEASED_MARKER = `${LOCAL_MARKER}released -->`
+/** The issue agent's workflow: the queue reads its runs, and a take may cancel only its queued ones. */
+const ISSUE_AGENT_FILE = 'issue-agent.yml'
 const TIMEOUT_MS = 10_000
 const STOPPED_WINDOW_MS = 3 * 24 * 3600_000
 export const WORK_QUEUE_MAX = 20
@@ -68,7 +70,7 @@ export function agentRunItems(runs: any[], nowMs: number): WorkQueueItem[] {
   return out
 }
 
-/** Oldest first; a PR or run that already has a "taken" marker is dropped by the caller. At most WORK_QUEUE_MAX. */
+/** Oldest first, at most WORK_QUEUE_MAX (a failing PR with a trusted "taken" marker is dropped before, in `readWorkSnapshot`). */
 export const orderQueue = (items: WorkQueueItem[]): WorkQueueItem[] =>
   [...items].sort((a, b) => (Date.parse(a.since) || 0) - (Date.parse(b.since) || 0)).slice(0, WORK_QUEUE_MAX)
 
@@ -103,6 +105,9 @@ export function waitingOnOwner(issueNodes: any[], prNodes: any[], docs: string[]
   return rows.sort((a, b) => (Date.parse(a.at) || 0) - (Date.parse(b.at) || 0)).map((r) => r.item)
 }
 
+/** PR nodes without a live "taken" marker from the owner or the App (anyone else's marker is ignored). */
+export const notTaken = (nodes: any[], owner: string, nowMs: number): any[] => (Array.isArray(nodes) ? nodes : []).filter((n) => !takenByLiveCall(restComments(n), owner, nowMs))
+
 export interface WorkSnapshot { questions: FounderItem[]; queue: WorkQueueItem[] }
 
 /**
@@ -116,7 +121,7 @@ export async function readWorkSnapshot(repo: string, { since = null, runs = true
   try {
     const [gql, runRes] = await Promise.all([
       fetchFn(`${GITHUB_API}/graphql`, { method: 'POST', headers: { ...ghHeaders(tok), 'Content-Type': 'application/json' }, body: JSON.stringify({ query: QUERY, variables: { o: owner, n: name } }), signal: AbortSignal.timeout(TIMEOUT_MS) }),
-      runs ? fetchFn(`${GITHUB_API}/repos/${repo}/actions/workflows/issue-agent.yml/runs?per_page=50`, { headers: ghHeaders(tok), signal: AbortSignal.timeout(TIMEOUT_MS) }) : Promise.resolve(null),
+      runs ? fetchFn(`${GITHUB_API}/repos/${repo}/actions/workflows/${ISSUE_AGENT_FILE}/runs?per_page=50`, { headers: ghHeaders(tok), signal: AbortSignal.timeout(TIMEOUT_MS) }) : Promise.resolve(null),
     ])
     if (!gql.ok || (runRes && !runRes.ok)) return null
     const g: any = await gql.json()
@@ -126,7 +131,7 @@ export async function readWorkSnapshot(repo: string, { since = null, runs = true
     const docs = (repoNode.design?.entries ?? []).filter((e: any) => /\.md$/.test(String(e?.name)) && typeof e?.object?.text === 'string').map((e: any) => e.object.text as string)
     return {
       questions: waitingOnOwner(repoNode.issues?.nodes, repoNode.pullRequests?.nodes, docs, owner, since),
-      queue: runs ? orderQueue([...failingPrs(repoNode.pullRequests?.nodes), ...agentRunItems(r?.workflow_runs, nowMs)]) : [],
+      queue: runs ? orderQueue([...failingPrs(notTaken(repoNode.pullRequests?.nodes, owner, nowMs)), ...agentRunItems(r?.workflow_runs, nowMs)]) : [],
     }
   } catch { return null }
 }
@@ -138,36 +143,52 @@ export async function listWorkQueue(repo: string, fetchFn: typeof fetch = fetch,
 
 export type TakeResult = { ok: true; cancelled: boolean; commented: boolean } | { ok: false; error: string }
 
+const TAKE_TEXT = 'Automated note, not an answer from the owner: a live Osborn call took this to work on locally. Cloud agents skip it until it is released.'
+const RELEASE_TEXT = 'Automated note, not an answer from the owner: the live Osborn call released this.'
+
+/**
+ * The hand-off as it may go public: follow-through's scrub (secrets, local paths, emails), one line. Imported lazily:
+ * follow-through -> github-issue-mirror -> work-queue would be an import cycle at load time.
+ */
+export const releaseNote = async (note: unknown): Promise<string> => (await import('./follow-through')).scrubText(String(note ?? '').replace(/[\u0000-\u001f\u007f-\u009f]/g, ' '))
+
 /**
  * Takes an item for the live call: posts the "taken locally" marker comment on its issue or PR (so cloud agents skip
- * it) and, when `runId` names a run that is still QUEUED, cancels it (a running one is never cancelled).
+ * it) and, when `runId` names an issue-agent run that is still QUEUED, cancels it (a running one, or another
+ * workflow's, is never cancelled). Public repos only: `repoPrivate` is `authorizeFollowThrough`'s read; the default posts nothing.
  */
-export async function takeItem(repo: string, input: { number?: number; runId?: number }, fetchFn: typeof fetch = fetch): Promise<TakeResult> {
+export async function takeItem(repo: string, input: { number?: number; runId?: number }, fetchFn: typeof fetch = fetch, repoPrivate = true): Promise<TakeResult> {
+  if (repoPrivate) return { ok: false, error: 'not a public repo' }
   const tok = explicitToken() ?? (await githubToken(repo))
   if (!tok) return { ok: false, error: 'no GitHub token' }
   let commented = false
   let cancelled = false
   try {
     if (input.number) {
-      const c = await fetchFn(`${GITHUB_API}/repos/${repo}/issues/${input.number}/comments`, { method: 'POST', headers: { ...ghHeaders(tok), 'Content-Type': 'application/json' }, body: JSON.stringify({ body: `${TAKEN_MARKER}\nTaken locally by a live Osborn call. Cloud agents skip this until it is released.` }), signal: AbortSignal.timeout(TIMEOUT_MS) })
+      const c = await fetchFn(`${GITHUB_API}/repos/${repo}/issues/${input.number}/comments`, { method: 'POST', headers: { ...ghHeaders(tok), 'Content-Type': 'application/json' }, body: JSON.stringify({ body: `${TAKEN_MARKER}\n${TAKE_TEXT}` }), signal: AbortSignal.timeout(TIMEOUT_MS) })
       if (!c.ok) return { ok: false, error: `github ${c.status}` }
       commented = true
     }
+  } catch { return { ok: false, error: 'github unavailable' } }
+  // Once the marker is posted the take stands (so it is released later), even when the cancel below fails.
+  try {
     if (input.runId) {
       const run = await fetchFn(`${GITHUB_API}/repos/${repo}/actions/runs/${input.runId}`, { headers: ghHeaders(tok), signal: AbortSignal.timeout(TIMEOUT_MS) })
-      const status = run.ok ? ((await run.json()) as any)?.status : null
-      if (status === 'queued') cancelled = (await fetchFn(`${GITHUB_API}/repos/${repo}/actions/runs/${input.runId}/cancel`, { method: 'POST', headers: ghHeaders(tok), signal: AbortSignal.timeout(TIMEOUT_MS) })).ok
+      const j: any = run.ok ? await run.json() : null
+      if (j?.status === 'queued' && String(j.path ?? '').split('@')[0] === `.github/workflows/${ISSUE_AGENT_FILE}`) cancelled = (await fetchFn(`${GITHUB_API}/repos/${repo}/actions/runs/${input.runId}/cancel`, { method: 'POST', headers: ghHeaders(tok), signal: AbortSignal.timeout(TIMEOUT_MS) })).ok
     }
-    return { ok: true, cancelled, commented }
-  } catch { return { ok: false, error: 'github unavailable' } }
+  } catch { if (!commented) return { ok: false, error: 'github unavailable' } }
+  return { ok: true, cancelled, commented }
 }
 
-/** Posts the hand-off comment that releases an item. */
-export async function releaseItem(repo: string, number: number, note: string, fetchFn: typeof fetch = fetch): Promise<{ ok: boolean; error?: string }> {
+/** Posts the hand-off comment that releases an item. Public repos only, as in `takeItem`. */
+export async function releaseItem(repo: string, number: number, note: string, fetchFn: typeof fetch = fetch, repoPrivate = true): Promise<{ ok: boolean; error?: string }> {
+  if (repoPrivate) return { ok: false, error: 'not a public repo' }
   const tok = explicitToken() ?? (await githubToken(repo))
   if (!tok) return { ok: false, error: 'no GitHub token' }
   try {
-    const c = await fetchFn(`${GITHUB_API}/repos/${repo}/issues/${number}/comments`, { method: 'POST', headers: { ...ghHeaders(tok), 'Content-Type': 'application/json' }, body: JSON.stringify({ body: `${RELEASED_MARKER}\nReleased by the live Osborn call. ${clean(note, 600)}` }), signal: AbortSignal.timeout(TIMEOUT_MS) })
+    const text = await releaseNote(note)
+    const c = await fetchFn(`${GITHUB_API}/repos/${repo}/issues/${number}/comments`, { method: 'POST', headers: { ...ghHeaders(tok), 'Content-Type': 'application/json' }, body: JSON.stringify({ body: `${RELEASED_MARKER}\n${RELEASE_TEXT}${text ? ` ${text}` : ''}` }), signal: AbortSignal.timeout(TIMEOUT_MS) })
     return c.ok ? { ok: true } : { ok: false, error: `github ${c.status}` }
   } catch { return { ok: false, error: 'github unavailable' } }
 }

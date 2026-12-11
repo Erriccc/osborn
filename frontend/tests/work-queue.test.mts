@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { agentRunItems, failingPrs, orderQueue, readWorkSnapshot, waitingOnOwner } from '../src/lib/work-queue'
+import { RELEASED_MARKER, TAKEN_MARKER, agentRunItems, failingPrs, notTaken, orderQueue, readWorkSnapshot, releaseItem, takeItem, waitingOnOwner } from '../src/lib/work-queue'
+import { openQuestion, takenByLiveCall } from '../src/lib/owner-questions'
 
 const pr = (number: number, updatedAt: string, ctx: any[]) => ({ number, title: `PR ${number}`, url: `https://github.com/o/r/pull/${number}`, updatedAt, commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { nodes: ctx } } } }] } })
 const items = failingPrs([
@@ -62,4 +63,69 @@ assert.equal(calls.length, 2, 'one GraphQL call and one Actions list call')
 calls.length = 0
 await readWorkSnapshot('o/r', { runs: false }, fake)
 assert.equal(calls.length, 1, 'questions only: one call')
+// Taken markers (#993): only the owner's or the App's count; anyone else's is ignored.
+const nowT = Date.parse('2026-12-08T12:00:00Z')
+const rc = (login: string, body: string, at: string) => ({ user: { login }, body, created_at: at })
+assert.equal(takenByLiveCall([rc('stranger', TAKEN_MARKER, '2026-12-08T11:00:00Z')], 'o', nowT), false, 'a stranger cannot block cloud runs')
+assert.equal(takenByLiveCall([rc('o', TAKEN_MARKER, '2026-12-08T11:00:00Z')], 'o', nowT), true)
+assert.equal(takenByLiveCall([rc('osborn-voice-native[bot]', TAKEN_MARKER, '2026-12-08T11:00:00Z')], 'o', nowT), true)
+assert.equal(takenByLiveCall([rc('o', TAKEN_MARKER, '2026-12-08T11:00:00Z'), rc('stranger', RELEASED_MARKER, '2026-12-08T11:30:00Z')], 'o', nowT), true, 'a stranger cannot release a take')
+assert.equal(takenByLiveCall([rc('o', TAKEN_MARKER, '2026-12-08T11:00:00Z'), rc('o', RELEASED_MARKER, '2026-12-08T11:30:00Z')], 'o', nowT), false)
+assert.equal(takenByLiveCall([rc('o', TAKEN_MARKER, '2026-12-08T05:00:00Z')], 'o', nowT), false, 'lapses after 6 hours')
+const takenPr = { ...pr(30, '2026-12-01T00:00:00Z', []), comments: { nodes: [cm('o', TAKEN_MARKER, '2026-12-08T11:00:00Z')] } }
+const forgedPr = { ...pr(31, '2026-12-01T00:00:00Z', []), comments: { nodes: [cm('stranger', TAKEN_MARKER, '2026-12-08T11:00:00Z')] } }
+assert.deepEqual(notTaken([takenPr, forgedPr], 'o', nowT).map((n: any) => n.number), [31])
+
+// Take and release comments are automated: they never answer an open owner question.
+const qc = { user: { login: 'osborn-voice-native[bot]' }, body: 'Question for owner: A or B?', created_at: '2026-12-08T10:00:00Z' }
+assert.ok(openQuestion([qc, rc('o', `${TAKEN_MARKER}\nAutomated note`, '2026-12-08T11:00:00Z')], 'o'), 'a take comment is not an answer')
+assert.ok(openQuestion([qc, rc('o', `${RELEASED_MARKER}\nAutomated note`, '2026-12-08T11:00:00Z')], 'o'), 'a release comment is not an answer')
+assert.equal(openQuestion([qc, rc('o', 'use A', '2026-12-08T11:00:00Z')], 'o'), null)
+const wElse = waitingOnOwner([node(40, '2026-12-01T00:00:00Z', [Q('2026-12-02T00:00:00Z')]), node(41, '2026-12-01T00:00:00Z', [cm('o', `${RELEASED_MARKER}\nAutomated note, not an answer from the owner. This resolves #40`, '2026-12-03T00:00:00Z')])], [], [], 'o', null)
+assert.deepEqual(wElse.map((i) => i.number), [40], 'a release note naming #40 does not answer it elsewhere')
+
+// takeItem / releaseItem against a fake GitHub.
+const gh = (opts: { run?: any } = {}) => {
+  const log: Array<{ url: string; method: string; body?: string }> = []
+  const f: any = async (url: string, init: any = {}) => {
+    const u = String(url), method = init.method ?? 'GET'
+    log.push({ url: u, method, body: init.body })
+    if (/\/actions\/runs\/\d+$/.test(u)) return { ok: true, json: async () => opts.run }
+    return { ok: true, status: 201, json: async () => ({}) }
+  }
+  return { log, f }
+}
+{
+  const { log, f } = gh()
+  assert.deepEqual(await takeItem('o/r', { number: 5, runId: 9 }, f, true), { ok: false, error: 'not a public repo' })
+  assert.deepEqual(await releaseItem('o/r', 5, 'done', f), { ok: false, error: 'not a public repo' }, 'unknown visibility posts nothing')
+  assert.ok(!log.some((l) => l.method === 'POST'), 'a private repo gets no comment and no cancel')
+}
+{
+  const { log, f } = gh({ run: { status: 'queued', path: '.github/workflows/deploy.yml' } })
+  const r = await takeItem('o/r', { number: 5, runId: 9 }, f, false)
+  assert.deepEqual(r, { ok: true, cancelled: false, commented: true })
+  assert.ok(!log.some((l) => l.url.endsWith('/cancel')), 'another workflow\'s run is never cancelled')
+  const body = JSON.parse(log.find((l) => l.method === 'POST')!.body!).body
+  assert.ok(body.startsWith(TAKEN_MARKER) && /Automated/.test(body), 'the take comment is marked automated')
+}
+{
+  const { log, f } = gh({ run: { status: 'in_progress', path: '.github/workflows/issue-agent.yml' } })
+  assert.equal((await takeItem('o/r', { runId: 9 }, f, false) as any).cancelled, false, 'a running issue-agent run is never cancelled')
+  assert.ok(!log.some((l) => l.url.endsWith('/cancel')))
+}
+{
+  const { log, f } = gh({ run: { status: 'queued', path: '.github/workflows/issue-agent.yml' } })
+  assert.equal((await takeItem('o/r', { runId: 9 }, f, false) as any).cancelled, true, 'a queued issue-agent run is cancelled')
+  assert.ok(log.some((l) => l.url.endsWith('/actions/runs/9/cancel')))
+}
+{
+  const { log, f } = gh()
+  assert.deepEqual(await releaseItem('o/r', 5, 'Fixed in /Users/someone/dev/osborn/agent/src/x.ts, ping me at a.person@example.com', f, false), { ok: true })
+  const body = JSON.parse(log.find((l) => l.method === 'POST')!.body!).body
+  assert.ok(body.startsWith(RELEASED_MARKER) && /Automated/.test(body))
+  assert.doesNotMatch(body, /\/Users\/someone|a\.person@example\.com/, 'local paths and emails are scrubbed')
+  assert.match(body, /<path>/)
+  assert.match(body, /<email>/)
+}
 console.log('work-queue: ok')

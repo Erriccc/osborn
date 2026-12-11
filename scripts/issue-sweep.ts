@@ -145,9 +145,9 @@ const newestNotDone = (cs: any[] = []) => [...cs]
 // ---- Merge order (#783): derived each run from PR links, CI and sign-off, never stored. ----
 export const MERGE_MARKER = '<!-- merge-order -->'
 export const stripComments = (s: string) => String(s ?? '').replace(/<!--[\s\S]*?-->/g, '')
-/** Text under a `## <name>` heading of a PR body, template comments removed. */
-const bodySection = (body: string, name: string): string => {
-  const m = new RegExp(`^##[ \\t]*${name}[ \\t]*$([\\s\\S]*?)(?=^##[ \\t]|(?![\\s\\S]))`, 'im').exec(stripComments(body))
+/** Text under a `## <name>` (or `###`) heading of a PR body, template comments removed. */
+export const bodySection = (body: string, name: string, level: '##' | '###' = '##'): string => {
+  const m = new RegExp(`^${level}[ \\t]*${name}[ \\t]*$([\\s\\S]*?)(?=^#{2,${level.length}}[ \\t]|(?![\\s\\S]))`, 'im').exec(stripComments(body))
   return m ? m[1].trim() : ''
 }
 /** What the PR says it did: the bullets (else the lines) of its "## What changed" section. */

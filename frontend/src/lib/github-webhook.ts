@@ -5,6 +5,7 @@
 import { createHmac } from 'node:crypto'
 import { sameBytes } from '@/lib/standard-webhook'
 import { createRateLimiter } from '@/lib/demo-rate-limit'
+import { validRepo } from '@/lib/follow-through'
 
 /** The events that can change the founder queue; `ping` and everything else is acknowledged and ignored. */
 export const WATCHED_EVENTS = new Set(['issues', 'issue_comment', 'pull_request', 'pull_request_review', 'check_suite'])
@@ -20,7 +21,7 @@ export function verifyGithubSignature(rawBody: string, header: string | null | u
 export function pingRepo(event: string | null | undefined, payload: unknown): string | null {
   if (!event || !WATCHED_EVENTS.has(event)) return null
   const full = (payload as { repository?: { full_name?: unknown } } | null)?.repository?.full_name
-  return typeof full === 'string' && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(full) ? full : null
+  return typeof full === 'string' && validRepo(full) ? full : null
 }
 
 export const NUDGE_GAP_MS = 30_000
