@@ -43,7 +43,7 @@ import { MailDrafts, mailBackendFromEnv } from './mail.js'
 import { mailServers } from './mail-tool.js'
 import { OsbornCapture, captureEnabled, setActiveCapture } from './osborn-capture.js'
 import { captureServers } from './osborn-capture-tool.js'
-import { FounderAnswers, frontendFounderClient, unreadItems, getFounderQueueNote, type FounderItem } from './founder-queue.js'
+import { FounderAnswers, WorkTaking, frontendFounderClient, unreadItems, unreadWork, workKey, getFounderQueueNote, type FounderItem } from './founder-queue.js'
 import { newCanvasKey, secretMatches, withCanvasKey, canvasRouteAllowed, ttsLineSig } from './canvas-key.js'
 import httpProxy from 'http-proxy'
 import { createRequire } from 'node:module'
@@ -74,7 +74,7 @@ import { matchRepos, makeGh } from './repo-match.js'
 import { parseFeedRepos, parseSubscription, readFeed } from './feed-fetch.js'
 import { SOURCES, loadCatalog, findEntry, installSkill, agentDraft, recommend, skillProvenance, installedIds, findUpdates } from './store-catalog.js'
 import { readProjectBacklog, setBacklogState } from './project-backlog.js'
-import { parseUserAgents, mergeAgents, describeAgents, describeRoles, coreRole, AGENT_LIMITS, storeWriteRefusal, storeWriteOriginAllowed, coreSkillNames, PLUGIN_DIR, OSBORN_PLUGINS, skillForkedFrom, forkSkill, removeUserSkill, addUserSkill, readUserSkill, parseFrontMatter, skillHeading, storeName, type AgentDef, type Role } from './agent-store.js'
+import { parseUserAgents, mergeAgents, describeAgents, describeRoles, coreRole, taskTypeName, AGENT_LIMITS, storeWriteRefusal, storeWriteOriginAllowed, coreSkillNames, PLUGIN_DIR, OSBORN_PLUGINS, skillForkedFrom, forkSkill, removeUserSkill, addUserSkill, readUserSkill, parseFrontMatter, skillHeading, storeName, type AgentDef, type Role } from './agent-store.js'
 import { clearPipelineFastBrainSession, prewarmBM25Index, probeFastBrain, fastBrainModelStatus } from './pipeline-fastbrain.js'
 import type { FastBrainPanelResult } from './pipeline-direct-llm.js'
 import { ensureClaudeAuth, applyAuthFallback, replayInFlightAuth, startClaudeAuthOnDemand, isOnDemandAuthInFlight, probeActiveProviderKey, reresolveAuthBackend, captureAuthBackend, FALLBACK_MODEL_KEY_VARS, type ActiveProvider, type AuthBackendSnapshot, type KeyHealthEntry } from './claude-auth.js'
@@ -85,7 +85,7 @@ import { makeOfferer } from './loops-offer.js'
 import { canDemote, decideNextSession, planSwitch, resolveSessionCwd, keepNonConversationItems, recoverySessionId as pickRecoverySessionId, warmParkKey, sessionMessagesDir, createSwitchGuard, scanSlugCwd, connectWorkingDir } from './session-switch.js'
 import { confirmGate, dryRunKey, REWIND_PREVIEW_TTL_MS, type RewindPreviewed } from './rewind-confirm.js'
 import { createSmitheryProxy, destroySmitheryProxy, parseSmitheryUrl, isSmitheryUrl, SmitheryAuthorizationError } from './smithery-proxy.js'
-import { DIRECT_MODE_PROMPT, PHONE_PERMISSION_DENIED, getSpokeReport, getUndeliveredNote, getInterruptedWorkNote, getNoiseCancelNote, getDroppedUnspokenNote, getUnheardGapNote, getOpenPointsNote } from './prompts.js'
+import { getWorkQueueNote, getAdoptionNote, NO_OWNER_QUESTION_NOTE, DIRECT_MODE_PROMPT, PHONE_PERMISSION_DENIED, getSpokeReport, getUndeliveredNote, getInterruptedWorkNote, getNoiseCancelNote, getDroppedUnspokenNote, getUnheardGapNote, getOpenPointsNote } from './prompts.js'
 import { MCP_CATALOG, readApprovalMode, isProjectMode, projectModeOf, readPublicSince, writeApprovalMode, writeProjectMode, writeCrossProjectRecall, isRepoSlug, type ProjectMode } from './config.js'
 import { launchLibraryOnSessionEnd, launchLibrarySweep, librarySweepHealth, setLibraryLiveSessions, isContentLensEnabled, launchLoopsFlush, flushLastSessionThenExit } from './content/lens-launch.js'
 import { hasContentModelKey } from './content/content-llm.js'
@@ -98,7 +98,7 @@ import { sessionListEntry, cleanHistoryRows, userEchoText, TypedEchoTracker, Cli
 import { getRecallClient } from './recall-client.js'
 import { synthMeetingAudio, selectMeetingTtsProviders, isSonioxLimit } from './meeting-tts.js'
 import { MeetingTranscriptPoller } from './meeting-transcript-poller.js'
-import { envFlagOn, envWholeNumber, missingRequiredEnv, parseAecWarmupMs, parseInterruptionMode } from './env-keys.js'
+import { envFlagOn, envFlagUnlessOff, envWholeNumber, missingRequiredEnv, parseAecWarmupMs, parseInterruptionMode } from './env-keys.js'
 import { requestPhoneCall } from './phone-call-out.js'
 import { armPermissionPush, handleWatchAck, setWatchResultHandler, osbornFrontendUrl, notifyPhone, isWatchBridgeEnabled, phonePushPending, settlePermissionPush } from './pushover.js'
 import { startWatchGateway } from './watch-gateway.js'
@@ -403,6 +403,8 @@ let canvasTokenHook: (() => Promise<{ token: string; url: string; room: string }
 let canvasKey: string | null = null
 // The live project folder (set in main), for routes that act on the focused project (#685).
 let projectDirHook: (() => string) | null = null
+// GitHub webhook ping (#993): true when the live session's project files to that repo and a founder read was started.
+let founderNudgeHook: ((repo: string) => boolean) | null = null
 /**
  * Whether the project files to GitHub, its project id and the repo a link would be offered for (`suggestedRepo`: the
  * origin, else the locally confirmed repo). The filing target is the server's confirmed link (#653): `linkedFilingState`.
@@ -580,7 +582,7 @@ function parseDevSubdomainPort(req: { headers: { host?: string; 'fly-replay-src'
 // Route prefixes that belong to the agent itself. The proxy fall-through checks
 // this list FIRST so it never intercepts an agent API path.
 const AGENT_ROUTE_PREFIXES = [
-  '/health', '/sessions', '/skills', '/agents', '/store', '/canvas', '/canvas-token', '/view-token',
+  '/health', '/founder-nudge', '/sessions', '/skills', '/agents', '/store', '/canvas', '/canvas-token', '/view-token',
   '/canvas-stream', '/events', '/room-code', '/connect-room', '/leave-room',
   '/report-bug', '/restart', '/tts', '/noise-cancel', '/webhook', '/sessions/export',
   '/sessions/import', '/sessions/manifest',
@@ -1467,6 +1469,21 @@ function startApiServer(workingDir: string, port: number): void {
             res.writeHead(500, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'turn failed' }))
           }
         })()
+      })
+      return
+    }
+
+    // POST /founder-nudge {repo} -> {nudged}: the website's GitHub webhook says that repo changed (#993). A trigger only:
+    // the agent re-reads the founder queue itself. Owner's Bearer only; no event text is accepted.
+    if (req.method === 'POST' && url.pathname === '/founder-nudge') {
+      if (!syncToken || !bearerOk) { res.writeHead(401, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Unauthorized' })); return }
+      let body = ''
+      req.on('data', (chunk: Buffer) => { if (body.length < 2000) body += chunk.toString() })
+      req.on('end', () => {
+        let repo = ''
+        try { repo = String(JSON.parse(body || '{}').repo ?? '') } catch { /* below */ }
+        if (!isRepoSlug(repo)) { res.writeHead(400, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'repo required' })); return }
+        res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ nudged: founderNudgeHook?.(repo) ?? false }))
       })
       return
     }
@@ -2884,11 +2901,15 @@ async function main() {
   // called before arming idle-exit on EVERY path where the session ends, or the
   // empty-room billing burn returns — the keep-alive guard is only as safe as its
   // release sites (endMeeting / intentional-leave / destroyRoomSession / disconnect).
+  // #993: the call ended: every queue item this call took is released (set once the founder queue is wired below). Not while
+  // the brain is parked (a reconnect grace, or "keep working after I hang up"): it is still on the item; freeWarm releases.
+  let releaseTakenWork = async (): Promise<void> => {}
   const releaseAgents = (keepDemoted = false): void => {
     hostActive = false
     hostSessionId = null
     hostWorkingDir = null
     slots.releaseAll(keepDemoted)
+    if (!warmLLM) void releaseTakenWork()
   }
 
   const armAloneTimer = () => {
@@ -2955,12 +2976,15 @@ async function main() {
     console.log(`⏻ [IDLE-EXIT] armed (${IDLE_EXIT_GRACE_MS / 60000} min) — reason: ${reason}`)
     idleExitTimer = setTimeout(() => {
       idleExitTimer = null
-      const stillIdle = livekitState.status === 'idle' || livekitState.status === 'failed'
-      const empty = !activeRoom || peopleIn(activeRoom) === 0
-      if (stillIdle && empty && !agentsActive()) {
+      const idleNow = () => (livekitState.status === 'idle' || livekitState.status === 'failed') && (!activeRoom || peopleIn(activeRoom) === 0) && !agentsActive()
+      if (idleNow()) {
         console.log(`⏻ [IDLE-EXIT] still idle after grace — exiting 0 so Fly stops the machine (billing stops; next Resume boots it)`)
         // File open follow-through items, give the log tee a beat to flush, then stop the machine.
-        void flushLastSessionThenExit('idle_exit', 0, 2000)
+        // releaseAll resolves at once when nothing is taken; re-checked after, since a call may have joined during the release.
+        void Promise.race([releaseTakenWork(), new Promise((r) => setTimeout(r, 5000))]).then(() => {
+          if (idleNow()) return flushLastSessionThenExit('idle_exit', 0, 2000)
+          console.log(`⏻ [IDLE-EXIT] aborted after release — status=${livekitState.status} participants=${peopleIn(activeRoom)}`)
+        })
       } else {
         console.log(`⏻ [IDLE-EXIT] aborted — status=${livekitState.status} participants=${peopleIn(activeRoom)}`)
       }
@@ -3751,42 +3775,110 @@ async function main() {
   let founderRead: string | null = null  // when the queue was last read; comments after it count as new
   let founderLastAt = 0
   const FOUNDER_GAP_MS = 10 * 60_000
-  const founderClient = async (): Promise<ReturnType<typeof frontendFounderClient> | null> => {
+  // The repo is the server link, else the origin or local link (#653). The link is read over HTTP, so callers that can wait
+  // call `refreshFounderRepo` first; `founderClient` itself stays synchronous and uses the last read.
+  let founderRepoRead: { cwd: string; repo?: string } | null = null
+  const refreshFounderRepo = async (): Promise<void> => {
     const cwd = (currentLLM as any)?.workingDirectory as string | undefined
-    const repo = cwd ? ((await linkedFilingState(cwd)).repo ?? suggestedRepo(cwd).repo) : undefined  // the server link, else the origin or local link
+    founderRepoRead = cwd ? { cwd, repo: (await linkedFilingState(cwd)).repo } : null
+  }
+  const founderRepoNow = (cwd: string): string | undefined => (founderRepoRead?.cwd === cwd ? founderRepoRead.repo : undefined) ?? suggestedRepo(cwd).repo
+  const founderClient = (): ReturnType<typeof frontendFounderClient> | null => {
+    const cwd = (currentLLM as any)?.workingDirectory as string | undefined
+    const repo = cwd ? founderRepoNow(cwd) : undefined
     return repo ? frontendFounderClient(osbornFrontendUrl(), process.env.OSBORN_SYNC_TOKEN, repo, fetch, (d) => console.warn(`⚠️ [founder-queue] ${d}`)) : null
   }
   const founderAnswers = new FounderAnswers(
-    { list: async (s) => (await founderClient())?.list(s) ?? null, answer: async (n, t) => (await founderClient())?.answer(n, t) ?? null },
+    { list: async (s) => { await refreshFounderRepo(); return founderClient()?.list(s) ?? null }, answer: async (n, t) => { await refreshFounderRepo(); return founderClient()?.answer(n, t) ?? null } },
     () => founderItems)
+  // #993: items this call took locally ("taken locally" comment); posts only from a public-mode project (#663).
+  const workTaking = new WorkTaking(() => {
+    const cwd = (currentLLM as any)?.workingDirectory as string | undefined
+    const client = cwd ? founderClient() : null
+    return cwd && client ? { client, isPublic: () => projectModeOf(cwd) === 'public' } : null
+  })
+  releaseTakenWork = () => workTaking.releaseAll('The live call ended, so it released this. Check this thread for what was done locally.')
+  const workTold = new Set<string>()
+  let lastUserSpeechAt = Date.now()
   const mailDrafts = new MailDrafts(() => mailBackendFromEnv())  // #469: draft, read-back, send only on the very next spoken yes
-  async function surfaceFounderQueue(): Promise<void> {
+  // `nudged` (a webhook ping, #993) skips the 10-minute gap only; every other gate stays.
+  async function surfaceFounderQueue(nudged = false): Promise<void> {
     try {
       const now = Date.now()
-      if (!hubIdle() || now - founderLastAt < FOUNDER_GAP_MS || inPhoneRoom()) return
+      if (!hubIdle() || (!nudged && now - founderLastAt < FOUNDER_GAP_MS) || inPhoneRoom()) return
       if ((noticeTimes.length && now - noticeTimes[noticeTimes.length - 1] < NOTICE_GAP_MS) || now - lastUnheardAt < NOTICE_GAP_MS) return
       if (process.env.OSBORN_FOUNDER_QUEUE === 'off') return
       founderLastAt = now  // no linked repo or a failed read waits out the gap too
-      const client = await founderClient()
+      await refreshFounderRepo()
+      const client = founderClient()
       if (!client) return
-      const items = await client.list(founderRead)
+      // One snapshot when the client has it (#993), else the two separate reads.
+      const snap = client.read ? await client.read(founderRead) : null
+      const [items, queue] = snap ? [snap.items, snap.queue] : [await client.list(founderRead), null]
       if (!items) return
       founderRead = new Date(now).toISOString()
       founderItems = items
       const fresh = unreadItems(items, founderTold)
-      if (!fresh.length || !hubIdle()) return  // the user started talking, or a video started, during the read: next gap
+      const work = queue ? unreadWork(queue.filter((w) => !(w.number && workTaking.taken.has(w.number))), workTold) : []  // #993: the same pause read-out carries the work queue
+      if ((!fresh.length && !work.length) || !hubIdle()) return  // the user started talking, or a video started, during the read: next gap
       for (const i of items) founderTold.set(i.number, founderRead)
+      for (const w of work) workTold.add(workKey(w))
       noticeTimes.push(Date.now())
       const ctx = new llm.ChatContext()
-      ctx.addMessage({ role: 'user', content: getFounderQueueNote(fresh) })
+      ctx.addMessage({ role: 'user', content: [fresh.length ? getFounderQueueNote(fresh) : NO_OWNER_QUESTION_NOTE, work.length ? getWorkQueueNote(work) : ''].filter(Boolean).join('\n') })
       currentLLM.chat({ chatCtx: ctx })
     } catch (err) { console.warn(`⚠️ Founder queue surfacing failed: ${(err as Error).message}`) }
   }
   setInterval(() => { void surfaceFounderQueue() }, 30_000).unref()
+  // Idle adoption (#993), on by default (OSBORN_IDLE_ADOPT=off turns it off): a call whose user has been silent for 2
+  // minutes, with nothing running, takes the oldest unhandled queue item the frontend marked adoptable (a stalled run
+  // first), posts "taken locally", cancels its queued issue-agent run and works it; the user speaking while nothing runs
+  // for it, mcp__founder__release or the call ending releases it, and the release re-runs the cancelled run. Public-mode projects only, and only items with an issue or PR number.
+  const ADOPT_SILENCE_MS = 2 * 60_000
+  const ADOPT_GAP_MS = 10 * 60_000
+  let lastAdoptAt = 0
+  const adoptedEver = new Set<string>()
+  async function adoptIdleWork(): Promise<void> {
+    try {
+      const now = Date.now()
+      if (!envFlagUnlessOff(process.env.OSBORN_IDLE_ADOPT) || process.env.OSBORN_FOUNDER_QUEUE === 'off') return
+      // The silence clock starts when someone is in the room, not when the process started.
+      if (!activeRoom || peopleIn(activeRoom) === 0) { lastUserSpeechAt = now; return }
+      if (!hubIdle() || inPhoneRoom() || workTaking.taken.size || now - lastUserSpeechAt < ADOPT_SILENCE_MS || now - lastAdoptAt < ADOPT_GAP_MS) return
+      if (!workTaking.canPost()) return  // an incognito project posts nothing
+      // The approval mode decides, as for the model's own take (an MCP call is a high tier: only allow-all approves it); never prompts.
+      if (!autoApproval(approvalMode, 'mcp__founder__take', {}, (currentLLM as any)?.workingDirectory).approve) return
+      await refreshFounderRepo()
+      const client = founderClient()
+      if (!client?.queue) return
+      lastAdoptAt = now  // a failed read waits out the gap too
+      // Only items with an issue or PR to release on (a run with no number could be cancelled but never handed back), and
+      // only ones the frontend marked adoptable (trusted author, same repo); the read-out still lists the rest.
+      const queue = (await client.queue())?.filter((w) => !adoptedEver.has(workKey(w)) && w.number && w.adoptable)
+      if (!queue?.length) return
+      const pick = queue.find((w) => w.kind === 'stopped-run') ?? queue[0]
+      if (!hubIdle() || Date.now() - lastUserSpeechAt < ADOPT_SILENCE_MS) return  // the user spoke during the read
+      adoptedEver.add(workKey(pick))
+      const res = await workTaking.take({ number: pick.number, runId: pick.runId }, { adopt: true })
+      if (!res.startsWith('Taken')) return
+      if (!hubIdle()) { await workTaking.releaseAdopted('The owner spoke before work started; released untouched.'); return }
+      noticeTimes.push(Date.now())
+      const ctx = new llm.ChatContext()
+      ctx.addMessage({ role: 'user', content: getAdoptionNote(pick) })
+      currentLLM.chat({ chatCtx: ctx })
+    } catch (err) { console.warn(`⚠️ Idle adoption failed: ${(err as Error).message}`) }
+  }
+  setInterval(() => { void adoptIdleWork() }, 30_000).unref()
+  founderNudgeHook = (repo) => {
+    const cwd = (currentLLM as any)?.workingDirectory as string | undefined
+    if (!cwd || process.env.OSBORN_FOUNDER_QUEUE === 'off' || founderRepoNow(cwd)?.toLowerCase() !== repo.toLowerCase()) return false
+    void surfaceFounderQueue(true)
+    return true
+  }
   // #583: file an Osborn problem in Osborn's own repo without researching it (OSBORN_CAPTURE=on).
   const osbornCapture = captureEnabled() ? new OsbornCapture({ frontendUrl: osbornFrontendUrl(), syncToken: () => process.env.OSBORN_SYNC_TOKEN }) : null
   setActiveCapture(osbornCapture)
-  const hubTools = () => ({ ...dispatchServers(dispatchByName)(), ...founderServers(founderAnswers)(), ...mailServers(mailDrafts)(), ...(osbornCapture ? captureServers(osbornCapture)() : {}) })
+  const hubTools = () => ({ ...dispatchServers(dispatchByName)(), ...founderServers(founderAnswers, workTaking)(), ...mailServers(mailDrafts)(), ...(osbornCapture ? captureServers(osbornCapture)() : {}) })
 
   // Backlog loop (#462), opt-in: OSBORN_BACKLOG_LOOP=on AND approval mode allow-all (the user already let tools run
   // without asking; a dispatch is an MCP call, so ask / auto-review never get here). Sends the next item this process
@@ -3954,7 +4046,7 @@ async function main() {
       if (active < cap) {
         routingDirective =
           `[ROUTING] A participant addressed @${pendingTarget}. Dispatch the "${pendingTarget}" ` +
-          `agent via the Task tool (subagent_type "${pendingTarget}") to handle this turn instead of ` +
+          `agent via the Task tool (subagent_type "${taskTypeName(pendingTarget, NAMED_AGENTS)}") to handle this turn instead of ` +
           `answering yourself, then relay its result into the meeting.\n`
         console.log(`🎯 [meeting-addr] routing addressed turn → @${pendingTarget} via Task directive (dispatches ${active}/${cap})`)
       } else {
@@ -6824,6 +6916,7 @@ async function main() {
       if (pending) (reused as any).events?.emit('permission_request', pending)
     } else if (warmLLM) {
       killWarm(warmSessionId && warmSessionId !== resumeSessionId ? 'reattach_session_mismatch' : 'reattach_expired')
+      void releaseTakenWork()  // #993: the parked brain that held them is gone
     }
 
     if (!reattached) {
@@ -7016,6 +7109,7 @@ async function main() {
       sess.on('user_state_changed' as any, (ev: any) => {
         const prev = userState
         userState = ev.newState
+        if (ev.newState === 'speaking') lastUserSpeechAt = Date.now()  // idle adoption (#993) waits for real quiet
         if (ev.newState !== 'away') markUserState(ev.newState === 'speaking') // away is the idle timeout, not a stop
         if (ev.newState !== 'away' && speechTimelineHold()) {
           // #581: a long ramble gets a longer end-of-turn gap; a short turn keeps the base (#579)
@@ -9045,6 +9139,10 @@ async function main() {
   /** Spoken commands handled before the model turn: the phone actions, then "shh" (#587, any room; the gate's 'state' event tells the frontend). */
   function takeVoiceCommand(text: string): boolean {
     mailDrafts.noteUserTurn(text)
+    lastUserSpeechAt = Date.now()
+    // Released on speech only while nothing runs for it; busy work keeps it until mcp__founder__release or the call ends,
+    // so its re-run cloud run never races local sub-agents on the same item.
+    if (workTaking.adopted.size && ((currentLLM as any)?.busyState?.()?.idle ?? false)) void workTaking.releaseAdopted('The owner spoke, so the live call released it. Check this thread for what was done locally.')
     founderAnswers.noteUserTurn(text)  // #885: the confirm tool posts only after a yes that is the very next turn
     osbornCapture?.noteUserTurn(text)
     if (takePhoneVoiceAction(text)) return true
