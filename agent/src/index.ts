@@ -3811,6 +3811,8 @@ async function main() {
       if (!activeRoom || peopleIn(activeRoom) === 0) { lastUserSpeechAt = now; return }
       if (!hubIdle() || inPhoneRoom() || workTaking.taken.size || now - lastUserSpeechAt < ADOPT_SILENCE_MS || now - lastAdoptAt < ADOPT_GAP_MS) return
       if (!workTaking.canPost()) return  // an incognito project posts nothing
+      // The approval mode decides, as for the model's own take (an MCP call is a high tier: only allow-all approves it); never prompts.
+      if (!autoApproval(approvalMode, 'mcp__founder__take', {}, (currentLLM as any)?.workingDirectory).approve) return
       const client = founderClient()
       if (!client?.queue) return
       lastAdoptAt = now  // a failed read waits out the gap too
