@@ -1035,7 +1035,8 @@ else if (isMain) try {
     l.waiting = [...l.waiting, ...s.waiting].sort(byUnlock)
     l.acted = s.acted
     l.staleMarker = staleMarker(s.marker)
-    l.staleAtMarker = jsonMarker('stale-at', { at: new Date(act && dueNow() ? Date.now() : Number.isNaN(lastStale) ? 0 : lastStale).toISOString() })
+    // Stamped on a due pass even when the budget skipped its work, so a low budget does not repeat the full read every 5 minutes.
+    l.staleAtMarker = jsonMarker('stale-at', { at: new Date(process.argv.includes('--act') && dueNow() ? Date.now() : Number.isNaN(lastStale) ? 0 : lastStale).toISOString() })
     let body = renderLedger(l, r.duplicates)
     if (body.length > 65000) body = `${((cut) => cut + ((cut.match(/<details>/g) ?? []).length > (cut.match(/<\/details>/g) ?? []).length ? '\n\n</details>' : ''))(body.slice(0, 64000))}\n\n(truncated at GitHub's body limit: run \`npx tsx scripts/issue-sweep.ts --ledger\` for the full list)`
     if (!process.argv.includes('--write')) console.log(process.argv.includes('--json') ? JSON.stringify(l, null, 2) : body)
