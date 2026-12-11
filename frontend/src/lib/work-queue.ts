@@ -36,7 +36,9 @@ const clean = (t: unknown, max: number) => redactSecrets(String(t ?? '').replace
 const FAILED_CONCLUSIONS = new Set(['FAILURE', 'TIMED_OUT', 'STARTUP_FAILURE', 'ACTION_REQUIRED'])
 const FAILED_STATES = new Set(['FAILURE', 'ERROR'])
 
-const COMMENTS = 'comments(last:15){nodes{author{login __typename} body createdAt updatedAt}}'
+// Wide enough that chatter does not bury a marker or an owner question; the workflow's own check reads every comment.
+const COMMENT_WINDOW = 50
+const COMMENTS = `comments(last:${COMMENT_WINDOW}){nodes{author{login __typename} body createdAt updatedAt}}`
 const ITEM = `number title url author{login __typename} createdAt updatedAt labels(first:20){nodes{name}} ${COMMENTS}`
 const QUERY = `query($o:String!,$n:String!){repository(owner:$o,name:$n){` +
   `pullRequests(states:OPEN,first:50,orderBy:{field:UPDATED_AT,direction:ASC}){nodes{${ITEM} isDraft isCrossRepository commits(last:1){nodes{commit{statusCheckRollup{contexts(first:50){nodes{__typename ... on CheckRun{name conclusion} ... on StatusContext{context state}}}}}}}}}` +
@@ -130,7 +132,11 @@ export function waitingOnOwner(issueNodes: any[], prNodes: any[], docs: string[]
  */
 export const notTaken = (nodes: any[], owner: string, nowMs: number): any[] => (Array.isArray(nodes) ? nodes : []).filter((n) => !takenByLiveCall(restComments(n), owner, nowMs))
 
-const uniqueByNumber = (...lists: any[][]): any[] => [...new Map(lists.flatMap((l) => (Array.isArray(l) ? l : [])).map((n) => [n?.number, n])).values()]
+/** Numbers of the issues and PRs with a live "taken" marker: their queued and stopped runs are neither offered nor adopted. */
+export const takenNumbers = (nodes: any[], owner: string, nowMs: number): Set<number> =>
+  new Set((Array.isArray(nodes) ? nodes : []).filter((n) => takenByLiveCall(restComments(n), owner, nowMs)).map((n) => n.number))
+
+const uniqueByNumber =(...lists: any[][]): any[] => [...new Map(lists.flatMap((l) => (Array.isArray(l) ? l : [])).map((n) => [n?.number, n])).values()]
 
 export interface WorkSnapshot { questions: FounderItem[]; queue: WorkQueueItem[] }
 
@@ -156,11 +162,12 @@ export async function readWorkSnapshot(repo: string, { since = null, runs = true
     const issueNodes = Array.isArray(repoNode.issues?.nodes) ? repoNode.issues.nodes : []
     // A run's item may be adopted only when it names an open issue or PR this snapshot shows as trusted.
     const trusted = new Set<number>([...issueNodes.filter((n: any) => trustedAuthor(n, owner)), ...prNodes.filter((n: any) => adoptablePr(n, owner))].map((n: any) => n.number))
+    const taken = takenNumbers(uniqueByNumber(issueNodes, prNodes), owner, nowMs)
     const docs = (repoNode.design?.entries ?? []).filter((e: any) => /\.md$/.test(String(e?.name)) && typeof e?.object?.text === 'string').map((e: any) => e.object.text as string)
     return {
       // The label's own lists keep a needs:founder item that fell out of the newest 100 issues or the oldest 50 PRs.
       questions: waitingOnOwner(uniqueByNumber(issueNodes, repoNode.labelledIssues?.nodes), uniqueByNumber(prNodes, repoNode.labelledPrs?.nodes), docs, owner, since),
-      queue: runs ? orderQueue([...failingPrs(notTaken(prNodes, owner, nowMs), owner), ...agentRunItems(r?.workflow_runs, nowMs, (n) => trusted.has(n))]) : [],
+      queue: runs ? orderQueue([...failingPrs(notTaken(prNodes, owner, nowMs), owner), ...agentRunItems(r?.workflow_runs, nowMs, (n) => trusted.has(n)).filter((i) => i.number === undefined || !taken.has(i.number))]) : [],
     }
   } catch { return null }
 }
@@ -187,6 +194,20 @@ export async function takeItem(repo: string, input: { number: number; runId?: nu
   if (!tok) return { ok: false, error: 'no GitHub token' }
   let commented = false
   let cancelled = false
+  // Re-read just before posting: another live call may have taken it since the snapshot this take came from.
+  try {
+    const owner = repo.split('/')[0]
+    let all: CommentLike[] = []
+    for (let page = 1; page <= 10; page++) {
+      const res = await fetchFn(`${GITHUB_API}/repos/${repo}/issues/${input.number}/comments?per_page=100&page=${page}`, { headers: ghHeaders(tok), signal: AbortSignal.timeout(TIMEOUT_MS) })
+      if (!res.ok) return { ok: false, error: `github ${res.status}` }
+      const batch = await res.json()
+      if (!Array.isArray(batch)) break
+      all = all.concat(batch)
+      if (batch.length < 100) break
+    }
+    if (takenByLiveCall(all, owner, Date.now())) return { ok: false, error: 'already taken' }
+  } catch { return { ok: false, error: 'github unavailable' } }
   try {
     const c = await fetchFn(`${GITHUB_API}/repos/${repo}/issues/${input.number}/comments`, { method: 'POST', headers: { ...ghHeaders(tok), 'Content-Type': 'application/json' }, body: JSON.stringify({ body: `${TAKEN_MARKER}\n${TAKE_TEXT}` }), signal: AbortSignal.timeout(TIMEOUT_MS) })
     if (!c.ok) return { ok: false, error: `github ${c.status}` }

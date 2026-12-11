@@ -102,6 +102,17 @@ jobs:
           BODY: ${{ github.event.comment.body }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
+          # Taken by a live call (#993): true while the newest marker comment on issue or PR $1 says "taken" and is under 6
+          # hours old. Only the owner's or the App's markers count: anyone can comment on a public repo. Every automatic
+          # start (fan-out and coordinator starts included) asks it; the owner's own /agent comment never does.
+          taken_locally() {
+            local last age
+            last=$(gh api --paginate "repos/$GH_REPO/issues/$1/comments?per_page=100" \
+              --jq '.[] | select((.user.login == $ENV.OWNER or .user.login == "osborn-voice-native[bot]") and (.body | startswith("<!-- osborn-local:"))) | [.created_at, (.body | split("\n")[0])] | @tsv' | tail -1)
+            [[ "$last" == *"osborn-local:taken"* ]] || return 1
+            age=$(( $(date +%s) - $(date -d "${last%%$'\t'*}" +%s) ))
+            [ "$age" -lt 21600 ]
+          }
           # "/agent each": no run here; the fanout jobs start one run per cluster (a plain /agent naming issues stays one run).
           if [ "$EVENT" = issue_comment ] && [[ "$BODY" =~ ^/agent\ each([[:space:]]|$) ]]; then
             echo "fanout=$NUM" >> "$GITHUB_OUTPUT"; exit 0
@@ -113,6 +124,7 @@ jobs:
               ok=$(gh api "repos/$GH_REPO/issues/$n" --jq '.state == "open" and .pull_request == null and
                 (.user.login == "Erriccc" or .user.login == "osborn-voice-native[bot]" or .user.login == "github-actions[bot]")')
               [ "$ok" = true ] || { echo "#$n is not an open owner- or bot-written issue, so no run."; exit 0; }
+              if taken_locally "$n"; then echo "#$n is taken locally by a live call, so no run."; exit 0; fi
             done
             # Depth: attempt 1 is an /agent each start, 2 a coordinator's; a coordinator's start never follows through again.
             printf 'issue=%s\npr=\ncluster=%s\ncoordinate=%s\n' "$NUM" "$([ "$REASON" = - ] || echo "$REASON")" "$([ "$ATTEMPT" = 1 ] && echo true)" >> "$GITHUB_OUTPUT"; exit 0
@@ -130,16 +142,9 @@ jobs:
               [ "$first" = "$GITHUB_RUN_ID" ] || [ -n "$LIMIT" ] || { echo "Another wrap-up run ($first) has $SHA, so no run."; exit 0; }
             fi
           fi
-          # Taken by a live call (#993): while its newest marker comment on this issue or PR says "taken" (and is under 6 hours
-          # old), no automatic cloud run starts (a continuation, CI fix, wrap-up or rework); the call's hand-off comment
-          # ("released") or the 6 hour limit frees it. The owner's own /agent comment always runs. Only the owner's or the
-          # App's markers count: anyone can comment on a public repo.
-          last=$(gh api --paginate "repos/$GH_REPO/issues/$NUM/comments?per_page=100" \
-            --jq '.[] | select((.user.login == $ENV.OWNER or .user.login == "osborn-voice-native[bot]") and (.body | startswith("<!-- osborn-local:"))) | [.created_at, (.body | split("\n")[0])] | @tsv' | tail -1)
-          if [ "$EVENT" != issue_comment ] && [[ "$last" == *"osborn-local:taken"* ]]; then
-            age=$(( $(date +%s) - $(date -d "${last%%$'\t'*}" +%s) ))
-            if [ "$age" -lt 21600 ]; then echo "#$NUM is taken locally by a live call, so no run."; exit 0; fi
-          fi
+          # No automatic cloud run starts on a taken item (a continuation, CI fix, wrap-up or rework); the call's hand-off
+          # comment ("released") or the 6 hour limit frees it. The owner's own /agent comment always runs.
+          if [ "$EVENT" != issue_comment ] && taken_locally "$NUM"; then echo "#$NUM is taken locally by a live call, so no run."; exit 0; fi
           issue="$NUM"; pr=""
           if [ "$IS_PR" = true ]; then
             out=$(gh pr view "$NUM" --json isCrossRepository,headRefName,body --jq '[.isCrossRepository,

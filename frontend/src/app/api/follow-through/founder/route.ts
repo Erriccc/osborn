@@ -36,7 +36,7 @@ export async function POST(request: Request) {
     const number = posInt(body.number), runId = posInt(body.runId)
     if (!number) return NextResponse.json({ error: 'invalid request' }, { status: 400 })
     const r = await takeItem(repo, { number, runId }, fetch, auth.repoPrivate)
-    return r.ok ? NextResponse.json({ commented: r.commented, cancelled: r.cancelled }) : NextResponse.json({ error: r.error }, { status: 502 })
+    return r.ok ? NextResponse.json({ commented: r.commented, cancelled: r.cancelled }) : NextResponse.json({ error: r.error }, { status: r.error === 'already taken' ? 409 : 502 })
   }
   if (action === 'release') {
     const number = posInt(body.number)
