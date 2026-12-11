@@ -27,7 +27,7 @@ await t('notice quotes titles as data, one short message, no hidden characters',
   assert.match(n, /1 item is waiting/)
   assert.match(n, /which default\?/)
   assert.ok(!/\u202e/.test(n))
-  assert.match(n, /Never post without their spoken yes/)
+  assert.match(n, /Never post without their yes \(spoken or typed\)/)
 })
 
 await t('a spoken go alone never posts; only a whole yes counts', () => {

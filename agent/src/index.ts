@@ -3743,7 +3743,7 @@ async function main() {
     const sent = await dispatchToSlot(pick.sessionId, instruction.trim(), { cwd, report: { project: pick.project } })
     return sent.ok ? `Sent to ${pick.project}. Its result comes back as a notification.` : `Not sent: ${sent.error}`
   }
-  // needs:founder queue (#885): read at a quiet pause, an answer posted only after a spoken yes (founder-queue.ts).
+  // needs:founder queue (#885): read at a quiet pause, an answer posted only after a yes (spoken or typed) (founder-queue.ts).
   let founderItems: FounderItem[] = []
   const founderTold = new Map<number, string>()  // issue/PR number -> ISO time it was last told
   let founderRead: string | null = null  // when the queue was last read; comments after it count as new
@@ -3766,7 +3766,7 @@ async function main() {
   releaseTakenWork = () => workTaking.releaseAll('The live call ended, so it released this. Check this thread for what was done locally.')
   const workTold = new Set<string>()
   let lastUserSpeechAt = Date.now()
-  const mailDrafts = new MailDrafts(() => mailBackendFromEnv())  // #469: draft, read-back, send only on the very next spoken yes
+  const mailDrafts = new MailDrafts(() => mailBackendFromEnv())  // #469: draft, read-back, send only on the very next yes (spoken or typed)
   // `nudged` (a webhook ping, #993) skips the 10-minute gap only; every other gate stays.
   async function surfaceFounderQueue(nudged = false): Promise<void> {
     try {
