@@ -6,7 +6,8 @@
   "bin": {
     "osborn": "bin/cli.js",
     "osborn-recall": "bin/recall.js",
-    "osborn-funding": "bin/funding.js"
+    "osborn-funding": "bin/funding.js",
+    "osborn-discover-peers": "bin/discover-peers.js"
   },
   "scripts": {
     "dev": "tsx src/index.ts",

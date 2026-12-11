@@ -129,12 +129,27 @@ try {
     writeFileSync(join(bin, 'gh'), `#!/bin/sh\ncase "$1" in pr) echo ${head} ;; api) echo "$FAKE_STATE" ;; esac\n`, { mode: 0o755 })
     const ci = (state = '') => ({ GITHUB_ACTIONS: 'true', GITHUB_REPOSITORY: 'o/r', FAKE_STATE: state, PATH: `${bin}:${process.env.PATH}` })
     const draft = 'gh pr create --draft --title "Fix it" --body-file scratch/pr.md'
-    // Not an auto/* branch: CI changes nothing.
-    assert.match(bash('git push origin HEAD', ci()), /Steward sign-off required/)
+    // Not the agent's branch: CI still holds every push to the own-branch shape, so pushing it is refused.
+    assert.match(bash('git push origin HEAD', ci()), /`HEAD` is not this run's own branch/)
+    assert.match(bash('git push origin main', ci()), /`main` is not this run's own branch/)
+    assert.match(bash('git push -f origin HEAD:main', ci()), /no force push/)
     // The PR branch an owner /agent started the run on (issue-agent.yml's OSBORN_AGENT_BRANCH) counts as the agent's own.
     const here = String(execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: repo })).trim()
     assert.equal(bash('git push origin HEAD', { ...ci(), OSBORN_AGENT_BRANCH: here }), '')
-    assert.match(bash('git push origin HEAD', { ...ci(), OSBORN_AGENT_BRANCH: 'other' }), /Steward sign-off required/)
+    assert.match(bash('git push origin HEAD', { ...ci(), OSBORN_AGENT_BRANCH: 'other' }), /`HEAD` is not this run's own branch/)
+    // A teammate's or the owner's non-auto PR branch the /agent started on: pushable only to itself.
+    git('checkout', '-q', '-B', 'teammate-fix')
+    try {
+      const pr = { ...ci(), OSBORN_AGENT_BRANCH: 'teammate-fix' }
+      assert.equal(bash('git push origin HEAD', pr), '')
+      assert.equal(bash('git push origin HEAD:teammate-fix', pr), '')
+      for (const bad of ['git push origin HEAD:main', 'git push origin HEAD:auto/1-x'])
+        assert.match(bash(bad, pr), /not this run's own branch/, bad)
+      assert.match(bash('git push -f origin HEAD', pr), /no force push/)
+    } finally {
+      git('checkout', '-q', '-')
+      git('branch', '-qD', 'teammate-fix')
+    }
     assert.match(bash('git push origin HEAD', { OSBORN_AGENT_BRANCH: here }), /Steward sign-off required/, 'local: the variable does nothing')
     for (const bad of ['OSBORN_AGENT_BRANCH=main git push origin HEAD:main', 'env OSBORN_AGENT_BRANCH=x git push'])
       for (const env of [{}, ci()]) assert.match(bash(bad, env), /OSBORN_AGENT_BRANCH is set only by issue-agent\.yml/, bad)
@@ -144,7 +159,53 @@ try {
     try {
       assert.match(bash('git push origin HEAD'), /Steward sign-off required/, 'local: markers still required on auto/*')
       assert.match(bash(draft), /Steward sign-off required/, 'local: unchanged')
-      assert.equal(bash('git push -u origin auto/1-x', ci()), '')
+      // In CI a push passes only as `git push [-u] origin HEAD[:<own branch>]`.
+      for (const ok of ['git push origin HEAD', 'git push -u origin HEAD', 'git push origin HEAD:auto/1-x', 'git push origin HEAD:refs/heads/auto/1-x'])
+        assert.equal(bash(ok, ci()), '', ok)
+      const denied: [string, RegExp][] = [
+        ['git push --force origin HEAD', /no force push/], ['git push -f origin HEAD', /no force push/],
+        ['git push --force-with-lease origin HEAD:auto/1-x', /no force push/], ['git push -uf origin HEAD', /no force push/],
+        ['git push origin +HEAD:auto/1-x', /no force push/], ['git push origin HEAD:+auto/1-x', /no force push/],
+        ['git push --no-verify origin HEAD', /no --no-verify/],
+        ['git push origin HEAD:main', /not this run's own branch/], ['git push origin HEAD:auto/2-other', /not this run's own branch/],
+        ['git push origin HEAD:auto/1-x HEAD:main', /one refspec per push/], ['git push origin HEAD auto/1-y', /one refspec per push/],
+        ['git push --all origin', /one refspec per push/],
+        ['git push origin --delete auto/1-x', /no branch delete/], ['git push origin :auto/1-x', /no branch delete/],
+        ['git push -d origin auto/1-x', /no branch delete/],
+        ['git push -u origin auto/1-x', /`auto\/1-x` is not this run's own branch/],['git push upstream HEAD', /push only as/], ['git push', /push only as/],
+        ['git push origin HEAD && git push -f origin HEAD:main', /push only as/], ['git -c core.hooksPath=/dev/null push origin HEAD', /push only as/],
+      ]
+      // Any way of running git push or send-pack counts as a push in CI, so ci_gate sees it.
+      for (const bad of ['git -c "a=b c" push -f origin HEAD:main', ' git push --no-verify origin HEAD:main', 'env git push origin HEAD:main',
+        'sh -c \'git push -f origin HEAD:main\'', '/usr/bin/git push origin HEAD:main', 'git -c alias.p=push p origin HEAD:main',
+        'git send-pack origin HEAD:main', 'GIT_DIR=.git git push origin HEAD',
+        // Shell tricks: a subcommand or git word built at run time, and config from --config-env or GIT_CONFIG_*.
+        'git${IFS}push -f origin HEAD:main', 'x=pu; git ${x}sh origin HEAD:main', 'git "$(echo push)" origin HEAD:main',
+        'git --config-env=alias.p=X p origin main', 'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p GIT_CONFIG_VALUE_0=push git p origin main',
+        'export GIT_CONFIG_KEY_0=alias.st; git st origin main',
+        // A git hidden behind xargs, a variable, which, git-core, a config file, HOME or another language: the text guard
+        // refuses any command that says push (or sets git config/HOME) unless it is exactly the allowed push.
+        'echo push -f origin HEAD:main | xargs git', 'xargs git <<< "push -f origin HEAD:main"',
+        'printf push | xargs -I{} git {} origin HEAD:main', 'g=git; $g push -f origin HEAD:main', '$(which git) push -f origin HEAD:main',
+        '/usr/lib/git-core/git-push -f origin HEAD:main', 'GIT_CONFIG_GLOBAL=/tmp/c git x origin HEAD:main', 'HOME=/tmp/h git x origin HEAD:main',
+        'git -c include.path=/tmp/c x origin HEAD:main', 'GIT_CONFIG_SYSTEM=/tmp/c git x', 'GIT_EXEC_PATH=/tmp/x git x',
+        'git -c core.hooksPath=/tmp x', 'git -c includeIf.onbranch:auto/.path=/tmp/c x',
+        'python3 -c "import subprocess;subprocess.run([\'git\',\'push\',\'-f\',\'origin\',\'HEAD:main\'])"'])
+        denied.push([bad, /Refused in GitHub Actions/])
+      for (const [bad, why] of denied) assert.match(bash(bad, ci()), why, bad)
+      // The accepted cost: a command that only mentions push is refused in CI, and the refusal says to use a file.
+      assert.match(bash('git commit -m "push the fix"', ci()), /git commit -F <file>/)
+      // The read-only agent-review job reads history of files that say push; only a real push is still gated there.
+      const review = { ...ci(), GITHUB_WORKFLOW_REF: 'o/r/.github/workflows/agent-review.yml@refs/heads/main' }
+      for (const ok of ['git log --oneline -- agent/src/pushover.ts', 'git log -S pushMessage', 'git show abc:.githooks/pre-push'])
+        assert.equal(bash(ok, review), '', `agent-review: ${ok}`)
+      assert.match(bash('git push -f origin HEAD:main', review), /no force push/)
+      assert.match(bash('git log -S pushMessage', { ...ci(), GITHUB_WORKFLOW_REF: 'o/r/.github/workflows/issue-agent.yml@refs/heads/main' }), /Refused in GitHub Actions/)
+      for (const ok of ['git commit -m "fix"', 'git status', 'git commit -F scratch/msg.txt',
+        'git checkout -b auto/1-y origin/main', 'git switch auto/1-x', 'git cherry-pick abc123', 'git rev-list --count HEAD'])
+        assert.equal(bash(ok, ci()), '', `not a push: ${ok}`)
+      assert.equal(bash(' git push origin HEAD', ci()), '')
+      assert.equal(bash('git push origin HEAD:other-pr', { ...ci(), OSBORN_AGENT_BRANCH: 'other-pr' }), '', 'the /agent PR head counts as own')
       assert.equal(bash(draft, ci()), '')
       assert.equal(bash(draft + ' --base main', ci()), '')
       for (const bad of ['gh pr create --title x --body-file scratch/pr.md', draft + ' --draft=false', 'gh pr create --draft --title "$(id)" --body-file scratch/pr.md'])
@@ -254,7 +315,8 @@ try {
     const app = BOTS.filter((b) => b !== 'github-actions[bot]')
     assert.deepEqual(step.with.allowed_bots.split(',').map((b: string) => `${b}[bot]`).sort(), app)
     // With allowed_bots the action keeps its earlier permission defaults unless auto is set (#784, run 47027091825).
-    assert.match(step.with.claude_args, /(^|\s)--permission-mode auto(\s|$)/)
+    // A Flash fallback run (inputs.limit set) is acceptEdits with an allowlist; every other run is auto.
+    assert.match(step.with.claude_args, /(^|\s)--permission-mode \$\{\{ inputs\.limit != '' && 'acceptEdits' \|\| 'auto' \}\}/)
     const gate = String(wf.jobs.target.if)
     assert.deepEqual([...gate.matchAll(/sender\.login == '([^']+\[bot\])'/g)].map((m) => m[1]).sort(), app)
     // Wildcards on the sender only: the user-report label guard (#683) uses contains() on labels.

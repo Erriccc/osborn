@@ -5,6 +5,7 @@ session-start: print the division-of-labor text as context.
 post-tool:     after a Task/Agent finishes, print the next-step reminder from
                chain-after-<role>.md (frontmatter `next:` lists the required steps).
 stop:          block (exit 2) at most 3 times while a required step is missing.
+OSBORN_CHAIN_DELEGATED=steward,reviewer drops those steps (CI runs them); GitHub Actions defaults it to that.
 Silent when OSBORN_RUNTIME=1: the Osborn runtime does this in-process. Both SDK query envs set it.
 """
 import json, os, re, sys, tempfile
@@ -14,6 +15,13 @@ MAX_BLOCKS = 3
 
 
 ALIASES = {"pre-pr-reviewer": "reviewer"}
+
+
+def delegated(env):
+    v = env.get("OSBORN_CHAIN_DELEGATED")
+    if v is None:
+        v = "steward,reviewer" if env.get("GITHUB_ACTIONS") == "true" else ""
+    return {x.strip() for x in v.split(",") if x.strip()}
 
 
 def prompt_text(name):
@@ -61,7 +69,7 @@ def load(session):
     try:
         return json.load(open(state_path(session)))
     except (OSError, ValueError):
-        return {"owed": [], "blocks": 0}
+        return {"owed": [], "blocks": 0, "done": []}
 
 
 def save(session, st):
@@ -73,15 +81,23 @@ def save(session, st):
         pass
 
 
-def handle(event, data):
+def handle(event, data, skip=frozenset()):
     if event == "session-start":
-        return 0, prompt_text("division-of-labor.md"), ""
+        text = prompt_text("division-of-labor.md")
+        if skip:
+            text += "\nDelegated to CI here, do not run: %s." % ", ".join(sorted(skip))
+        return 0, text, ""
     session = data.get("session_id")
     st = load(session)
     if event == "post-tool":
         tin = data.get("tool_input") or {}
-        agent = ALIASES.get(tin.get("subagent_type") or "", tin.get("subagent_type") or "")
+        raw = tin.get("subagent_type") or ""
+        agent = raw.removeprefix("osborn:")
+        agent = ALIASES.get(agent, agent)
         st["owed"] = [s for s in st["owed"] if s != agent]
+        done = st.setdefault("done", [])
+        if agent and agent not in done:
+            done.append(agent)
         if tin.get("run_in_background"):
             save(session, st)
             return 0, "", ""
@@ -90,9 +106,9 @@ def handle(event, data):
         if found:
             steps, body = found
             for s in steps:
-                if s not in st["owed"]:
+                if s not in st["owed"] and s not in skip and s not in done:
                     st["owed"].append(s)
-            out = body.replace("{{agent}}", agent)
+            out = body.replace("{{agent}}", raw if raw.startswith("osborn:") else agent)
         if not st["owed"]:
             st["blocks"] = 0
         save(session, st)
@@ -103,8 +119,11 @@ def handle(event, data):
         if st["owed"] and st["blocks"] < MAX_BLOCKS:
             st["blocks"] += 1
             save(session, st)
-            msg = prompt_text("chain-stop-gate.md").replace("{{owed}}", ", ".join(st["owed"]))
+            msg = prompt_text("chain-stop-gate.md").replace("{{owed}}", ", ".join("osborn:" + o for o in st["owed"]))
             return 2, "", msg.replace("{{block}}", str(st["blocks"])).replace("{{max}}", str(MAX_BLOCKS))
+        if st.get("done"):
+            st["done"] = []
+            save(session, st)
     return 0, "", ""
 
 
@@ -115,7 +134,7 @@ def main(argv, stdin, env):
         data = json.loads(stdin) if stdin.strip() else {}
     except ValueError:
         data = {}
-    return handle(argv[1], data)
+    return handle(argv[1], data, delegated(env))
 
 
 if __name__ == "__main__":
