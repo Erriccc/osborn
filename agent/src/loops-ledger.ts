@@ -179,20 +179,6 @@ export function classifyPromptOrigin(text: string, opts: { phone?: boolean } = {
   return 'user_mic'
 }
 
-const ASK_RE = /\b(remind me|don'?t (?:let me )?forget|do not forget|let'?s not forget|remember to|(?:we|i) still need to|still have to|follow up (?:on|with)|note to self|make a note|add (?:this|that|it) to (?:the|my|our) (?:list|backlog|todos?)|(?:later|eventually|at some point),? (?:we|i) should|(?:we|i) should (?:later|eventually|at some point)|to-?do:)/i
-
-/** The user's own asks in a prompt, verbatim sentences, capped. Only meaningful for user_mic prompts. */
-export function extractAsks(text: string, max = 3): string[] {
-  const out: string[] = []
-  for (const raw of String(text || '').split(/(?<=[.!?])\s+|\n+/)) {
-    const s = raw.replace(/\s+/g, ' ').trim()
-    if (s.length < 6 || !ASK_RE.test(s)) continue
-    out.push(s.length > MAX_ITEM_CHARS ? s.slice(0, MAX_ITEM_CHARS - 1) + '…' : s)
-    if (out.length >= max) break
-  }
-  return out
-}
-
 /** One todo-list snapshot diff: new items and status changes, keyed by content. */
 export function diffTodos(
   prev: Map<string, string> | undefined,
