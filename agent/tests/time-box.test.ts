@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
-import { matchTimeBoxCommand, startTimeBox, nextPhase, remainingMs, sayRemaining, validMinutes } from '../src/time-box.js'
+import { matchTimeBoxCommand, startTimeBox, nextPhase, remainingMs, sayRemaining } from '../src/time-box.js'
 import { getTimeBoxExpiryNote, getTimeBoxWarningNote } from '../src/prompts.js'
 
 // Commands: whole, short, only the offered lengths.
 assert.deepEqual(matchTimeBoxCommand('Time box this session to 20 minutes'), { kind: 'set', minutes: 20 })
-assert.deepEqual(matchTimeBoxCommand('ok, I have thirty minutes'), { kind: 'set', minutes: 30 })
+assert.deepEqual(matchTimeBoxCommand('ok, I have thirty minutes for this session'), { kind: 'set', minutes: 30 })
 assert.deepEqual(matchTimeBoxCommand('set a 10-minute session'), { kind: 'set', minutes: 10 })
 assert.deepEqual(matchTimeBoxCommand('start a forty minute timer'), { kind: 'set', minutes: 40 })
 assert.deepEqual(matchTimeBoxCommand('cancel the time box'), { kind: 'cancel' })
@@ -12,9 +12,8 @@ assert.deepEqual(matchTimeBoxCommand('how much time is left'), { kind: 'ask' })
 assert.equal(matchTimeBoxCommand('time box this session to 25 minutes'), null)
 assert.equal(matchTimeBoxCommand('I have 30 minutes to explain why the build fails on every single branch'), null)
 assert.equal(matchTimeBoxCommand('fix the timer bug'), null)
-assert.equal(validMinutes(20), 20)
-assert.equal(validMinutes(25), null)
-assert.equal(validMinutes('20'), null)
+assert.equal(matchTimeBoxCommand('set a timer for ten minutes'), null)
+assert.equal(matchTimeBoxCommand('I have thirty minutes'), null)
 
 // Clock: warn once at 5 minutes left, expire once.
 const t0 = 1_000_000
@@ -36,7 +35,7 @@ assert.equal(nextPhase(startTimeBox(10, t0), t0 + 17 * 60_000), 'expire')
 assert.equal(matchTimeBoxCommand('how much time is left', false), null)
 assert.equal(matchTimeBoxCommand('stop the timer', false), null)
 assert.deepEqual(matchTimeBoxCommand('stop the timer', true), { kind: 'cancel' })
-assert.deepEqual(matchTimeBoxCommand('I have twenty minutes', false), { kind: 'set', minutes: 20 })
+assert.deepEqual(matchTimeBoxCommand('I have twenty minutes for this session', false), { kind: 'set', minutes: 20 })
 
 assert.match(sayRemaining(startTimeBox(20, t0), t0 + 5 * 60_000), /15 minutes left of your 20/)
 assert.match(getTimeBoxExpiryNote(10), /^\[SYSTEM note/)

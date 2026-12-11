@@ -5385,7 +5385,6 @@ async function main() {
     // Replies go to the room, or through the caller's `reply` (a call's voice switch reads them back).
     const sendToFrontend = reply ?? publishToRoom
     if (!currentLLM) return
-    timeBox = null
     // Single-flight: only the teardown/arm/notify section holds the guard; the
     // spoken acknowledgment runs after it is released (a say() that never
     // resolves must not wedge every later switch).
@@ -8924,28 +8923,34 @@ async function main() {
   }
 
   // Time-boxed session (#1046): "time box this session to 20 minutes"; one budget, dropped when the session ends or switches.
-  let timeBox: TimeBox | null = null
+  let timeBox: (TimeBox & { hub: unknown }) | null = null
   function takeTimeBoxCommand(text: string): boolean {
     const cmd = matchTimeBoxCommand(text, !!timeBox)
     if (!cmd) return false
     const say = (line: string) => void (currentSession as any)?.say?.(line)
     if (cmd.kind === 'ask') say(sayRemaining(timeBox!, Date.now()))
     else if (cmd.kind === 'cancel') { timeBox = null; say(sayTimeBoxCleared) }
-    else { timeBox = startTimeBox(cmd.minutes, Date.now()); say(sayTimeBoxSet(cmd.minutes)) }
+    else { timeBox = { ...startTimeBox(cmd.minutes, Date.now()), hub: currentLLM }; say(sayTimeBoxSet(cmd.minutes)) }
     return true
   }
   /** Warn once at 5 minutes left and sweep once at expiry, as a note to the hub at a quiet pause; a phase counts as sent only after the note went. */
   function tickTimeBox(): void {
-    const b = timeBox
-    if (!b || !currentLLM || !hubIdle()) return
-    const now = Date.now()
-    const phase = nextPhase(b, now)
-    if (phase === 'none') return
-    const ctx = new llm.ChatContext()
-    ctx.addMessage({ role: 'user', content: phase === 'warn' ? getTimeBoxWarningNote(b.minutes, Math.ceil(remainingMs(b, now) / 60_000)) : getTimeBoxExpiryNote(b.minutes) })
-    currentLLM.chat({ chatCtx: ctx })
-    if (phase === 'warn') b.warned = true
-    else b.expired = true
+    try {
+      const b = timeBox
+      if (!b || !currentLLM) return
+      if (b.hub !== currentLLM) { timeBox = null; return }  // another hub (a parked or freed session): the box ended with its own
+      if (!hubIdle()) return
+      const now = Date.now()
+      const phase = nextPhase(b, now)
+      if (phase === 'none') return
+      if (noticeTimes.length && now - noticeTimes[noticeTimes.length - 1] < 20_000) return  // not in the tick of another notice
+      const ctx = new llm.ChatContext()
+      ctx.addMessage({ role: 'user', content: phase === 'warn' ? getTimeBoxWarningNote(b.minutes, Math.ceil(remainingMs(b, now) / 60_000)) : getTimeBoxExpiryNote(b.minutes) })
+      currentLLM.chat({ chatCtx: ctx })
+      noticeTimes.push(now)
+      if (phase === 'warn') b.warned = true
+      else b.expired = true
+    } catch (err) { console.warn(`⚠️ Time-box tick failed: ${(err as Error).message}`) }
   }
 
   /** Spoken commands handled before the model turn: the phone actions, then "shh" (#587, any room; the gate's 'state' event tells the frontend). */
