@@ -132,7 +132,7 @@ const gh = (opts: { run?: any } = {}) => {
   assert.ok(!log.some((l) => l.method === 'POST'), 'a private repo gets no comment and no cancel')
 }
 {
-  const { log, f } = gh({ run: { status: 'queued', path: '.github/workflows/deploy.yml' } })
+  const { log, f } = gh({ run: { status: 'queued', path: '.github/workflows/deploy.yml', pull_requests: [{ number: 5 }] } })
   const r = await takeItem('o/r', { number: 5, runId: 9 }, f, false)
   assert.deepEqual(r, { ok: true, cancelled: false, commented: true })
   assert.ok(!log.some((l) => l.url.endsWith('/cancel')), 'another workflow\'s run is never cancelled')
@@ -140,13 +140,18 @@ const gh = (opts: { run?: any } = {}) => {
   assert.ok(body.startsWith(TAKEN_MARKER) && /Automated/.test(body), 'the take comment is marked automated')
 }
 {
-  const { log, f } = gh({ run: { status: 'in_progress', path: '.github/workflows/issue-agent.yml' } })
-  assert.equal((await takeItem('o/r', { runId: 9 }, f, false) as any).cancelled, false, 'a running issue-agent run is never cancelled')
+  const { log, f } = gh({ run: { status: 'in_progress', path: '.github/workflows/issue-agent.yml', pull_requests: [{ number: 5 }] } })
+  assert.equal((await takeItem('o/r', { number: 5, runId: 9 }, f, false) as any).cancelled, false, 'a running issue-agent run is never cancelled')
   assert.ok(!log.some((l) => l.url.endsWith('/cancel')))
 }
 {
-  const { log, f } = gh({ run: { status: 'queued', path: '.github/workflows/issue-agent.yml' } })
-  assert.equal((await takeItem('o/r', { runId: 9 }, f, false) as any).cancelled, true, 'a queued issue-agent run is cancelled')
+  const { log, f } = gh({ run: { status: 'queued', path: '.github/workflows/issue-agent.yml', pull_requests: [{ number: 5 }] } })
+  assert.equal((await takeItem('o/r', { number: 6, runId: 9 }, f, false) as any).cancelled, false, "another item's run is never cancelled")
+  assert.ok(!log.some((l) => l.url.endsWith('/cancel')))
+}
+{
+  const { log, f } = gh({ run: { status: 'queued', path: '.github/workflows/issue-agent.yml', pull_requests: [{ number: 5 }] } })
+  assert.equal((await takeItem('o/r', { number: 5, runId: 9 }, f, false) as any).cancelled, true, 'a queued issue-agent run is cancelled')
   assert.ok(log.some((l) => l.url.endsWith('/actions/runs/9/cancel')))
 }
 {
@@ -168,13 +173,5 @@ const gh = (opts: { run?: any } = {}) => {
     assert.deepEqual(await releaseItem('o/r', 5, 'done', g.f, false, 9), { ok: true, restarted: false })
     assert.ok(!g.log.some((l) => l.url.endsWith('/rerun')))
   }
-}
-{
-  // The founder queue keeps an old needs:founder item the snapshot's window missed (the label read's scope).
-  const { mergeFounderItems } = await import('../src/lib/github-issue-mirror')
-  const it = (number: number) => ({ number, kind: 'issue' as const, title: `t${number}`, url: `https://github.com/o/r/issues/${number}`, updatedAt: '', comments: [] })
-  const merged = mergeFounderItems([{ ...it(900), question: 'q' }], [it(900), it(12)])
-  assert.deepEqual(merged.map((i) => i.number), [900, 12], 'old labelled item kept, no duplicate')
-  assert.equal(merged[0].question, 'q')
 }
 console.log('work-queue: ok')

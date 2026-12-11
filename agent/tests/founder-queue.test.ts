@@ -116,7 +116,8 @@ await t('frontend client: reads strictly, never sends without a token', async ()
 })
 
 // ── work queue and taking (#993) ──
-const { WorkTaking, unreadWork, workKey, getWorkQueueNote, getAdoptionNote } = await import('../src/founder-queue.js')
+const { WorkTaking, unreadWork, workKey } = await import('../src/founder-queue.js')
+const { getWorkQueueNote, getAdoptionNote } = await import('../src/prompts.js')
 const w = (o: any = {}) => ({ kind: 'failing-pr' as const, number: 12, title: 'Fix it', url: 'https://github.com/o/r/pull/12', since: '2026-12-01T00:00:00Z', detail: 'failing: typecheck', ...o })
 
 await t('work queue note: one quoted line each, link, take/release instructions, overflow counted', () => {
@@ -251,7 +252,7 @@ await t('a release re-runs the queued run its take cancelled, once, also from re
 await t('issue-agent workflow: an owner /agent comment skips the "taken locally" check', async () => {
   const { readFileSync } = await import('node:fs')
   const yml = readFileSync(new URL('../../.github/workflow-proposals/issue-agent.yml', import.meta.url), 'utf8')
-  assert.match(yml, /\[ "\$EVENT" != issue_comment \] && last=\$\(gh api --paginate "repos\/\$GH_REPO\/issues\/\$NUM\/comments/)
+  assert.match(yml, /if \[ "\$EVENT" != issue_comment \] && \[\[ "\$last" == \*"osborn-local:taken"\* \]\]; then/)
 })
 
 console.log(`${pass} passed`)
