@@ -28,7 +28,7 @@ export default function ProjectFiling({ request, ready = true }: { request: Agen
       <SettingsRow
         label={`File to GitHub: ${name}`}
         sublabel={state.repo
-          ? `${state.on ? (state.blocked ? 'On, but nothing is filed until an Anthropic API key is set for the issue filter. Linked to' : 'Follow-through items go to') : 'Off. Linked to'} ${state.repo}. On a public repo only what you asked for out loud is filed, and anything security-related is held. ${ships}`
+          ? `${state.on ? (state.blocked ? 'On, but nothing is filed until the agent has a model to run the issue filter on (a Claude login or an API key). Linked to' : 'Follow-through items go to') : 'Off. Linked to'} ${state.repo}. On a public repo only what you asked for out loud is filed, and anything security-related is held. ${ships}`
           : state.on ? `On, but no repo is linked, so nothing is filed. ${ships}` : 'Off. No repo is linked, so nothing is filed.'}>
         {(state.repo || state.on) && <Switch checked={state.on} disabled={busy} label={`File ${name} items to GitHub`} onChange={() => void apply({ mode: state.on ? 'incognito' : 'public' })} />}
       </SettingsRow>

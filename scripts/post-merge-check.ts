@@ -22,9 +22,11 @@ const DENY = ['/settings', '/admin', '/api', '/auth', '/dev', '/browser', '/test
 
 const bare = (s: string) => s.trim().replace(/^`+|`+$/g, '').trim()
 
+/** A line's optional bullet and checkbox prefix, shared with pr-signoff's `Live check:` / `Verify:` lines. */
+export const LINE_PREFIX = '[ \\t]*(?:[-*][ \\t]+)?(?:\\[[ xX]\\][ \\t]+)?'
 /** `Live check: <path> | <instruction> | <expected text>` lines (HTML comments ignored, so the template's example never counts). */
 export function parseLiveChecks(body: string) {
-  return [...stripComments(body).matchAll(/^[ \t]*(?:[-*][ \t]+)?(?:\[[ xX]\][ \t]+)?Live check:[ \t]*([^|\n]+)\|([^|\n]*)\|([^\n]+)$/gim)]
+  return [...stripComments(body).matchAll(new RegExp(`^${LINE_PREFIX}Live check:[ \\t]*([^|\\n]+)\\|([^|\\n]*)\\|([^\\n]+)$`, 'gim'))]
     .map((m) => ({ path: bare(m[1]), instruction: bare(m[2]), expected: bare(m[3]) }))
     .filter((c) => c.path && c.expected)
 }

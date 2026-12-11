@@ -4,8 +4,8 @@
  *
  * The hub's `capture_issue` tool (osborn-capture-tool.ts) posts one `osborn_report` item through the follow-through
  * route to the fixed repo (`OSBORN_CAPTURE_REPO`); the route files it labelled `user-report`, so the issue agent waits
- * for the owner's `/agent`. After a capture, the rest of that user turn may not read Osborn's own source or run
- * gh/git against its repo (`researchRefusal`, from the PreToolUse hook). Off unless `OSBORN_CAPTURE=on`.
+ * for the owner's `/agent`. After a capture, the rest of that user turn may not read Osborn's own source (Read/Grep/Glob,
+ * or Bash naming an osborn/agent or osborn/frontend path), run gh/git against its repo, or send a Task/Agent naming either (`researchRefusal`, from the PreToolUse hook). Off unless `OSBORN_CAPTURE=on`.
  */
 import { redactSecrets } from './content/secret-rules.js'
 import { HIDDEN } from './founder-queue.js'
@@ -30,7 +30,7 @@ const CAP = 5
 const CAP_WINDOW_MS = 60 * 60_000
 const OSBORN_REPO_RE = /erriccc\/osborn\b/i
 const GIT_CMD_RE = /(^|[\s;&|(`$])(gh|git)\s/
-const OSBORN_SOURCE_RE = /\/osborn\/(agent|frontend)(\/|$)/
+const OSBORN_SOURCE_RE = /\/osborn\/(agent|frontend)(?![\w.-])/
 const PATH_TOOLS = new Set(['Read', 'Grep', 'Glob'])
 const RESEARCH_REFUSED = "Not allowed: this turn filed an Osborn issue, and it waits for the owner's /agent in Osborn's repo. Do not investigate or fix it here; carry on with the user's project."
 
@@ -83,7 +83,11 @@ export class OsbornCapture {
     const input = toolInput && typeof toolInput === 'object' ? toolInput : {}
     if (toolName === 'Bash') {
       const cmd = String(input.command ?? '')
-      return GIT_CMD_RE.test(cmd) && OSBORN_REPO_RE.test(cmd) ? RESEARCH_REFUSED : null
+      return (GIT_CMD_RE.test(cmd) && OSBORN_REPO_RE.test(cmd)) || OSBORN_SOURCE_RE.test(cmd) ? RESEARCH_REFUSED : null
+    }
+    if (toolName === 'Task' || toolName === 'Agent') {
+      const text = `${input.prompt ?? ''} ${input.description ?? ''}`
+      return OSBORN_REPO_RE.test(text) || OSBORN_SOURCE_RE.test(text) ? RESEARCH_REFUSED : null
     }
     if (PATH_TOOLS.has(toolName)) {
       const paths = [input.file_path, input.path, input.pattern].filter((p) => typeof p === 'string') as string[]
