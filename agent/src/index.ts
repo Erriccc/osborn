@@ -100,6 +100,7 @@ import { synthMeetingAudio, selectMeetingTtsProviders, isSonioxLimit } from './m
 import { MeetingTranscriptPoller } from './meeting-transcript-poller.js'
 import { envFlagOn, envFlagUnlessOff, envWholeNumber, missingRequiredEnv, parseAecWarmupMs, parseInterruptionMode } from './env-keys.js'
 import { requestPhoneCall } from './phone-call-out.js'
+import { suggestFromTalk, attentionCards } from './attention-source.js'
 import { armPermissionPush, handleWatchAck, setWatchResultHandler, osbornFrontendUrl, notifyPhone, isWatchBridgeEnabled, phonePushPending, settlePermissionPush } from './pushover.js'
 import { startWatchGateway } from './watch-gateway.js'
 import { noiseGate, isShhCue } from './noise-gate.js'
@@ -7844,19 +7845,23 @@ async function main() {
       const data = JSON.parse(new TextDecoder().decode(payload))
       console.log('📨 Data:', data.type)
 
+      const OTHER_DEVICE = 'Another device controls this session'
       const senderCheck = checkControlSender(String(data.type), participant?.identity, controllingUserIdentity)
       if (!senderCheck.ok) {
         console.warn(`🚫 Dropped ${data.type}: ${senderCheck.reason}`)
         // A store request waits for its reply (the chat's askAgent): answer the sender now.
         if (Object.hasOwn(STORE_REPLY_TYPES, data.type) && participant?.identity) {
-          await sendToFrontend({ type: STORE_REPLY_TYPES[data.type], success: false, error: 'Another device controls this session' }, participant.identity)
+          await sendToFrontend({ type: STORE_REPLY_TYPES[data.type], success: false, error: OTHER_DEVICE }, participant.identity)
         }
         // A refused mode change: that tab's picker shows the mode that is really on.
         if (data.type === 'set_project_mode' && participant?.identity) {
-          await sendToFrontend({ type: 'project_mode', mode: projectModeOf(workingDir), error: 'Another device controls this session' }, participant.identity)
+          await sendToFrontend({ type: 'project_mode', mode: projectModeOf(workingDir), error: OTHER_DEVICE }, participant.identity)
         }
         if (data.type === 'set_approval_mode' && participant?.identity) {
-          await sendToFrontend({ type: 'approval_mode', mode: approvalMode, error: 'Another device controls this session' }, participant.identity)
+          await sendToFrontend({ type: 'approval_mode', mode: approvalMode, error: OTHER_DEVICE }, participant.identity)
+        }
+        if (data.type === 'attention_suggest' && participant?.identity) {
+          await sendToFrontend(attentionCards(data.id, { notes: [OTHER_DEVICE] }), participant.identity)
         }
         return
       }
@@ -8194,6 +8199,24 @@ async function main() {
         const busy = (currentLLM as any)?.busyState?.()
         const parks = KEEP_WARM && !activeMeetingBotId && !!warmParkKey(currentLLM as any)
         await sendToFrontend({ type: 'busy_state', idle: ((busy?.idle ?? true) || !!busy?.permissionPending) && !demotedBusy(), capMin: parks ? IDLE_EXIT_GRACE_MS / 60000 : 0, phone: isWatchBridgeEnabled() }, opts.sender)
+      }
+      else if (data.type === 'attention_suggest') {
+        // Attention funding (#575): only when the streamer asks, never on a timer. The card
+        // answers with the text it was sent matched to open issues that need help.
+        const cards = (r: Parameters<typeof attentionCards>[1]) => sendToFrontend(attentionCards(data.id, r), opts.sender)
+        try {
+          // Trust-boundary guards only: the chat (recent-talk.ts) already trims to its newest 4000 characters.
+          const topic = typeof data.topic === 'string' ? data.topic.trim().slice(0, 200) : ''
+          const talk = typeof data.text === 'string' ? data.text.slice(0, 4000) : ''
+          if (!topic) await cards({ notes: ['Give a topic.'] })
+          else if (!talk) await cards({ notes: ['Say something first, then ask again.'] })
+          else {
+            const r = await suggestFromTalk(talk, topic)
+            await cards({ ok: true, author: r.result.author, review: r.result.review, notes: r.notes })
+          }
+        } catch (e: any) {
+          await cards({ notes: [String(e?.message || e).slice(0, 200)] })
+        }
       }
       else if (data.type === 'keep_working') {
         keepWorkingRequested = true
