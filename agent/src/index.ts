@@ -43,7 +43,7 @@ import { MailDrafts, mailBackendFromEnv } from './mail.js'
 import { mailServers } from './mail-tool.js'
 import { OsbornCapture, captureEnabled, setActiveCapture } from './osborn-capture.js'
 import { captureServers } from './osborn-capture-tool.js'
-import { FounderAnswers, WorkTaking, frontendFounderClient, unreadItems, unreadWork, workKey, getFounderQueueNote, type FounderItem } from './founder-queue.js'
+import { FounderAnswers, WorkTaking, frontendFounderClient, unreadItems, unreadWork, workKey, getFounderQueueNote, markTold, type FounderItem } from './founder-queue.js'
 import { newCanvasKey, secretMatches, withCanvasKey, canvasRouteAllowed, ttsLineSig } from './canvas-key.js'
 import httpProxy from 'http-proxy'
 import { createRequire } from 'node:module'
@@ -3803,8 +3803,8 @@ async function main() {
       founderRead = readAt
       founderPingsHandled = pingsSeen
       if (!fresh.length && !work.length) return
-      for (const i of items) founderTold.set(i.number, readAt)
-      for (const w of work) workTold.add(workKey(w))
+      // Mark only what the note names; the rest is offered at the next pause.
+      markTold(fresh, work, founderTold, workTold, readAt)
       noticeTimes.push(Date.now())
       const ctx = new llm.ChatContext()
       ctx.addMessage({ role: 'user', content: [fresh.length ? getFounderQueueNote(fresh) : NO_OWNER_QUESTION_NOTE, work.length ? getWorkQueueNote(work) : ''].filter(Boolean).join('\n') })
