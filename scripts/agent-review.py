@@ -17,9 +17,12 @@ import json, os, re, sys
 
 TAG = re.compile(r"\s*\[(BLOCKER|MAJOR|MINOR|NIT|SETTLED)\]", re.I)
 LINE = re.compile(r"^\s*(?:[-*]\s*(?:\[.\]\s*)?)?(Decisions made|SETTLED)\s*:\s*(.+)$", re.I)
-TRUSTED_BOTS = ("github-actions[bot]",)  # the issue agent can post as this bot, so only its agent-review comments count, and only their SETTLED: lines
+# The issue agent can post as github-actions[bot], so only its agent-review comments count, and only their SETTLED:/ASKED: lines; the loop's App
+# (frontend/src/lib/owner-questions.ts BOTS) only asks questions.
+TRUSTED_BOTS = ("github-actions[bot]", "osborn-voice-native[bot]")
 MAX_SETTLED, MAX_LEN = 40, 300
 ASKED_LINE = "Question for owner asked."
+QUESTION = "Question for owner:"
 
 
 def one_line(s, n=MAX_LEN):
@@ -41,20 +44,39 @@ def collect_settled(comments, owner, trust_bot=True):
                 continue
             add("settled" if m.group(1).lower() == "settled" else "decision", m.group(2))
     asked = False  # a plain `/agent fix X` is an instruction, not a decision: only the first reply after a "Question for owner:" settles
-    # oldest first across the PR and its issue, so the newest 40 are kept; a bot comment edited in place counts from its last edit
-    when = lambda c: str((c.get("updated_at") or c.get("created_at") or "") if c.get("user") in TRUSTED_BOTS else c.get("created_at", ""))
-    for c in sorted(comments, key=when):
-        user, text = c.get("user", ""), str(c.get("body", ""))
+    pending = []   # findings the review comment asked about (its ASKED: lines): a bare `/agent keep` settles them
+    # Events oldest first across the PR and its issue, so the newest 40 are kept. A bot comment counts at its creation (its body carries the
+    # asked state and ASKED: lines across edits) and, when edited later and it then holds a question, again at its last edit.
+    events = []
+    for c in comments:
+        user, text, made = c.get("user", ""), str(c.get("body", "")), str(c.get("created_at", ""))
         if user == owner:
+            if not text.lstrip().startswith("<!-- osborn-local:"):
+                events.append((made, "owner", text))
+        elif user in TRUSTED_BOTS and not re.search(r"<!-- agent-(?:continue|ci-retry):stop", text):
+            events.append((made, "bot", text))
+            if c.get("updated_at") and str(c["updated_at"]) > made and QUESTION in text:
+                events.append((str(c["updated_at"]), "bot-edit", text))
+    for _, kind, text in sorted(events, key=lambda e: e[0]):
+        if kind == "owner":
             if asked and text.lstrip().startswith("/agent"):
-                add("owner", text.lstrip()[len("/agent"):])
+                reply = text.lstrip()[len("/agent"):]
+                add("owner", reply)
+                if re.fullmatch(r"[\s:,.!-]*keep\b[\s.!]*", reply, re.I):
+                    for p in pending:
+                        add("owner", p)  # the owner keeps what the question named
                 asked = False  # the question is answered: a later `/agent fix X` is an instruction again
             lines(text, False)
-        elif user in TRUSTED_BOTS:
-            asked = asked or "Question for owner" in text  # any trusted-bot question, or ASKED_LINE, which decide() keeps in every edit of the review comment
+        else:
+            asked = asked or (QUESTION in text if kind == "bot-edit" else ("Question for owner" in text))  # any trusted-bot question, or ASKED_LINE, which decide() keeps in every edit of the review comment
             if trust_bot and text.startswith("<!-- agent-review -->"):
                 lines(text, True)  # a bot never states a decision: only its own review comment's SETTLED: lines, as context
+                for ln in text.splitlines():
+                    m = re.match(r"^- ASKED: (.+)$", ln)
+                    if m and one_line(m.group(1)) not in pending:
+                        pending.append(one_line(m.group(1)))
     out = out[-MAX_SETTLED:]
+    out += [{"src": "asked_about", "text": p} for p in pending[-MAX_SETTLED:]]  # carried to decide() so the ASKED: lines survive in-place edits
     if asked:
         out.append({"src": "asked", "text": ""})  # carried to decide() so the memory line survives in-place edits
     return out
@@ -94,8 +116,11 @@ def decide(v, settled, filed="", short="", url=""):
             allsettled.append(t)
     clean = lambda s: " ".join(str(s).split()).replace("@", "@​").replace("<", "&lt;").replace(">", "&gt;").replace("](", "] (")
     memory = "\n".join(f"- SETTLED: {clean(t)}" for t in allsettled[-MAX_SETTLED:])  # kept in every comment but a security one, or an edit in place wipes it
+    carried_q = [s["text"] for s in settled if s["src"] == "asked_about"]
     if any(s["src"] == "asked" for s in settled) or any(tag(f) == "SETTLED" and backed(f, settled) for f in findings):
         memory = f"{memory}\n{ASKED_LINE}" if memory else ASKED_LINE
+    if carried_q:  # a bare `/agent keep` reply settles these (collect_settled); kept in every edit like the SETTLED: lines
+        memory = "\n".join(filter(None, [memory, *(f"- ASKED: {t}" for t in carried_q[-MAX_SETTLED:])]))
     with_memory = lambda t: f"{t}\n\n{memory}" if memory else t
     if v["security"]:
         text = "security finding, owner notified privately" if filed == "true" else \
@@ -113,11 +138,16 @@ def decide(v, settled, filed="", short="", url=""):
             blocking.append(f)
         else:
             notes.append(f)
+    for f in questions:
+        t = one_line(clean(TAG.sub("", str(f), count=1)))
+        if t not in carried_q:
+            carried_q.append(t)
+            memory = "\n".join(filter(None, [memory, f"- ASKED: {t}"]))
     parts = [f"agent-review found {len(findings)} finding(s) on {short} ({url})."]
     if blocking:
         parts.append("Blocking: copy each open one into Not done:\n\n" + "\n".join(f"- [ ] {clean(f)}" for f in blocking))
     if notes:
-        parts.append("Reviewer notes (not blocking; copy them into the PR body's Reviewer notes, the PR stays a draft):\n\n" +
+        parts.append("Reviewer notes (not blocking; MAJOR, MINOR and NIT are notes: copy them into the PR body's Reviewer notes, polish is optional, a PR with open MAJOR or MINOR notes stays a draft):\n\n" +
                      "\n".join(f"- {clean(f)}" for f in notes))
     for f in questions:
         parts.append(f"Question for owner: a review finding re-raises a settled item: {clean(f)}\n"

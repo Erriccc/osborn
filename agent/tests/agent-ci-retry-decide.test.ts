@@ -72,6 +72,7 @@ const gc = (login: string, body: string, minAgo: number) => ({ user: { login }, 
 const wrap = (o: any = {}) => wrapupDecision({ branch: 'auto/12-x', pr: 40, issue: 12, sha: HEAD, checkRuns: greenRuns, statuses: reviewOk, now, ...o }).action
 assert.equal(wrap(), 'wrapup')
 assert.equal(wrap({ statuses: [{ context: 'agent-review', state: 'success', description: '2 minor finding(s)' }] }), 'wrapup', 'MINOR-only findings still wrap up (kept a draft)')
+assert.equal(wrap({ statuses: [{ context: 'agent-review', state: 'success', description: '2 non-blocking finding(s)' }] }), 'wrapup', 'MAJOR/MINOR notes still wrap up (kept a draft)')
 assert.equal(wrap({ statuses: [] }), 'skip', 'no agent-review verdict yet')
 assert.equal(wrap({ statuses: [{ context: 'agent-review', state: 'pending', description: '' }] }), 'skip')
 assert.equal(wrap({ statuses: [{ context: 'agent-review', state: 'success', description: 'not an agent PR' }] }), 'skip')

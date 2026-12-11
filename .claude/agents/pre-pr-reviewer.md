@@ -25,7 +25,7 @@ Rules:
 - Every new export, served field and handler must have a user; report the ones that don't.
 - User time: a change that adds waiting, clicks or questions for the user without saying why is a finding; ask for the PR's "User time" line (saves / costs the user time because …).
 - A finding without a concrete trigger or a concrete existing duplicate is not a finding. Put it under "unconfirmed" (max 3) or drop it.
-- No praise, no style nits, no restating the diff.
+- No praise, polish only as NIT, no restating the diff.
 
 Output, as long as the findings need (no word cap for findings; no padding):
 - **Verdict:** ship / fix first / do not ship, in one line, followed by `OPEN: <n> BLOCKER, <n> MAJOR, <n> MINOR` (NIT and SETTLED items are not counted) (the orchestrator reads this line to decide whether to push).

@@ -138,8 +138,10 @@ jobs:
           TRUST_BOT: ${{ vars.LOOP_APP_CLIENT_ID != '' }}  # without the App the issue agent posts as this bot too
         run: |
           if [ ! -f scripts/agent-review.py ]; then echo '(none)' > "$RUNNER_TEMP/settled.txt"; { echo 'list<<SETTLED_EOF'; cat "$RUNNER_TEMP/settled.txt"; echo SETTLED_EOF; } >> "$GITHUB_OUTPUT"; exit 0; fi
-          gh pr view "$PR" --json body --jq .body > "$RUNNER_TEMP/pr-body.txt"
-          issue=$(grep -ioE '(fixes|closes|refs|closes on proof:|resolves) #[0-9]+' "$RUNNER_TEMP/pr-body.txt" | head -n 1 | grep -oE '[0-9]+' || true)
+          gh pr view "$PR" --json body,headRefName --jq '.body, "BRANCH:" + .headRefName' > "$RUNNER_TEMP/pr-body.txt"
+          # the auto/<n>- branch first, then the body's first Fixes|Closes|Resolves|Refs #<n> (as issue-agent.yml does)
+          issue=$(grep -oE '^BRANCH:auto/[0-9]+-' "$RUNNER_TEMP/pr-body.txt" | grep -oE '[0-9]+' || true)
+          [ -n "$issue" ] || issue=$(grep -ioE '(fixes|closes|refs|closes on proof:|resolves) #[0-9]+' "$RUNNER_TEMP/pr-body.txt" | head -n 1 | grep -oE '[0-9]+' || true)
           : > "$RUNNER_TEMP/comments.ndjson"
           for n in "$PR" $issue; do
             gh api "repos/$GH_REPO/issues/$n/comments?per_page=100" --paginate --jq '.[] | {user: .user.login, body: .body, created_at: .created_at, updated_at: .updated_at}' >> "$RUNNER_TEMP/comments.ndjson" || true
