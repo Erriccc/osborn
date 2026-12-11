@@ -92,16 +92,16 @@ export default async function AuthorIndexPage({ params }: PageParams) {
         </p>
 
         <div className="mt-8 grid gap-4 sm:grid-cols-2">
-            {items.map(item => (
-              <Link key={item.id} href={`/p/${encodeURIComponent(handle)}/${item.slug}`}
-                className="group flex flex-col rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface)] p-5 hover:border-accent-dim/50 hover:-translate-y-0.5 transition-all">
-                <h2 className="font-display text-lg text-[var(--text-primary)] leading-snug line-clamp-2 group-hover:text-[var(--accent)] transition-colors">
-                  {item.title || item.slug}
-                </h2>
-                {item.hook && <p className="mt-2 text-[13px] text-[var(--text-secondary)] line-clamp-3 leading-relaxed">{item.hook}</p>}
-                <div className="mt-auto pt-4 text-[11px] text-[var(--text-muted)]">{fmtDate(item.published_at)}</div>
-              </Link>
-            ))}
+          {items.map(item => (
+            <Link key={item.id} href={`/p/${encodeURIComponent(handle)}/${item.slug}`}
+              className="group flex flex-col rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface)] p-5 hover:border-accent-dim/50 hover:-translate-y-0.5 transition-all">
+              <h2 className="font-display text-lg text-[var(--text-primary)] leading-snug line-clamp-2 group-hover:text-[var(--accent)] transition-colors">
+                {item.title || item.slug}
+              </h2>
+              {item.hook && <p className="mt-2 text-[13px] text-[var(--text-secondary)] line-clamp-3 leading-relaxed">{item.hook}</p>}
+              <div className="mt-auto pt-4 text-[11px] text-[var(--text-muted)]">{fmtDate(item.published_at)}</div>
+            </Link>
+          ))}
         </div>
       </div>
     </main>

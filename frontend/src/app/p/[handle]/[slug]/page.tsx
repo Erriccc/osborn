@@ -31,15 +31,15 @@ interface PageParams {
 /** Fetch one published row by handle + slug from the safe public view. */
 async function getItem(handle: string, slug: string): Promise<PublicContent | null> {
   const supabase = createSupabaseAnon()
-  if (!supabase) return null
+  if (!supabase) throw new Error('Could not load published page')
   const { data, error } = await supabase
     .from('public_content')
     .select('id, type, title, hook, body, transcript, slug, poster_path, published_at, handle, author_name')
     .eq('handle', decodeURIComponent(handle))
     .eq('slug', slug)
     .maybeSingle()
-  if (error || !data) return null
-  return data as PublicContent
+  if (error) throw new Error('Could not load published page')
+  return (data as PublicContent | null) ?? null
 }
 
 function absPosterUrl(poster: string | null): string {
