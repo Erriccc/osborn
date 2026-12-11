@@ -14,6 +14,9 @@ assert.equal(matchTimeBoxCommand('I have 30 minutes to explain why the build fai
 assert.equal(matchTimeBoxCommand('fix the timer bug'), null)
 assert.equal(matchTimeBoxCommand('set a timer for ten minutes'), null)
 assert.equal(matchTimeBoxCommand('I have thirty minutes'), null)
+assert.equal(matchTimeBoxCommand('cap at 10 minutes'), null)
+assert.equal(matchTimeBoxCommand('limit to 30 minutes'), null)
+assert.deepEqual(matchTimeBoxCommand('limit this session to 30 minutes'), { kind: 'set', minutes: 30 })
 
 // Clock: warn once at 5 minutes left, expire once.
 const t0 = 1_000_000

@@ -3175,6 +3175,7 @@ async function main() {
   // we never strand an unkeyable subprocess.
   const parkWarm = (reason: string): void => {
     if (!currentLLM) return
+    timeBox = null  // the hand-off sweep needs the user in the room
     // Key by the init id, else the id the live query was spawned for (a primed /
     // just-switched session has no init id yet — killing it lost the warm brain).
     const sid = warmParkKey(currentLLM as any) || undefined
@@ -5451,6 +5452,7 @@ async function main() {
 
       // 6. Arm the target — the next turn cold-starts with resume: target.
       currentLLM.setResumeSessionId(target)
+      timeBox = null  // the same hub object now runs another session
       currentResumeSessionId = target
       if (hostActive) { hostSessionId = target; hostWorkingDir = cwd }
 
@@ -8943,7 +8945,7 @@ async function main() {
       const now = Date.now()
       const phase = nextPhase(b, now)
       if (phase === 'none') return
-      if (noticeTimes.length && now - noticeTimes[noticeTimes.length - 1] < 20_000) return  // not in the tick of another notice
+      if ((noticeTimes.length && now - noticeTimes[noticeTimes.length - 1] < NOTICE_GAP_MS) || now - lastUnheardAt < NOTICE_GAP_MS) return  // not in the tick of another notice
       const ctx = new llm.ChatContext()
       ctx.addMessage({ role: 'user', content: phase === 'warn' ? getTimeBoxWarningNote(b.minutes, Math.ceil(remainingMs(b, now) / 60_000)) : getTimeBoxExpiryNote(b.minutes) })
       currentLLM.chat({ chatCtx: ctx })
