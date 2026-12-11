@@ -84,6 +84,8 @@ export function planRenumber({ clashes, heads, marker }: { clashes: { pr: number
 // ---- Ordering: a PR that shares a file with an older open PR merges after it. ----
 /** Files nearly every PR touches: sharing them says nothing. */
 export const NOISE = /(^|\/)(package-lock\.json|package\.json|CHANGELOG\.md)$/
+/** Paths both lists change, ignoring the files every PR touches. */
+export const sharedFiles = (a: string[], b: string[]): string[] => { const mine = new Set(b.filter((f) => !NOISE.test(f))); return a.filter((f) => !NOISE.test(f) && mine.has(f)) }
 /** `after[n]`: open PRs that should merge before n because they touch the same file (older first) or an earlier migration number. */
 export function orderAfter(files: Record<number, string[]>, created: Record<number, string>): Record<number, number[]> {
   const older = (a: number, b: number) => Date.parse(created[a]) - Date.parse(created[b]) || a - b
@@ -91,8 +93,7 @@ export function orderAfter(files: Record<number, string[]>, created: Record<numb
   const nums = Object.keys(files).map(Number)
   for (const a of nums) for (const b of nums) {
     if (a === b || older(a, b) >= 0) continue
-    const mine = new Set(files[b].filter((f) => !NOISE.test(f)))
-    if (files[a].some((f) => !NOISE.test(f) && mine.has(f))) (out[b] ??= []).push(a)
+    if (sharedFiles(files[a], files[b]).length) (out[b] ??= []).push(a)
   }
   return out
 }
