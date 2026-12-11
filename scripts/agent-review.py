@@ -57,7 +57,14 @@ def collect_settled(comments, owner, trust_bot=True):
             edited = bool(c.get("updated_at")) and str(c["updated_at"]) > made
             # An edited comment (not the review's own, which carries its asked state) holds its final body, so a question added later
             # must not count at its creation: only at the edit.
-            events.append((made, "bot-quiet" if edited and not text.startswith("<!-- agent-review -->") else "bot", text))
+            if edited and text.startswith("<!-- agent-review -->"):
+                # The post job PATCHes the review comment in place, so its SETTLED:/ASKED: lines are current as of the
+                # edit, not of the first review days earlier: they count there, after any owner decision made in
+                # between. Its asked state still counts at creation, so a reply posted before the edit still settles.
+                events.append((made, "bot-asked", text))
+                events.append((str(c["updated_at"]), "bot", text))
+            else:
+                events.append((made, "bot-quiet" if edited else "bot", text))
             if edited and QUESTION in text:
                 events.append((str(c["updated_at"]), "bot-edit", text))
     for _, kind, text in sorted(events, key=lambda e: e[0]):
@@ -72,7 +79,7 @@ def collect_settled(comments, owner, trust_bot=True):
             lines(text, False)
         elif kind != "bot-quiet":
             asked = asked or (QUESTION in text if kind == "bot-edit" else ("Question for owner" in text))  # any trusted-bot question, or ASKED_LINE, which decide() keeps in every edit of the review comment
-            if trust_bot and text.startswith("<!-- agent-review -->"):
+            if kind != "bot-asked" and trust_bot and text.startswith("<!-- agent-review -->"):
                 lines(text, True)  # a bot never states a decision: only its own review comment's SETTLED: lines, as context
                 for ln in text.splitlines():
                     m = re.match(r"^- ASKED: (.+)$", ln)
