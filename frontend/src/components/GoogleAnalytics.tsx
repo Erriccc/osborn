@@ -8,11 +8,21 @@ import { SITE_NAME } from '@/lib/document-title'
 
 // GA4 (#1044): gtag.js only, no GTM container. The config (and with it each
 // page_view) is sent from the effect below on every pathname change, with
-// page_location/page_referrer/page_title scrubbed (lib/ga-scrub.ts): no query
-// string, hash, ids or titles reach Google. This holds only with the GA stream's
-// enhanced measurement "Page changes based on browser history events" OFF: that
-// listener sends its own page_view with the raw URL on push/replaceState. An empty
-// NEXT_PUBLIC_GA_MEASUREMENT_ID turns it off for local/dev.
+// page_location/page_referrer/page_title scrubbed (lib/ga-scrub.ts) and also
+// 'set' first so every later automatic event (scroll, user_engagement, ...) uses
+// them instead of the live URL (?session=) and document.title (session title):
+// no query string, hash, ids or titles reach Google.
+// This guarantee depends on the GA stream's enhanced measurement settings. All of
+// these must be OFF:
+//   - "Page changes based on browser history events": sends its own page_view
+//     with the raw URL on push/replaceState.
+//   - "Outbound clicks": sends the full link_url (e.g. the x.com intent link
+//     carrying key-moment text, note attachment URLs).
+//   - "File downloads": sends the file URL.
+//   - "Form interactions": sends form ids/names/destinations.
+// The stream's "Data redaction" (query parameters, emails) is an optional second
+// layer, not a substitute. An empty NEXT_PUBLIC_GA_MEASUREMENT_ID turns the tag
+// off for local/dev.
 const DEFAULT_GA_ID = 'G-ET5SS01FFF'
 
 export function gaMeasurementId(env: string | undefined = process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID): string {
@@ -43,10 +53,10 @@ export default function GoogleAnalytics() {
     if (pageLocation === lastLocation) return
     const pageReferrer = lastLocation || scrubReferrer(document.referrer, origin)
     lastLocation = pageLocation
+    const page = { page_location: pageLocation, page_referrer: pageReferrer, page_title: SITE_NAME }
+    window.gtag('set', page)
     window.gtag('config', id, {
-      page_location: pageLocation,
-      page_referrer: pageReferrer,
-      page_title: SITE_NAME,
+      ...page,
       allow_google_signals: false,
       allow_ad_personalization_signals: false,
     })
