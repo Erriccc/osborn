@@ -111,7 +111,7 @@ export function linkedIssue(pr: { head?: { ref?: string }; body?: string }): num
 }
 
 /** The owner's `/agent` comments: each starts a run and answers any stop. */
-const ownerAgents = (cs: any[], owner: string) => cs.filter((c) => c.user?.login === owner && String(c.body ?? '').startsWith('/agent'))
+export const ownerAgents = (cs: any[], owner: string) => cs.filter((c) => c.user?.login === owner && String(c.body ?? '').startsWith('/agent'))
 
 /** `Refs #N` and `Closes on proof: #N` targets in a PR body (not Fixes/Closes/Resolves): merging leaves the issue open. */
 export const refsOnly = (body: string): number[] => targets(body, 'refs|closes on proof(?=:)')

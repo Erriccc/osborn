@@ -135,12 +135,14 @@ jobs:
           GH_REPO: ${{ github.repository }}
           PR: ${{ needs.target.outputs.pr }}
           OWNER: Erriccc
+          TRUST_BOT: ${{ vars.LOOP_APP_CLIENT_ID != '' }}  # without the App the issue agent posts as this bot too
         run: |
+          if [ ! -f scripts/agent-review.py ]; then echo '(none)' > "$RUNNER_TEMP/settled.txt"; { echo 'list<<SETTLED_EOF'; cat "$RUNNER_TEMP/settled.txt"; echo SETTLED_EOF; } >> "$GITHUB_OUTPUT"; exit 0; fi
           gh pr view "$PR" --json body --jq .body > "$RUNNER_TEMP/pr-body.txt"
           issue=$(grep -ioE '(fixes|closes|refs|closes on proof:|resolves) #[0-9]+' "$RUNNER_TEMP/pr-body.txt" | head -n 1 | grep -oE '[0-9]+' || true)
           : > "$RUNNER_TEMP/comments.ndjson"
           for n in "$PR" $issue; do
-            gh api "repos/$GH_REPO/issues/$n/comments?per_page=100" --paginate --jq '.[] | {user: .user.login, body: .body, created_at: .created_at}' >> "$RUNNER_TEMP/comments.ndjson" || true
+            gh api "repos/$GH_REPO/issues/$n/comments?per_page=100" --paginate --jq '.[] | {user: .user.login, body: .body, created_at: .created_at, updated_at: .updated_at}' >> "$RUNNER_TEMP/comments.ndjson" || true
           done
           python3 -I scripts/agent-review.py settled "$RUNNER_TEMP/comments.ndjson" > "$RUNNER_TEMP/settled.txt"
           { echo 'list<<SETTLED_EOF'; cat "$RUNNER_TEMP/settled.txt"; echo SETTLED_EOF; } >> "$GITHUB_OUTPUT"
@@ -277,7 +279,8 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           # Only a BLOCKER, an untagged or a security finding fails (and starts a fix run); the rules are in the script.
-          python3 -I scripts/agent-review.py post
+          # A script not on main yet posts an error status (no fix run) instead of leaving the PR with none.
+          if [ -f scripts/agent-review.py ]; then python3 -I scripts/agent-review.py post; else printf 'error\nagent-review.py is not on main yet\nfalse\n' > "$RUNNER_TEMP/status"; printf '<!-- agent-review -->\nagent-review could not run: scripts/agent-review.py is not on main yet; merge it first.\n' > "$RUNNER_TEMP/comment.md"; fi
           { read -r state; read -r desc; read -r retry; } < "$RUNNER_TEMP/status"
           gh api -X POST "repos/$GH_REPO/statuses/$SHA" -f state="$state" -f context=agent-review \
             -f description="$desc" -f target_url="$RUN_URL" --silent

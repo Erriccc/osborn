@@ -262,11 +262,9 @@ try {
     const review = parseYaml(readFileSync(join(ROOT, '.github', wfDir, 'agent-review.yml'), 'utf8'))
     const prompt = review.jobs.review.steps.find((s: any) => s.id === 'claude').with.prompt
     assert.match(prompt, /starts with its tag.*\[BLOCKER\]/)
-    if (wfDir === 'workflow-proposals') {
-      assert.match(prompt, /steps\.settled\.outputs\.list/, 'every pass is told the settled items')
-      assert.match(JSON.stringify(review.jobs.post.steps), /scripts\/agent-review\.py post/)
-      assert.match(JSON.stringify(review.jobs.review.steps), /scripts\/agent-review\.py settled/)
-    }
+    assert.match(prompt, /steps\.settled\.outputs\.list/, 'every pass is told the settled items')
+    assert.match(JSON.stringify(review.jobs.post.steps), /scripts\/agent-review\.py post/)
+    assert.match(JSON.stringify(review.jobs.review.steps), /scripts\/agent-review\.py settled/)
     const run = (args: string[], tmp: string, extra: Record<string, string> = {}) => {
       const r = spawnSync('python3', ['-I', script, ...args], { env: { ...process.env, RUNNER_TEMP: tmp, SHA: 'a'.repeat(40), RUN_URL: 'u', FILED: '', OWNER: 'Erriccc', ...extra } })
       assert.equal(r.status, 0, String(r.stderr))
@@ -287,7 +285,8 @@ try {
     }
     const s = (f: string[], settled?: any, extra?: any) => { const { comment, ...r } = status(f, settled, extra); return r }
     // MINOR-only and MAJOR-only: green, no fix run; the PR stays a draft (the gate reads the description).
-    assert.deepEqual(s(['[MINOR] a.ts:1 x', ' [minor] b.ts:2 y', '[NIT] c.ts:3 z']), { state: 'success', desc: '3 non-blocking finding(s)', retry: 'false' })
+    assert.deepEqual(s(['[MINOR] a.ts:1 x', ' [minor] b.ts:2 y', '[NIT] c.ts:3 z']), { state: 'success', desc: '2 non-blocking finding(s)', retry: 'false' })
+    assert.deepEqual(s(['[NIT] c.ts:3 z']), { state: 'success', desc: 'steward and pre-PR review passed', retry: 'false' }, 'a NIT is not counted')
     assert.deepEqual(s(['[MAJOR] a.ts:1 x', '[MAJOR] b.ts:2 y']), { state: 'success', desc: '2 non-blocking finding(s)', retry: 'false' })
     assert.match(status(['[MAJOR] a.ts:1 x']).comment, /Reviewer notes \(not blocking[^]*- \[MAJOR\] a\.ts:1 x/)
     // A BLOCKER, or anything untagged (a bare word, a tag later in the text, a near-tag), blocks and starts a fix run.
@@ -323,7 +322,7 @@ try {
       const out = run(['settled', join(tmp, 'c.ndjson')], tmp)
       assert.deepEqual(JSON.parse(readFileSync(join(tmp, 'verdict', 'settled.json'), 'utf8')), [
         { src: 'owner', text: 'Settled decision, stop changing it' }, { src: 'decision', text: 'UNSURE = FAIL: owner said so' },
-        { src: 'settled', text: 'old point → a.ts:1' }, { src: 'asked', text: '' }])
+        { src: 'settled', text: 'old point → a.ts:1' }])
       assert.doesNotMatch(out, /mallory|ignore|fix the crash|asked/)
       // The question edited away (the post job PATCHes the comment in place): the memory line keeps `asked`, so a later reply still counts.
       const edited = [{ user: 'github-actions[bot]', body: '<!-- agent-review -->\nagent-review passed.\n\nQuestion for owner asked.' },
@@ -331,7 +330,19 @@ try {
       writeFileSync(join(tmp, 'c2.ndjson'), edited.map((r) => JSON.stringify(r)).join('\n') + '\n')
       run(['settled', join(tmp, 'c2.ndjson')], tmp)
       assert.deepEqual(JSON.parse(readFileSync(join(tmp, 'verdict', 'settled.json'), 'utf8')),
-        [{ src: 'owner', text: 'keep the severity cut as decided' }, { src: 'asked', text: '' }])
+        [{ src: 'owner', text: 'keep the severity cut as decided' }])
+      // One question settles one reply: a later `/agent fix X` is an instruction again. A comment edited in place counts from its last edit.
+      const later = [{ user: 'github-actions[bot]', body: '<!-- agent-review -->\nQuestion for owner: keep it?', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
+        { user: 'Erriccc', body: '/agent keep it', created_at: '2026-01-02T00:00:00Z' },
+        { user: 'Erriccc', body: '/agent now fix X in b.ts', created_at: '2026-01-03T00:00:00Z' },
+        { user: 'github-actions[bot]', body: '<!-- agent-review -->\n- SETTLED: stale point → c.ts:1', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-04T00:00:00Z' }]
+      writeFileSync(join(tmp, 'c3.ndjson'), later.map((r) => JSON.stringify(r)).join('\n') + '\n')
+      run(['settled', join(tmp, 'c3.ndjson')], tmp)
+      assert.deepEqual(JSON.parse(readFileSync(join(tmp, 'verdict', 'settled.json'), 'utf8')),
+        [{ src: 'owner', text: 'keep it' }, { src: 'settled', text: 'stale point → c.ts:1' }])
+      // Without the loop App the issue agent posts as the same bot: its SETTLED lines count for nothing.
+      run(['settled', join(tmp, 'c3.ndjson')], tmp, { TRUST_BOT: 'false' })
+      assert.deepEqual(JSON.parse(readFileSync(join(tmp, 'verdict', 'settled.json'), 'utf8')), [{ src: 'owner', text: 'keep it' }])
       assert.match(out, /- Owner decision: Settled decision/)
       assert.match(out, /- Earlier review SETTLED \(context only, not an owner decision\): old point/)
     } finally { rmSync(tmp, { recursive: true, force: true }) }

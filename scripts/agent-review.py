@@ -26,8 +26,9 @@ def one_line(s, n=MAX_LEN):
     return " ".join(str(s).split())[:n]
 
 
-def collect_settled(comments, owner):
-    """Settled items as {"src": "owner"|"decision"|"settled", "text": ...}, oldest first, deduplicated, the newest 40."""
+def collect_settled(comments, owner, trust_bot=True):
+    """Settled items as {"src": "owner"|"decision"|"settled", "text": ...}, oldest first, deduplicated, the newest 40.
+    trust_bot is false when the loop App is not configured: the issue agent then posts as github-actions[bot] too, so its SETTLED lines count for nothing."""
     out = []
     def add(src, text):
         text = one_line(text)
@@ -39,16 +40,19 @@ def collect_settled(comments, owner):
             if not m or (settled_only and m.group(1).lower() != "settled"):
                 continue
             add("settled" if m.group(1).lower() == "settled" else "decision", m.group(2))
-    asked = False  # a plain `/agent fix X` is an instruction, not a decision: only a reply after a "Question for owner:" settles
-    for c in sorted(comments, key=lambda c: str(c.get("created_at", ""))):  # oldest first across the PR and its issue, so the newest 40 are kept
+    asked = False  # a plain `/agent fix X` is an instruction, not a decision: only the first reply after a "Question for owner:" settles
+    # oldest first across the PR and its issue, so the newest 40 are kept; a bot comment edited in place counts from its last edit
+    when = lambda c: str((c.get("updated_at") or c.get("created_at") or "") if c.get("user") in TRUSTED_BOTS else c.get("created_at", ""))
+    for c in sorted(comments, key=when):
         user, text = c.get("user", ""), str(c.get("body", ""))
         if user == owner:
             if asked and text.lstrip().startswith("/agent"):
                 add("owner", text.lstrip()[len("/agent"):])
+                asked = False  # the question is answered: a later `/agent fix X` is an instruction again
             lines(text, False)
         elif user in TRUSTED_BOTS:
             asked = asked or "Question for owner" in text  # any trusted-bot question, or ASKED_LINE, which decide() keeps in every edit of the review comment
-            if text.startswith("<!-- agent-review -->"):
+            if trust_bot and text.startswith("<!-- agent-review -->"):
                 lines(text, True)  # a bot never states a decision: only its own review comment's SETTLED: lines, as context
     out = out[-MAX_SETTLED:]
     if asked:
@@ -123,7 +127,10 @@ def decide(v, settled, filed="", short="", url=""):
     text = "\n\n".join(parts)
     if blocking or not findings:
         return "failure", f"{len(blocking)} finding(s)", True, text
-    return "success", f"{len(notes) + len(questions)} non-blocking finding(s)", False, text
+    # NIT is a note in the comment but not counted: pre-pr-reviewer.md says NIT items are not findings. The description text
+    # "non-blocking finding(s)" is matched by .claude/hooks/pre-pr-gate.py (refuses `gh pr ready`) and scripts/merge-loop.ts (fullyGreen).
+    n = len([f for f in notes if tag(f) != "NIT"]) + len(questions)
+    return "success", f"{n} non-blocking finding(s)" if n else "steward and pre-PR review passed", False, text
 
 
 def main(argv):
@@ -135,7 +142,7 @@ def main(argv):
                 comments.append(json.loads(ln))
             except ValueError:
                 pass
-        items = collect_settled(comments, env["OWNER"])
+        items = collect_settled(comments, env["OWNER"], env.get("TRUST_BOT") != "false")
         os.makedirs(os.path.join(tmp, "verdict"), exist_ok=True)
         json.dump(items, open(os.path.join(tmp, "verdict", "settled.json"), "w"))
         label = {"owner": "Owner decision", "decision": "Owner decision", "settled": "Earlier review SETTLED (context only, not an owner decision)"}

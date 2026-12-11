@@ -3,7 +3,7 @@
 // after the review change merged, no agent PR has more than one flip. Re-run: `npx tsx scripts/flip-check.ts [hours]`
 // (needs `gh` and a checkout with origin; reads PRs on auto/* branches or with an owner /agent comment pushed in the window).
 import { execFileSync } from 'node:child_process'
-import { OWNER } from './issue-sweep.js'
+import { OWNER, ownerAgents } from './issue-sweep.js'
 
 export type Commit = { sha: string; subject: string; added: string[]; removed: string[] }
 export type Flip = { sha: string; subject: string; why: string }
@@ -46,8 +46,8 @@ function main() {
   for (const p of prs) {
     if (p.isCrossRepository || Date.parse(p.updatedAt) < since) continue
     const agent = p.headRefName.startsWith('auto/') ||
-      (sh('gh', ['api', `repos/{owner}/{repo}/issues/${p.number}/comments?per_page=100`, '--paginate', '--jq', `.[] | select(.user.login == "${OWNER}" and (.body | startswith("/agent"))) | 1`])
-        .trim()) !== ''
+      ownerAgents(sh('gh', ['api', `repos/{owner}/{repo}/issues/${p.number}/comments?per_page=100`, '--paginate', '--jq', '.[] | {user: {login: .user.login}, body}'])
+        .split('\n').filter(Boolean).map((l) => JSON.parse(l)), OWNER).length > 0
     if (!agent) continue
     let oids: string[] = []
     try {
