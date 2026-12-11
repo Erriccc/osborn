@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { terms } from '../agent/src/stopwords.js'
 import { CLAIMED_LABEL, claimState, refs, branchIssue, labelNames, openPrRefs, liveBranchIssues, mentionedBy } from '../agent/src/claim.js'
 import { FOLLOW_THROUGH_LABEL, REPO } from '../frontend/src/lib/github-issue-mirror.js'
+import { APP_BOT, BOTS, isBot, isLocalMarker, openQuestion as openQuestionFor, isNotice, decidedByDocs, answeredElsewhere, questionLine } from '../frontend/src/lib/owner-questions.js'
 import { planReads, readSeen, seenMarker, recordSeen, countCall, callsSpent, overCap, batchLine } from './batch-window.js'
 import { fromNode, readPrFacts, etagGet, fileStore, ghExec, jsonMarker, readJsonMarker } from './gh-batch.js'
 import { planReady, planMergeMain, readMergeMainMarker, mergeMainMarker, migrationClashes, planRenumber, orderAfter, MIGRATION_DIR } from './merge-loop.js'
@@ -84,12 +85,8 @@ export function render(r) {
 // ---- Backlog ledger (#710 digest + leftovers): derived each run, never stored. ----
 export const LEDGER_TITLE = 'Backlog ledger'
 export const LEDGER_MARKER = '<!-- backlog-ledger -->'
-/** Who the automation posts as: the repo's own token, or the loop's GitHub App (issue-agent.yml). */
-export const APP_BOT = 'osborn-voice-native[bot]'
-export const BOTS = ['github-actions[bot]', APP_BOT]
-export const isBot = (login: unknown) => BOTS.includes(String(login))
+export { APP_BOT, BOTS, isBot, isNotice, decidedByDocs }
 export const OWNER = (process.env.OWNER || 'Erriccc').trim()
-const QUESTION = 'Question for owner:'
 
 /** Quoted issue text is data: no @mentions (zero-width space after @), no HTML, no links, images or code spans, one line. */
 export const quote = (s: string, max = 300) =>
@@ -129,19 +126,8 @@ export const notDone = (body: string): string[] => {
   return lines.slice(0, end < 0 ? undefined : end).map((l) => /^\s*[-*] \[ \]\s+(.+)$/.exec(l)?.[1]).filter(Boolean) as string[]
 }
 
-/** When the agent's question comment was asked: its last edit. */
-const askedAt = (c: any) => Date.parse(c.updated_at ?? c.created_at)
-
-/** #710's rule: the newest bot "Question for owner:" comment with no later owner comment, else null. */
-export const openQuestion = (comments: any[], owner = OWNER) => {
-  const cs = [...comments].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
-  // Only the agent's own questions: anyone can comment on a public repo.
-  const qi = cs.map((c) => isBot(c.user?.login) && String(c.body ?? '').includes(QUESTION)).lastIndexOf(true)
-  if (qi < 0) return null
-  // The agent edits its progress comment to add the question, so time it from the edit.
-  const asked = askedAt(cs[qi])
-  return cs.slice(qi + 1).some((c) => c.user?.login === owner && Date.parse(c.created_at) >= asked) ? null : cs[qi]
-}
+/** #710's rule (shared with the live call, lib/owner-questions.ts): the newest bot "Question for owner:" comment with no later owner comment, else null. */
+export const openQuestion = (comments: any[], owner = OWNER) => openQuestionFor(comments, owner)
 
 /** The PR's head is in this repo (a fork's branch names, its `main` too, are not this repo's; a deleted head repo is not same). */
 export const sameRepo = (p: { head?: { repo?: any }; base?: { repo?: any } }) => p.head?.repo?.full_name === p.base?.repo?.full_name
@@ -282,11 +268,6 @@ export function writeNotes(plan: ReturnType<typeof planNotes>, send = ghSend) {
   for (const n of plan) n.action === 'update' ? send('PATCH', `repos/${REPO}/issues/comments/${n.id}`, { body: n.body }) : send('POST', `repos/${REPO}/issues/${n.pr}/comments`, { body: n.body })
   return `Merge-order notes: ${plan.filter((n) => n.action === 'create').length} created, ${plan.filter((n) => n.action === 'update').length} updated`
 }
-/** A workflow stop notice (automatic continuing stopped, a CI fix that failed again): a status for the owner, not a question to decide. */
-export const isNotice = (c: any) => isBot(c?.user?.login) && /<!-- agent-(?:continue|ci-retry):stop/.test(String(c?.body ?? ''))
-
-/** Issue numbers named in the same blank-line block as a "(chosen)" option of a design doc: only that question is decided. */
-export const decidedByDocs = (docs: string[]): Set<number> => new Set(docs.flatMap((d) => d.split(/\n\s*\n/).filter((b) => /\(chosen\)/i.test(b)).flatMap((b) => refs(b))))
 
 // ---- What an answer unlocks (#783): derived each run from links, never stored. ----
 /** What only a person at a keyboard or an account can do (a workflow patch, a secret, an advisory, a sign-up), by the ask's own words. */
@@ -333,18 +314,15 @@ export function ledger({ items, openPrs = [] as any[], mergedPrs = [] as any[], 
   const waiting = []
   const notices = []
   const retired: number[] = []
-  const mine = (x) => x.user?.login === owner
   for (const i of live) {
     const q = openQuestion(comments[i.number] ?? [], owner)
     // Answered (#946): a design doc chose, or the owner commented on another item, after the question was asked, naming this issue.
-    const asked = q ? askedAt(q) : 0
-    const names = new RegExp(`(?<!\\bnot\\s)(?<!n't\\s)\\b(?:answers?|answered|decided|resolves?)\\b[^\\n.;]*#${i.number}\\b`, 'i')
-    const answered = !!q && !isNotice(q) && (decided.has(i.number) || Object.entries(comments).some(([j, cs]) => +j !== i.number && !own.has(+j) && cs.some((c) => mine(c) && Date.parse(c.created_at) >= asked && names.test(String(c.body ?? '')))))
+    const answered = !!q && answeredElsewhere(i.number, q, { comments, decided, own, owner })
     if (answered) retired.push(i.number)
     const founder = labelNames(i).includes('needs:founder')
     const open = q && !answered
     if (!open && !founder) continue
-    const line = open ? String(q.body).split('\n').find((l) => l.includes(QUESTION))!.replace(/^.*?Question for owner:/, '') : ''
+    const line = open ? questionLine(q) : ''
     const openPr = i.pull_request ? openPrs.find((p) => p.number === i.number) : null
     const row = { number: i.number, title: openPr ? plainLine(openPr) : i.title, pr: !!i.pull_request, since: open ? q.created_at : i.created_at, question: line.trim() ? quote(line) : null, needsFounder: founder }
     if (open && isNotice(q) && !founder) { notices.push(row); continue }
@@ -499,7 +477,7 @@ export function ownerCommentsToHandle(comments: any[], owner = OWNER, since?: st
   const cs = [...comments].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
   const lastResult = cs.filter((c) => isBot(c.user?.login) && String(c.body ?? '').startsWith('Issue agent result')).at(-1)?.created_at
   const from = Date.parse(since ?? lastResult ?? '') || 0
-  return cs.filter((c) => c.user?.login === owner && Date.parse(c.created_at) > from)
+  return cs.filter((c) => c.user?.login === owner && Date.parse(c.created_at) > from && !isLocalMarker(c))
 }
 
 /** issue-agent.yml's run title for the wrap-up of one head: at most one per head. */
@@ -588,7 +566,7 @@ export function proofPosted(comments: any[], owner = OWNER) {
   const p = cs.filter((c) => isBot(c.user?.login) && !/^Issue agent (result|run ended)/.test(String(c.body ?? ''))).at(-1)
   if (!p || !String(p.body ?? '').startsWith(PROOF_MARKER)) return null
   const at = Date.parse(p.updated_at ?? p.created_at)
-  return cs.some((c) => c.user?.login === owner && Date.parse(c.created_at) >= at) ? null : p
+  return cs.some((c) => c.user?.login === owner && Date.parse(c.created_at) >= at && !isLocalMarker(c)) ? null : p
 }
 
 /** Open issues a merged PR closes (closingIssuesReferences) or names with `Refs #N` / `Closes on proof: #N`, and those

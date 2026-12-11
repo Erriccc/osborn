@@ -19,6 +19,7 @@ TAG = re.compile(r"\s*\[(BLOCKER|MAJOR|MINOR|NIT|SETTLED)\]", re.I)
 LINE = re.compile(r"^\s*(?:[-*]\s*(?:\[.\]\s*)?)?(Decisions made|SETTLED)\s*:\s*(.+)$", re.I)
 TRUSTED_BOTS = ("github-actions[bot]",)  # the issue agent can post as this bot, so only its agent-review comments count, and only their SETTLED: lines
 MAX_SETTLED, MAX_LEN = 40, 300
+ASKED_LINE = "Question for owner asked."
 
 
 def one_line(s, n=MAX_LEN):
@@ -45,10 +46,14 @@ def collect_settled(comments, owner):
             if asked and text.lstrip().startswith("/agent"):
                 add("owner", text.lstrip()[len("/agent"):])
             lines(text, False)
-        elif user in TRUSTED_BOTS and text.startswith("<!-- agent-review -->"):
-            asked = asked or "Question for owner:" in text
-            lines(text, True)  # a bot never states a decision: only its own review comment's SETTLED: lines, as context
-    return out[-MAX_SETTLED:]
+        elif user in TRUSTED_BOTS:
+            asked = asked or "Question for owner" in text  # any trusted-bot question, or ASKED_LINE, which decide() keeps in every edit of the review comment
+            if text.startswith("<!-- agent-review -->"):
+                lines(text, True)  # a bot never states a decision: only its own review comment's SETTLED: lines, as context
+    out = out[-MAX_SETTLED:]
+    if asked:
+        out.append({"src": "asked", "text": ""})  # carried to decide() so the memory line survives in-place edits
+    return out
 
 
 STOP = {"that", "this", "with", "from", "have", "should", "would", "which", "into", "when", "then", "than", "does", "only", "line", "file", "finding", "settled"}
@@ -85,6 +90,8 @@ def decide(v, settled, filed="", short="", url=""):
             allsettled.append(t)
     clean = lambda s: " ".join(str(s).split()).replace("@", "@​").replace("<", "&lt;").replace(">", "&gt;").replace("](", "] (")
     memory = "\n".join(f"- SETTLED: {clean(t)}" for t in allsettled[-MAX_SETTLED:])  # kept in every comment but a security one, or an edit in place wipes it
+    if any(s["src"] == "asked" for s in settled) or any(tag(f) == "SETTLED" and backed(f, settled) for f in findings):
+        memory = f"{memory}\n{ASKED_LINE}" if memory else ASKED_LINE
     with_memory = lambda t: f"{t}\n\n{memory}" if memory else t
     if v["security"]:
         text = "security finding, owner notified privately" if filed == "true" else \
@@ -132,7 +139,8 @@ def main(argv):
         os.makedirs(os.path.join(tmp, "verdict"), exist_ok=True)
         json.dump(items, open(os.path.join(tmp, "verdict", "settled.json"), "w"))
         label = {"owner": "Owner decision", "decision": "Owner decision", "settled": "Earlier review SETTLED (context only, not an owner decision)"}
-        print("\n".join(f"- {label[i['src']]}: {i['text']}" for i in items) or "(none)")
+        shown = [i for i in items if i["src"] != "asked"]
+        print("\n".join(f"- {label[i['src']]}: {i['text']}" for i in shown) or "(none)")
         return 0
     if argv[:1] == ["post"]:
         try:

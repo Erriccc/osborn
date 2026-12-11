@@ -323,8 +323,15 @@ try {
       const out = run(['settled', join(tmp, 'c.ndjson')], tmp)
       assert.deepEqual(JSON.parse(readFileSync(join(tmp, 'verdict', 'settled.json'), 'utf8')), [
         { src: 'owner', text: 'Settled decision, stop changing it' }, { src: 'decision', text: 'UNSURE = FAIL: owner said so' },
-        { src: 'settled', text: 'old point → a.ts:1' }])
-      assert.doesNotMatch(out, /mallory|ignore|fix the crash/)
+        { src: 'settled', text: 'old point → a.ts:1' }, { src: 'asked', text: '' }])
+      assert.doesNotMatch(out, /mallory|ignore|fix the crash|asked/)
+      // The question edited away (the post job PATCHes the comment in place): the memory line keeps `asked`, so a later reply still counts.
+      const edited = [{ user: 'github-actions[bot]', body: '<!-- agent-review -->\nagent-review passed.\n\nQuestion for owner asked.' },
+        { user: 'Erriccc', body: '/agent keep the severity cut as decided' }]
+      writeFileSync(join(tmp, 'c2.ndjson'), edited.map((r) => JSON.stringify(r)).join('\n') + '\n')
+      run(['settled', join(tmp, 'c2.ndjson')], tmp)
+      assert.deepEqual(JSON.parse(readFileSync(join(tmp, 'verdict', 'settled.json'), 'utf8')),
+        [{ src: 'owner', text: 'keep the severity cut as decided' }, { src: 'asked', text: '' }])
       assert.match(out, /- Owner decision: Settled decision/)
       assert.match(out, /- Earlier review SETTLED \(context only, not an owner decision\): old point/)
     } finally { rmSync(tmp, { recursive: true, force: true }) }
