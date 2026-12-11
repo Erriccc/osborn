@@ -190,21 +190,21 @@ async function main() {
   const all = JSON.stringify([r.notices, r.result])
   for (const s of [SRC, DST, KEY]) assert.ok(!all.includes(s), 'secret leaked')
 
-  // A namemap entry names the app replicate creates, and the flip uses it.
+  // A pool app's namemap entry names the app replicate creates, and the flip uses it (a sprite app keeps the rule's name).
   const nm = world(); const st2 = store()
   const out: RunnerNotice[] = []
   const nmRun = (approve: GatedStep[]) => runMigration({
     deps: nm.deps, tokens: { src: SRC, dst: DST }, srcOrg: 'old', approved: new Set<GatedStep>(approve),
-    notify: async (n) => { out.push(n) }, only: ['osborn-alice-n'],
-    cutover: { store: st2.s, secret: KEY, namemap: { 'osborn-alice-n': 'osborn-alice-z' }, deployLive: async () => true, sleep: async () => {} },
+    notify: async (n) => { out.push(n) }, only: ['osborn-pool-abc123'],
+    cutover: { store: st2.s, secret: KEY, namemap: { 'osborn-pool-abc123': 'osborn-pool-def456abc789' }, deployLive: async () => true, sleep: async () => {} },
   })
   await nmRun(['confirm'])
   const r2 = await nmRun(['confirm', 'cutover'])
   assert.equal(r2.status, 'done')
-  assert.ok(nm.calls.includes('POST /apps/osborn-alice-z/machines'), 'replicated under the mapped name')
-  assert.equal(st2.rows[0].sandbox_id, 'osborn-alice-z')
-  assert.equal(st2.pool[0].app_name, 'osborn-pool-abc123', 'pool app outside `only` is untouched')
-  assert.ok(!JSON.stringify(out).includes('osborn-alice'), 'notices name no app')
+  assert.ok(nm.calls.includes('POST /apps/osborn-pool-def456abc789/machines'), 'replicated under the mapped name')
+  assert.equal(st2.pool[0].app_name, 'osborn-pool-def456abc789')
+  assert.equal(st2.rows[0].sandbox_id, 'osborn-alice-n', 'sprite app outside `only` is untouched')
+  assert.ok(!JSON.stringify(out).includes('osborn-pool'), 'notices name no app')
 
   // A failed cutover restores the rows from the backup (the write fails once; the restore's own writes go through).
   const st3 = store()
