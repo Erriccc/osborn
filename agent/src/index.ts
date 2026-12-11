@@ -85,7 +85,7 @@ import { makeOfferer } from './loops-offer.js'
 import { canDemote, decideNextSession, planSwitch, resolveSessionCwd, keepNonConversationItems, recoverySessionId as pickRecoverySessionId, warmParkKey, sessionMessagesDir, createSwitchGuard, scanSlugCwd, connectWorkingDir } from './session-switch.js'
 import { confirmGate, dryRunKey, REWIND_PREVIEW_TTL_MS, type RewindPreviewed } from './rewind-confirm.js'
 import { createSmitheryProxy, destroySmitheryProxy, parseSmitheryUrl, isSmitheryUrl, SmitheryAuthorizationError } from './smithery-proxy.js'
-import { getWorkQueueNote, getAdoptionNote, NO_OWNER_QUESTION_NOTE, DIRECT_MODE_PROMPT, PHONE_PERMISSION_DENIED, getSpokeReport, getUndeliveredNote, getInterruptedWorkNote, getNoiseCancelNote, getDroppedUnspokenNote, getUnheardGapNote, getOpenPointsNote } from './prompts.js'
+import { getWorkQueueNote, getAdoptionNote, NO_OWNER_QUESTION_NOTE, DIRECT_MODE_PROMPT, PHONE_PERMISSION_DENIED, getSpokeReport, getUndeliveredNote, getInterruptedWorkNote, getNoiseCancelNote, getDroppedUnspokenNote, getUnheardGapNote, getOpenPointsNote, getTimeBoxWarningNote, getTimeBoxExpiryNote } from './prompts.js'
 import { MCP_CATALOG, readApprovalMode, isProjectMode, projectModeOf, readPublicSince, writeApprovalMode, writeProjectMode, writeCrossProjectRecall, isRepoSlug, type ProjectMode } from './config.js'
 import { launchLibraryOnSessionEnd, launchLibrarySweep, librarySweepHealth, setLibraryLiveSessions, isContentLensEnabled, launchLoopsFlush, flushLastSessionThenExit } from './content/lens-launch.js'
 import { hasContentModelKey } from './content/content-llm.js'
@@ -114,6 +114,7 @@ import { alwaysScope, answerPending, answerPendingWithoutId, approvalModeAnnounc
 import { filingOffer, filingRepo, projectRepo, sweepDue } from './loops-flush.js'
 import { filerDailyCap } from './issue-filer.js'
 import { filerRoute } from './filer-model.js'
+import { matchTimeBoxCommand, startTimeBox, nextPhase, sayRemaining, remainingMs, sayTimeBoxSet, sayTimeBoxCleared, type TimeBox } from './time-box.js'
 import { matchFilingCommand, planFiling, filingAnswer, sayFilingChanged, noRepoNotice, type FilingPending } from './filing-voice.js'
 import { isFilingQuestion, sayFiling, matchVoiceAction, phoneMayChangeMode, promptHeard, sayBlocked, sayModeChanged, sayOutputs, saySessions, sayStatus, saySwitchOutcome, type SessionChoice, type VoiceAction } from './phone-voice-actions.js'
 import { readVolumeSyncStatus } from './volume-sync-status.js'
@@ -3042,6 +3043,8 @@ async function main() {
   }
   const REATTACH_GRACE_MS = Number(process.env.OSBORN_REATTACH_GRACE_MS || 150_000)  // 2.5 min reconnect window (user: 2–3 min)
   const WARM_HARD_CEILING_MS = Number(process.env.OSBORN_WARM_CEILING_MS || 420_000) // 7 min absolute backstop
+  // Time-boxed session (#1046): declared here so every early assignment sees it.
+  let timeBox: TimeBox | null = null
   let warmLLM: ReturnType<typeof createClaudeLLM> | null = null
   let warmSessionId: string | null = null
   let warmExpiry = 0
@@ -3200,6 +3203,7 @@ async function main() {
   // we never strand an unkeyable subprocess.
   const parkWarm = (reason: string): void => {
     if (!currentLLM) return
+    timeBox = null  // the hand-off sweep needs the user in the room
     // Key by the init id, else the id the live query was spawned for (a primed /
     // just-switched session has no init id yet — killing it lost the warm brain).
     const sid = warmParkKey(currentLLM as any) || undefined
@@ -3341,6 +3345,7 @@ async function main() {
    */
   function killCurrentLLM(reason: string): void {
     if (!currentLLM) return
+    timeBox = null
     try {
       const llm = currentLLM as any
       cancelPushOf(llm)
@@ -3657,6 +3662,8 @@ async function main() {
   const NOTICE_GAP_MS = 20_000  // between an unprompted notice and the next
   let lastUnheardAt = 0  // the unheard-text restatement holds work notices off too
   const noticeTimes: number[] = []  // notices sent by this process, across session switches
+  const inNoticeGap = (now: number): boolean =>
+    (noticeTimes.length > 0 && now - noticeTimes[noticeTimes.length - 1] < NOTICE_GAP_MS) || now - lastUnheardAt < NOTICE_GAP_MS
   // A person is in the room, the agent is listening, the user is quiet, nothing is queued to speak, no meeting.
   const hubQuiet = (): boolean =>
     !!currentLLM && !!activeRoom && peopleIn(activeRoom) > 0 && !activeMeetingBotId
@@ -3710,7 +3717,7 @@ async function main() {
     try {
       if (!hubIdle()) return
       const now = Date.now()
-      if ((noticeTimes.length && now - noticeTimes[noticeTimes.length - 1] < NOTICE_GAP_MS) || now - lastUnheardAt < NOTICE_GAP_MS) return
+      if (inNoticeGap(now)) return
       const sid = currentLLM.sessionId
       const cwd = (currentLLM as any).workingDirectory as string | undefined
       if (!sid || !cwd) return
@@ -3723,7 +3730,7 @@ async function main() {
       currentLLM.chat({ chatCtx: ctx })
     } catch (err) { console.warn(`⚠️ Open-points surfacing failed: ${(err as Error).message}`) }
   }
-  setInterval(() => { surfaceUndelivered(); surfaceUnheard(); surfaceOpenPoints(); tellNoRepoOnce() }, 15_000).unref()
+  setInterval(() => { surfaceUndelivered(); surfaceUnheard(); surfaceOpenPoints(); tellNoRepoOnce(); tickTimeBox() }, 15_000).unref()
 
   // The hub's `dispatch` tool (dispatch.ts, dispatch-tool.ts): an in-process MCP tool, so a call is structured
   // input that the permission dialog describes as it will run. Not in allowedTools, so canUseTool and the
@@ -3779,7 +3786,7 @@ async function main() {
       else nudged = founderPings > founderPingsHandled
       const pingsSeen = founderPings
       if (!hubIdle() || (!nudged && now - founderLastAt < FOUNDER_GAP_MS) || inPhoneRoom()) return
-      if ((noticeTimes.length && now - noticeTimes[noticeTimes.length - 1] < NOTICE_GAP_MS) || now - lastUnheardAt < NOTICE_GAP_MS) return
+      if (inNoticeGap(now)) return
       if (process.env.OSBORN_FOUNDER_QUEUE === 'off') return
       const client = founderClient()
       if (!client) return
@@ -5541,6 +5548,7 @@ async function main() {
 
       // 6. Arm the target — the next turn cold-starts with resume: target.
       currentLLM.setResumeSessionId(target)
+      timeBox = null  // the same hub object now runs another session
       currentResumeSessionId = target
       if (hostActive) { hostSessionId = target; hostWorkingDir = cwd }
 
@@ -9036,6 +9044,35 @@ async function main() {
     } catch {}
   }
 
+  // Time-boxed session (#1046): "time box this session to 20 minutes"; one budget, dropped when the session ends or switches.
+  function takeTimeBoxCommand(text: string): boolean {
+    const cmd = matchTimeBoxCommand(text, !!timeBox)
+    if (!cmd) return false
+    const say = (line: string) => void (currentSession as any)?.say?.(line)
+    if (cmd.kind === 'ask') say(sayRemaining(timeBox!, Date.now()))
+    else if (cmd.kind === 'cancel') { timeBox = null; say(sayTimeBoxCleared) }
+    else { timeBox = startTimeBox(cmd.minutes, Date.now()); say(sayTimeBoxSet(cmd.minutes)) }
+    return true
+  }
+  /** Warn once at 5 minutes left and sweep once at expiry, as a note to the hub at a quiet pause; a phase counts as sent only after the note went. */
+  function tickTimeBox(): void {
+    try {
+      const b = timeBox
+      if (!b || !currentLLM) return
+      if (!hubQuiet() || attention.holding()) return  // a busy hub still gets the note: steersTurn keeps a [SYSTEM turn from aborting a live one
+      const now = Date.now()
+      const phase = nextPhase(b, now)
+      if (phase === 'none') return
+      if (inNoticeGap(now)) return  // not in the tick of another notice
+      const ctx = new llm.ChatContext()
+      ctx.addMessage({ role: 'user', content: phase === 'warn' ? getTimeBoxWarningNote(b.minutes, Math.ceil(remainingMs(b, now) / 60_000)) : getTimeBoxExpiryNote(b.minutes) })
+      currentLLM.chat({ chatCtx: ctx })
+      noticeTimes.push(now)
+      if (phase === 'warn') b.warned = true
+      else b.expired = true
+    } catch (err) { console.warn(`⚠️ Time-box tick failed: ${(err as Error).message}`) }
+  }
+
   /** Spoken commands handled before the model turn: the phone actions, then "shh" (#587, any room; the gate's 'state' event tells the frontend). */
   function takeVoiceCommand(text: string): boolean {
     mailDrafts.noteUserTurn(text)
@@ -9051,6 +9088,7 @@ async function main() {
       return true
     }
     if (takeFilingCommand(text)) return true
+    if (takeTimeBoxCommand(text)) return true
     // On a call the caller gets no confirmation and has no voice way off: the classifier would drop directed speech.
     if (inPhoneRoom() || !isShhCue(text)) return false
     console.log('🤫 [shh] side-conversation filter on, no reply')
