@@ -3,6 +3,8 @@
 // no hash, no ids/handles in the path, and no document.title (chat tabs show
 // the session title, /p/{handle} shows the handle; the tag sends SITE_NAME).
 
+import { UUID_RE as UUID } from './ids'
+
 // Routes whose dynamic segment is user data: /library/[id], /p/[handle],
 // /p/[handle]/[slug], /s/[slug]. /use-cases/[slug] is static marketing copy.
 const ROUTE_PLACEHOLDERS: [RegExp, string][] = [
@@ -12,7 +14,6 @@ const ROUTE_PLACEHOLDERS: [RegExp, string][] = [
   [/^\/s\/[^/]+/, '/s/:slug'],
 ]
 
-const UUID = /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i
 const HEX = /^[0-9a-f]{12,}$/i
 // Long opaque tokens (base64url etc.): 20+ chars mixing letters and digits.
 const TOKEN = /^(?=.*\d)(?=.*[a-z])[A-Za-z0-9_-]{20,}$/i

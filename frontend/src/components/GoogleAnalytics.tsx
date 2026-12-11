@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import Script from 'next/script'
 import { usePathname } from 'next/navigation'
 import { scrubLocation, scrubReferrer } from '@/lib/ga-scrub'
@@ -22,10 +22,15 @@ import { SITE_NAME } from '@/lib/document-title'
 //   - "Form interactions": sends form ids/names/destinations.
 // The stream's "Data redaction" (query parameters, emails) is an optional second
 // layer, not a substitute. An empty NEXT_PUBLIC_GA_MEASUREMENT_ID turns the tag
-// off for local/dev.
+// off. When it is unset, the default production id is used only on the
+// production hosts, so local dev and self-hosted copies never report to it. An
+// explicitly set id applies on any host. /meeting-canvas (the Recall bot page)
+// never loads the tag.
 const DEFAULT_GA_ID = 'G-ET5SS01FFF'
+const PROD_HOSTS = ['voice-native.com', 'www.voice-native.com']
+const EXCLUDED_PATH = /^\/meeting-canvas(\/|$)/
 
-export function gaMeasurementId(env: string | undefined = process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID): string {
+function gaMeasurementId(env: string | undefined = process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID): string {
   return (env === undefined ? DEFAULT_GA_ID : env).trim()
 }
 
@@ -39,9 +44,15 @@ export default function GoogleAnalytics() {
   const id = gaMeasurementId()
   const valid = /^G-[A-Z0-9]+$/.test(id)
   const pathname = usePathname()
+  // Host/path checks need window, so the Script renders only after mount.
+  const [load, setLoad] = useState(false)
 
   useEffect(() => {
     if (!valid) return
+    const hostAllowed = process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID !== undefined
+      || PROD_HOSTS.includes(window.location.hostname)
+    if (!hostAllowed || EXCLUDED_PATH.test(pathname || window.location.pathname)) return
+    setLoad(true)
     window.dataLayer = window.dataLayer || []
     if (!window.gtag) {
       // gtag.js reads Arguments objects from the dataLayer, not arrays.
@@ -62,6 +73,6 @@ export default function GoogleAnalytics() {
     })
   }, [id, valid, pathname])
 
-  if (!valid) return null
+  if (!load) return null
   return <Script src={`https://www.googletagmanager.com/gtag/js?id=${id}`} strategy="afterInteractive" />
 }
