@@ -948,7 +948,14 @@ else if (isMain) try {
   }
   if (ledgerMode && process.argv.includes('--act') && !staleDue({ event: process.env.GITHUB_EVENT_NAME, lastAt: lastStale })) {
     // With merge-main applied a not-due pass still ends early unless the merge loop has a target: it reads only the open PRs and their facts.
-    const early = !mergeMode || (() => { const open = gh(`repos/${REPO}/pulls?state=open&per_page=100`); return !loopTargets(open, prFacts(open.map((p) => p.number)), open.map((p) => p.number).sort((a, b) => a - b)).read.length })()
+    // A low budget plans no loop action, and a PR with a live run is sent nothing, so neither keeps the pass going.
+    const early = !mergeMode || (!!budget && lowBudget(budget)) || (() => {
+      const open = gh(`repos/${REPO}/pulls?state=open&per_page=100`)
+      const targets = loopTargets(open, prFacts(open.map((p) => p.number)), open.map((p) => p.number).sort((a, b) => a - b)).read
+      if (!targets.length) return true
+      const live = recentAgentRuns().filter((x) => x.status !== 'completed').map((x) => x.display_title)
+      return targets.every((n) => agentRunLive({ pr: n, issue: linkedIssue(open.find((p) => p.number === n)), liveTitles: live }))
+    })()
     if (early) { console.log('Not due: the hourly stale pass ran less than 55 minutes ago.'); process.exit(0) }
   }
   const closedPrs = gh(`repos/${REPO}/pulls?state=closed&per_page=100`)
@@ -1043,7 +1050,9 @@ else if (isMain) try {
     // sent). One dispatch per PR per pass: a PR the stale pass acts on gets neither.
     const byPr = new Map<number, any>(sf.map((x) => [x.number, x]))
     // An unread PR (past the read cap) has commits but no runs, so a person's change would not show: it counts as touched.
-    const loopPrs = agentPrs.map((p) => ({ number: p.number, agent: true, headSha: p.head?.sha, live: loopAct && liveRun(p), human: loopAct && (!byPr.has(p.number) || !!byPr.get(p.number)?.unread || !!humanTouch({ commits: byPr.get(p.number)?.commits, runs: byPr.get(p.number)?.runs })),
+    // No head is recorded for it (planMergeMain and planRenumber skip an empty one), so the next pass tries it again.
+    const unreadPr = (p) => !byPr.has(p.number) || !!byPr.get(p.number)?.unread
+    const loopPrs = agentPrs.map((p) => ({ number: p.number, agent: true, headSha: unreadPr(p) ? '' : p.head?.sha, live: loopAct && liveRun(p), human: loopAct && (unreadPr(p) || !!humanTouch({ commits: byPr.get(p.number)?.commits, runs: byPr.get(p.number)?.runs })),
       conflict: conflicts.has(p.number) ? true : typeof facts?.get(p.number)?.mergeable === 'boolean' ? false : byPr.get(p.number)?.conflict ?? null }))
     const taken = new Set<number>(s.actions.map((a) => a.pr))
     const mergeMain = planMergeMain({ prs: loopPrs, order, marker: mmMarker, skip: taken, act: loopAct })
