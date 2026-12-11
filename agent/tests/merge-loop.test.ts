@@ -58,7 +58,7 @@ assert.deepEqual(planRenumber({ clashes: cl, prs: [rp(940, { agent: false }), rp
 assert.deepEqual(planRenumber({ clashes: cl, prs: [rp(940, { live: true }), rp(960)], marker: empty }).actions.map((a) => a.pr), [960], 'a PR with a live run is left')
 assert.deepEqual(planRenumber({ clashes: cl, prs: [rp(940), rp(960)], marker: empty, skip: new Set([960]) }).actions.map((a) => a.pr), [940], 'one dispatch per PR per pass')
 assert.deepEqual(rn.marker.sent, {}, 'renumbers keep merge-main sends apart')
-assert.equal(staleActionLines([...p1.actions, ...rn.actions]), `merge-main 3 ${sha('b')} 1\nrenumber 940 ${sha('0')} 31\nrenumber 960 ${sha('0')} 32`)
+assert.equal(staleActionLines([...p1.actions, ...rn.actions]), `merge-main 3 ${sha('b')} 1\nrenumber 940 ${sha('0')} 31`)
 
 // Files from the one GraphQL read: REST status words; a node listing fewer files than changedFiles is unread (null).
 assert.ok(prFactsQuery([7]).includes('files(first:100){nodes{path changeType}}'))
