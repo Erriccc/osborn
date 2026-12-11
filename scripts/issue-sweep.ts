@@ -1183,7 +1183,7 @@ else if (isMain) try {
       if (!fs) continue
       allFiles[p.number] = fs
     }
-    const l: any = ledger({ items, openPrs, mergedPrs: prs, comments, checks, closing: closingRefs('OPEN'), skip, decided: decidedByDocs(docs), files: allFiles, closedNums: closedPrs.map((p) => p.number), after: orderAfter(allFiles,Object.fromEntries(openPrs.map((p) => [p.number, p.created_at]))) })
+    const l: any = ledger({ items, openPrs, mergedPrs: prs, comments, checks, closing: closingRefs('OPEN'), skip, decided: decidedByDocs(docs), files: allFiles, closedNums: closed.map((p) => p.number), after: orderAfter(allFiles,Object.fromEntries(openPrs.map((p) => [p.number, p.created_at]))) })
     const closing = closingRefs()
     l.close = linkedByMergedPrs(items.filter((i) => !skip.includes(i.number)), prs.map((p) => ({ number: p.number, body: p.body, closing: closing.get(p.number) ?? [] })), comments)
     l.mergeNow = mergeNow(l.order)
