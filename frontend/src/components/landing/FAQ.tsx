@@ -55,7 +55,7 @@ export default function FAQ() {
                 <h3>
                   <button
                     type="button"
-                    className="w-full flex items-center justify-between gap-4 py-5 text-left"
+                    className="w-full flex items-center justify-between gap-4 py-5 text-left rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
                     aria-expanded={isOpen}
                     aria-controls={`faq-panel-${i}`}
                     onClick={() => setOpen(isOpen ? null : i)}
@@ -64,7 +64,7 @@ export default function FAQ() {
                       {item.q}
                     </span>
                     <span
-                      className="flex-shrink-0 text-[var(--accent)] text-[20px] leading-none transition-transform duration-200"
+                      className="flex-shrink-0 text-[var(--accent)] text-[20px] leading-none transition-transform duration-200 motion-reduce:transition-none"
                       style={{ transform: isOpen ? 'rotate(45deg)' : 'none' }}
                       aria-hidden="true"
                     >
@@ -75,15 +75,18 @@ export default function FAQ() {
                 {/* Answer stays in the DOM for SEO; visually collapsed when closed */}
                 <div
                   id={`faq-panel-${i}`}
-                  className="overflow-hidden transition-all duration-200"
+                  className="grid transition-[grid-template-rows,opacity] duration-200 motion-reduce:transition-none"
                   style={{
-                    maxHeight: isOpen ? 320 : 0,
+                    gridTemplateRows: isOpen ? '1fr' : '0fr',
                     opacity: isOpen ? 1 : 0,
+                    visibility: isOpen ? 'visible' : 'hidden',
                   }}
                 >
-                  <p className="pb-5 pr-8 text-[var(--text-secondary)] text-[15px] leading-[1.65]">
-                    {item.a}
-                  </p>
+                  <div className="min-h-0 overflow-hidden">
+                    <p className="pb-5 pr-8 text-[var(--text-secondary)] text-[15px] leading-[1.65]">
+                      {item.a}
+                    </p>
+                  </div>
                 </div>
               </div>
             )

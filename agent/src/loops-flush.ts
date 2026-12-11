@@ -11,7 +11,8 @@ import { existsSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { acquireLock, releaseLock } from './content/lens-paths.js'
 import { fetchKnownIssues, postFollowThrough, type FollowThroughItem } from './follow-through-client.js'
-import { addFiledToday, filedToday, filerApiKey, filerDailyCap, runIssueFiler } from './issue-filer.js'
+import { filerRoute } from './filer-model.js'
+import { addFiledToday, filedToday, filerDailyCap, runIssueFiler } from './issue-filer.js'
 import {
   FILEABLE_INFERRED_KINDS, LOOPS_LOCK, LOOPS_LOCK_TTL_MS, appendLoopRecord, fileableLoops, type LoopItem, getLoopsPath, loopKey, planUpdates, readLoopRecords, repoFromCwd,
 } from './loops-ledger.js'
@@ -172,8 +173,10 @@ export async function flushSession(sessionId: string, cwd: string, deps: FlushDe
     if (cap) {
       const room = cap - filedToday(deps.now)
       if (room <= 0) return { status: 'capped', filed: 0, repo, via }
-      // No usable key: say so (the flush log line prints `detail`) before the known-issues fetch, which could not help.
-      if (!deps.filer && !filerApiKey()) return { status: 'error', filed: 0, repo, via, detail: 'issue filer has no usable ANTHROPIC_API_KEY' }
+      // No model route (Claude login, Anthropic key, z.ai, OpenRouter): say so (the flush log line prints `detail`) before the known-issues fetch, which could not help.
+      const route = deps.filer ? 'injected' : filerRoute()
+      if (!route) return { status: 'error', filed: 0, repo, via, detail: 'issue filer has no model route (no Claude login, ANTHROPIC_API_KEY, z.ai or OpenRouter key); items stay open' }
+      console.log(`[follow-through] issue filer route: ${route}`)
       let knownDetail: string | undefined
       const known = await fetchKnownIssues(frontendUrl, syncToken, repo, deps.fetchFn, undefined, (d) => { knownDetail = d })
       if (!known) return { status: 'error', filed: 0, repo, via, detail: knownDetail ? `known issues unreadable: ${knownDetail}` : 'known issues unreadable' }

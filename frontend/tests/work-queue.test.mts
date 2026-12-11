@@ -90,6 +90,14 @@ calls.length = 0
   const s2 = await readWorkSnapshot('o/r', { since: null }, f2, now)
   assert.deepEqual(s2!.queue.filter((i) => i.adoptable).map((i) => i.number).sort(), [70, 72, 74], 'owner and bot issues, the owner\'s same-repo PR; a stranger\'s issue, a fork PR and an unknown number are not')
   assert.equal(s2!.queue.length, 6, 'the read-out still lists everything')
+  // An item another live call took: its queued and stopped runs leave the queue, so idle adoption cannot take it twice.
+  const takenIss = { ...iss(80, 'o'), comments: { nodes: [cm('o', TAKEN_MARKER, new Date(now - 3600_000).toISOString())] } }
+  const stopped = { id: 5, event: 'workflow_dispatch', status: 'completed', conclusion: 'failure', display_title: 'Start issue-80', html_url: 'u', created_at: '2026-12-07T00:00:00Z', updated_at: new Date(now).toISOString() }
+  const f3: any = async (url: string) => String(url).endsWith('/graphql')
+    ? { ok: true, json: async () => ({ data: { repository: { issues: { nodes: [takenIss, iss(70, 'o')] }, pullRequests: { nodes: [] }, design: null } } }) }
+    : { ok: true, json: async () => ({ workflow_runs: [stopped, run(6, 80), run(1, 70)] }) }
+  const s3 = await readWorkSnapshot('o/r', { since: null }, f3, now)
+  assert.deepEqual(s3!.queue.map((i) => i.number), [70], 'a taken item\'s stopped and queued runs are not in the queue')
 }
 await readWorkSnapshot('o/r', { runs: false }, fake)
 assert.equal(calls.length, 1, 'questions only: one call')
@@ -115,15 +123,29 @@ const wElse = waitingOnOwner([node(40, '2026-12-01T00:00:00Z', [Q('2026-12-02T00
 assert.deepEqual(wElse.map((i) => i.number), [40], 'a release note naming #40 does not answer it elsewhere')
 
 // takeItem / releaseItem against a fake GitHub.
-const gh = (opts: { run?: any } = {}) => {
+const gh = (opts: { run?: any; comments?: any[] } = {}) => {
   const log: Array<{ url: string; method: string; body?: string }> = []
   const f: any = async (url: string, init: any = {}) => {
     const u = String(url), method = init.method ?? 'GET'
     log.push({ url: u, method, body: init.body })
     if (/\/actions\/runs\/\d+$/.test(u)) return { ok: true, json: async () => opts.run }
+    if (method === 'GET' && /\/issues\/\d+\/comments\?/.test(u)) return { ok: true, json: async () => (/page=1$/.test(u) ? opts.comments ?? [] : []) }
     return { ok: true, status: 201, json: async () => ({}) }
   }
   return { log, f }
+}
+{
+  // Compare-and-swap: a fresh marker already on the item (another call took it since the snapshot) means no second marker and no cancel.
+  const fresh = [rc('o', TAKEN_MARKER, new Date(Date.now() - 60_000).toISOString())]
+  const { log, f } = gh({ comments: fresh, run: { status: 'queued', path: '.github/workflows/issue-agent.yml', pull_requests: [{ number: 5 }] } })
+  assert.deepEqual(await takeItem('o/r', { number: 5, runId: 9 }, f, false), { ok: false, error: 'already taken' })
+  assert.ok(!log.some((l) => l.method === 'POST'), 'nothing posted or cancelled')
+  const stale = gh({ comments: [rc('o', TAKEN_MARKER, new Date(Date.now() - 7 * 3600_000).toISOString())] })
+  assert.equal((await takeItem('o/r', { number: 5 }, stale.f, false)).ok, true, 'a lapsed marker does not block')
+  const own = gh({ comments: [rc('o', TAKEN_MARKER, new Date(Date.now() - 3600_000).toISOString())] })
+  assert.equal((await takeItem('o/r', { number: 5 }, own.f, false)).ok, true, 'a marker over 5 minutes old (a crashed call) does not block a retake')
+  const released = gh({ comments: [...fresh, rc('o', RELEASED_MARKER, new Date().toISOString())] })
+  assert.equal((await takeItem('o/r', { number: 5 }, released.f, false)).ok, true, 'a released marker does not block')
 }
 {
   const { log, f } = gh()
@@ -173,5 +195,50 @@ const gh = (opts: { run?: any } = {}) => {
     assert.deepEqual(await releaseItem('o/r', 5, 'done', g.f, false, 9), { ok: true, restarted: false })
     assert.ok(!g.log.some((l) => l.url.endsWith('/rerun')))
   }
+}
+// A stopped run's newer success or active run is matched by item number, not exact title.
+{
+  const now2 = Date.parse('2026-12-11T12:00:00Z')
+  const mkRun = (id: number, title: string, conclusion: string | null, at: string, status = 'completed') => ({
+    id, display_title: title, event: 'workflow_dispatch', status, conclusion, created_at: at, updated_at: at, html_url: `https://x/${id}`, pull_requests: [],
+  })
+
+  // A try-2 success with a different title clears the earlier failure for the same PR.
+  let items2 = agentRunItems([
+    mkRun(1, 'CI retry pr-7 try 1', 'failure', '2026-12-11T09:00:00Z'),
+    mkRun(2, 'CI retry pr-7 try 2', 'success', '2026-12-11T10:00:00Z'),
+  ], now2)
+  assert.deepStrictEqual(items2.filter((i) => i.kind === 'stopped-run'), [])
+
+  // A later wrap-up with a sha title also clears it.
+  items2 = agentRunItems([
+    mkRun(1, 'CI retry pr-7 try 1', 'failure', '2026-12-11T09:00:00Z'),
+    mkRun(2, 'Wrap-up pr-7 abc1234', 'success', '2026-12-11T10:00:00Z'),
+  ], now2)
+  assert.strictEqual(items2.length, 0)
+
+  // A newer in-progress run for the same item suppresses it too.
+  items2 = agentRunItems([
+    mkRun(1, 'CI retry pr-7 try 1', 'failure', '2026-12-11T09:00:00Z'),
+    mkRun(2, 'CI retry pr-7 try 2', null, '2026-12-11T10:00:00Z', 'in_progress'),
+  ], now2)
+  assert.strictEqual(items2.length, 0)
+
+  // Another item's success does not clear it; an older success does not either.
+  items2 = agentRunItems([
+    mkRun(1, 'CI retry pr-7 try 1', 'failure', '2026-12-11T09:00:00Z'),
+    mkRun(2, 'CI retry pr-8 try 2', 'success', '2026-12-11T10:00:00Z'),
+    mkRun(3, 'Wrap-up pr-7 old', 'success', '2026-12-11T08:00:00Z'),
+  ], now2)
+  assert.strictEqual(items2.length, 1)
+  assert.strictEqual(items2[0].kind, 'stopped-run')
+  assert.strictEqual(items2[0].number, 7)
+
+  // Numberless runs still match by exact title.
+  items2 = agentRunItems([
+    { ...mkRun(1, 'Some run', 'failure', '2026-12-11T09:00:00Z'), event: 'schedule' },
+    { ...mkRun(2, 'Some run', 'success', '2026-12-11T10:00:00Z'), event: 'schedule' },
+  ], now2)
+  assert.strictEqual(items2.length, 0)
 }
 console.log('work-queue: ok')

@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {
-  readOptOut, setOptOut, toCandidate, cardText, liveCandidates, suggestFromTalk,
+  readOptOut, setOptOut, toCandidate, liveCandidates, suggestFromTalk,
 } from '../src/attention-source.js'
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'attn-src-'))
@@ -52,19 +52,6 @@ test('toCandidate claimed, review, closed, malformed', () => {
   assert.equal(toCandidate('a/b', [], { ...base, state: 'closed' })!.state, 'closed')
   assert.equal(toCandidate('a/b', [], null as any), null)
   assert.equal(toCandidate('a/b', [], { foo: 1 } as any), null)
-})
-
-test('cardText orders needs', () => {
-  const m = (over: any) => ({ repo: 'a/b', number: 1, title: 'Title', need: 'author', evidence: 'we need a parser', topic: 'parser', ...over })
-  const text = cardText({
-    review: [m({ number: 2, title: 'Review me', need: 'review' })],
-    author: [m({ number: 1, title: 'Write me' })],
-  } as any)
-  assert.ok(text.indexOf('Needs an author:') >= 0 && text.indexOf('Needs a reviewer:') > text.indexOf('Needs an author:'))
-  const [authorPart, reviewPart] = text.split('Needs a reviewer:')
-  assert.ok(authorPart.includes('a/b#1') && authorPart.includes('Write me') && authorPart.includes('we need a parser'))
-  assert.ok(authorPart.includes('github.com'))
-  assert.ok(reviewPart.includes('a/b#2') && reviewPart.includes('github.com'))
 })
 
 const issue = (n: number, title: string, extra: any = {}) => ({ number: n, title, state: 'open', assignees: [], labels: [{ name: 'help wanted' }], ...extra })

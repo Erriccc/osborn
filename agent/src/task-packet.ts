@@ -1,6 +1,6 @@
 /**
  * Task packet (#571): one reviewable JSON manifest (`.osborn/packets/*.json`) holding what a donor's agent needs for
- * one piece of work. It is data, never run by itself. `packetHash` is the hash a donor's approval will bind to (nothing enforces it yet: no approval path or runner exists).
+ * one piece of work. It is data, never run by itself. `packetHash` is the hash a donor's approval will bind to (`approvalRefusals` checks it; nothing calls that yet, and no runner or approval store exists).
  * Agents are stored-agent rows (`parseUserAgents`), so a packet cannot override a built-in agent.
  */
 import { createHash } from 'node:crypto'
@@ -18,6 +18,17 @@ const text = (v: unknown, max: number): v is string => safeText(v, max) && v.rep
 const PACKET_VERSION = 1
 const HASH = /^[0-9a-f]{64}$/
 const MAX_BYTES = 200_000
+
+/** A packet that passed `validatePacket` (the fields the brief reads). */
+export interface TaskPacket {
+  version: number
+  task: { repo: string; commit: string; issues: number[]; acceptance: string; output: 'pr' | 'report' | 'review' }
+  skills?: { name: string; sha256: string }[]
+  agents: unknown[]
+  workflow: { chain: string[] }
+  budget: { maxTurns: number; maxUsd: number }
+  provenance: { sender: string; project: string; repo: string; summary: string }
+}
 
 /** Why a packet is refused (every reason), or an empty list. */
 export function validatePacket(p: any, core: CoreAgents): string[] {
@@ -80,4 +91,21 @@ export function listPackets(dir: string, core: CoreAgents): PacketListing[] {
     const errors = validatePacket(p, core)
     return errors.length ? { file, errors } : { file, hash: packetHash(p), summary: p.provenance.summary, repo: p.task.repo, issues: p.task.issues, errors }
   })
+}
+
+/** What a donor's approval records: the exact content hash, never a file name. */
+export interface PacketApproval { hash: string; approvedAt: string }
+
+/** An approval for a valid packet, else every reason it is refused: an invalid packet is never approved. */
+export function approvePacket(p: unknown, core: CoreAgents): { approval: PacketApproval } | { refusals: string[] } {
+  const refusals = validatePacket(p, core)
+  return refusals.length ? { refusals } : { approval: { hash: packetHash(p), approvedAt: new Date().toISOString() } }
+}
+
+/** Why a run may not start: empty when the packet is valid and equals what the donor approved. */
+export function approvalRefusals(p: unknown, a: PacketApproval | undefined, core: CoreAgents): string[] {
+  const bad = validatePacket(p, core)
+  if (bad.length) return bad
+  if (!a) return ['no approval for this packet']
+  return a.hash === packetHash(p) ? [] : ['packet changed since it was approved']
 }

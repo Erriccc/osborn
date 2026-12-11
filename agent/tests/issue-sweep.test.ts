@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { parseClaim } from '../src/claim.js'
 import { sweep, render, refs, ledger, renderLedger, refsOnly, notDone, findLedger, writeLedger, mergeOrder, isAgentPr, planNotes, writeNotes, ciState, signedOff, MERGE_MARKER, quote, groupComments, openQuestion, continueDecision, ciPending, ownerCommentsToHandle, LEDGER_MARKER, LEDGER_TITLE,
-  linkedByMergedPrs, proofPosted, PROOF_MARKER, isNotice, decidedByDocs, mergeNow, closeNow, overlappingPrs } from '../../scripts/issue-sweep.js'
+  linkedByMergedPrs, proofPosted, PROOF_MARKER, isNotice, decidedByDocs, mergeNow, closeNow, overlappingPrs, relatedOf, relatedLine, epicOf } from '../../scripts/issue-sweep.js'
 
 const now = Date.parse('2026-11-24T00:00:00Z')
 const d = (n: number) => new Date(now - n * 864e5).toISOString()
@@ -412,7 +412,7 @@ for (const item of ['wire the API', 'tests', 'agent-review did not run', 'checks
   assert.deepEqual(lu.waiting.map((w) => w.kind), ['decision', 'decision', 'physical'])
   const md = renderLedger(lu, [], 'https://github.com/o/r', new Date(now))
   assert.match(md, /## Needs you physically \(1\)\n- \[#71\]/)
-  assert.match(md, /## Waiting on you \(2\)\n- \[#60\].*\n.*> which model\?\n {2}Unlocks 2: \[#61\]\(https:\/\/github\.com\/o\/r\/pull\/61\), \[#62\]/)
+  assert.match(md, /## Waiting on you \(2\)\n- \[#60\].*\n.*> which model\?\n {2}Unlocks 2: \[#61\]\(https:\/\/github\.com\/o\/r\/pull\/61\) \(waiting on you\), \[#62\]/)
   assert.ok(md.indexOf('## Needs you physically') < md.indexOf('Waiting on you'), 'keyboard steps come before decisions')
   // Merge now: only a ready, non-draft PR with green checks.
   const mo = mergeOrder({ openPrs: prs3, checks: checks7, closing: new Map([[1, [50]], [2, [51, 52]]]) })
@@ -426,6 +426,62 @@ for (const item of ['wire the API', 'tests', 'agent-review did not run', 'checks
   const ov = overlappingPrs([pr(82, { head: { ref: 'auto/90-a', sha: 'a' } }), pr(83, { head: { ref: 'auto/90-b', sha: 'b' } }), pr(84, { title: 'Voice fallback speech provider switch' }), pr(85, { title: 'Voice fallback speech provider switch retry' }), pr(86, { title: 'Unrelated thing', head: { ref: 'auto/86-x', sha: 'c' } }), pr(87, { head: { ref: 'auto/90-c', sha: 'd', repo: { full_name: 'fork/x' } }, base: { ref: 'main', repo: { full_name: 'o/r' } } })])
   assert.deepEqual(ov, [[82, 83], [84, 85]], 'a fork is never grouped')
   assert.match(renderLedger({ waiting: [], leftovers: [], overlaps: ov }, [], 'https://github.com/o/r', new Date(now)), /## Overlapping PRs \(2\)\n- \[#82\].*\[#83\]/)
+}
+// Related (#783): issues, epic, sibling PRs on the epic, open PRs changing the same files; derived, nothing stored.
+{
+  const its = [issue(200, 'Ledger epic', 20), { ...issue(201, 'First piece', 9), body: 'Part of #200' }, { ...issue(202, 'Second piece', 8), body: 'Part of #200' }]
+  const ps = [pr(301, { head: { ref: 'auto/201-a', sha: 's301' } }), pr(302, { head: { ref: 'auto/202-b', sha: 's302' } }), pr(303, { head: { ref: 'auto/999-z', sha: 's303' }, body: 'Part of #200\n## Steward\nCLEAN' }), pr(304, { head: { ref: 'auto/998-q', sha: 's304' } })]
+  const files = { 301: ['a.ts', 'package-lock.json'], 302: ['b.ts', 'a.ts', 'package-lock.json'], 303: ['a.ts'], 304: ['package-lock.json', 'CHANGELOG.md'] }
+  assert.equal(epicOf(its[1]), 200)
+  assert.equal(epicOf({ body: 'Fixes #5' }), null)
+  const r1 = relatedOf(301, { openPrs: ps, items: its, files })
+  assert.deepEqual(r1, { issues: [201], epic: 200, siblings: [302, 303], sameFiles: [{ pr: 302, files: ['a.ts'] }, { pr: 303, files: ['a.ts'] }], unread: [] })
+  assert.equal(relatedLine(r1), 'Related: issues #201; epic #200; sibling PRs `#302`, `#303`; same files as `#302` (`a.ts`), `#303` (`a.ts`).')
+  assert.equal(relatedLine(relatedOf(304, { openPrs: ps, items: its, files })), 'Related: issues #998.', 'a lockfile or the changelog is not a shared file')
+  assert.equal(relatedLine(relatedOf(999, { openPrs: ps })), '', 'an unknown PR is connected to nothing')
+  assert.equal(relatedOf(301, { openPrs: [ps[0], pr(305, { head: { ref: 'auto/201-b', sha: 's305' } })], items: its }).siblings[0], 305, 'two PRs on one issue are siblings')
+  const mo = mergeOrder({ openPrs: ps, items: its, files, checks: { s301: green } })
+  const notes = planNotes(mo, {})
+  assert.match(notes.find((n) => n.pr === 301)!.body, /\n\nWhy here: [^\n]*\n\nRelated: issues #201; epic #200; sibling PRs `#302`, `#303`; same files as/)
+  assert.deepEqual(planNotes(mo, { 301: [{ id: 9, user: { login: 'github-actions[bot]' }, body: notes.find((n) => n.pr === 301)!.body, created_at: d(1) }] }).map((n) => n.pr).includes(301), false, 'same related line: no write')
+  const unread = planNotes(mergeOrder({ openPrs: ps, items: its, files: {}, checks: { s301: green } }), { 301: [{ id: 9, user: { login: 'github-actions[bot]' }, body: notes.find((n) => n.pr === 301)!.body, created_at: d(1) }] })
+  assert.equal(unread.some((n) => n.pr === 301), false, 'unread file lists leave a note that names shared files as it is')
+  const prior301 = [{ id: 9, user: { login: 'github-actions[bot]' }, body: notes.find((n) => n.pr === 301)!.body, created_at: d(1) }]
+  const moved = planNotes(mergeOrder({ openPrs: ps, items: its, files: {}, checks: {} }), { 301: prior301 }).find((n) => n.pr === 301)!
+  assert.match(moved.body, /Related: issues #201; epic #200; sibling PRs `#302`, `#303`; same files as `#302` \(`a\.ts`\), `#303` \(`a\.ts`\)\./, 'the old Related line is kept')
+  assert.notEqual(moved.body, prior301[0].body, 'the rest of the note is still rewritten')
+  // One unread list only keeps that PR's entry; the others and the rest of the line are rebuilt.
+  const part = { ...files, 303: undefined as any }
+  delete part[303]
+  const mo2 = mergeOrder({ openPrs: ps.filter((x) => x.number !== 304), items: its, files: { ...part, 302: ['z.ts'] }, checks: { s301: green } })
+  const e301 = mo2.find((x) => x.number === 301)
+  assert.deepEqual(e301.related.unread, [303])
+  const part301 = planNotes(mo2, { 301: prior301 }).find((n) => n.pr === 301)!
+  assert.match(part301.body, /same files as `#303` \(`a\.ts`\)\./, 'the unread PR keeps its old entry; #302 no longer shares a file')
+  assert.match(relatedLine({ issues: [], epic: null, siblings: [], unread: [], sameFiles: [{ pr: 304, files: ['m/(tabs)/i.tsx'] }] }).replace(/^.*?same files as /, ''), /^`#304` \(`m\/\(tabs\)\/i\.tsx`\)\.$/)
+  assert.equal(relatedLine({ issues: [], epic: null, siblings: [], unread: [], sameFiles: [{ pr: 302, files: ['a', 'b', 'c', 'd'] }] }), 'Related: same files as `#302` (`a`, `b` and 2 more).')
+  // Ledger: waiting rows group under their epic with the epic's other open PRs.
+  const cm = { 201: [c('github-actions[bot]', 'Question for owner: which?', 3)], 202: [c('github-actions[bot]', 'Question for owner: and this?', 2)] }
+  const lw = ledger({ items: its, openPrs: ps, comments: cm, checks: { s301: green }, files })
+  assert.deepEqual(lw.waiting.map((w) => [w.number, w.epic, w.sameEpic]), [[201, 200, [302, 303]], [202, 200, [301, 303]]])
+  const md = renderLedger(lw, [], 'https://github.com/o/r', new Date(now))
+  assert.match(md, /## Waiting on you \(2\)\n\*\*Epic \[#200\]\(https:\/\/github\.com\/o\/r\/issues\/200\) Ledger epic\*\* \(2 waiting\)\n- \[#201\]/)
+  assert.match(md, /Unlocks 1: \[#301\][^\n]*\n {2}Same epic, open PRs: \[#302\]\([^)]*\) \([^)]*\), \[#303\]/)
+}
+// Two-way (#783): an issue row shows each open PR's status; a PR's note quotes the open questions on its related issues; an answered one clears.
+{
+  const its = [issue(200, 'Ledger epic', 20), { ...issue(201, 'First piece', 9), body: 'Part of #200' }]
+  const ps = [pr(301, { head: { ref: 'auto/201-a', sha: 's301' } })]
+  const cm = { 201: [c('github-actions[bot]', 'Question for owner: keep the old order?', 3)] }
+  const lw = ledger({ items: its, openPrs: ps, comments: cm, checks: { s301: green } })
+  const e = lw.order.find((x) => x.number === 301)!
+  assert.deepEqual(e.asks, [{ number: 201, text: 'keep the old order?' }], 'the issue question shows on its PR')
+  assert.match(planNotes(lw.order, {}).find((n) => n.pr === 301)!.body, /Open on issues: #201 "keep the old order\?"\./)
+  assert.match(renderLedger(lw, [], 'https://github.com/o/r', new Date(now)), /Unlocks 1: \[#301\]\([^)]*\) \(waiting on you\)/, 'the issue row names the PR status')
+  // The owner answers on another item, naming the issue: the row retires and the PR note no longer carries it.
+  const ans = ledger({ items: its, openPrs: ps, comments: { ...cm, 202: [c('Erriccc', 'Answers #201: yes keep it', 1)] }, checks: { s301: green } })
+  assert.deepEqual(ans.order.find((x) => x.number === 301)!.asks, [], 'an answered question clears from the PR')
+  assert.doesNotMatch(planNotes(ans.order, {}).find((n) => n.pr === 301)!.body, /Open on issues/)
 }
 {
   // A live call's "taken"/"released" marker, posted with the owner's token, is never an owner instruction or objection (#993).
