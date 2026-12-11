@@ -1021,7 +1021,8 @@ else if (isMain) try {
     // sent). One dispatch per PR per pass: a PR the stale pass acts on gets neither.
     const loopAct = act && mergeMode
     const byPr = new Map<number, any>(sf.map((x) => [x.number, x]))
-    const loopPrs = agentPrs.map((p) => ({ number: p.number, agent: true, headSha: p.head?.sha, live: loopAct && liveRun(p), human: loopAct && (!byPr.has(p.number) || !!humanTouch({ commits: byPr.get(p.number)?.commits, runs: byPr.get(p.number)?.runs })),
+    // An unread PR (past the read cap) has commits but no runs, so a person's change would not show: it counts as touched.
+    const loopPrs = agentPrs.map((p) => ({ number: p.number, agent: true, headSha: p.head?.sha, live: loopAct && liveRun(p), human: loopAct && (!byPr.has(p.number) || !!byPr.get(p.number)?.unread || !!humanTouch({ commits: byPr.get(p.number)?.commits, runs: byPr.get(p.number)?.runs })),
       conflict: conflicts.has(p.number) ? true : typeof facts?.get(p.number)?.mergeable === 'boolean' ? false : byPr.get(p.number)?.conflict ?? null }))
     const order = l.order.map((e) => e.number)
     const taken = new Set<number>(s.actions.map((a) => a.pr))
