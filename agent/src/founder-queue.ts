@@ -2,8 +2,8 @@
  * founder-queue.ts (#885): the `needs:founder` queue read aloud at a pause, and the owner's spoken answer posted back.
  *
  * Reads go through the frontend (the GitHub token never lives on this machine), see /api/follow-through/founder.
- * The write is gated here, in code, not by a prompt: an answer is only a draft until the user's NEXT spoken turn
- * is a plain yes; a spoken "go" or "ok do it" alone never posts (#461), and anything else drops the draft.
+ * The write is gated here, in code, not by a prompt: an answer is only a draft until the user's NEXT turn (spoken or typed)
+ * is a plain yes; a "go" or "ok do it" alone never posts (#461), and anything else drops the draft.
  */
 import { redactSecrets } from './content/secret-rules.js'
 import { cleanTurnText } from './content/transcript-sanitizer.js'
@@ -125,6 +125,7 @@ export const getFounderReadBack = (number: number, title: string, text: string):
 // ── answer to comment ───────────────────────────────────────────────────────
 
 /**
+ * (Other yes lists: intent-pass.ts, phone-voice-actions.ts; #854 replaces this phrase list with the intent pass.)
  * A whole short yes: one or more plain yes words ("yeah, sure"), optionally followed by "please" or a post/send ask
  * ("go ahead and post that"). "go", "ok do it" and "go ahead" alone are agreement to start work, not to post (#461).
  */
@@ -159,7 +160,7 @@ export class SpokenYesGate {
 interface Draft { number: number; title: string; text: string; turn: number }
 
 /**
- * Draft, read-back, confirm. `noteUserTurn` is fed every spoken user turn; `confirm` posts only while the user's
+ * Draft, read-back, confirm. `noteUserTurn` is fed every user turn (spoken or typed); `confirm` posts only while the user's
  * latest turn is the very next one after the draft and is a yes. One draft at a time; a new draft replaces it.
  */
 export class FounderAnswers {
