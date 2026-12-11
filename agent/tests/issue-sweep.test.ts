@@ -457,11 +457,15 @@ for (const item of ['wire the API', 'tests', 'agent-review did not run', 'checks
   p = planCi({ ...base, openPrs: [pr()], checks: { [HEAD]: red }, comments: { 40: [bot(p.posts[0].body)] }, failedOn: failed(['typecheck']) })
   assert.deepEqual(p.actions, []); assert.deepEqual(p.posts, [])
   // A green PR: the wrap-up, no retry, no comment; one per head.
-  const wrapBase = { ...base, openPrs: [pr()], checks: { [HEAD]: green }, comments: {}, failedOn: failed([]), titleOf: () => 'Fix x' }
+  const wrapBase = { ...base, wrapUp: true, openPrs: [pr()], checks: { [HEAD]: green }, comments: {}, failedOn: failed([]), titleOf: () => 'Fix x' }
   p = planCi(wrapBase)
   assert.deepEqual([p.actions, p.posts], [[{ action: 'wrapup', pr: 40, sha: HEAD, attempt: 1 }], []], 'a green PR gets its wrap-up')
   p = planCi({ ...wrapBase, dispatched: () => [{ display_title: `Wrap-up pr-40 ${HEAD}` }] })
   assert.deepEqual(p.actions, [], 'a head already wrapped up gets none')
+  p = planCi({ ...wrapBase, dispatchedAll: () => [{ display_title: `Wrap-up pr-40 ${HEAD}` }] })
+  assert.deepEqual(p.actions, [], 'a wrap-up title past the newest dispatch page still counts')
+  p = planCi({ ...wrapBase, wrapUp: false })
+  assert.deepEqual(p.actions, [], 'no wrap-up line until the workflows that handle it are applied (OSBORN_SWEEP_WRAPUP)')
   p = planCi({ ...wrapBase, live: () => [{ display_title: 'Continue pr-40 try 1', event: 'workflow_dispatch' }] })
   assert.deepEqual(p.actions, [], 'a live issue-agent run for the PR holds it back')
   p = planCi({ ...wrapBase, openPrs: [pr({ head: { ref: 'feature/x', sha: HEAD, repo: { full_name: 'o/r' } } })] })

@@ -626,8 +626,10 @@ type CiAction = { action: 'retry' | 'rerun' | 'wrapup'; pr: number; sha: string;
  * Every open same-repo PR the issue agent works on with a red head: one retry (or the stop question, or a rerun of rate-limited jobs).
  * A green head gets its one wrap-up (wrapupDecision; live and titleOf are read only once the cheap checks pass). Comment bodies in posts are written before the dispatch lines.
  */
-export function planCi({ openPrs, checks, comments, dispatched, failedOn, live = () => [], titleOf = () => '', limited = rateLimited, owner = OWNER }: {
+export function planCi({ openPrs, checks, comments, dispatched, failedOn, live = () => [], titleOf = () => '', limited = rateLimited, owner = OWNER, wrapUp = process.env.OSBORN_SWEEP_WRAPUP === 'on', dispatchedAll = dispatched }: {
   openPrs: any[]; checks: Record<string, { checkRuns: any[]; statuses: any[] } | null>; comments: Record<number, any[]>;
+  /** wrapUp: the sweep owns the wrap-up only once the ledger workflow handles `wrapup` lines and agent-ci-retry.yml's wrap-up job is retired (the proposals set OSBORN_SWEEP_WRAPUP=on); until then that job keeps it. dispatchedAll: every dispatch, so a long-green head's wrap-up title is found past the newest page. */
+  wrapUp?: boolean; dispatchedAll?: () => any[]
   dispatched: () => any[]; failedOn: (sha: string, pr: number) => ReturnType<typeof failedChecksOn>; live?: () => any[]; titleOf?: (n: number) => string; limited?: (id: number) => boolean; owner?: string
 }) {
   const actions: CiAction[] = [], posts: { pr: number; body: string }[] = [], log: string[] = []
@@ -639,12 +641,13 @@ export function planCi({ openPrs, checks, comments, dispatched, failedOn, live =
     const prC = own(p.number), issueC = issueNum && issueNum !== p.number ? own(issueNum) : []
     const st = checkStates(h.checkRuns, h.statuses)
     if (!failingChecks(withoutLedgerJobs(st)).length) {
+      if (!wrapUp) continue
       // Green: the wrap-up. The comment-and-checks skips first; the run lists (live runs, dispatches, titles) only once they pass.
       const wrap = (extra: object) => wrapupDecision({ branch: p.head.ref, pr: p.number, issue: issueNum, sha, ...h, prComments: prC, issueComments: issueC, owner, ...extra })
       const first = wrap({})
       if (first.action === 'skip') { if (/wrap-up|run for this PR/.test(first.reason)) log.push(`PR #${p.number}: ${first.reason}`); continue }
       const l = live()
-      const d = wrap({ dispatchedTitles: dispatched().map((r) => r.display_title), liveTitles: l.map((r) => r.display_title),
+      const d = wrap({ dispatchedTitles: dispatchedAll().map((r) => r.display_title), liveTitles: l.map((r) => r.display_title),
         liveEventTitles: l.filter((r) => r.event !== 'workflow_dispatch').map((r) => r.display_title), targetTitles: [p.number, issueNum].filter((n): n is number => !!n).map(titleOf) })
       if (d.action === 'wrapup') actions.push({ action: 'wrapup', pr: p.number, sha, attempt: 1 })
       else log.push(`PR #${p.number}: ${d.reason}`)
@@ -1062,7 +1065,7 @@ else if (isMain) try {
         const eligible = openPrs.filter((p) => !taken.has(p.number) && sameRepo(p) && agentWorked(p.head?.ref, ownerAgents(comments[p.number] ?? [], OWNER).length > 0))
         return planCi({ openPrs: eligible, comments, owner: OWNER,
           checks: Object.fromEntries(eligible.map((p) => [p.head?.sha, rawChecks[p.head?.sha]])),
-          dispatched: lazy(dispatchedPage), failedOn: failedChecksOn, live: lazy(liveAgentRuns), titleOf: (n) => ghOne(`repos/${REPO}/issues/${n}`).title })
+          dispatched: lazy(dispatchedPage), dispatchedAll: lazy(dispatchedRuns), failedOn: failedChecksOn, live: lazy(liveAgentRuns), titleOf: (n) => ghOne(`repos/${REPO}/issues/${n}`).title })
       } catch (e) { console.log(`CI retry pass skipped: ${String((e as Error)?.message).split('\n')[0].slice(0, 160)}`); return null }
     }
     // The marker comments go first: a dispatch is never unrecorded, and a refused comment dispatches nothing for that PR.

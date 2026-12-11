@@ -105,6 +105,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPO: ${{ github.repository }}
           OWNER: Erriccc
+          # #1009: the sweep owns the wrap-up once this file and the agent-ci-retry.yml stub are applied together.
+          OSBORN_SWEEP_WRAPUP: 'on'
           OSBORN_STALE_NOW: ${{ github.event_name == 'workflow_dispatch' && 'on' || '' }}
           ACT: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '--act' || '' }}
         run: |

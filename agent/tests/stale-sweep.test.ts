@@ -274,7 +274,10 @@ for (const s of selects) {
   assert.ok(s.includes('(.headRefName | startswith(\\"auto/${ISSUE_NUMBER}-\\")) and .number != ${PR_NUMBER:-0} end'), 'a rework picks the new auto/<issue>- PR, never the old one')
 }
 assert.equal(agentYml.match(/^ {10}MODE: \$\{\{ inputs\.mode \}\}$/gm)?.length, 4, 'target, before, fallback-dispatch and ci-dispatch read the dispatch mode')
-// #1009: the applied workflow (not only a pending proposal) has a case for every action planCi emits, or its `*)` branch fails the job.
-// (a pending proposal stands in until /apply-workflows moves it in; the sweep and both workflows are applied together)
-for (const a of ['retry', 'rerun', 'wrapup']) assert.match(yml, new RegExp('^ +' + a + '\\)', 'm'), 'backlog-ledger.yml handles ' + a)
+// #1009: the applied workflow has a case for every action planCi emits by default, or its `*)` branch fails the job; `wrapup` is emitted only
+// where OSBORN_SWEEP_WRAPUP=on, so whichever file sets it (the proposal until /apply-workflows) must handle it.
+const applied = readFileSync(new URL('../../.github/workflows/backlog-ledger.yml', import.meta.url), 'utf8')
+for (const a of ['retry', 'rerun']) assert.match(applied, new RegExp('^ +' + a + '\\)', 'm'), 'the applied backlog-ledger.yml handles ' + a)
+for (const f of [applied, yml]) if (/OSBORN_SWEEP_WRAPUP/.test(f)) assert.match(f, /^ +wrapup\)/m, 'a workflow that turns the sweep wrap-up on handles it')
+if (existsSync(proposal)) assert.match(yml, /OSBORN_SWEEP_WRAPUP: 'on'/, 'the proposal turns the sweep wrap-up on')
 console.log('stale-sweep ok')

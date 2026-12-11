@@ -88,11 +88,14 @@ assert.equal(wrap({ branch: 'feature/x', issue: null, prComments: [gc('someone',
 
 // The retained wrap-up job (agent-ci-retry.yml): runs only on a pass (not from main, except agent-review), one decision at a time
 // per branch, decides from the default branch's code with the repo token, and only a last output line "wrapup" dispatches.
+// Once /apply-workflows retires the job (a stub) the sweep owns the wrap-up and the job text is gone.
 const wfText = readFileSync(new URL('../../.github/workflows/agent-ci-retry.yml', import.meta.url), 'utf8')
-assert.match(wfText, /conclusion == 'success' &&\s+\(github\.event\.workflow_run\.name == 'agent-review' \|\| github\.event\.workflow_run\.head_branch != 'main'\)/)
-assert.match(wfText, /group: agent-ci-retry-wrapup-\$\{\{ github\.event\.workflow_run\.name == 'agent-review' && github\.event\.workflow_run\.display_title \|\| github\.event\.workflow_run\.head_branch \}\}/)
-assert.match(wfText, /ref: \$\{\{ github\.event\.repository\.default_branch \}\}\n\s+persist-credentials: false/)
-assert.match(wfText, /GH_TOKEN: \$\{\{ secrets\.GITHUB_TOKEN \}\}/)
-assert.match(wfText, /if \[ "\$\(tail -n 1 <<< "\$out"\)" = wrapup \]/)
+if (/wrapup/.test(wfText)) {
+  assert.match(wfText, /conclusion == 'success' &&\s+\(github\.event\.workflow_run\.name == 'agent-review' \|\| github\.event\.workflow_run\.head_branch != 'main'\)/)
+  assert.match(wfText, /group: agent-ci-retry-wrapup-\$\{\{ github\.event\.workflow_run\.name == 'agent-review' && github\.event\.workflow_run\.display_title \|\| github\.event\.workflow_run\.head_branch \}\}/)
+  assert.match(wfText, /ref: \$\{\{ github\.event\.repository\.default_branch \}\}\n\s+persist-credentials: false/)
+  assert.match(wfText, /GH_TOKEN: \$\{\{ secrets\.GITHUB_TOKEN \}\}/)
+  assert.match(wfText, /if \[ "\$\(tail -n 1 <<< "\$out"\)" = wrapup \]/)
+}
 
 console.log('agent-ci-retry-decide ok')
