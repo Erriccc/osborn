@@ -3017,6 +3017,8 @@ async function main() {
   }
   const REATTACH_GRACE_MS = Number(process.env.OSBORN_REATTACH_GRACE_MS || 150_000)  // 2.5 min reconnect window (user: 2–3 min)
   const WARM_HARD_CEILING_MS = Number(process.env.OSBORN_WARM_CEILING_MS || 420_000) // 7 min absolute backstop
+  // Time-boxed session (#1046): declared here so every early assignment sees it.
+  let timeBox: TimeBox | null = null
   let warmLLM: ReturnType<typeof createClaudeLLM> | null = null
   let warmSessionId: string | null = null
   let warmExpiry = 0
@@ -8927,7 +8929,6 @@ async function main() {
   }
 
   // Time-boxed session (#1046): "time box this session to 20 minutes"; one budget, dropped when the session ends or switches.
-  let timeBox: TimeBox | null = null
   function takeTimeBoxCommand(text: string): boolean {
     const cmd = matchTimeBoxCommand(text, !!timeBox)
     if (!cmd) return false

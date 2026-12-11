@@ -54,5 +54,5 @@ export const sayRemaining = (b: TimeBox, now: number): string => {
 }
 
 export const sayTimeBoxSet = (minutes: number): string =>
-  `Okay, ${minutes} minutes. at about five minutes left I will tell you to wrap up, and at the first pause once time is up I will commit, send the work up and open a draft pull request for anything unfinished, while you are still here.`
+  `Okay, ${minutes} minutes. At about five minutes left I will tell you to wrap up, and at the first pause once time is up I will commit, send the work up and open a draft pull request for anything unfinished, while you are still here.`
 export const sayTimeBoxCleared = 'Time box cleared.'
