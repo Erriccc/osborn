@@ -6,8 +6,9 @@ import { usePathname } from 'next/navigation'
 import { scrubLocation, scrubReferrer } from '@/lib/ga-scrub'
 import { SITE_NAME } from '@/lib/document-title'
 
-// GA4 (#1044): gtag.js only, no GTM container. The config (and with it each
-// page_view) is sent from the effect below on every pathname change, with
+// GA4 (#1044): gtag.js only, no GTM container. An explicit page_view event (the
+// config's automatic one is off, #1049) is sent from the effect below on every
+// pathname change, with
 // page_location/page_referrer/page_title scrubbed (lib/ga-scrub.ts) and also
 // 'set' first so every later automatic event (scroll, user_engagement, ...) uses
 // them instead of the live URL (?session=) and document.title (session title):
@@ -66,11 +67,16 @@ export default function GoogleAnalytics() {
     lastLocation = pageLocation
     const page = { page_location: pageLocation, page_referrer: pageReferrer, page_title: SITE_NAME }
     window.gtag('set', page)
+    // send_page_view:false because gtag.js builds the automatic page_view from the
+    // live location/document.title/document.referrer, ignoring the scrubbed values
+    // (#1049); the explicit event below carries them.
     window.gtag('config', id, {
       ...page,
+      send_page_view: false,
       allow_google_signals: false,
       allow_ad_personalization_signals: false,
     })
+    window.gtag('event', 'page_view', page)
   }, [id, valid, pathname])
 
   if (!load) return null
