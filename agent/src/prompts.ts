@@ -1929,6 +1929,22 @@ export function getNoiseCancelNote(on: boolean): string {
     : '[SYSTEM note — the user disabled noise-cancellation mode: the room is back to a normal one-on-one voice conversation. Exit meeting-mode behavior and resume normal conversational responses. Do not read this note aloud.]'
 }
 
+/** Heard once when 5 minutes of the user's time box remain; a [SYSTEM prefix so it never steers a live turn (#1046). */
+export function getTimeBoxWarningNote(minutes: number, minLeft: number): string {
+  return `[SYSTEM note — the user's ${minutes}-minute session has about ${Math.max(1, minLeft)} minutes left. Tell them in one short sentence. Start no new large work and run at most one more review round; finish or park what is in flight. Do not read this note aloud.]`
+}
+
+/** Heard once when the time box ends (#1046): the hand-off sweep goes through the normal approval and privacy gates. */
+export function getTimeBoxExpiryNote(minutes: number): string {
+  return [
+    `[SYSTEM note — the user's ${minutes}-minute session time is up and they may leave. Start no new work. Hand-off sweep, for everything in flight:`,
+    '1. Commit what is uncommitted on a branch and push it through the normal gates (approval mode, project privacy); open a draft PR if none exists. Never merge.',
+    '2. Work that cannot finish: write its next step as a "Left off at:" line.',
+    '3. Say what was done and each next step, in two or three short sentences.',
+    'Do not read this note aloud.]',
+  ].join('\n')
+}
+
 /** What the hub hears when a dispatched spoke goes idle (summary bounded; the spoke's session holds the rest). */
 export function getSpokeReport(r: { project: string; sessionId: string; status: 'done' | 'failed' | 'stopped' | 'timed_out'; summary: string; thread?: string; offer?: { project: string; instruction: string } }): string {
   const summary = r.summary.trim().slice(0, 1500) || '(the spoke gave no final message)'

@@ -1,12 +1,12 @@
 /**
  * time-box.ts — a session with a time budget (#1046). Pure: matching the spoken command, the clock phases and the
- * notes the hub hears. index.ts owns the timer and the one `time_box` state; the hand-off itself is the hub's own
- * work (commit, push through the approval mode and project privacy gates, draft PRs, cloud `/agent` runs, ledger).
+ * lines said back. The notes the hub hears are in prompts.ts. index.ts owns the one budget and its tick; the hand-off
+ * itself is the hub's own work (commit, push through the approval mode and project privacy gates, draft PRs).
  */
 import { normalizeUtterance } from './phone-voice-actions.js'
 
-export const TIME_BOX_CHOICES = [10, 20, 30, 40] as const
-export const TIME_BOX_WARN_MS = 5 * 60_000
+const TIME_BOX_CHOICES = [10, 20, 30, 40] as const
+const TIME_BOX_WARN_MS = 5 * 60_000
 
 export type TimeBox = { minutes: number; startedAt: number; warned: boolean; expired: boolean }
 export type TimeBoxCommand = { kind: 'set'; minutes: number } | { kind: 'cancel' } | { kind: 'ask' }
@@ -26,8 +26,8 @@ const SET = new RegExp(
 const CANCEL = /^(?:cancel|clear|remove|stop|turn off|end) (?:the |this )?(?:time ?box|session timer|timer)$/
 const ASK = /^(?:how much time|how long) (?:is |do we have |do i have )?(?:left|remaining)(?: in (?:the|this) session)?$/
 
-/** The command in an utterance, or null (an ordinary turn). Only whole, short commands match. */
-export function matchTimeBoxCommand(text: string): TimeBoxCommand | null {
+/** The command in an utterance, or null (an ordinary turn). Only whole, short commands match; `ask` and `cancel` only while a box is set, so "stop the timer" in a build conversation goes to the model. */
+export function matchTimeBoxCommand(text: string, active = true): TimeBoxCommand | null {
   const s = normalizeUtterance(text)
   if (!s || s.split(' ').length > 10) return null
   const m = SET.exec(s)
@@ -36,6 +36,7 @@ export function matchTimeBoxCommand(text: string): TimeBoxCommand | null {
     const minutes = raw ? (WORDS[raw] ?? Number(raw)) : NaN
     return validMinutes(minutes) ? { kind: 'set', minutes } : null
   }
+  if (!active) return null
   if (CANCEL.test(s)) return { kind: 'cancel' }
   if (ASK.test(s)) return { kind: 'ask' }
   return null
@@ -52,33 +53,11 @@ export function nextPhase(b: TimeBox, now: number): 'none' | 'warn' | 'expire' {
   return left <= TIME_BOX_WARN_MS && !b.warned && !b.expired ? 'warn' : 'none'
 }
 
-/** Review rounds the work can still afford: none inside the last 5 minutes, one inside 10, else two. */
-export function reviewRoundsLeft(b: TimeBox | null, now: number): number {
-  if (!b) return Infinity
-  const left = remainingMs(b, now)
-  return left <= TIME_BOX_WARN_MS ? 0 : left <= 2 * TIME_BOX_WARN_MS ? 1 : 2
-}
-
-export const sayRemaining = (b: TimeBox | null, now: number): string => {
-  if (!b) return 'No time budget is set for this session.'
+export const sayRemaining = (b: TimeBox, now: number): string => {
   const min = Math.ceil(remainingMs(b, now) / 60_000)
   return min <= 0 ? 'The time is up.' : `${min} minute${min === 1 ? '' : 's'} left of your ${b.minutes}.`
 }
 
-const SWEEP = [
-  'Hand-off sweep, for everything in flight:',
-  '1. Commit what is uncommitted on a branch and push it through the normal gates (approval mode, project privacy); open a draft PR if none exists. Never merge a PR that is not green.',
-  '2. Work that cannot finish: queue a cloud run (an owner `/agent` comment on its issue or PR), or write its next step as a "Left off at:" line.',
-  '3. Say what was done, what was queued and each next step, in two or three short sentences; the ledger gets the same summary.',
-].join('\n')
-
-/** Heard once when 5 minutes remain; a [SYSTEM prefix so it never steers a live turn. */
-export function getTimeBoxWarningNote(b: TimeBox, now: number): string {
-  const min = Math.max(1, Math.ceil(remainingMs(b, now) / 60_000))
-  return `[SYSTEM note — the user's ${b.minutes}-minute session has about ${min} minutes left. Tell them in one short sentence. Start no new large work and run no more review rounds than one; finish or park what is in flight. Do not read this note aloud.]`
-}
-
-/** Heard once at expiry. */
-export function getTimeBoxExpiryNote(b: TimeBox): string {
-  return `[SYSTEM note — the user's ${b.minutes}-minute session time is up and they may leave. Start no new work. ${SWEEP} Do not read this note aloud.]`
-}
+export const sayTimeBoxSet = (minutes: number): string =>
+  `Okay, ${minutes} minutes. I will warn you at five minutes left and hand off anything unfinished at the end.`
+export const sayTimeBoxCleared = 'Time box cleared.'

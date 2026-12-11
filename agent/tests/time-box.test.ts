@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { matchTimeBoxCommand, startTimeBox, nextPhase, remainingMs, reviewRoundsLeft, sayRemaining, validMinutes, getTimeBoxExpiryNote } from '../src/time-box.js'
+import { matchTimeBoxCommand, startTimeBox, nextPhase, remainingMs, sayRemaining, validMinutes } from '../src/time-box.js'
+import { getTimeBoxExpiryNote, getTimeBoxWarningNote } from '../src/prompts.js'
 
 // Commands: whole, short, only the offered lengths.
 assert.deepEqual(matchTimeBoxCommand('Time box this session to 20 minutes'), { kind: 'set', minutes: 20 })
@@ -31,15 +32,15 @@ assert.equal(remainingMs(b, t0 + 99 * 60_000), 0)
 // A late first tick (nothing ran for 7 minutes) still expires, never skips the sweep.
 assert.equal(nextPhase(startTimeBox(10, t0), t0 + 17 * 60_000), 'expire')
 
-// Review loops shrink with the budget.
-const c = startTimeBox(40, t0)
-assert.equal(reviewRoundsLeft(null, t0), Infinity)
-assert.equal(reviewRoundsLeft(c, t0), 2)
-assert.equal(reviewRoundsLeft(c, t0 + 31 * 60_000), 1)
-assert.equal(reviewRoundsLeft(c, t0 + 36 * 60_000), 0)
+// With no box set, ask and cancel are ordinary turns; a set still matches.
+assert.equal(matchTimeBoxCommand('how much time is left', false), null)
+assert.equal(matchTimeBoxCommand('stop the timer', false), null)
+assert.deepEqual(matchTimeBoxCommand('stop the timer', true), { kind: 'cancel' })
+assert.deepEqual(matchTimeBoxCommand('I have twenty minutes', false), { kind: 'set', minutes: 20 })
 
 assert.match(sayRemaining(startTimeBox(20, t0), t0 + 5 * 60_000), /15 minutes left of your 20/)
-assert.match(sayRemaining(null, t0), /No time budget/)
-assert.match(getTimeBoxExpiryNote(b), /^\[SYSTEM note/)
-assert.match(getTimeBoxExpiryNote(b), /Left off at/)
+assert.match(getTimeBoxExpiryNote(10), /^\[SYSTEM note/)
+assert.match(getTimeBoxExpiryNote(10), /Left off at/)
+assert.match(getTimeBoxWarningNote(10, 5), /about 5 minutes left/)
+assert.doesNotMatch(getTimeBoxExpiryNote(10), /\/agent|merge a/)
 console.log('time-box: ok')

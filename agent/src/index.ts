@@ -85,7 +85,7 @@ import { makeOfferer } from './loops-offer.js'
 import { canDemote, decideNextSession, planSwitch, resolveSessionCwd, keepNonConversationItems, recoverySessionId as pickRecoverySessionId, warmParkKey, sessionMessagesDir, createSwitchGuard, scanSlugCwd, connectWorkingDir } from './session-switch.js'
 import { confirmGate, dryRunKey, REWIND_PREVIEW_TTL_MS, type RewindPreviewed } from './rewind-confirm.js'
 import { createSmitheryProxy, destroySmitheryProxy, parseSmitheryUrl, isSmitheryUrl, SmitheryAuthorizationError } from './smithery-proxy.js'
-import { DIRECT_MODE_PROMPT, PHONE_PERMISSION_DENIED, getSpokeReport, getUndeliveredNote, getInterruptedWorkNote, getNoiseCancelNote, getDroppedUnspokenNote, getUnheardGapNote, getOpenPointsNote } from './prompts.js'
+import { DIRECT_MODE_PROMPT, PHONE_PERMISSION_DENIED, getSpokeReport, getUndeliveredNote, getInterruptedWorkNote, getNoiseCancelNote, getDroppedUnspokenNote, getUnheardGapNote, getOpenPointsNote, getTimeBoxWarningNote, getTimeBoxExpiryNote } from './prompts.js'
 import { MCP_CATALOG, readApprovalMode, isProjectMode, projectModeOf, readPublicSince, writeApprovalMode, writeProjectMode, writeCrossProjectRecall, isRepoSlug, type ProjectMode } from './config.js'
 import { launchLibraryOnSessionEnd, launchLibrarySweep, librarySweepHealth, setLibraryLiveSessions, isContentLensEnabled, launchLoopsFlush, flushLastSessionThenExit } from './content/lens-launch.js'
 import { hasContentModelKey } from './content/content-llm.js'
@@ -112,7 +112,7 @@ import { PHONE_CODE_HANGUP_GRACE_MS, PHONE_CODE_TIMEOUT_MS, addCodeDigit, checkP
 import { alwaysScope, answerPending, answerPendingWithoutId, approvalModeAnnouncement, approvalModeLabel, autoApproval, describePermission, isAlwaysAllowed, isApprovalMode, newSessionAllows, phoneApprovalPrompt, speakablePermission, type ApprovalMode, type PermissionAnswer } from './approval-policy.js'
 import { filingOffer, filingRepo, projectRepo, sweepDue } from './loops-flush.js'
 import { filerApiKey, filerDailyCap } from './issue-filer.js'
-import { matchTimeBoxCommand, validMinutes, startTimeBox, nextPhase, sayRemaining, remainingMs, getTimeBoxWarningNote, getTimeBoxExpiryNote, type TimeBox } from './time-box.js'
+import { matchTimeBoxCommand, startTimeBox, nextPhase, sayRemaining, remainingMs, sayTimeBoxSet, sayTimeBoxCleared, type TimeBox } from './time-box.js'
 import { matchFilingCommand, planFiling, filingAnswer, sayFilingChanged, noRepoNotice, type FilingPending } from './filing-voice.js'
 import { isFilingQuestion, sayFiling, matchVoiceAction, phoneMayChangeMode, promptHeard, sayBlocked, sayModeChanged, sayOutputs, saySessions, sayStatus, saySwitchOutcome, type SessionChoice, type VoiceAction } from './phone-voice-actions.js'
 import { readVolumeSyncStatus } from './volume-sync-status.js'
@@ -3316,6 +3316,7 @@ async function main() {
    */
   function killCurrentLLM(reason: string): void {
     if (!currentLLM) return
+    timeBox = null
     try {
       const llm = currentLLM as any
       cancelPushOf(llm)
@@ -3698,7 +3699,7 @@ async function main() {
       currentLLM.chat({ chatCtx: ctx })
     } catch (err) { console.warn(`⚠️ Open-points surfacing failed: ${(err as Error).message}`) }
   }
-  setInterval(() => { surfaceUndelivered(); surfaceUnheard(); surfaceOpenPoints(); tellNoRepoOnce() }, 15_000).unref()
+  setInterval(() => { surfaceUndelivered(); surfaceUnheard(); surfaceOpenPoints(); tellNoRepoOnce(); tickTimeBox() }, 15_000).unref()
 
   // The hub's `dispatch` tool (dispatch.ts, dispatch-tool.ts): an in-process MCP tool, so a call is structured
   // input that the permission dialog describes as it will run. Not in allowedTools, so canUseTool and the
@@ -5384,6 +5385,7 @@ async function main() {
     // Replies go to the room, or through the caller's `reply` (a call's voice switch reads them back).
     const sendToFrontend = reply ?? publishToRoom
     if (!currentLLM) return
+    timeBox = null
     // Single-flight: only the teardown/arm/notify section holds the guard; the
     // spoken acknowledgment runs after it is released (a say() that never
     // resolves must not wedge every later switch).
@@ -8111,11 +8113,6 @@ async function main() {
         const parks = KEEP_WARM && !activeMeetingBotId && !!warmParkKey(currentLLM as any)
         await sendToFrontend({ type: 'busy_state', idle: ((busy?.idle ?? true) || !!busy?.permissionPending) && !demotedBusy(), capMin: parks ? IDLE_EXIT_GRACE_MS / 60000 : 0, phone: isWatchBridgeEnabled() }, opts.sender)
       }
-      else if (data.type === 'set_time_box') {
-        // The app's session-length pick (#1046): 10, 20, 30 or 40 minutes, or null to clear.
-        const minutes = validMinutes(data.minutes)
-        if (minutes || data.minutes === null) setTimeBox(minutes)
-      }
       else if (data.type === 'keep_working') {
         keepWorkingRequested = true
         console.log('🏃 [KEEP-WORKING] requested — the next hang-up keeps the agent working')
@@ -8926,33 +8923,30 @@ async function main() {
     } catch {}
   }
 
-  // Time-boxed session (#1046): "time box this session to 20 minutes" or the app's set_time_box; one budget per process.
+  // Time-boxed session (#1046): "time box this session to 20 minutes"; one budget, dropped when the session ends or switches.
   let timeBox: TimeBox | null = null
-  function setTimeBox(minutes: number | null): void {
-    timeBox = minutes ? startTimeBox(minutes, Date.now()) : null
-    void sendToFrontend({ type: 'time_box', minutes, startedAt: timeBox?.startedAt ?? null })
-  }
   function takeTimeBoxCommand(text: string): boolean {
-    const cmd = matchTimeBoxCommand(text)
+    const cmd = matchTimeBoxCommand(text, !!timeBox)
     if (!cmd) return false
     const say = (line: string) => void (currentSession as any)?.say?.(line)
-    if (cmd.kind === 'ask') say(sayRemaining(timeBox, Date.now()))
-    else if (cmd.kind === 'cancel') { setTimeBox(null); say('Time box cleared.') }
-    else { setTimeBox(cmd.minutes); say(`Okay, ${cmd.minutes} minutes. I will warn you at five minutes left and hand off anything unfinished at the end.`) }
+    if (cmd.kind === 'ask') say(sayRemaining(timeBox!, Date.now()))
+    else if (cmd.kind === 'cancel') { timeBox = null; say(sayTimeBoxCleared) }
+    else { timeBox = startTimeBox(cmd.minutes, Date.now()); say(sayTimeBoxSet(cmd.minutes)) }
     return true
   }
-  setInterval(() => {
-    try {
-      const b = timeBox
-      if (!b || !currentLLM) return
-      const now = Date.now()
-      const phase = nextPhase(b, now)
-      if (phase === 'none') return
-      if (phase === 'warn') { b.warned = true; (currentLLM as any).sendPrompt?.(getTimeBoxWarningNote(b, now)) }
-      else { b.expired = true; (currentLLM as any).sendPrompt?.(getTimeBoxExpiryNote(b)) }
-      void sendToFrontend({ type: 'time_box', minutes: b.minutes, startedAt: b.startedAt, remainingMs: remainingMs(b, now), phase })
-    } catch (err) { console.warn(`⚠️ Time box tick failed: ${(err as Error).message}`) }
-  }, 15_000).unref()
+  /** Warn once at 5 minutes left and sweep once at expiry, as a note to the hub at a quiet pause; a phase counts as sent only after the note went. */
+  function tickTimeBox(): void {
+    const b = timeBox
+    if (!b || !currentLLM || !hubIdle()) return
+    const now = Date.now()
+    const phase = nextPhase(b, now)
+    if (phase === 'none') return
+    const ctx = new llm.ChatContext()
+    ctx.addMessage({ role: 'user', content: phase === 'warn' ? getTimeBoxWarningNote(b.minutes, Math.ceil(remainingMs(b, now) / 60_000)) : getTimeBoxExpiryNote(b.minutes) })
+    currentLLM.chat({ chatCtx: ctx })
+    if (phase === 'warn') b.warned = true
+    else b.expired = true
+  }
 
   /** Spoken commands handled before the model turn: the phone actions, then "shh" (#587, any room; the gate's 'state' event tells the frontend). */
   function takeVoiceCommand(text: string): boolean {

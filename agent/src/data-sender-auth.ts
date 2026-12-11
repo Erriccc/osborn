@@ -88,7 +88,6 @@ export const CONTROL_MESSAGE_TYPES: ReadonlySet<string> = new Set([
   // Changes whether this project files to GitHub (#688).
   'set_project_mode',
   // Starts a countdown that ends in a hand-off sweep (#1046).
-  'set_time_box',
 ])
 
 /** Read-only queries any participant may send. Everything else is gated. */
