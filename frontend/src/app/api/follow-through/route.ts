@@ -40,10 +40,17 @@ export async function POST(request: Request) {
   if (token.length < 16) return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
   const raw = await request.text()
   if (raw.length > MAX_BODY) return NextResponse.json({ error: 'body too large' }, { status: 413 })
-  let body: { projectId?: unknown; items?: unknown } = {}
+  let body: { projectId?: unknown; repo?: unknown; items?: unknown } = {}
   try { body = JSON.parse(raw) } catch {}
   const { projectId, items } = body
-  if (!validProjectId(projectId) || !Array.isArray(items) || items.length === 0 || items.length > MAX_ITEMS) {
+  if (!Array.isArray(items) || items.length === 0 || items.length > MAX_ITEMS) {
+    return NextResponse.json({ error: 'invalid request' }, { status: 400 })
+  }
+  // An Osborn capture (#583) goes to Osborn's own fixed repo and never reads a project id (an older agent sends none).
+  const captureOnly = items.every((it) => (it as { kind?: unknown } | null)?.kind === 'osborn_report')
+  if (!captureOnly && !validProjectId(projectId)) {
+    // An agent from before project links sends `{repo, items}`: say what to do instead of a bare 400.
+    if (typeof body.repo === 'string') return NextResponse.json({ error: 'needs link' }, { status: 409 })
     return NextResponse.json({ error: 'invalid request' }, { status: 400 })
   }
   const started = Date.now() // the budget covers the account and repo checks and the classifier too
@@ -52,12 +59,11 @@ export async function POST(request: Request) {
   const { userId } = account
   const admin = serviceClient()
   if (!admin) return NextResponse.json({ error: 'not configured' }, { status: 503 })
-  // An Osborn capture (#583) goes to Osborn's own fixed repo, never a project's link and never a repo the caller names.
-  const captureOnly = items.every((it) => (it as { kind?: unknown } | null)?.kind === 'osborn_report')
-  const repo = captureOnly ? REPO : await linkedRepo(admin, userId, projectId)
+  // A capture never uses a project's link or a repo the caller names.
+  const repo = captureOnly ? REPO : await linkedRepo(admin, userId, projectId as string)
   if (repo === null) return NextResponse.json({ error: 'unavailable' }, { status: 503 })
   if (!repo) return NextResponse.json({ error: 'needs link' }, { status: 409 })
-  const access = await authorizeRepo(repo)
+  const access = await authorizeRepo(repo, { needIssues: true })
   if ('refusal' in access) return access.refusal
   const { repoPrivate } = access
 

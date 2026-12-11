@@ -27,7 +27,7 @@ export async function POST(request: Request) {
   const repo = await linkedRepo(admin, account.userId, projectId)
   if (repo === null) return NextResponse.json({ error: 'unavailable' }, { status: 503 })
   if (!repo) return NextResponse.json({ error: 'needs link' }, { status: 409 })
-  const access = await authorizeRepo(repo)
+  const access = await authorizeRepo(repo, { needIssues: true })
   if ('refusal' in access) return access.refusal
   const issues = await listKnownIssues(repo)
   if (!issues) return NextResponse.json({ error: 'github unavailable' }, { status: 503 })

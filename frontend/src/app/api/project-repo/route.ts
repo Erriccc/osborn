@@ -63,7 +63,7 @@ export async function POST(request: Request) {
   if (action === 'confirm') {
     const repo = body.repo as string
     if (current && current.toLowerCase() === repo.toLowerCase()) return json({ linked: true, repo: current })
-    const access = await authorizeRepo(repo)
+    const access = await authorizeRepo(repo, { needIssues: true })
     if ('refusal' in access) return access.refusal
     if (current) return (await replaceLink(admin, userId, projectId, repo)) ? json({ linked: true, repo, relinked: true }) : json({ error: 'unavailable' }, 503)
     const r = await insertLink(admin, userId, projectId, repo)

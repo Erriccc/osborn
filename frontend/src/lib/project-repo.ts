@@ -20,8 +20,8 @@ const norm = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]/g, '')
 
 /**
  * Which pushable repos to offer for a project, best first, at most 5: the repo equal to a valid `originRepo`
- * (a suggestion only), then repos whose name equals the project name, then those whose name contains it
- * (case-insensitive, punctuation ignored). Anything else is not offered.
+ * (a suggestion only), then repos whose name equals the project name
+ * (case-insensitive, punctuation ignored); nothing else is offered.
  */
 export function rankCandidates(repos: PushableRepo[], name?: string, originRepo?: string): RepoCandidate[] {
   const out: RepoCandidate[] = []

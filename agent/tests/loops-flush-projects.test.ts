@@ -96,37 +96,20 @@ await t('OSBORN_FOLLOW_THROUGH_DEFAULT_REPO is gone: set in the environment it c
   assert.equal((await import('../src/loops-flush.js') as any).filingRepo, undefined, 'filingRepo (the default-repo resolver) is removed')
 })
 
-await t('a room item (own projectId) goes to its own project; the local project that is unlinked stays open', async () => {
-  linkedRepos[P_ROOM] = 'acme/room'; delete linkedRepos[P_LOCAL]
-  ask('s4', 'local unlinked ask'); ask('s4', 'room ask here', { projectId: P_ROOM }); sent = []
+await t('a record stamped with another project id still files under the folder project', async () => {
+  linkedRepos[P_LOCAL] = 'acme/local'; delete linkedRepos[P_ROOM]
+  ask('s4', 'plain ask'); ask('s4', 'stamped old ask', { projectId: 'dir:0000000000000000' }); sent = []
   const r: any = await flushSession('s4', cwd, deps())
-  const byProject = Object.fromEntries(sent.map((s) => [s.body.projectId, s.body.items.map((i: any) => i.text)]))
-  assert.deepEqual(byProject[P_ROOM], ['room ask here'])
-  assert.deepEqual(byProject[P_LOCAL], ['local unlinked ask'])
-  assert.equal(r.filed, 1, 'the room item was filed')
-  assert.deepEqual(r.needsLink, [P_LOCAL])
-  const open = L.fileableLoops(L.readLoopRecords('s4', cwd)).map((i: any) => i.text)
-  assert.deepEqual(open, ['local unlinked ask'])
+  assert.equal(r.filed, 2)
+  assert.deepEqual([...new Set(sent.map((s) => s.body.projectId))], [P_LOCAL])
 })
 
-await t('two linked projects in one flush each go to their own batch', async () => {
-  linkedRepos[P_LOCAL] = 'acme/local'; linkedRepos[P_ROOM] = 'acme/room'; linkedRepos[P_OTHER] = 'acme/other'
-  ask('s5', 'a local one'); ask('s5', 'a room one', { projectId: P_ROOM }); ask('s5', 'an other one', { projectId: P_OTHER }); sent = []
-  const r: any = await flushSession('s5', cwd, deps())
-  assert.equal(r.filed, 3)
-  assert.equal(sent.length, 3)
-  for (const s of sent) assert.equal(s.body.items.length, 1)
-  assert.deepEqual(sent.map((s) => s.body.projectId).sort(), [P_LOCAL, P_OTHER, P_ROOM].sort())
-})
-
-await t('batches are capped per project, not across them', async () => {
-  linkedRepos[P_LOCAL] = 'acme/local'; linkedRepos[P_ROOM] = 'acme/room'
+await t('a batch is capped at 10 items', async () => {
+  linkedRepos[P_LOCAL] = 'acme/local'
   for (let n = 0; n < 12; n++) ask('s6', `bulk local ${n}`)
-  for (let n = 0; n < 12; n++) ask('s6', `bulk room ${n}`, { projectId: P_ROOM })
   sent = []
   await flushSession('s6', cwd, deps())
   for (const s of sent) assert.ok(s.body.items.length <= 10, `batch ${s.body.items.length}`)
-  assert.ok(sent.length >= 2)
 })
 
 await t('held ids reach the flush result and become held records (why + projectId); they are not re-sent', async () => {
@@ -149,6 +132,7 @@ await t('held ids reach the flush result and become held records (why + projectI
   assert.equal(rec.id, r.held[0].id)
   assert.equal(rec.why, 'security')
   assert.equal(rec.projectId, P_LOCAL)
+  assert.equal(rec.repo, 'acme/local')
   assert.ok(openIds('s7').includes(r.held[0].id), 'held item stays an open local item')
   // second flush: the held item is not sent again
   sent = []
@@ -156,17 +140,16 @@ await t('held ids reach the flush result and become held records (why + projectI
   assert.ok(!sent.some((s) => s.body.items.some((i: any) => /admin page/.test(i.text))), 'held item re-sent')
 })
 
-await t('a held item in one project does not stop the same text in another project', async () => {
-  linkedRepos[P_LOCAL] = 'acme/local'; linkedRepos[P_ROOM] = 'acme/room'
-  heldKeys.clear()
-  const text = 'shared wording ask'
-  const text2 = 'different wording for the room ask'
-  ask('s8', text); ask('s8', text2, { projectId: P_ROOM })
-  L.appendLoopRecord('s8', cwd, { kind: 'held', id: L.loopIds.ask(text), repo: undefined, why: 'public', projectId: P_LOCAL } as any)
+await t('a hold names its repo and stops counting once the project is relinked elsewhere', async () => {
+  linkedRepos[P_LOCAL] = 'acme/local'; heldKeys.clear()
+  const text = 'relink wording ask'
+  ask('s8', text)
+  L.appendLoopRecord('s8', cwd, { kind: 'held', id: L.loopIds.ask(text), repo: 'acme/old-public', why: 'public' } as any)
   sent = []
-  await flushSession('s8', cwd, deps())
-  assert.ok(sent.some((s) => s.body.projectId === P_ROOM), 'the other project still files')
-  assert.ok(!sent.some((s) => s.body.projectId === P_LOCAL), 'the held project does not re-send')
+  await flushSession('s8', cwd, deps({ linkedRepo: async () => 'acme/old-public' }))
+  assert.equal(sent.length, 0, 'still linked to the repo that held it: not re-sent')
+  await flushSession('s8', cwd, deps({ linkedRepo: async () => 'acme/new-private' }))
+  assert.ok(sent.some((s) => s.body.items.some((i: any) => i.text === text)), 'relinked: sent again')
 })
 
 await t('service failure: status error, items stay open', async () => {

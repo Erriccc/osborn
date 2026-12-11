@@ -23,13 +23,14 @@ export async function authorizeAccount(token: string): Promise<{ userId: string 
 }
 
 /**
- * Whether issues may be filed into `repo`: the server's GitHub token must push to it and it must have issues on
+ * Whether `repo` may be written to: the server's GitHub token must push to it and, with `needIssues` (callers that
+ * file issues; the research PR and founder routes do not), it must have issues on
  * (a repo it cannot read counts as no access and public). Returns its visibility, or the refusal to send.
  */
-export async function authorizeRepo(repo: string): Promise<{ repoPrivate: boolean } | Refusal> {
+export async function authorizeRepo(repo: string, opts: { needIssues?: boolean } = {}): Promise<{ repoPrivate: boolean } | Refusal> {
   if (!validRepo(repo)) return refuse('repo not allowed', 403)
   if (!githubConfigured()) return refuse('not configured', 503)
   const access = await repoAccess(repo)
-  if (!access.canPush || !access.hasIssues) return refuse('repo not allowed', 403)
+  if (!access.canPush || (opts.needIssues && !access.hasIssues)) return refuse('repo not allowed', 403)
   return { repoPrivate: access.isPrivate }
 }

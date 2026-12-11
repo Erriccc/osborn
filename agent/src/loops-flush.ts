@@ -11,7 +11,7 @@
  */
 import { dirname } from 'node:path'
 import { acquireLock, releaseLock } from './content/lens-paths.js'
-import { fetchKnownIssues, postFollowThrough, NEEDS_LINK_DETAIL, type FollowThroughItem } from './follow-through-client.js'
+import { fetchKnownIssues, postFollowThrough, projectRepoCall, NEEDS_LINK_DETAIL, type FollowThroughItem } from './follow-through-client.js'
 import { addFiledToday, filedToday, filerApiKey, filerDailyCap, runIssueFiler } from './issue-filer.js'
 import {
   FILEABLE_INFERRED_KINDS, LOOPS_LOCK, LOOPS_LOCK_TTL_MS, appendLoopRecord, fileableLoops, getLoopsPath, loopKey, planUpdates, readLoopRecords, repoFromCwd,
@@ -58,6 +58,8 @@ export interface FlushDeps {
   publicSince?: (cwd: string) => string | undefined
   /** Test seam: the issue filer's daily cap (default: OSBORN_ISSUE_FILER_DAILY_CAP, else 30; null = the filer is off, the flush files as before). */
   filerCap?: number | null
+  /** Test seam: the repo the server has linked to a project id (default: asks /api/project-repo status). */
+  linkedRepo?: (projectId: string) => Promise<string | undefined>
   /** Test seam: the issue filer's model call. */
   filer?: typeof runIssueFiler
   now?: number
@@ -86,6 +88,12 @@ export function suggestedRepo(cwd: string, seams: { repoFor?: (cwd: string) => s
 export function filingOffer(cwd: string, seams: { repoFor?: (cwd: string) => string | undefined; linkedRepo?: (cwd: string) => string | undefined; publicSince?: (cwd: string) => string | undefined } = {}): string | undefined {
   if ((seams.linkedRepo ?? readProjectLink)(cwd) || (seams.publicSince ?? readPublicSince)(cwd)) return undefined
   return (seams.repoFor ?? repoFromCwd)(cwd)
+}
+
+/** The project's confirmed repo, or undefined (none, or the server could not say). */
+async function linkedRepoOf(frontendUrl: string, token: string | undefined, projectId: string, fetchFn?: typeof fetch): Promise<string | undefined> {
+  const r = await projectRepoCall(frontendUrl, token, { action: 'status', projectId }, fetchFn)
+  return 'data' in r && typeof r.data.repo === 'string' ? r.data.repo : undefined
 }
 
 type ProjectOutcome = { status: 'done' | 'needs-link' | 'error' | 'capped'; filed: number; repo?: string; detail?: string }
@@ -124,18 +132,25 @@ export async function flushSession(sessionId: string, cwd: string, deps: FlushDe
     const open = fileableLoops(records).filter((i) => i.at >= since)
     const updates = planUpdates(records).filter((i) => i.at >= since)
     if (!open.length && !updates.length) return { status: 'nothing', filed: 0 }
-    // Each item files under its own project (stamped when it was captured); an older record has none and takes the cwd's.
+    // The whole batch files under the session folder's own project: a stamp on a record (an id from before the folder
+    // had an origin, a room's id) must never strand an item on an id that is never offered a link.
     const cwdProject = projectIdFor(cwd)
-    const projectOf = (i: LoopItem) => i.projectId || cwdProject
+    const projectOf = (_i: LoopItem) => cwdProject
     // Once a project has held an item back its repo is known public: inferred items, and any ask it held (a
     // security-sounding one), are not re-sent (they would only be held again). The user's own asks go first so a
     // long tail of inferred items cannot starve them out.
+    // A held record names the repo that held it; after a relink to another repo the old holds no longer count.
+    const heldRecords = records.filter((r) => r.kind === 'held' && r.id)
+    let currentRepo: string | undefined
+    if (heldRecords.some((r) => r.repo)) {
+      const token = deps.syncToken ?? process.env.OSBORN_SYNC_TOKEN
+      currentRepo = await (deps.linkedRepo ?? ((pid: string) => linkedRepoOf(deps.frontendUrl ?? osbornFrontendUrl(), token, pid, deps.fetchFn)))(cwdProject)
+    }
     const heldIn = new Map<string, Set<string>>()
-    for (const r of records) {
-      if (r.kind !== 'held' || !r.id) continue
-      const pid = r.projectId || cwdProject
-      if (!heldIn.has(pid)) heldIn.set(pid, new Set())
-      heldIn.get(pid)!.add(r.id)
+    for (const r of heldRecords) {
+      if (r.repo && currentRepo !== undefined && r.repo !== currentRepo) continue
+      if (!heldIn.has(cwdProject)) heldIn.set(cwdProject, new Set())
+      heldIn.get(cwdProject)!.add(r.id!)
     }
     const byProject = new Map<string, LoopItem[]>()
     for (const i of orderForDispatch(open)) {
@@ -226,7 +241,7 @@ export async function flushSession(sessionId: string, cwd: string, deps: FlushDe
         if (!id) continue
         // Held: security-sounding (never posted anywhere), or a public repo and not the user's own ask. Stays a local item.
         if (r.action === 'held') {
-          appendLoopRecord(sessionId, cwd, { kind: 'held', id, projectId, ...(r.why ? { why: r.why } : {}) })
+          appendLoopRecord(sessionId, cwd, { kind: 'held', id, projectId, ...(results.repo ? { repo: results.repo } : {}), ...(r.why ? { why: r.why } : {}) })
           held.push({ id, ...(r.why ? { why: r.why } : {}) })
         }
         if (!r.url || (r.action !== 'created' && r.action !== 'skipped')) continue
