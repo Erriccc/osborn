@@ -36,7 +36,9 @@ const clean = (t: unknown, max: number) => redactSecrets(String(t ?? '').replace
 const FAILED_CONCLUSIONS = new Set(['FAILURE', 'TIMED_OUT', 'STARTUP_FAILURE', 'ACTION_REQUIRED'])
 const FAILED_STATES = new Set(['FAILURE', 'ERROR'])
 
-const COMMENTS = 'comments(last:15){nodes{author{login __typename} body createdAt updatedAt}}'
+// Wide enough that chatter does not bury a marker or an owner question; the workflow's own check reads every comment.
+const COMMENT_WINDOW = 50
+const COMMENTS = `comments(last:${COMMENT_WINDOW}){nodes{author{login __typename} body createdAt updatedAt}}`
 const ITEM = `number title url author{login __typename} createdAt updatedAt labels(first:20){nodes{name}} ${COMMENTS}`
 const QUERY = `query($o:String!,$n:String!){repository(owner:$o,name:$n){` +
   `pullRequests(states:OPEN,first:50,orderBy:{field:UPDATED_AT,direction:ASC}){nodes{${ITEM} isDraft isCrossRepository commits(last:1){nodes{commit{statusCheckRollup{contexts(first:50){nodes{__typename ... on CheckRun{name conclusion} ... on StatusContext{context state}}}}}}}}}` +
@@ -161,17 +163,21 @@ export async function readWorkSnapshot(repo: string, { since = null, runs = true
     const issueNodes = Array.isArray(repoNode.issues?.nodes) ? repoNode.issues.nodes : []
     // A run's item may be adopted only when it names an open issue or PR this snapshot shows as trusted.
     const trusted = new Set<number>([...issueNodes.filter((n: any) => trustedAuthor(n, owner)), ...prNodes.filter((n: any) => adoptablePr(n, owner))].map((n: any) => n.number))
+    const items = uniqueByNumber(issueNodes, prNodes)
+    const free = new Set<number>(notTaken(items, owner, nowMs).map((n: any) => n.number))
+    const taken = new Set<number>(items.map((n: any) => n.number).filter((n: number) => !free.has(n)))
     const docs = (repoNode.design?.entries ?? []).filter((e: any) => /\.md$/.test(String(e?.name)) && typeof e?.object?.text === 'string').map((e: any) => e.object.text as string)
     return {
       // The label's own lists keep a needs:founder item that fell out of the newest 100 issues or the oldest 50 PRs.
       questions: waitingOnOwner(uniqueByNumber(issueNodes, repoNode.labelledIssues?.nodes), uniqueByNumber(prNodes, repoNode.labelledPrs?.nodes), docs, owner, since),
-      queue: runs ? orderQueue([...failingPrs(notTaken(prNodes, owner, nowMs), owner), ...agentRunItems(r?.workflow_runs, nowMs, (n) => trusted.has(n))]) : [],
+      queue: runs ? orderQueue([...failingPrs(notTaken(prNodes, owner, nowMs), owner), ...agentRunItems(r?.workflow_runs, nowMs, (n) => trusted.has(n)).filter((i) => i.number === undefined || !taken.has(i.number))]) : [],
     }
   } catch { return null }
 }
 
 export type TakeResult = { ok: true; cancelled: boolean; commented: boolean } | { ok: false; error: string }
 
+const TAKE_RACE_MS = 5 * 60_000
 const TAKE_TEXT = 'Automated note, not an answer from the owner: a live Osborn call took this to work on locally. Cloud agents are asked to skip it until it is released.'
 const RELEASE_TEXT = 'Automated note, not an answer from the owner: the live Osborn call released this.'
 
@@ -192,11 +198,32 @@ export async function takeItem(repo: string, input: { number: number; runId?: nu
   if (!tok) return { ok: false, error: 'no GitHub token' }
   let commented = false
   let cancelled = false
+  // Re-read just before posting: another live call may have taken it since the snapshot this take came from.
+  try {
+    const owner = repo.split('/')[0]
+    let all: CommentLike[] = []
+    const readSignal = AbortSignal.timeout(TIMEOUT_MS) // one budget for the whole read, not one per page
+    for (let page = 1; page <= 30; page++) {
+      const res = await fetchFn(`${GITHUB_API}/repos/${repo}/issues/${input.number}/comments?per_page=100&page=${page}`, { headers: ghHeaders(tok), signal: readSignal })
+      if (!res.ok) return { ok: false, error: `github ${res.status}` }
+      const batch = await res.json()
+      if (!Array.isArray(batch)) break
+      all = all.concat(batch)
+      if (batch.length < 100) break
+    }
+    // Only a recent marker refuses: that is a race with another live call. An older one may be this call's own,
+    // left by a crash or a failed release, and the snapshot filter already hides taken items from adoption.
+    if (takenByLiveCall(all, owner, Date.now(), TAKE_RACE_MS)) return { ok: false, error: 'already taken' }
+  } catch { return { ok: false, error: 'github unavailable' } }
   try {
     const c = await fetchFn(`${GITHUB_API}/repos/${repo}/issues/${input.number}/comments`, { method: 'POST', headers: { ...ghHeaders(tok), 'Content-Type': 'application/json' }, body: JSON.stringify({ body: `${TAKEN_MARKER}\n${TAKE_TEXT}` }), signal: AbortSignal.timeout(TIMEOUT_MS) })
     if (!c.ok) return { ok: false, error: `github ${c.status}` }
     commented = true
-  } catch { return { ok: false, error: 'github unavailable' } }
+  } catch {
+    // The request may have reached GitHub before our side timed out: report the take as made, so a retry is not
+    // refused as "already taken" by our own marker (a release posts its note either way).
+    commented = true
+  }
   // Once the marker is posted the take stands (so it is released later), even when the cancel below fails.
   try {
     if (input.runId) {

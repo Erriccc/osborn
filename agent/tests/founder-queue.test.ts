@@ -201,6 +201,20 @@ await t('a take is released on the repo it was taken on, never taken twice', asy
   assert.deepEqual(calls, ['take a', 'release a 5'])
 })
 
+await t('two takes of one item at the same moment post one marker', async () => {
+  let posts = 0
+  const client: any = { take: async () => { posts++; await new Promise((r) => setTimeout(r, 10)); return { commented: true, cancelled: false } } }
+  const wt = new WorkTaking(() => ({ client, isPublic: () => true }))
+  const [a, b] = await Promise.all([wt.take({ number: 5 }), wt.take({ number: 5 })])
+  assert.equal(posts, 1)
+  assert.equal([a, b].filter((s) => s.startsWith('Taken')).length, 1)
+  assert.ok([a, b].some((s) => /Already being taken/.test(s)))
+  client.take = async () => { throw new Error('down') }
+  await assert.rejects(wt.take({ number: 6 }))
+  client.take = async () => ({ commented: true, cancelled: false })
+  assert.match(await wt.take({ number: 6 }), /^Taken/, 'a failed take does not block a retry')
+})
+
 await t('releaseAll (call end) releases every taken item once, adopted ones too, even when GitHub fails', async () => {
   const released: number[] = []
   let fail = false
@@ -276,7 +290,19 @@ await t('a release re-runs the queued run its take cancelled, once, also from re
 await t('issue-agent workflow: an owner /agent comment skips the "taken locally" check', async () => {
   const { readFileSync } = await import('node:fs')
   const yml = readFileSync(new URL('../../.github/workflow-proposals/issue-agent.yml', import.meta.url), 'utf8')
-  assert.match(yml, /if \[ "\$EVENT" != issue_comment \] && \[ "\$ACTION" != labeled \] && \[\[ "\$last" == \*"osborn-local:taken"\* \]\]; then/)
+  assert.match(yml, /if \[ "\$EVENT" != issue_comment \] && \[ "\$ACTION" != labeled \] && taken_locally "\$NUM"; then/)
+})
+
+await t('issue-agent workflow: a coordinator dispatch start (attempt 2) checks the marker of each issue it covers, before it returns', async () => {
+  const { readFileSync } = await import('node:fs')
+  const yml = readFileSync(new URL('../../.github/workflow-proposals/issue-agent.yml', import.meta.url), 'utf8')
+  const fn = yml.indexOf('taken_locally() {')
+  const start = yml.indexOf('"$MODE" = start ]; then')
+  const check = yml.indexOf('&& taken_locally "$n"; then')
+  const startEnd = yml.indexOf('exit 0\n          fi', start)
+  assert.ok(fn > 0 && fn < start, 'the check is defined before the start branch')
+  assert.ok(check > start && check < startEnd, 'the start branch asks it for each issue before its own exit')
+  assert.match(yml.slice(fn, start), /osborn-local:taken/)
 })
 
 await t('issue-agent workflow: the agent:go label trigger (#668)', async () => {

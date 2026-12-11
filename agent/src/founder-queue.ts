@@ -209,6 +209,8 @@ export class WorkTaking implements WorkTaker {
   readonly adopted = new Set<number>()
   /** The queued run a take cancelled, per item: the release re-runs it, so the cloud work is not lost. */
   readonly cancelledRuns = new Map<number, number>()
+  /** Takes in flight, so a second take of the same item cannot pass the `taken` check while the first awaits GitHub. */
+  private readonly taking = new Set<number>()
   constructor(private readonly target: () => WorkTarget | null) {}
 
   /** True when a take could post now: a reachable queue on a public project. */
@@ -220,8 +222,11 @@ export class WorkTaking implements WorkTaker {
     if (!input.number) return 'Not taken: give the issue or PR number (a run alone leaves nothing to release on).'
     if (!t.isPublic()) return `Not taken: ${NOT_PUBLIC}.`
     if (this.taken.has(input.number)) return `Already taken by this call: #${input.number}.`
-    const r = await t.client.take(input)
-    if (!r) return 'Not taken: GitHub could not be reached.'
+    if (this.taking.has(input.number)) return `Already being taken by this call: #${input.number}.`
+    this.taking.add(input.number)
+    let r: Awaited<ReturnType<NonNullable<typeof t.client.take>>>
+    try { r = await t.client.take(input) } finally { this.taking.delete(input.number) }
+    if (!r) return 'Not taken: GitHub could not be reached, or another live call already took it.'
     this.taken.set(input.number, t)
     if (opts.adopt) this.adopted.add(input.number)
     if (r.cancelled && input.runId) this.cancelledRuns.set(input.number, input.runId)
