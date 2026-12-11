@@ -12,7 +12,7 @@ export const validProjectId = (id: unknown): id is string => typeof id === 'stri
 export const REPO_NAME_RE = /^[A-Za-z0-9_.-]{1,100}$/
 export const validRepoName = (name: unknown): name is string => typeof name === 'string' && REPO_NAME_RE.test(name) && name !== '.' && name !== '..'
 
-export type CandidateReason = 'origin' | 'name' | 'other'
+export type CandidateReason = 'origin' | 'name'
 export interface RepoCandidate { repo: string; private: boolean; reason: CandidateReason }
 export const MAX_CANDIDATES = 5
 

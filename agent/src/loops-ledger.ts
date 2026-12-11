@@ -25,8 +25,8 @@ import { acquireLock, claudeDir, releaseLock } from './content/lens-paths.js'
 import { clip } from './content/lens-ingest.js'
 import { terms } from './stopwords.js'
 import { envFlagUnlessOff } from './env-keys.js'
-import { githubIssueBase } from './steward-verdict.js'
-import { projectIdFor } from './project-id.js'
+import { projectIdFor, repoFromCwd } from './project-id.js'
+export { repoFromCwd }
 import type { TangentSnapshot } from './tangent-snapshot.js'
 import type { TestedChangeDetail } from './tested-change.js'
 
@@ -664,13 +664,6 @@ export function readLoopRecordsAt(path: string): LoopRecord[] {
 
 export function readLoopRecords(sessionId: string, workingDir: string): LoopRecord[] {
   return readLoopRecordsAt(getLoopsPath(sessionId, workingDir))
-}
-
-/** `owner/name` of the working repo's github.com origin, else undefined. */
-export function repoFromCwd(cwd: string): string | undefined {
-  const base = cwd ? githubIssueBase(cwd) : undefined
-  const m = base?.match(/github\.com\/([\w.-]+)\/([\w.-]+)\/issues\/?$/)
-  return m ? `${m[1]}/${m[2]}` : undefined
 }
 
 /** Every session ledger on this machine: `{sessionId, path, cwd}` (cwd from its `session` line). */

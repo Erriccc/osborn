@@ -13,7 +13,7 @@ export type LinkPending =
   | { kind: 'server-create'; projectId: string; name: string }
 
 export interface LinkStatus { linked?: boolean; repo?: string }
-export interface LinkCandidate { repo: string; private?: boolean; reason?: 'origin' | 'name' | 'other' }
+export interface LinkCandidate { repo: string; private?: boolean; reason?: 'origin' | 'name' }
 export interface LinkSuggestion { linked?: boolean; repo?: string; candidates?: LinkCandidate[] }
 
 
@@ -29,7 +29,7 @@ function repoNameFor(name: string): string {
  */
 export function planLinkOffer(status: LinkStatus, suggestion: LinkSuggestion | null | undefined, name: string, projectId = ''): { say: string; pending?: LinkPending } {
   if (status?.linked || suggestion?.linked) return { say: '' }
-  const candidate = (suggestion?.candidates ?? []).find((c) => c && typeof c.repo === 'string' && isRepoSlug(c.repo) && c.reason !== 'other')
+  const candidate = (suggestion?.candidates ?? []).find((c) => c && typeof c.repo === 'string' && isRepoSlug(c.repo))
   if (candidate) {
     return { say: `Link the ${name} project to ${candidate.repo} for filing issues? Say yes to confirm.`, pending: { kind: 'server-link', projectId, repo: candidate.repo } }
   }

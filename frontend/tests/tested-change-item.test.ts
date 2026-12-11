@@ -3,7 +3,8 @@
 // unless any of it sounds security-related, and a plain inferred item is still held there.
 import assert from 'node:assert/strict'
 import { cleanItem, mayFile } from '../src/lib/follow-through'
-import { securityHeld } from '../src/lib/security-hold'
+import { securityScreen } from '../src/lib/security-hold'
+const securityHeld = async (items: any[], deps?: any) => { const { held, unjudged } = await securityScreen(items, deps); return new Set([...held, ...unjudged]) }
 
 let n = 0
 const t = (name: string, fn: () => void) => { try { fn(); n++; console.log('ok   ', name) } catch (e: any) { console.log('FAIL ', name, '\n     ', String(e?.message ?? e).split('\n')[0]); process.exitCode = 1 } }

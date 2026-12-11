@@ -11,7 +11,8 @@ const ok = (c: any, m: string) => { if (!c) throw new Error(m) }
 delete process.env.FIREWORKS_API_KEY; delete process.env.Z_AI_PERSONAL_API_KEY; delete process.env.ZAI_API_KEY
 
 async function main() {
-const { securityHeld } = await import('../src/lib/security-hold')
+const { securityScreen } = await import('../src/lib/security-hold')
+const securityHeld = async (items: any[], deps?: any) => { const { held, unjudged } = await securityScreen(items, deps); return new Set([...held, ...unjudged]) }
 const realFetch = (globalThis as any).fetch
 
 const key = (n: number) => n.toString(16).padStart(12, '0')

@@ -12,9 +12,9 @@ import { detectSecrets } from './content/secret-rules.js'
 import { normalizeWs as oneLine } from './content/lens-quotes.js'
 import { cell, INDEX_FILE } from './content/lens-library-index.js'
 import { writeAtomic } from './content/content-manifest.js'
-import { isRepoSlug, readPublicSince } from './config.js'
+import { readPublicSince } from './config.js'
 import { bullet, sections } from './tested-change.js'
-import { postResearchPr, projectRepoCall } from './follow-through-client.js'
+import { linkedRepoFor, postResearchPr } from './follow-through-client.js'
 import { projectIdFor } from './project-id.js'
 import { osbornFrontendUrl } from './pushover.js'
 
@@ -158,8 +158,7 @@ export async function publishResearchFinding(cwd: string, finding: NonNullable<R
   // The repo is the one the user confirmed for this project on the server (#653), never one derived from the folder.
   let repo = deps.repo
   if (!repo) {
-    const st = await projectRepoCall(deps.frontendUrl ?? osbornFrontendUrl(), syncToken, { action: 'status', projectId: projectIdFor(cwd) }, deps.fetchFn, 3000)
-    if (st.ok && st.data.linked === true && typeof st.data.repo === 'string' && isRepoSlug(st.data.repo)) repo = st.data.repo
+    repo = await linkedRepoFor(deps.frontendUrl ?? osbornFrontendUrl(), syncToken, projectIdFor(cwd), deps.fetchFn, 3000)
   }
   if (!repo) return null
   const scratch = mkdtempSync(join(tmpdir(), 'osborn-research-'))

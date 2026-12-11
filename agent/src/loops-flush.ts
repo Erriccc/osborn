@@ -11,7 +11,7 @@
  */
 import { dirname } from 'node:path'
 import { acquireLock, releaseLock } from './content/lens-paths.js'
-import { fetchKnownIssues, postFollowThrough, projectRepoCall, NEEDS_LINK_DETAIL, type FollowThroughItem } from './follow-through-client.js'
+import { fetchKnownIssues, linkedRepoFor, postFollowThrough, NEEDS_LINK_DETAIL, type FollowThroughItem } from './follow-through-client.js'
 import { addFiledToday, filedToday, filerApiKey, filerDailyCap, runIssueFiler } from './issue-filer.js'
 import {
   FILEABLE_INFERRED_KINDS, LOOPS_LOCK, LOOPS_LOCK_TTL_MS, appendLoopRecord, fileableLoops, getLoopsPath, loopKey, planUpdates, readLoopRecords, repoFromCwd,
@@ -90,12 +90,6 @@ export function filingOffer(cwd: string, seams: { repoFor?: (cwd: string) => str
   return (seams.repoFor ?? repoFromCwd)(cwd)
 }
 
-/** The project's confirmed repo, or undefined (none, or the server could not say). */
-async function linkedRepoOf(frontendUrl: string, token: string | undefined, projectId: string, fetchFn?: typeof fetch): Promise<string | undefined> {
-  const r = await projectRepoCall(frontendUrl, token, { action: 'status', projectId }, fetchFn)
-  return 'data' in r && typeof r.data.repo === 'string' ? r.data.repo : undefined
-}
-
 type ProjectOutcome = { status: 'done' | 'needs-link' | 'error' | 'capped'; filed: number; repo?: string; detail?: string }
 
 /** A plan file's key: the session and the file's id, so it is stable for a retried flush and distinct per session. */
@@ -134,8 +128,7 @@ export async function flushSession(sessionId: string, cwd: string, deps: FlushDe
     if (!open.length && !updates.length) return { status: 'nothing', filed: 0 }
     // The whole batch files under the session folder's own project: a stamp on a record (an id from before the folder
     // had an origin, a room's id) must never strand an item on an id that is never offered a link.
-    const cwdProject = projectIdFor(cwd)
-    const projectOf = (_i: LoopItem) => cwdProject
+    const projectId = projectIdFor(cwd)
     // Once a project has held an item back its repo is known public: inferred items, and any ask it held (a
     // security-sounding one), are not re-sent (they would only be held again). The user's own asks go first so a
     // long tail of inferred items cannot starve them out.
@@ -144,47 +137,34 @@ export async function flushSession(sessionId: string, cwd: string, deps: FlushDe
     let currentRepo: string | undefined
     if (heldRecords.some((r) => r.repo)) {
       const token = deps.syncToken ?? process.env.OSBORN_SYNC_TOKEN
-      currentRepo = await (deps.linkedRepo ?? ((pid: string) => linkedRepoOf(deps.frontendUrl ?? osbornFrontendUrl(), token, pid, deps.fetchFn)))(cwdProject)
+      currentRepo = await (deps.linkedRepo ?? ((pid: string) => linkedRepoFor(deps.frontendUrl ?? osbornFrontendUrl(), token, pid, deps.fetchFn)))(projectId)
     }
-    const heldIn = new Map<string, Set<string>>()
+    const heldIds = new Set<string>()
     for (const r of heldRecords) {
       if (r.repo && currentRepo !== undefined && r.repo !== currentRepo) continue
-      if (!heldIn.has(cwdProject)) heldIn.set(cwdProject, new Set())
-      heldIn.get(cwdProject)!.add(r.id!)
+      heldIds.add(r.id!)
     }
-    const byProject = new Map<string, LoopItem[]>()
+    const projectHeld = heldIds.size > 0
+    const items: LoopItem[] = []
     for (const i of orderForDispatch(open)) {
-      const pid = projectOf(i)
-      const heldHere = heldIn.get(pid)
-      if (heldHere && (heldHere.has(i.id) || (i.source !== 'explicit' && !FILEABLE_INFERRED_KINDS.has(i.kind)))) continue
-      if (!byProject.has(pid)) byProject.set(pid, [])
-      const batch = byProject.get(pid)!
-      if (batch.length < MAX_BATCH) batch.push(i)
+      if (projectHeld && (heldIds.has(i.id) || (i.source !== 'explicit' && !FILEABLE_INFERRED_KINDS.has(i.kind)))) continue
+      if (items.length < MAX_BATCH) items.push(i)
     }
     // A plan file rewritten after its issue was filed (#451): the issue is edited in place. The issue filer is skipped (it
     // would call the item a duplicate of its own issue); a project that held something back is public, so it is not sent.
-    const updatesByProject = new Map<string, LoopItem[]>()
-    for (const u of updates) {
-      const pid = projectOf(u)
-      if (heldIn.has(pid)) continue
-      if (!updatesByProject.has(pid)) updatesByProject.set(pid, [])
-      updatesByProject.get(pid)!.push(u)
-    }
-    if (!byProject.size && !updatesByProject.size) return { status: 'nothing', filed: 0 }
+    const planUpdateItems = projectHeld ? [] : updates
+    if (!items.length && !planUpdateItems.length) return { status: 'nothing', filed: 0 }
     const syncToken = deps.syncToken ?? process.env.OSBORN_SYNC_TOKEN
     if (!syncToken) return { status: 'no-token', filed: 0 }
-    let updated = 0
-    for (const [pid, ups] of updatesByProject) updated += await updateFiledPlans(sessionId, cwd, pid, ups, syncToken, deps)
-    if (!byProject.size) return { status: updated ? 'done' : 'nothing', filed: 0, ...(updated ? { detail: `${updated} plan update(s)` } : {}) }
+    const updated = planUpdateItems.length ? await updateFiledPlans(sessionId, cwd, projectId, planUpdateItems, syncToken, deps) : 0
+    if (!items.length) return { status: updated ? 'done' : 'nothing', filed: 0, ...(updated ? { detail: `${updated} plan update(s)` } : {}) }
 
     const cap = deps.filerCap !== undefined ? deps.filerCap : filerDailyCap()
     const frontendUrl = deps.frontendUrl ?? osbornFrontendUrl()
-    const outcomes: Array<ProjectOutcome & { projectId: string }> = []
-    const needsLink: string[] = []
     const held: Array<{ id: string; why?: string }> = []
     let created = 0
 
-    for (const [projectId, items] of byProject) {
+    const outcome: ProjectOutcome | null = await (async (): Promise<ProjectOutcome | null> => {
       const byKey = new Map<string, string>()
       const payload: FollowThroughItem[] = []
       for (const it of items) {
@@ -195,22 +175,22 @@ export async function flushSession(sessionId: string, cwd: string, deps: FlushDe
         byKey.set(key, it.id)
         payload.push({ key, kind: it.kind, text: it.text, ...(it.kind === 'plan_file' && it.body ? { body: it.body } : {}), source: it.source, origin: it.origin, ...(typeof it.turn === 'number' ? { turn: it.turn } : {}), ...(it.detail ? { detail: it.detail } : {}), ...(it.snapshot ? { snapshot: it.snapshot } : {}) })
       }
-      if (!payload.length) continue
+      if (!payload.length) return null
 
       // The issue filer (#457) runs here, at the flush point, unless filerDailyCap() is null (`0`, `off`, not a whole number): it merges duplicates against the
       // linked repo's open and closed issues and drops what is finished or noise. Capped or unreadable: nothing is filed, items stay open.
       const merged = new Map<string, string>()
       if (cap) {
         const room = cap - filedToday(deps.now) - created
-        if (room <= 0) { outcomes.push({ projectId, status: 'capped', filed: 0 }); continue }
+        if (room <= 0) return { status: 'capped', filed: 0 }
         // No usable key: say so (the flush log line prints `detail`) before the known-issues fetch, which could not help.
-        if (!deps.filer && !filerApiKey()) { outcomes.push({ projectId, status: 'error', filed: 0, detail: 'issue filer has no usable ANTHROPIC_API_KEY' }); continue }
+        if (!deps.filer && !filerApiKey()) return { status: 'error', filed: 0, detail: 'issue filer has no usable ANTHROPIC_API_KEY' }
         let knownDetail: string | undefined
         const known = await fetchKnownIssues(frontendUrl, syncToken, projectId, deps.fetchFn, undefined, (d) => { knownDetail = d })
-        if (!known && knownDetail === NEEDS_LINK_DETAIL) { needsLink.push(projectId); outcomes.push({ projectId, status: 'needs-link', filed: 0 }); continue }
-        if (!known) { outcomes.push({ projectId, status: 'error', filed: 0, detail: knownDetail ? `known issues unreadable: ${knownDetail}` : 'known issues unreadable' }); continue }
+        if (!known && knownDetail === NEEDS_LINK_DETAIL) return { status: 'needs-link', filed: 0 }
+        if (!known) return { status: 'error', filed: 0, detail: knownDetail ? `known issues unreadable: ${knownDetail}` : 'known issues unreadable' }
         const decisions = await (deps.filer ?? runIssueFiler)(payload, known)
-        if (!decisions) { outcomes.push({ projectId, status: 'error', filed: 0, detail: 'issue filer gave no usable answer' }); continue }
+        if (!decisions) return { status: 'error', filed: 0, detail: 'issue filer gave no usable answer' }
         const keep: FollowThroughItem[] = []
         // Payload order (the user's own asks first), so a small `room` never goes to an inferred item ahead of an explicit one.
         const byDecision = new Map(decisions.map((d) => [d.key, d]))
@@ -225,14 +205,14 @@ export async function flushSession(sessionId: string, cwd: string, deps: FlushDe
           else if (keep.length < room) keep.push(it)
         }
         payload.splice(0, payload.length, ...keep)
-        if (!payload.length) { outcomes.push({ projectId, status: 'done', filed: 0 }); continue }
+        if (!payload.length) return { status: 'done', filed: 0 }
       }
 
       let detail: string | undefined
       const results = await postFollowThrough(frontendUrl, syncToken, projectId, payload, deps.fetchFn, undefined, (d) => { detail = d })
       // No confirmed link: nothing went to GitHub, every item stays open until the user confirms one (index.ts offers it).
-      if (results === 'needs-link') { needsLink.push(projectId); outcomes.push({ projectId, status: 'needs-link', filed: 0 }); continue }
-      if (results === 'error') { outcomes.push({ projectId, status: 'error', filed: 0, ...(detail ? { detail } : {}) }); continue }
+      if (results === 'needs-link') return { status: 'needs-link', filed: 0 }
+      if (results === 'error') return { status: 'error', filed: 0, ...(detail ? { detail } : {}) }
       let filed = 0
       const unjudgedN = results.filter((r) => r.action === 'error' && r.why === 'unjudged').length
       if (unjudgedN) detail = `${unjudgedN} item${unjudgedN === 1 ? '' : 's'} not screened (the security check gave no verdict); nothing posted, the next flush asks again`
@@ -250,20 +230,14 @@ export async function flushSession(sessionId: string, cwd: string, deps: FlushDe
         // Items the filer merged into this one are covered by its issue.
         for (const [from, into] of merged) if (into === r.key) appendLoopRecord(sessionId, cwd, { kind: 'filed', id: from, url: r.url, projectId })
       }
-      outcomes.push({ projectId, status: 'done', filed, ...(results.repo ? { repo: results.repo } : {}), ...(unjudgedN && detail ? { detail } : {}) })
-    }
+      return { status: 'done', filed, ...(results.repo ? { repo: results.repo } : {}), ...(unjudgedN && detail ? { detail } : {}) }
+    })()
     if (cap) addFiledToday(created, deps.now)
 
-    if (!outcomes.length) return { status: updated ? 'done' : 'nothing', filed: 0, ...(updated ? { detail: `${updated} plan update(s)` } : {}) }
-    // One project's failure keeps its own items open; another project that filed still counts.
-    const filed = outcomes.reduce((n, o) => n + o.filed, 0)
-    const pick = (s: ProjectOutcome['status']) => outcomes.find((o) => o.status === s)
-    const lead = pick('error') ?? pick('done') ?? pick('needs-link') ?? outcomes[0]
-    const repo = outcomes.find((o) => o.repo)?.repo
-    const detail = outcomes.map((o) => o.detail).filter(Boolean).join('; ')
+    if (!outcome) return { status: updated ? 'done' : 'nothing', filed: 0, ...(updated ? { detail: `${updated} plan update(s)` } : {}) }
     return {
-      status: lead.status, filed, projectId: outcomes[0].projectId,
-      ...(repo ? { repo } : {}), ...(needsLink.length ? { needsLink } : {}), ...(held.length ? { held } : {}), ...(detail ? { detail } : {}),
+      status: outcome.status, filed: outcome.filed, projectId,
+      ...(outcome.repo ? { repo: outcome.repo } : {}), ...(outcome.status === 'needs-link' ? { needsLink: [projectId] } : {}), ...(held.length ? { held } : {}), ...(outcome.detail ? { detail: outcome.detail } : {}),
     }
   } finally {
     releaseLock(lockDir, LOOPS_LOCK)

@@ -205,6 +205,12 @@ export async function projectRepoCall(
   }
 }
 
+/** The repo the server has confirmed for a project, or undefined (none, or the server could not say). */
+export async function linkedRepoFor(frontendUrl: string, syncToken: string | undefined, projectId: string, fetchFn?: typeof fetch, timeoutMs?: number): Promise<string | undefined> {
+  const st = await projectRepoCall(frontendUrl, syncToken, { action: 'status', projectId }, fetchFn, timeoutMs).catch(() => null)
+  return st?.ok && st.data.linked === true && isRepoSlug(st.data.repo) ? st.data.repo : undefined
+}
+
 /** Ask the frontend to open the `research` PR for one finding file (#621). `{action, url?}` on a clean reply, null on any failure. */
 export async function postResearchPr(
   frontendUrl: string,

@@ -79,7 +79,7 @@ import { clearPipelineFastBrainSession, prewarmBM25Index, probeFastBrain, fastBr
 import type { FastBrainPanelResult } from './pipeline-direct-llm.js'
 import { ensureClaudeAuth, applyAuthFallback, replayInFlightAuth, startClaudeAuthOnDemand, isOnDemandAuthInFlight, probeActiveProviderKey, reresolveAuthBackend, captureAuthBackend, FALLBACK_MODEL_KEY_VARS, type ActiveProvider, type AuthBackendSnapshot, type KeyHealthEntry } from './claude-auth.js'
 import { statusManager } from './status-manager.js'
-import { outboundText, projectRepoCall } from './follow-through-client.js'
+import { linkedRepoFor, outboundText, projectRepoCall } from './follow-through-client.js'
 import { loopIds, noticeThrottled, pendingPoints, appendLoopRecord, appendQueuedLoop, markQueuedStarted, pendingDeliveries, staleWork, expiredWork, interruptedWork, readLoopRecords, workLedgerEnabled, projectLedgers, readLoopRecordsAt } from './loops-ledger.js'
 import { makeOfferer } from './loops-offer.js'
 import { canDemote, decideNextSession, planSwitch, resolveSessionCwd, keepNonConversationItems, recoverySessionId as pickRecoverySessionId, warmParkKey, sessionMessagesDir, createSwitchGuard, scanSlugCwd, connectWorkingDir } from './session-switch.js'
@@ -426,8 +426,7 @@ const SERVER_LINK_UNAVAILABLE = /^(no sync token|no frontend url|request failed|
 /** For "is filing on?": the repo the server has confirmed for the project, best effort (none when it cannot be read). */
 async function linkedFilingState(cwd: string): Promise<{ on: boolean; repo?: string; offer?: string; blocked?: 'no-key' }> {
   const { on, blocked, offer } = filingState(cwd)
-  const st = await projectRepo({ action: 'status', projectId: projectIdFor(cwd) }, 3000).catch(() => null)
-  const repo = st?.ok && st.data.linked === true && typeof st.data.repo === 'string' && isRepoSlug(st.data.repo) ? st.data.repo : undefined
+  const repo = await linkedRepoFor(osbornFrontendUrl(), process.env.OSBORN_SYNC_TOKEN, projectIdFor(cwd), fetch, 3000)
   return { on, ...(repo ? { repo } : {}), ...(!repo && offer ? { offer } : {}), ...(blocked ? { blocked } : {}) }
 }
 /**
@@ -9008,7 +9007,7 @@ async function main() {
     if (!res.ok && andPublic && change.kind === 'server-link' && SERVER_LINK_UNAVAILABLE.test(lastDetail)) {
       const saved = applyProjectFiling(dir, { repo: change.repo })
       sendToFrontend({ type: 'project_mode', mode: projectModeOf(dir), ...('error' in saved ? { error: saved.error } : {}) })
-      sayLine(!('error' in saved) ? `I could not confirm ${change.repo} on the server, so I saved it on this machine only. Filing is on.` : res.say)
+      sayLine(!('error' in saved) ? `I could not confirm ${change.repo} on the server, so I saved it on this machine only. Nothing files to GitHub until the server confirms it; ask me again later.` : res.say)
       return
     }
     console.log(`🕶️ Project link: ${JSON.stringify({ projectId: change.projectId, kind: change.kind, ok: res.ok, repo: res.repo ?? null })}`)

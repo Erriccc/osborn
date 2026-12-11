@@ -8,7 +8,14 @@
 import { createHash } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { repoFromCwd } from './loops-ledger.js'
+import { githubIssueBase } from './steward-verdict.js'
+
+/** `owner/name` of the working repo's github.com origin, else undefined. */
+export function repoFromCwd(cwd: string): string | undefined {
+  const base = cwd ? githubIssueBase(cwd) : undefined
+  const m = base?.match(/github\.com\/([\w.-]+)\/([\w.-]+)\/issues\/?$/)
+  return m ? `${m[1]}/${m[2]}` : undefined
+}
 
 const byCwd = new Map<string, string>()
 

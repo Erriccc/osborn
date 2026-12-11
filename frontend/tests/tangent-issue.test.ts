@@ -3,7 +3,8 @@
 import assert from 'node:assert/strict'
 import { buildTangentContent } from '../src/lib/github-issue-mirror'
 import { cleanItem, mayFile } from '../src/lib/follow-through'
-import { securityHeld } from '../src/lib/security-hold'
+import { securityScreen } from '../src/lib/security-hold'
+const securityHeld = async (items: any[], deps?: any) => { const { held, unjudged } = await securityScreen(items, deps); return new Set([...held, ...unjudged]) }
 
 const raw = {
   key: 'abcdef012345', kind: 'tangent', text: 'why is the disk full', source: 'inferred', origin: 'system',

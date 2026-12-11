@@ -109,9 +109,3 @@ export async function securityScreen(items: FollowUpItem[], deps: SecurityHoldDe
   })
   return { held, unjudged }
 }
-
-/** The keys of `items` to keep off a public repo, unjudged ones included. */
-export async function securityHeld(items: FollowUpItem[], deps: SecurityHoldDeps = {}): Promise<Set<string>> {
-  const { held, unjudged } = await securityScreen(items, deps)
-  return new Set([...held, ...unjudged])
-}
