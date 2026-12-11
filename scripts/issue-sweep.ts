@@ -136,7 +136,7 @@ export const isAgentPr = (p: { head?: { ref?: string; repo?: any }; base?: { rep
   sameRepo(p) && /^auto\/\d+-/.test(p.head?.ref ?? '')
 
 /** A bot comment with a Not done list; the merge-order note and agent-review's comment say "Not done" themselves and are not one. */
-const botNotDone = (c: any) => isBot(c.user?.login) && String(c.body ?? '').includes('Not done') && !String(c.body).includes(MERGE_MARKER) && !String(c.body).includes('<!-- agent-review -->')
+const botNotDone = (c: any) => isBot(c.user?.login) && String(c.body ?? '').includes('Not done') && !String(c.body).includes(MERGE_MARKER) && !String(c.body).includes('<!-- agent-review -->') && !String(c.body).includes('<!-- pr-signoff -->')
 /** The newest such comment: where the agent keeps its Not done list. */
 const newestNotDone = (cs: any[] = []) => [...cs]
   .filter(botNotDone)
@@ -263,6 +263,15 @@ export function planNotes(order: any[], comments: Record<number, any[]>) {
     else if (prior.body !== body) plan.push({ pr: e.number, action: 'update', id: prior.id, body })
   }
   return plan
+}
+/** One bot comment per PR holding `marker`, created or edited in place (the oldest one), nothing when unchanged. */
+export function upsertMarked(pr: number, marker: string, body: string, comments: any[], send = ghSend): 'created' | 'updated' | 'unchanged' {
+  const prior = comments.filter((c) => isBot(c.user?.login) && String(c.body ?? '').includes(marker))
+    .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))[0]
+  if (!prior) { send('POST', `repos/${REPO}/issues/${pr}/comments`, { body }); return 'created' }
+  if (prior.body === body) return 'unchanged'
+  send('PATCH', `repos/${REPO}/issues/comments/${prior.id}`, { body })
+  return 'updated'
 }
 export function writeNotes(plan: ReturnType<typeof planNotes>, send = ghSend) {
   for (const n of plan) n.action === 'update' ? send('PATCH', `repos/${REPO}/issues/comments/${n.id}`, { body: n.body }) : send('POST', `repos/${REPO}/issues/${n.pr}/comments`, { body: n.body })
@@ -608,12 +617,14 @@ export function readStaleMarker(body: string): Record<string, StaleEntry> {
 export const staleMarker = (entries: Record<string, StaleEntry>) => jsonMarker('stale-sweep', entries)
 
 const PASS = new Set(['success', 'neutral', 'skipped'])
+/** Self-reported sign-off statuses (scripts/pr-signoff.ts): a PR body's claim, never a check. */
+const CLAIMED_STATUSES = ['steward', 'reviewer']
 /** Newest check run per name, then commit statuses: name -> pass, fail or pending. */
 export function checkStates(checkRuns: any[] = [], statuses: any[] = []): Record<string, 'pass' | 'fail' | 'pending'> {
   const out: Record<string, 'pass' | 'fail' | 'pending'> = {}
   for (const r of [...checkRuns].sort((a, b) => (a.id ?? 0) - (b.id ?? 0)))
     out[r.name] = r.status !== 'completed' ? 'pending' : PASS.has(r.conclusion) ? 'pass' : 'fail'
-  for (const s of statuses) out[s.context] = s.state === 'success' ? 'pass' : s.state === 'pending' ? 'pending' : 'fail'
+  for (const s of statuses) if (!CLAIMED_STATUSES.includes(s.context)) out[s.context] = s.state === 'success' ? 'pass' : s.state === 'pending' ? 'pending' : 'fail'
   return out
 }
 export const failingChecks = (st: Record<string, string>) => Object.keys(st).filter((k) => st[k] === 'fail').sort()

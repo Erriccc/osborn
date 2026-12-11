@@ -6,17 +6,17 @@ const body = (steward: string, reviewer: string, tested = 'npx tsx agent/tests/x
 const code = ['agent/src/a.ts']
 
 // signed off
-const ok = signoff({ body: body('CLEAN: no duplicate, root cause was X', 'APPROVED\nnone'), files: code })
+const ok = signoff({ body: body('CLEAN: no duplicate, root cause was X', 'SHIP\nnone'), files: code })
 assert.equal(ok.statuses.steward.state, 'success')
 assert.equal(ok.statuses.reviewer.state, 'success')
 assert.match(ok.statuses.steward.description, /CLEAN/)
 assert.ok(ok.comment.startsWith(SIGNOFF_MARKER))
 assert.match(ok.comment, /\*\*Steward:\*\* CLEAN/)
-assert.match(ok.comment, /\*\*Reviewer:\*\* APPROVED/)
+assert.match(ok.comment, /\*\*Reviewer:\*\* SHIP/)
 assert.match(ok.comment, /\*\*Tests run:\*\* npx tsx agent\/tests\/x\.test\.ts passed/)
 assert.match(ok.comment, /\*\*Not run live:\*\* nothing listed/)
 for (const v of ['REFACTORED', 'BLOCK-resolved']) {
-  assert.equal(signoff({ body: body(`${v} reuse note`, 'APPROVED'), files: code }).statuses.steward.state, 'success', v)
+  assert.equal(signoff({ body: body(`${v} reuse note`, 'SHIP'), files: code }).statuses.steward.state, 'success', v)
 }
 
 // missing sections
@@ -31,18 +31,18 @@ const blocked = signoff({ body: body('BLOCK duplicates foo()', 'FIX FIRST\n1 BLO
 assert.equal(blocked.statuses.steward.state, 'failure')
 assert.equal(blocked.statuses.reviewer.state, 'failure')
 assert.match(blocked.comment, /FIX FIRST \(not signed off\)/)
-assert.equal(signoff({ body: body('CLEAN', 'FIX-FIRST'), files: code }).statuses.reviewer.state, 'failure')
+assert.equal(signoff({ body: body('CLEAN', 'fix first'), files: code }).statuses.reviewer.state, 'failure')
 assert.equal(signoff({ body: body('CLEAN', 'OPEN: 1 MAJOR'), files: code }).statuses.reviewer.state, 'failure')
 
 // CRLF
-const crlf = signoff({ body: body('CLEAN root', 'APPROVED\nnone').replace(/\n/g, '\r\n'), files: code })
+const crlf = signoff({ body: body('CLEAN root', 'SHIP\nnone').replace(/\n/g, '\r\n'), files: code })
 assert.equal(crlf.statuses.steward.state, 'success')
 assert.equal(crlf.statuses.reviewer.state, 'success')
 assert.ok(!crlf.comment.includes('\r'))
 
 // template comments are not a verdict
 const tmpl = signoff({
-  body: body('<!-- CLEAN | REFACTORED | BLOCK-resolved -->', '<!-- APPROVED | FIX FIRST -->'),
+  body: body('<!-- CLEAN | REFACTORED | BLOCK-resolved -->', '<!-- SHIP | FIX FIRST -->'),
   files: code,
 })
 assert.equal(tmpl.statuses.steward, null)
@@ -53,6 +53,19 @@ assert.equal(signoff({ body: body('CLEAN', 'ship\nOPEN: 0 BLOCKER, 0 MAJOR, 0 MI
 assert.equal(signoff({ body: body('CLEAN', '**Verdict:** ship'), files: code }).statuses.reviewer.state, 'success')
 assert.equal(signoff({ body: body('CLEAN', 'fix first\nOPEN: 1 BLOCKER'), files: code }).statuses.reviewer.state, 'failure')
 assert.equal(signoff({ body: body('CLEAN', 'do not ship'), files: code }).statuses.reviewer.state, 'failure')
+
+// OPEN counts decide, as agent-review.yml does: MINOR alone passes, BLOCKER or MAJOR fails
+const rv = (r: string) => signoff({ body: body('CLEAN', r), files: code }).statuses.reviewer.state
+assert.equal(rv('OPEN: 0 BLOCKER, 0 MAJOR, 0 MINOR'), 'success')
+assert.equal(rv('OPEN: 0 BLOCKER, 0 MAJOR, 2 MINOR'), 'success')
+assert.equal(rv('ship\nOPEN: 0 BLOCKER, 0 MAJOR, 2 MINOR'), 'success')
+assert.equal(rv('OPEN: 0 BLOCKER, 1 MAJOR, 0 MINOR'), 'failure')
+assert.equal(rv('ship\nOPEN: 1 BLOCKER, 0 MAJOR, 0 MINOR'), 'failure')
+
+// copied text cannot ping a user; a bulleted Live check line stays out of Tests run
+const ping = signoff({ body: body('CLEAN', 'ship\nthanks @someone'), files: code }).comment
+assert.doesNotMatch(ping, /@someone/)
+assert.doesNotMatch(signoff({ body: body('CLEAN', 'ship', 'ran x\n- [ ] Live check: / | a | b'), files: code }).comment.split('**Not run live:**')[0], /Live check/)
 
 // the template's own Live check placeholder is not a live check
 assert.match(signoff({ body: body('CLEAN', 'ship') + '\n## Tested\n<!-- Live check: <path> | x | y -->\n', files: code }).comment, /Not run live:\*\* nothing listed/)
@@ -67,13 +80,13 @@ assert.equal(noTestChecks(['.github/pull_request_template.md', '.github/workflow
 assert.equal(noTestChecks(['.github/workflows/ci.yml']), false)
 assert.equal(noTestChecks(['.github/a.md', 'agent/src/a.ts']), false)
 assert.equal(noTestChecks([]), false)
-const docs = signoff({ body: body('CLEAN', 'APPROVED'), files: ['.github/pull_request_template.md'] })
+const docs = signoff({ body: body('CLEAN', 'SHIP'), files: ['.github/pull_request_template.md'] })
 assert.equal(docs.docsOnly, true)
 assert.match(docs.comment, /no test checks apply/)
 
 // Live check lines
 const live = signoff({
-  body: body('CLEAN', 'APPROVED', 'unit tests passed\nLive check: / | open | Osborn\n- Verify: run the call by hand'),
+  body: body('CLEAN', 'SHIP', 'unit tests passed\nLive check: / | open | Osborn\n- Verify: run the call by hand'),
   files: code,
 })
 assert.match(live.comment, /\*\*Not run live:\*\* \n- Live check: \/ \| open \| Osborn\n- Verify: run the call by hand/)
@@ -81,7 +94,7 @@ const testsLine = live.comment.split('\n').find((l) => l.startsWith('**Tests run
 assert.doesNotMatch(testsLine, /Live check/)
 
 // writeSignoff
-const pr = { number: 7, body: body('CLEAN', 'APPROVED'), head: { sha: 'abc123' } }
+const pr = { number: 7, body: body('CLEAN', 'SHIP'), head: { sha: 'abc123' } }
 const run = (comments: any[], p: any = pr) => {
   const calls: any[] = []
   const msg = writeSignoff(p, code, comments, ((method: string, path: string, b: any) => { calls.push({ method, path, body: b }) }) as any)
