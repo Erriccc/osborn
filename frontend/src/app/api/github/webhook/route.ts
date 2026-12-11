@@ -19,10 +19,12 @@ import { createRateLimiter } from '@/lib/demo-rate-limit'
  *
  * The same delivery may also start the central agent (#948): an owner-opened issue or owner `/agent` comment in an
  * installed repo becomes a repository_dispatch on the central repo (docs/central-agent-workflow.md). Env:
- * LOOP_APP_CLIENT_ID, LOOP_APP_PRIVATE_KEY, optional OSBORN_AGENT_OWNERS (comma list, default Erriccc).
+ * GITHUB_WEBHOOK_SECRET (signature), LOOP_APP_CLIENT_ID, LOOP_APP_PRIVATE_KEY, optional OSBORN_AGENT_OWNERS (comma
+ * list, default Erriccc).
  */
 
-// One dispatch per delivery id (a manual redelivery repeats the id).
+// One dispatch per delivery id (a manual redelivery repeats the id). In-process: it resets on a restart and is not
+// shared between replicas, so a redelivery then can start a second run; the workflow's concurrency group limits it.
 const seen = createRateLimiter({ limit: 1, windowMs: Infinity, maxKeys: 1000 })
 
 async function nudge(repo: string): Promise<void> {
