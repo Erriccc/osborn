@@ -45,8 +45,8 @@ Decisions and why:
 
 ## To switch on (owner)
 
-1. App settings: webhook URL `https://www.voice-native.com/api/github/webhook`, a secret, subscribe to Issues and Issue comment; permissions Issues, Pull requests, Contents write, Administration read, Metadata read.
-2. Frontend env: `GITHUB_APP_WEBHOOK_SECRET`, `LOOP_APP_CLIENT_ID`, `LOOP_APP_PRIVATE_KEY` (the same App key the website already uses); optional `OSBORN_AGENT_OWNERS`.
+1. App settings: webhook URL `https://www.voice-native.com/api/github/webhook` and secret (already set by `frontend/scripts/set-github-webhook.ts`, #993), subscribe to Issues and Issue comment; permissions Issues, Pull requests, Contents write, Administration read, Metadata read.
+2. Frontend env: `GITHUB_WEBHOOK_SECRET` (the one App webhook secret; the same delivery also pings live calls, #993), `LOOP_APP_CLIENT_ID`, `LOOP_APP_PRIVATE_KEY` (the same App key the website already uses); optional `OSBORN_AGENT_OWNERS`.
 3. Repo variables here: `CENTRAL_AGENT_OWNER` (`Erriccc`), optional `CENTRAL_AGENT_ALLOW_UNPROTECTED`.
 4. Comment `/apply-workflows` on the PR.
 5. Remove `osborn-worker.yml` from jappa-labs, open an issue there and watch the run.

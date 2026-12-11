@@ -1,31 +1,61 @@
 import { NextResponse } from 'next/server'
-import { verifyMetaSignature } from '@/lib/whatsapp-inbound'
+import { checkSandboxClaim, serviceClient } from '@/lib/sandbox-claims'
+import { lookupSandbox } from '@/lib/connect-agent'
+import { isAdminEmail } from '@/lib/admin'
+import { accountEmail } from '@/lib/phone-code'
+import { nudgeLimiter, pingRepo } from '@/lib/github-webhook'
+import { verifyHubSignature } from '@/lib/standard-webhook'
+import { agentFetch, type InstanceRow } from '@/lib/agent-fetch'
 import { decideDispatch, dispatchToCentral } from '@/lib/github-agent-dispatch'
 import { appCredentials } from '@/lib/github-app-token'
 import { createRateLimiter } from '@/lib/demo-rate-limit'
 
 /**
- * /api/github/webhook — the osborn-voice-native App's webhook (#948). GitHub signs the
- * raw body with the webhook secret as `X-Hub-Signature-256: sha256=<hex>`, the same
- * format Meta uses, so the same check runs. An owner-opened issue or owner `/agent`
- * comment in an installed repo becomes a repository_dispatch on the central repo
- * (see docs/central-agent-workflow.md). Env: GITHUB_APP_WEBHOOK_SECRET, LOOP_APP_CLIENT_ID,
- * LOOP_APP_PRIVATE_KEY, optional OSBORN_AGENT_OWNERS (comma list, default Erriccc).
+ * /api/github/webhook — GitHub App webhook (#993). A trigger only: a signed delivery for a watched event tells
+ * each running admin machine "this repo changed" (POST /founder-nudge); the agent re-reads the founder queue
+ * through /api/follow-through/founder itself, with its usual gates. Nothing is stored and no event text is
+ * forwarded. A stopped machine is never woken (the 30 s pause check catches up on its next start), and a
+ * machine whose live session is not on that repo drops the ping.
+ *
+ * The same delivery may also start the central agent (#948): an owner-opened issue or owner `/agent` comment in an
+ * installed repo becomes a repository_dispatch on the central repo (docs/central-agent-workflow.md). Env:
+ * LOOP_APP_CLIENT_ID, LOOP_APP_PRIVATE_KEY, optional OSBORN_AGENT_OWNERS (comma list, default Erriccc).
  */
+
 // One dispatch per delivery id (a manual redelivery repeats the id).
 const seen = createRateLimiter({ limit: 1, windowMs: Infinity, maxKeys: 1000 })
 
+async function nudge(repo: string): Promise<void> {
+  const admin = serviceClient()
+  if (!admin) return
+  const { data } = await admin.from('instances').select('user_id, sandbox_id, sync_token').not('sandbox_id', 'is', null).not('sync_token', 'is', null).limit(500)
+  await Promise.all(((data ?? []) as InstanceRow[]).map(async (row) => {
+    try {
+      if (!row.sandbox_id || !row.sync_token || !isAdminEmail(await accountEmail(admin, row.user_id))) return
+      if ((await checkSandboxClaim(null, row.sandbox_id, row.user_id)) !== 'mine') return
+      const sb = await lookupSandbox(row.user_id, row.sandbox_id)
+      if (!sb?.previewUrl || sb.status !== 'running') return
+      await agentFetch(sb.previewUrl, row.sync_token, { path: '/founder-nudge', method: 'POST', body: JSON.stringify({ repo }) }, 5000)
+    } catch (e) { console.warn(`[github-webhook] nudge failed: ${(e as Error).message}`) }
+  }))
+}
+
 export async function POST(request: Request) {
   const body = await request.text()
-  if (!verifyMetaSignature(body, request.headers.get('x-hub-signature-256'), process.env.GITHUB_APP_WEBHOOK_SECRET)) {
+  if (!verifyHubSignature(body, request.headers.get('x-hub-signature-256'), process.env.GITHUB_WEBHOOK_SECRET)) {
     return NextResponse.json({ error: 'invalid signature' }, { status: 401 })
   }
-  let payload: Record<string, unknown>
+  let payload: unknown
   try { payload = JSON.parse(body) } catch { return NextResponse.json({ error: 'invalid payload' }, { status: 400 }) }
   const event = request.headers.get('x-github-event') ?? ''
+  const repo = pingRepo(event, payload)
+  // GitHub wants a fast 200: nudge in the background.
+  if (repo && !nudgeLimiter.limited(repo.toLowerCase())) {
+    void nudge(repo).catch((e) => console.error(`[github-webhook] ${(e as Error).message}`))
+  }
   if (event === 'ping') return NextResponse.json({ ok: true })
   const owners = (process.env.OSBORN_AGENT_OWNERS || 'Erriccc').split(',').map((s) => s.trim()).filter(Boolean)
-  const decision = decideDispatch(event, payload, owners)
+  const decision = decideDispatch(event, payload as Record<string, unknown>, owners)
   if (!decision.run) return NextResponse.json({ ok: true, skipped: decision.reason })
   // Recorded before the dispatch (no await between check and record), released if it fails.
   const delivery = request.headers.get('x-github-delivery')
