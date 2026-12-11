@@ -12,6 +12,11 @@ import { fromNode, readPrFacts, etagGet, fileStore, ghExec, jsonMarker, readJson
 import { planMergeMain, readMergeMainMarker, mergeMainMarker, migrationClashes, planRenumber, orderAfter, addedMigrations, MIGRATION_DIR } from './merge-loop.js'
 import { RateLimitError, isLimitError, withBackoff, readBudget, budgetLine, lowBudget, floorBudget, MAX_STALE_DISPATCH } from './gh-limit.js'
 
+/** True when the checked-out issue-agent.yml accepts `-f mode=merge-main`. */
+function hasMergeMainMode(): boolean {
+  try { return /options:\s*\[[^\]]*\bmerge-main\b/.test(readFileSync(new URL('../.github/workflows/issue-agent.yml', import.meta.url), 'utf8')) } catch { return false }
+}
+
 export const DAY = 864e5
 /** A merged PR with no linked issue keeps its own Leftovers after merge row this many days after its merge. */
 const LEFTOVER_DAYS = 14
@@ -991,9 +996,10 @@ else if (isMain) try {
     l.batch = batchLine({ read: readDone.length, skipped: plan.skipped.length, deferred: plan.deferred.length + plan.read.length - readDone.length, calls: callsSpent(), notModified: notModifiedCount() })
     l.seenMarker = seenMarker(paused ? seen : recordSeen({ prs: agentPrs.map((p) => ({ number: p.number, headSha: p.head?.sha, updated_at: p.updated_at })), read: readDone, seen }))
     // The merge loop (#999): merge-main into a conflicting agent PR and migration renumbers; the owner still merges. Its
-    // actions need issue-agent.yml's merge-main mode, so they are planned only with OSBORN_MERGE_LOOP=on (set by the workflow
-    // once that mode is applied). One dispatch per PR per pass: a PR the stale pass acts on gets neither.
-    const loopAct = act && /^on$/i.test(process.env.OSBORN_MERGE_LOOP ?? '')
+    // actions need issue-agent.yml's merge-main mode, so they are planned only with OSBORN_MERGE_LOOP=on and only while the
+    // checked-out issue-agent.yml lists that mode (a dispatch of an unknown mode is a 422 and the head would be recorded as
+    // sent). One dispatch per PR per pass: a PR the stale pass acts on gets neither.
+    const loopAct = act && /^on$/i.test(process.env.OSBORN_MERGE_LOOP ?? '') && hasMergeMainMode()
     const byPr = new Map<number, any>(sf.map((x) => [x.number, x]))
     const live = agentRuns.filter((x) => x.status !== 'completed')
     const titleOf = new Map<number, string>(items.map((i) => [i.number, i.title]))
