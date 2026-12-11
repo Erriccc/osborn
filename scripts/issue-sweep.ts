@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { terms } from '../agent/src/stopwords.js'
 import { CLAIMED_LABEL, claimState, refs, branchIssue, labelNames, openPrRefs, liveBranchIssues, mentionedBy } from '../agent/src/claim.js'
 import { FOLLOW_THROUGH_LABEL, REPO } from '../frontend/src/lib/github-issue-mirror.js'
-import { APP_BOT, BOTS, isBot, openQuestion as openQuestionFor, isNotice, decidedByDocs, answeredElsewhere, questionLine } from '../frontend/src/lib/owner-questions.js'
+import { APP_BOT, BOTS, isBot, isLocalMarker, openQuestion as openQuestionFor, isNotice, decidedByDocs, answeredElsewhere, questionLine } from '../frontend/src/lib/owner-questions.js'
 import { planReads, readSeen, seenMarker, recordSeen, countCall, callsSpent, overCap, batchLine } from './batch-window.js'
 import { fromNode, readPrFacts, etagGet, fileStore, ghExec, jsonMarker, readJsonMarker } from './gh-batch.js'
 import { planReady, planMergeMain, readMergeMainMarker, mergeMainMarker, migrationClashes, planRenumber, orderAfter, MIGRATION_DIR } from './merge-loop.js'
@@ -477,7 +477,7 @@ export function ownerCommentsToHandle(comments: any[], owner = OWNER, since?: st
   const cs = [...comments].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
   const lastResult = cs.filter((c) => isBot(c.user?.login) && String(c.body ?? '').startsWith('Issue agent result')).at(-1)?.created_at
   const from = Date.parse(since ?? lastResult ?? '') || 0
-  return cs.filter((c) => c.user?.login === owner && Date.parse(c.created_at) > from)
+  return cs.filter((c) => c.user?.login === owner && Date.parse(c.created_at) > from && !isLocalMarker(c))
 }
 
 /** issue-agent.yml's run title for the wrap-up of one head: at most one per head. */
@@ -566,7 +566,7 @@ export function proofPosted(comments: any[], owner = OWNER) {
   const p = cs.filter((c) => isBot(c.user?.login) && !/^Issue agent (result|run ended)/.test(String(c.body ?? ''))).at(-1)
   if (!p || !String(p.body ?? '').startsWith(PROOF_MARKER)) return null
   const at = Date.parse(p.updated_at ?? p.created_at)
-  return cs.some((c) => c.user?.login === owner && Date.parse(c.created_at) >= at) ? null : p
+  return cs.some((c) => c.user?.login === owner && Date.parse(c.created_at) >= at && !isLocalMarker(c)) ? null : p
 }
 
 /** Open issues a merged PR closes (closingIssuesReferences) or names with `Refs #N` / `Closes on proof: #N`, and those

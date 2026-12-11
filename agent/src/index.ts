@@ -43,7 +43,7 @@ import { MailDrafts, mailBackendFromEnv } from './mail.js'
 import { mailServers } from './mail-tool.js'
 import { OsbornCapture, captureEnabled, setActiveCapture } from './osborn-capture.js'
 import { captureServers } from './osborn-capture-tool.js'
-import { FounderAnswers, WorkTaking, frontendFounderClient, unreadItems, unreadWork, workKey, getFounderQueueNote, getWorkQueueNote, getAdoptionNote, type FounderItem } from './founder-queue.js'
+import { FounderAnswers, WorkTaking, frontendFounderClient, unreadItems, unreadWork, workKey, getFounderQueueNote, type FounderItem } from './founder-queue.js'
 import { newCanvasKey, secretMatches, withCanvasKey, canvasRouteAllowed, ttsLineSig } from './canvas-key.js'
 import httpProxy from 'http-proxy'
 import { createRequire } from 'node:module'
@@ -3797,8 +3797,8 @@ async function main() {
   setInterval(() => { void surfaceFounderQueue() }, 30_000).unref()
   // Idle adoption (#993), on by default (OSBORN_IDLE_ADOPT=off turns it off): a call whose user has been silent for 2
   // minutes, with nothing running, takes the oldest unhandled queue item the frontend marked adoptable (a stalled run
-  // first), posts "taken locally", cancels its queued issue-agent run and works it; the user speaking or the call ending
-  // releases it, and the release re-runs the cancelled run. Public-mode projects only, and only items with an issue or PR number.
+  // first), posts "taken locally", cancels its queued issue-agent run and works it; the user speaking while nothing runs
+  // for it, mcp__founder__release or the call ending releases it, and the release re-runs the cancelled run. Public-mode projects only, and only items with an issue or PR number.
   const ADOPT_SILENCE_MS = 2 * 60_000
   const ADOPT_GAP_MS = 10 * 60_000
   let lastAdoptAt = 0
@@ -9006,7 +9006,9 @@ async function main() {
   function takeVoiceCommand(text: string): boolean {
     mailDrafts.noteUserTurn(text)
     lastUserSpeechAt = Date.now()
-    if (workTaking.adopted.size) void workTaking.releaseAdopted('The owner spoke, so the live call released it. Check this thread for what was done locally.')
+    // Released on speech only while nothing runs for it; busy work keeps it until mcp__founder__release or the call ends,
+    // so its re-run cloud run never races local sub-agents on the same item.
+    if (workTaking.adopted.size && ((currentLLM as any)?.busyState?.()?.idle ?? false)) void workTaking.releaseAdopted('The owner spoke, so the live call released it. Check this thread for what was done locally.')
     founderAnswers.noteUserTurn(text)  // #885: the confirm tool posts only after a yes that is the very next turn
     osbornCapture?.noteUserTurn(text)
     if (takePhoneVoiceAction(text)) return true
