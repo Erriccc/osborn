@@ -21,7 +21,8 @@
 // closed opens a fresh issue, which is the intended "it's back" signal.)
 
 import { createHash } from 'crypto'
-import { redactSecrets } from './redactSecrets'
+import { readWorkSnapshot } from './work-queue'
+import { FOUNDER_LABEL } from './owner-questions'
 import { GITHUB_API, appTokenPermissions, explicitToken, ghHeaders, githubToken, githubTokenConfigured } from './github-app-token'
 
 export type MirrorReportType = 'bug' | 'feature'
@@ -502,8 +503,6 @@ async function fileFollowUpOnce(repo: string, item: FollowUpItem): Promise<Follo
 
 // ── needs:founder queue (#885) ──────────────────────────────────────────────
 
-export const FOUNDER_LABEL = 'needs:founder'
-const FOUNDER_COMMENT_MAX = 600
 export const FOUNDER_ANSWER_MAX = 2000
 
 /** The wire shape of POST /api/follow-through/founder `list`; the agent reads it as `FounderItem` in founder-queue.ts. */
@@ -515,34 +514,18 @@ export interface FounderItem {
   updatedAt: string
   /** Comments posted after the caller's `since`, oldest first, at most 3 (quoted data on the agent side). */
   comments: Array<{ author: string; at: string; text: string }>
+  /** The first line of the open "Question for owner:" comment, when the item waits on one (#993); redacted. */
+  question?: string
 }
 
-/** Open issues and PRs labelled needs:founder, with their comments newer than `since`. Null on any failure. */
+/**
+ * What waits on the owner: every unanswered "Question for owner:" on open issues and PRs (the ledger's rules, one
+ * shared copy in owner-questions.ts) plus the needs:founder label, with their comments newer than `since`.
+ * One GraphQL call (work-queue.ts). Null on any failure.
+ */
 export async function listFounderQueue(repo: string, since: string | null): Promise<FounderItem[] | null> {
   // Reading works with an App token (#949); only answering needs the explicit one (see postFounderAnswer).
-  const tok = await githubToken(repo)
-  if (!tok) return null
-  try {
-    const res = await fetch(`${GITHUB_API}/repos/${repo}/issues?labels=${encodeURIComponent(FOUNDER_LABEL)}&state=open&sort=updated&direction=desc&per_page=20`, { headers: ghJson(tok), ...withTimeout(FOLLOW_UP_FETCH_MS) })
-    if (!res.ok) return null
-    const rows = (await res.json()) as IssueRow[]
-    if (!Array.isArray(rows)) return null
-    const sinceQ = since && !Number.isNaN(Date.parse(since)) ? `&since=${encodeURIComponent(new Date(since).toISOString())}` : ''
-    return await Promise.all(rows.filter((it) => typeof it.title === 'string').map(async (it): Promise<FounderItem> => {
-      let comments: FounderItem['comments'] = []
-      try {
-        const c = await fetch(`${GITHUB_API}/repos/${repo}/issues/${it.number}/comments?per_page=100${sinceQ}`, { headers: ghJson(tok), ...withTimeout(FOLLOW_UP_FETCH_MS) })
-        const list = c.ok ? ((await c.json()) as Array<{ user?: { login?: string }; created_at?: string; body?: string }>) : []
-        comments = (Array.isArray(list) ? list : [])
-          .filter((x) => typeof x.body === 'string' && typeof x.created_at === 'string' && (!since || Date.parse(x.created_at) > Date.parse(since)))
-          .slice(-3)
-          .map((x) => ({ author: String(x.user?.login ?? '').slice(0, 60), at: x.created_at!, text: redactSecrets(x.body!).replace(/\s+/g, ' ').trim().slice(0, FOUNDER_COMMENT_MAX) }))
-      } catch {}
-      return { number: it.number, kind: it.pull_request ? 'pr' : 'issue', title: it.title!.slice(0, 200), url: hitOf(repo, it).url, updatedAt: (it as any).updated_at ?? '', comments }
-    }))
-  } catch {
-    return null
-  }
+  return (await readWorkSnapshot(repo, { since, runs: false }))?.questions ?? null
 }
 
 export type FounderAnswerResult = { ok: true; url: string; labelRemoved: boolean; asBot: boolean } | { ok: false; error: string }
@@ -563,7 +546,7 @@ export async function postFounderAnswer(repo: string, number: number, text: stri
     let labelRemoved = false
     try {
       const del = await fetch(`${GITHUB_API}/repos/${repo}/issues/${number}/labels/${encodeURIComponent(FOUNDER_LABEL)}`, { method: 'DELETE', headers: ghJson(tok), ...withTimeout(FOLLOW_UP_FETCH_MS) })
-      labelRemoved = del.ok
+      labelRemoved = del.ok || del.status === 404  // a question with no label has none to remove
     } catch {}
     return { ok: true, url: posted.html_url || `https://github.com/${repo}/issues/${number}`, labelRemoved, asBot: !explicit }
   } catch {
