@@ -65,7 +65,7 @@ export default function EmailOtpLogin({ supabase, onOAuthStart }: { supabase: Su
     codeRef.current?.focus()
   }
 
-  const googleButton = codesUsedUp && <OAuthSignInButton supabase={supabase} provider="google" onStart={() => { setError(null); onOAuthStart?.() }} />
+  const googleButton = codesUsedUp && <OAuthSignInButton primary supabase={supabase} provider="google" onStart={() => { setError(null); onOAuthStart?.() }} />
 
   async function verify(value: string) {
     if (value.length < 6 || verifying) return
@@ -79,6 +79,8 @@ export default function EmailOtpLogin({ supabase, onOAuthStart }: { supabase: Su
   if (step === 'email') {
     return (
       <form onSubmit={send} noValidate className="flex flex-col gap-2">
+        {googleButton}
+        {codesUsedUp && email.trim() && <p className="text-[var(--text-muted)] text-[12px] text-center">Use the Google account for {email.trim()} to reach your existing workspace.</p>}
         <input
           type="email"
           aria-label="Email address"
@@ -93,20 +95,20 @@ export default function EmailOtpLogin({ supabase, onOAuthStart }: { supabase: Su
         />
         <button
           type="submit"
-          disabled={busy === 'send'}
-          className="w-full h-11 rounded-lg font-semibold text-[15px] transition-all active:scale-[0.98] disabled:opacity-50"
-          style={SIGN_IN_BUTTON_STYLE}
+          disabled={busy === 'send' || codesUsedUp}
+          className={'w-full h-11 rounded-lg font-semibold text-[15px] transition-all active:scale-[0.98] disabled:opacity-50 ' + (codesUsedUp ? 'border border-[var(--border)] text-[var(--text-muted)]' : '')}
+          style={codesUsedUp ? undefined : SIGN_IN_BUTTON_STYLE}
         >
           {busy === 'send' ? 'Sending…' : 'Email me a code'}
         </button>
-        <p id="email-error" role="alert" className="text-red-400 text-[13px] text-center empty:sr-only">{error}</p>
-        {googleButton}
+        <p id="email-error" role="alert" className={'text-[13px] text-center empty:sr-only ' + (codesUsedUp ? 'text-[var(--text-secondary)]' : 'text-red-400')}>{error}</p>
       </form>
     )
   }
 
   return (
     <form onSubmit={(e) => { e.preventDefault(); verify(code) }} className="flex flex-col gap-2">
+      {googleButton}
       <p className="text-[var(--text-muted)] text-[13px] text-center">
         Enter the 6-digit code sent to <span className="text-[var(--text-primary)] font-medium">{email}</span>
       </p>
@@ -142,8 +144,7 @@ export default function EmailOtpLogin({ supabase, onOAuthStart }: { supabase: Su
         Use a different email
       </button>
       <p role="status" className="text-[var(--text-muted)] text-[13px] text-center empty:sr-only">{notice}</p>
-      <p role="alert" className="text-red-400 text-[13px] text-center empty:sr-only">{error}</p>
-      {googleButton}
+      <p role="alert" className={'text-[13px] text-center empty:sr-only ' + (codesUsedUp ? 'text-[var(--text-secondary)]' : 'text-red-400')}>{error}</p>
     </form>
   )
 }
