@@ -4,6 +4,7 @@ import './globals.css'
 import { THEME_INIT_SCRIPT, THEME_COLOR } from '@/lib/theme'
 import { ThemeSync } from '@/lib/use-theme'
 import CallShell from '@/components/CallShell'
+import GoogleAnalytics from '@/components/GoogleAnalytics'
 
 // "Warm Oracle" type system (2026-08 redesign): Fraunces — a wonky old-style
 // variable serif — is the VOICE (display, greetings, assistant identity);
@@ -93,6 +94,7 @@ export default function RootLayout({
       </head>
       <body>
         <ThemeSync />
+        <GoogleAnalytics />
         {/* The live call (#831): outlives route changes, mounts only on /chat. */}
         <CallShell>{children}</CallShell>
       </body>

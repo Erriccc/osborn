@@ -15,6 +15,7 @@
 // posted is started the same way (--coordinator), re-checked by the same rules.
 import { fileURLToPath } from 'node:url'
 import { REPO } from '../frontend/src/lib/github-issue-mirror.js'
+import { isLocalMarker } from '../frontend/src/lib/owner-questions.js'
 import { refs, sweep, isBot, findLedger, groupComments, linkedIssue, gh, readConfig, skipSet, APP_BOT, liveAgentRuns, sameRepo } from './issue-sweep.js'
 
 const FANOUT_MARKER = '<!-- agent-fanout -->'
@@ -174,7 +175,7 @@ function plan(asked: number[], open: any[], fanoutComments: string[], extra: (i:
   const oldest = go.map((i) => i.created_at).sort()[0]
   const owned: Record<number, string> = {}
   if (oldest) for (const [n, cs] of Object.entries(groupComments(gh(`repos/${REPO}/issues/comments?since=${encodeURIComponent(oldest)}&per_page=100`))))
-    owned[+n] = cs.filter((x) => x.user?.login === OWNER).map((x) => x.body).join('\n')
+    owned[+n] = cs.filter((x) => x.user?.login === OWNER && !isLocalMarker(x)).map((x) => x.body).join('\n')
   const dups = sweep({ issues: go, prs: [] }).duplicates
   const prs = prGroups(gh(`repos/${REPO}/pulls?state=open&per_page=100`))
   return { clusters: clusters(go, owned, [...dups, ...prs]), skipped, running: [...running].map(([url, issues]) => ({ issues, url })) }

@@ -427,5 +427,13 @@ for (const item of ['wire the API', 'tests', 'agent-review did not run', 'checks
   assert.deepEqual(ov, [[82, 83], [84, 85]], 'a fork is never grouped')
   assert.match(renderLedger({ waiting: [], leftovers: [], overlaps: ov }, [], 'https://github.com/o/r', new Date(now)), /## Overlapping PRs \(2\)\n- \[#82\].*\[#83\]/)
 }
+{
+  // A live call's "taken"/"released" marker, posted with the owner's token, is never an owner instruction or objection (#993).
+  const at = (m: number) => new Date(Date.UTC(2026, 11, 1, 0, m)).toISOString()
+  const mk = (login: string, body: string, m: number) => ({ user: { login }, body, created_at: at(m) })
+  const marker = mk('Erriccc', '<!-- osborn-local:taken -->\nAutomated note', 2)
+  assert.deepEqual(ownerCommentsToHandle([mk('Erriccc', 'do A', 1), marker]).map((c) => c.body), ['do A'], 'ownerCommentsToHandle skips markers')
+  assert.ok(proofPosted([mk('osborn-voice-native[bot]', `${PROOF_MARKER}\nproof`, 1), marker]), 'a marker after the proof is no objection')
+}
 console.log('issue-sweep ok')
 

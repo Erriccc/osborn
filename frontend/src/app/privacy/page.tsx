@@ -138,6 +138,12 @@ export default function PrivacyPage() {
                 <strong className="text-[var(--text-primary)] font-medium">Railway</strong>{' '}
                 — application hosting.
               </li>
+              <li>
+                <strong className="text-[var(--text-primary)] font-medium">Google Analytics</strong>{' '}
+                — aggregate page-view analytics on voice-native.com. Page addresses are
+                sent without query strings, IDs, or titles, and Google signals and ad
+                personalization are turned off.
+              </li>
             </ul>
           </section>
 
