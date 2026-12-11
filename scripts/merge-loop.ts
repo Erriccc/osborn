@@ -7,7 +7,7 @@ import { jsonMarker, readJsonMarker, type PrFile } from './gh-batch.js'
 const rank = (order: number[]) => (n: number) => { const i = order.indexOf(n); return i < 0 ? 1e9 + n : i }
 
 // ---- Merge main into a conflicting agent PR: one dispatch per PR head, one PR at a time, in merge order. ----
-/** `sent` and `renumbered`: the PR head each PR was last dispatched at; a new head may be sent again. */
+/** `sent` and `renumbered`: the PR head each PR was last dispatched at, or left to a person at (a human-touched PR is recorded too, so it is not re-read every pass); a new head may be sent again. */
 export type MergeMainMarker = { sent: Record<string, string>; renumbered: Record<string, string> }
 export const readMergeMainMarker = (body: unknown): MergeMainMarker => {
   const o = readJsonMarker('merge-main', body)
@@ -34,6 +34,7 @@ export function planMergeMain({ prs, order, marker, skip = new Set<number>(), ac
   const r = rank(order)
   const conflicting = prs.filter((p) => p.agent && p.conflict === true).sort((a, b) => r(a.number) - r(b.number))
   const held = conflicting.some((p) => next.sent[p.number] === p.headSha && p.live)
+  for (const p of conflicting) if (p.human && !p.live && p.headSha) next.sent[p.number] = p.headSha
   const target = held ? undefined : conflicting.find((p) => !p.live && !p.human && !skip.has(p.number) && next.sent[p.number] !== p.headSha)
   if (!target) return { actions: none, marker: next }
   next.sent[target.number] = target.headSha
@@ -72,6 +73,7 @@ export function planRenumber({ clashes, prs, marker, skip = new Set<number>() }:
   for (const c of clashes) {
     if (actions.length) break
     const p = by.get(c.pr)
+    if (p?.agent && p.headSha && p.human && !p.live) next.renumbered[c.pr] = p.headSha
     if (!p?.agent || !p.headSha || p.live || p.human || skip.has(c.pr) || next.renumbered[c.pr] === p.headSha) continue
     next.renumbered[c.pr] = p.headSha
     actions.push({ action: 'renumber', pr: c.pr, sha: p.headSha, attempt: c.renumberTo })

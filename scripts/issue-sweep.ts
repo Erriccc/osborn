@@ -935,7 +935,22 @@ else if (isMain) try {
   const self = ledgerMode ? findLedger(issues) : undefined
   const lastStale = Date.parse(readJsonMarker('stale-at', self?.body)?.at ?? '')
   const mergeMode = hasMergeMainMode()
-  if (ledgerMode && process.argv.includes('--act') && !staleDue({ event: process.env.GITHUB_EVENT_NAME, lastAt: lastStale }) && !mergeMode) { console.log('Not due: the hourly stale pass ran less than 55 minutes ago.'); process.exit(0) }
+  const mmMarker = readMergeMainMarker(self?.body)
+  // The agent PRs the merge loop still has to act on at their current head: conflicting, or adding a migration whose number clashes.
+  // Read from the open PRs and their GraphQL facts only; a PR the loop already sent, renumbered or left to a person at its head is not listed.
+  const loopTargets = (openPrs: any[], facts: ReturnType<typeof prFacts>, order: number[]) => {
+    const agent = openPrs.filter((p) => isBot(p.user?.login) && isAgentPr(p))
+    const added: Record<number, string[]> = {}
+    for (const p of openPrs) { const f = facts?.get(p.number)?.files; const a = f ? addedMigrations(f) : []; if (a.length) added[p.number] = a }
+    const mainNumbers = Object.keys(added).length ? tryGh(() => ghOne(`repos/${REPO}/contents/${MIGRATION_DIR}`), [] as any[]).map((f: any) => +String(f.name).split('_')[0]).filter(Number.isInteger) : []
+    const clash = new Set(migrationClashes({ files: added, mainNumbers, order }).map((c) => c.pr))
+    return { read: agent.filter((p) => facts?.get(p.number)?.mergeable === false && mmMarker.sent[p.number] !== p.head?.sha || clash.has(p.number) && mmMarker.renumbered[p.number] !== p.head?.sha).map((p) => p.number) }
+  }
+  if (ledgerMode && process.argv.includes('--act') && !staleDue({ event: process.env.GITHUB_EVENT_NAME, lastAt: lastStale })) {
+    // With merge-main applied a not-due pass still ends early unless the merge loop has a target: it reads only the open PRs and their facts.
+    const early = !mergeMode || (() => { const open = gh(`repos/${REPO}/pulls?state=open&per_page=100`); return !loopTargets(open, prFacts(open.map((p) => p.number)), open.map((p) => p.number).sort((a, b) => a - b)).read.length })()
+    if (early) { console.log('Not due: the hourly stale pass ran less than 55 minutes ago.'); process.exit(0) }
+  }
   const closedPrs = gh(`repos/${REPO}/pulls?state=closed&per_page=100`)
   const prs = closedPrs.filter((p) => p.merged_at)
   const openPrs = gh(`repos/${REPO}/pulls?state=open&per_page=100`)
@@ -988,10 +1003,11 @@ else if (isMain) try {
     // --act only on the scheduled or manual run; a merge-triggered run keeps the marker and dispatches nothing.
     // A low installation budget pauses the stale-PR pass: no facts are read (about 4 calls per PR) and nothing is dispatched; the marker is kept.
     const paused = !!budget && lowBudget(budget)
+    const act0 = process.argv.includes('--act') && !paused
     // The stale-PR pass keeps its hourly cap (#980): the sweep runs every 5 minutes, but a scheduled run acts only when the last stale pass is 55+ minutes old.
     const seen = readSeen(self?.body)
     const agentPrs = openPrs.filter((p) => isBot(p.user?.login) && isAgentPr(p))
-    // A pass before the hourly stale pass is due reads in full only what the merge loop needs (loopRead), so 5-minute passes stay inside the call budget.
+    // A pass before the hourly stale pass is due reads in full only what the merge loop needs (loopRead: PRs the loop has not yet sent, renumbered or left to a person at their head); with nothing to do it ended early above, after the open PRs and their facts.
     const plan = planReads({ prs: agentPrs.map((p) => ({ number: p.number, headSha: p.head?.sha, updated_at: p.updated_at })), seen, maxReads: dueNow() ? undefined : 0 })
     const readDone: number[] = []
     const agentRuns = paused ? [] : recentAgentRuns()
@@ -1003,15 +1019,21 @@ else if (isMain) try {
       return agentRunLive({ pr: p.number, issue, liveTitles: live.map((x) => x.display_title), liveEventTitles: live.filter((x) => x.event !== 'workflow_dispatch').map((x) => x.display_title),
         targetTitles: [p.title, issue ? titleOf.get(issue) ?? '' : ''], comments: threadComments({ ...p, headRef: p.head?.ref }, comments) })
     }
-    const mmMarker = readMergeMainMarker(self?.body)
+    // Every open PR's added migrations decide the taken numbers; main's own are read only when some PR adds one.
+    const loopAct = act0 && mergeMode
+    const order = l.order.map((e) => e.number)
+    const added = Object.fromEntries(Object.entries(files).map(([n, fs]) => [n, addedMigrations(fs)]).filter(([, fs]) => (fs as string[]).length)) as Record<number, string[]>
+    const mainNumbers = loopAct && Object.keys(added).length ? tryGh(() => ghOne(`repos/${REPO}/contents/${MIGRATION_DIR}`), [] as any[]).map((f: any) => +String(f.name).split('_')[0]).filter(Number.isInteger) : []
+    const clashes = loopAct ? migrationClashes({ files: added, mainNumbers, order }) : []
+    const clash = new Set(clashes.map((c) => c.pr))
     // A PR whose issue-agent run is live is left out: the loop sends it nothing, so reading it would repeat every pass.
     // A PR that adds a migration is read too: a clash is renumbered on a PR that does not conflict, and its runs decide the human-touch check.
-    const loopRead = process.argv.includes('--act') && mergeMode ? agentPrs.filter((p) => (conflicts.has(p.number) && mmMarker.sent[p.number] !== p.head?.sha || addedMigrations(files[p.number] ?? []).length && mmMarker.renumbered[p.number] !== p.head?.sha) && !liveRun(p)).map((p) => p.number) : []
+    const loopRead = loopAct ? agentPrs.filter((p) => (conflicts.has(p.number) && mmMarker.sent[p.number] !== p.head?.sha || clash.has(p.number) && mmMarker.renumbered[p.number] !== p.head?.sha) && !liveRun(p)).map((p) => p.number) : []
     const sf = paused ? [] : staleFacts(openPrs, checks, new Set([...plan.read, ...loopRead]), readDone, facts, { agentRuns })
     const s = paused
       ? { actions: [], acted: [], deferred: [], waiting: [], marker: readStaleMarker(self?.body) }
       : planStale({ prs: sf, marker: readStaleMarker(self?.body), comments, waiting: new Set([...l.waiting, ...l.notices].map((w) => w.number).concat(l.retired)), act: process.argv.includes('--act') && dueNow(), max: MAX_STALE_DISPATCH })
-    const act = process.argv.includes('--act') && !paused
+    const act = act0
     l.budget = budgetLine(budget, paused)
     l.batch = batchLine({ read: readDone.length, skipped: plan.skipped.length, deferred: plan.deferred.length + plan.read.length - readDone.filter((n) => plan.read.includes(n)).length, calls: callsSpent(), notModified: notModifiedCount() })
     l.seenMarker = seenMarker(paused ? seen : recordSeen({ prs: agentPrs.map((p) => ({ number: p.number, headSha: p.head?.sha, updated_at: p.updated_at })), read: readDone, seen }))
@@ -1019,19 +1041,14 @@ else if (isMain) try {
     // actions need issue-agent.yml's merge-main mode, so they are planned only while the
     // checked-out issue-agent.yml lists that mode (a dispatch of an unknown mode is a 422 and the head would be recorded as
     // sent). One dispatch per PR per pass: a PR the stale pass acts on gets neither.
-    const loopAct = act && mergeMode
     const byPr = new Map<number, any>(sf.map((x) => [x.number, x]))
     // An unread PR (past the read cap) has commits but no runs, so a person's change would not show: it counts as touched.
     const loopPrs = agentPrs.map((p) => ({ number: p.number, agent: true, headSha: p.head?.sha, live: loopAct && liveRun(p), human: loopAct && (!byPr.has(p.number) || !!byPr.get(p.number)?.unread || !!humanTouch({ commits: byPr.get(p.number)?.commits, runs: byPr.get(p.number)?.runs })),
       conflict: conflicts.has(p.number) ? true : typeof facts?.get(p.number)?.mergeable === 'boolean' ? false : byPr.get(p.number)?.conflict ?? null }))
-    const order = l.order.map((e) => e.number)
     const taken = new Set<number>(s.actions.map((a) => a.pr))
     const mergeMain = planMergeMain({ prs: loopPrs, order, marker: mmMarker, skip: taken, act: loopAct })
     for (const a of mergeMain.actions) taken.add(a.pr)
-    // Every open PR's added migrations decide the taken numbers; main's own are read only when some PR adds one.
-    const added = Object.fromEntries(Object.entries(files).map(([n, fs]) => [n, addedMigrations(fs)]).filter(([, fs]) => (fs as string[]).length)) as Record<number, string[]>
-    const mainNumbers = loopAct && Object.keys(added).length ? tryGh(() => ghOne(`repos/${REPO}/contents/${MIGRATION_DIR}`), [] as any[]).map((f: any) => +String(f.name).split('_')[0]).filter(Number.isInteger) : []
-    const renumber = planRenumber({ clashes: loopAct ? migrationClashes({ files: added, mainNumbers, order }) : [], prs: loopPrs, marker: mergeMain.marker, skip: taken })
+    const renumber = planRenumber({ clashes, prs: loopPrs, marker: mergeMain.marker, skip: taken })
     l.mergeMainMarker = mergeMainMarker(renumber.marker)
     l.loopActions = [...mergeMain.actions, ...renumber.actions]
     l.rateLimited = s.deferred
