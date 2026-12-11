@@ -203,6 +203,9 @@ cd ~/browser-screen-recorder-harness && npm install && npx playwright install ch
 - `references/playwright-harness.md` — short mode: mouth/ears/brain/steps, running specs, reviewing media, scenarios, site knowledge, portability
 - `references/gotchas.md` — hard-won failure modes; read BEFORE debugging the harness itself or trusting a surprising result
 
+## What's new in v73
+- `POST /signin` finishes the email-code sign-in on your own tab by itself (address from `OSBORN_TEST_EMAIL`, code read from the test inbox; neither is returned or logged). `{ok:true, alreadySignedIn:true}` when the profile is already signed in; `501 not_configured` when the engine has no inbox secrets (`OSBORN_TEST_INBOX_CLIENT_ID`, `_CLIENT_SECRET`, `_REFRESH_TOKEN`).
+
 ## What's new in v72
 - **Sign-in handoff (the Browser tab).** When a page needs a person (a bot check, a login, a code), open it in your own tab (`/tab`), then tell the user in your reply: "I opened <site> in the Browser tab: sign in or pass the check there, then tap hand back and I'll continue." Do not ask for the password in chat and never type or read credentials yourself. While they hold the tab your actions answer `paused_by_supervisor`: do not retry in a loop, wait for the user to say they are done (or retry once after a pause), then `/shot` the tab and describe what is on screen before you act on it.
 
@@ -371,7 +374,6 @@ cd ~/browser-screen-recorder-harness && npm install && npx playwright install ch
 ## What's new in v33
 - **A tab's owner is always your `x-driver-id`.** An `owner` field in a `/tab` body is ignored, so nobody can act as another driver. Set `x-driver-id` on every call.
 - `/input` only works on a tab you opened or took over (`not_your_tab` otherwise).
-- `POST /signin` finishes the email-code sign-in on your own tab by itself (address from `OSBORN_TEST_EMAIL`, code read from the test inbox; neither is returned or logged). `{ok:true, alreadySignedIn:true}` when the profile is already signed in; `501 not_configured` when the engine has no inbox secrets (`OSBORN_TEST_INBOX_CLIENT_ID`, `_CLIENT_SECRET`, `_REFRESH_TOKEN`).
 - `/say` answers within about 90 seconds of speaking, even on a page that won't answer: hearing and the clip mix share one deadline, and a turn that runs out reports "nothing heard" with the reason.
 
 ## What's new in v32
