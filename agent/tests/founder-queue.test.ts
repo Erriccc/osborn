@@ -276,7 +276,16 @@ await t('a release re-runs the queued run its take cancelled, once, also from re
 await t('issue-agent workflow: an owner /agent comment skips the "taken locally" check', async () => {
   const { readFileSync } = await import('node:fs')
   const yml = readFileSync(new URL('../../.github/workflow-proposals/issue-agent.yml', import.meta.url), 'utf8')
-  assert.match(yml, /if \[ "\$EVENT" != issue_comment \] && \[\[ "\$last" == \*"osborn-local:taken"\* \]\]; then/)
+  assert.match(yml, /if \[ "\$EVENT" != issue_comment \] && \[ "\$ACTION" != labeled \] && \[\[ "\$last" == \*"osborn-local:taken"\* \]\]; then/)
+})
+
+await t('issue-agent workflow: the agent:go label trigger (#668)', async () => {
+  const { readFileSync } = await import('node:fs')
+  const yml = readFileSync(new URL('../../.github/workflow-proposals/issue-agent.yml', import.meta.url), 'utf8')
+  assert.match(yml, /issues:\n\s+types: \[opened, labeled\]/)
+  assert.match(yml, /github\.event\.action == 'labeled' &&\s+github\.event\.label\.name == 'agent:go'/)
+  assert.match(yml, /github\.event\.sender\.login == 'Erriccc'/)
+  assert.match(yml, /github\.event\.action == 'opened'[\s\S]{0,300}!contains\(github\.event\.issue\.labels\.\*\.name, 'agent:go'\)/)
 })
 
 console.log(`${pass} passed`)
