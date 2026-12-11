@@ -3768,14 +3768,21 @@ async function main() {
   let lastUserSpeechAt = Date.now()
   const mailDrafts = new MailDrafts(() => mailBackendFromEnv())  // #469: draft, read-back, send only on the very next spoken yes
   // `nudged` (a webhook ping, #993) skips the 10-minute gap only; every other gate stays.
+  // A ping that lands while a gate holds is remembered (an hour at most) and retried by the 30 s tick, so it is not lost.
+  let founderNudgeAt = 0
+  const FOUNDER_NUDGE_TTL_MS = 60 * 60_000
   async function surfaceFounderQueue(nudged = false): Promise<void> {
     try {
       const now = Date.now()
+      if (nudged) founderNudgeAt = now
+      else if (founderNudgeAt && now - founderNudgeAt < FOUNDER_NUDGE_TTL_MS) nudged = true
+      else founderNudgeAt = 0
       if (!hubIdle() || (!nudged && now - founderLastAt < FOUNDER_GAP_MS) || inPhoneRoom()) return
       if ((noticeTimes.length && now - noticeTimes[noticeTimes.length - 1] < NOTICE_GAP_MS) || now - lastUnheardAt < NOTICE_GAP_MS) return
       if (process.env.OSBORN_FOUNDER_QUEUE === 'off') return
       const client = founderClient()
       if (!client) return
+      founderNudgeAt = 0  // past every gate: this read serves the ping
       founderLastAt = now  // a failed read waits out the gap too
       // One snapshot when the client has it (#993), else the two separate reads.
       const snap = client.read ? await client.read(founderRead) : null
