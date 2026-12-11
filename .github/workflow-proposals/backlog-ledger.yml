@@ -105,7 +105,6 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPO: ${{ github.repository }}
           OWNER: Erriccc
-          OSBORN_CI_SWEEP: 'on'
           OSBORN_STALE_NOW: ${{ github.event_name == 'workflow_dispatch' && 'on' || '' }}
           ACT: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '--act' || '' }}
         run: |
