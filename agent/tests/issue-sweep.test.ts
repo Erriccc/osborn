@@ -342,7 +342,7 @@ const asked = (items: any[], comments: any) => mergeOrder({ openPrs: [pr(60, { d
 assert.equal(asked([issue(50, 'q', 3)], { 50: [c('github-actions[bot]', 'Question for owner: ok?', 1)] }), 'waiting on you')
 assert.equal(asked([issue(50, 'q', 3, { labels: [{ name: 'needs:founder' }] })], {}), 'waiting on you')
 assert.equal(asked([issue(50, 'q', 3)], {}), 'draft: CI green and steward signed off, mark it ready')
-// The agent never waits on CI: a hand-off of only pending checks starts no continuation (agent-ci-retry.yml follows them).
+// The agent never waits on CI: a hand-off of only pending checks starts no continuation (the CI sweep follows them).
 for (const item of ['checks pending on abc1234', 'agent-review pending on `0123456789abcdef0123456789abcdef01234567`', 'typecheck, agent-tests and frontend-lint pending on deadbee (run 1)'])
   assert.ok(ciPending(item), item)
 for (const item of ['wire the API', 'tests', 'agent-review did not run', 'checks failed on abc1234', 'pending on owner answer',
@@ -359,7 +359,7 @@ for (const item of ['wire the API', 'tests', 'agent-review did not run', 'checks
   assert.equal(continueDecision({ ...base, comments: [...pend, cc(BOTL, 'Question for owner: which?', 0.5)], ciGreen: true }).action, 'stop', 'an open question still stops')
   // A CI fix run or wrap-up that pushed is followed by CI; one that pushed nothing stops (no hard cap on fix runs).
   assert.equal(continueDecision({ ...base, trigger: 'wrapup' }).action, 'skip', 'a wrap-up that pushed: CI starts the next run')
-  // Its pushed head went green while it was live (agent-ci-retry.yml skipped the live run): the wrap-up starts here, once.
+  // Its pushed head went green while it was live (the CI sweep skips a live run): the wrap-up starts here, once.
   for (const trigger of ['ci-retry', 'wrapup']) {
     assert.deepEqual(continueDecision({ ...base, trigger, moved: true, ciGreen: true }), { action: 'wrapup' }, `${trigger} pushed, head green`)
     assert.equal(continueDecision({ ...base, trigger, moved: true, ciGreen: true, wrapupRan: true }).action, 'skip', `${trigger} pushed, wrap-up already ran`)
@@ -491,5 +491,78 @@ for (const item of ['wire the API', 'tests', 'agent-review did not run', 'checks
   assert.deepEqual(ownerCommentsToHandle([mk('Erriccc', 'do A', 1), marker]).map((c) => c.body), ['do A'], 'ownerCommentsToHandle skips markers')
   assert.ok(proofPosted([mk('osborn-voice-native[bot]', `${PROOF_MARKER}\nproof`, 1), marker]), 'a marker after the proof is no objection')
 }
-console.log('issue-sweep ok')
 
+
+// #1009: the sweep decides the CI retry, the stop and the rate-limit rerun per open PR (no per-event decide job for a failed check).
+{
+  const { planCi } = await import('../../scripts/issue-sweep.js')
+  const HEAD = 'a'.repeat(40), OLD = 'b'.repeat(40)
+  const pr = (extra: any = {}) => ({ number: 40, title: 'Fix x', draft: true, head: { ref: 'auto/12-x', sha: HEAD, repo: { full_name: 'o/r' } }, base: { ref: 'main', repo: { full_name: 'o/r' } }, ...extra })
+  const run = (name: string, conclusion: string) => ({ id: 1, name, status: 'completed', conclusion })
+  const red = { checkRuns: [run('typecheck (agent)', 'failure')], statuses: [] }
+  const green = { checkRuns: [run('typecheck (agent)', 'success')], statuses: [{ context: 'agent-review', state: 'success', description: 'steward and pre-PR review passed' }] }
+  const failed = (names: string[]) => (sha: string) => ({ names: sha === HEAD ? names : ['typecheck'], runs: Object.fromEntries(names.map((n) => [n, { id: 7, url: 'u', attempt: 1, at: 0 }])) })
+  const base = { dispatched: () => [] as any[], limited: () => false, owner: 'Erriccc' }
+  const bot = (body: string, i = 0) => ({ user: { login: 'github-actions[bot]' }, body, created_at: new Date(now - (60 - i) * 6e4).toISOString() })
+  // A failed PR: one retry dispatched, the retry marker comment written.
+  let p = planCi({ ...base, openPrs: [pr()], checks: { [HEAD]: red }, comments: {}, failedOn: failed(['typecheck']) })
+  assert.deepEqual(p.actions, [{ action: 'retry', pr: 40, sha: HEAD, attempt: 1, run: 7, wf: 'typecheck' }])
+  assert.equal(p.posts.length, 1)
+  assert.match(p.posts[0].body, new RegExp(`<!-- agent-ci-retry:retry sha=${HEAD} n=1 wf=typecheck -->`))
+  // Once the marker is in the PR's comments the head is handled: one retry per head.
+  p = planCi({ ...base, openPrs: [pr()], checks: { [HEAD]: red }, comments: { 40: [bot(p.posts[0].body)] }, failedOn: failed(['typecheck']) })
+  assert.deepEqual(p.actions, []); assert.deepEqual(p.posts, [])
+  // A green PR: the wrap-up, no retry, no comment; one per head.
+  const wrapBase = { ...base, wrapUp: true, openPrs: [pr()], checks: { [HEAD]: green }, comments: {}, failedOn: failed([]), titleOf: () => 'Fix x' }
+  p = planCi(wrapBase)
+  assert.deepEqual([p.actions, p.posts], [[{ action: 'wrapup', pr: 40, sha: HEAD, attempt: 1 }], []], 'a green PR gets its wrap-up')
+  p = planCi({ ...wrapBase, dispatched: () => [{ display_title: `Wrap-up pr-40 ${HEAD}` }] })
+  assert.deepEqual(p.actions, [], 'a head already wrapped up gets none')
+  p = planCi({ ...wrapBase, dispatchedAll: () => [{ display_title: `Wrap-up pr-40 ${HEAD}` }] })
+  assert.deepEqual(p.actions, [], 'a wrap-up title past the newest dispatch page still counts')
+  p = planCi({ ...wrapBase, wrapUp: false })
+  assert.deepEqual(p.actions, [], 'no wrap-up line until the workflows that handle it are applied (OSBORN_SWEEP_WRAPUP)')
+  p = planCi({ ...wrapBase, live: () => [{ display_title: 'Continue pr-40 try 1', event: 'workflow_dispatch' }] })
+  assert.deepEqual(p.actions, [], 'a live issue-agent run for the PR holds it back')
+  p = planCi({ ...wrapBase, openPrs: [pr({ head: { ref: 'feature/x', sha: HEAD, repo: { full_name: 'o/r' } } })] })
+  assert.deepEqual(p.actions, [], 'not an agent PR')
+  // A repeat failure: the check that failed on the last retry's head fails again on the fix's head -> the stop question, no dispatch.
+  const prior = bot(`<!-- agent-ci-retry:retry sha=${OLD} n=1 wf=typecheck -->`)
+  p = planCi({ ...base, openPrs: [pr()], checks: { [HEAD]: red }, comments: { 40: [prior] }, failedOn: failed(['typecheck']) })
+  assert.deepEqual(p.actions, [])
+  assert.match(p.posts[0].body, /^Question for owner: typecheck failed again on aaaaaaa/)
+  assert.match(p.posts[0].body, new RegExp(`<!-- agent-ci-retry:stop sha=${HEAD} -->`))
+  // Only another check failing is progress.
+  p = planCi({ ...base, openPrs: [pr()], checks: { [HEAD]: red }, comments: { 40: [prior] }, failedOn: failed(['agent-tests']) })
+  assert.deepEqual(p.actions.map((a) => [a.action, a.attempt]), [['retry', 2]])
+  // A rate-limit-only failure is no try: its jobs are rerun, nothing is posted.
+  p = planCi({ ...base, limited: () => true, openPrs: [pr()], checks: { [HEAD]: red }, comments: {}, failedOn: failed(['typecheck']) })
+  assert.deepEqual(p.actions, [{ action: 'rerun', pr: 40, sha: HEAD, attempt: 1, run: 7, wf: 'typecheck' }]); assert.deepEqual(p.posts, [])
+  // The cheap comment checks run before any run list is read: a handled head or a stop reads none.
+  let reads = 0
+  const counted = (sha: string, n: number) => (reads++, failed(['typecheck'])(sha))
+  planCi({ ...base, openPrs: [pr()], checks: { [HEAD]: red }, comments: { 40: [bot(`<!-- agent-ci-retry:retry sha=${HEAD} n=1 wf=typecheck -->`)] }, failedOn: counted })
+  planCi({ ...base, openPrs: [pr({ head: { ref: 'feature/x', sha: HEAD, repo: { full_name: 'o/r' } } })], checks: { [HEAD]: red }, comments: {}, failedOn: counted })
+  assert.equal(reads, 0)
+  // An iOS or watchOS build is named `build` (all three workflows): skipped before any run list is read.
+  reads = 0
+  planCi({ ...base, openPrs: [pr()], checks: { [HEAD]: { checkRuns: [run('build', 'failure')], statuses: [] } }, comments: {}, failedOn: counted })
+  assert.equal(reads, 0, 'a red `build` reads no run list')
+  // A rate-limit failure under 10 minutes old waits for the next pass.
+  p = planCi({ ...base, limited: () => true, openPrs: [pr()], checks: { [HEAD]: red }, comments: {}, failedOn: (sha, n) => { const f = failed(['typecheck'])(sha); f.runs.typecheck.at = Date.now() - 60e3; return f } })
+  assert.deepEqual(p.actions, [])
+  // No retried check failed (an iOS build): no fix run. A fork and a non-agent branch get nothing.
+  assert.deepEqual(planCi({ ...base, openPrs: [pr()], checks: { [HEAD]: red }, comments: {}, failedOn: failed([]) }).actions, [])
+  assert.deepEqual(planCi({ ...base, openPrs: [pr({ head: { ref: 'auto/12-x', sha: HEAD, repo: { full_name: 'f/r' } } })], checks: { [HEAD]: red }, comments: {}, failedOn: failed(['typecheck']) }).actions, [])
+  assert.deepEqual(planCi({ ...base, openPrs: [pr({ head: { ref: 'feature/x', sha: HEAD, repo: { full_name: 'o/r' } } })], checks: { [HEAD]: red }, comments: {}, failedOn: failed(['typecheck']) }).actions, [])
+  // The stale pass acts once 55 minutes have passed since the last one, however late the cron run starts.
+  const { staleDue, readStaleAt, staleAtMarker } = await import('../../scripts/issue-sweep.js')
+  const T = Date.parse('2026-12-08T10:00:00Z')
+  assert.equal(readStaleAt(`x\n${staleAtMarker(T)}`), T); assert.equal(readStaleAt('no marker'), 0)
+  assert.equal(staleDue(0, T), true, 'no marker: act')
+  assert.equal(staleDue(T, T + 5 * 60e3), false); assert.equal(staleDue(T, T + 54 * 60e3), false)
+  assert.equal(staleDue(T, T + 61 * 60e3), true, 'a late run still acts once')
+  assert.ok(renderLedger({ ...ledger({ items: [], openPrs: [], mergedPrs: [], comments: {}, checks: {}, closing: new Map(), skip: [], decided: [], after: () => [] } as any), staleMarker: '<!-- stale-sweep {} -->', staleAtMarker: staleAtMarker(T) } as any, []).includes('stale-at'), 'the ledger body keeps the marker')
+}
+
+console.log('issue-sweep ok')

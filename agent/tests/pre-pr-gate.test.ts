@@ -321,8 +321,6 @@ try {
     assert.deepEqual([...gate.matchAll(/sender\.login == '([^']+\[bot\])'/g)].map((m) => m[1]).sort(), app)
     // Wildcards on the sender only: the user-report label guard (#683) uses contains() on labels.
     assert.doesNotMatch(gate, /(contains|startsWith|endsWith)\((?:[^()]|\([^()]*\))*sender\.login|sender\.login\s*==\s*'[^']*\*/, 'no wildcard bot match')
-    const retry = readFileSync(join(ROOT, '.github', 'workflows', 'agent-ci-retry.yml'), 'utf8')
-    assert.deepEqual([...(retry.match(/r\["user"\] in \(([^)]*)\)/)?.[1] ?? '').matchAll(/"([^"]+)"/g)].map((m) => m[1]).sort(), [...BOTS].sort())
   })
   t('steward and review rounds converge: SETTLED carried forward, no-progress stop, escalation ladder', () => {
     const read = (...p: string[]) => readFileSync(join(ROOT, ...p), 'utf8').replace(/\s+/g, ' ')

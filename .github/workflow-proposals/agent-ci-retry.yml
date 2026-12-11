@@ -1,0 +1,16 @@
+name: agent-ci-retry
+
+# Retired (#1009). This workflow no longer runs on any check event, so no `decide` job takes a runner per completed check.
+# The CI retry, stop, rate-limit rerun and wrap-up decisions are made by the 5-minute backlog-ledger sweep
+# (scripts/issue-sweep.ts planCi, dispatched by backlog-ledger.yml's stale-act job). Delete this file when convenient.
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  retired:
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - run: echo "agent-ci-retry is retired; backlog-ledger.yml decides CI retries (#1009)."
