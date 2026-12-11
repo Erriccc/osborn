@@ -229,7 +229,7 @@ export function mergeOrder({ openPrs, items = [] as any[], comments = {} as Reco
     // The agent asks on the issue (comment and needs:founder label), not on its PR.
     const asked = [p.number, issue].some((n) => n && (openQuestion(comments[n] ?? [], owner) || [...items, ...openPrs].some((i) => i.number === n && labelNames(i).includes('needs:founder'))))
     // CI and sign-off are judged first: the issue agent opens every PR as a draft, and a draft with green CI is one click from ready.
-    const why = ci === 'red' ? 'CI red' : ci === 'pending' ? 'CI running' : conflict ? 'conflicts with main' : !sameRepo(p) ? 'fork, needs your review' : !signed ? 'no steward sign-off' : findings ? 'open findings in Not done' : ''
+    const why = ci === 'red' ? 'CI red' : conflict ? 'conflicts with main' : ci === 'pending' ? 'CI running' : !sameRepo(p) ? 'fork, needs your review' : !signed ? 'no steward sign-off' : findings ? 'open findings in Not done' : ''
     const mark = blockedBy.length ? `blocked by ${refList(blockedBy)}`
       : asked ? 'waiting on you'
       : why ? `not ready: ${why}${p.draft ? ' (draft)' : ''}`
@@ -979,10 +979,9 @@ else if (isMain) try {
     // --act only on the scheduled or manual run; a merge-triggered run keeps the marker and dispatches nothing.
     // A low installation budget pauses the stale-PR pass: no facts are read (about 4 calls per PR) and nothing is dispatched; the marker is kept.
     const paused = !!budget && lowBudget(budget)
-    // The stale-PR pass keeps its hourly cap (#980): a scheduled run acts only when the last stale pass is 45+ minutes old.
-    // A late run followed by an on-time one (about 48 minutes apart under the hourly cron) still acts, whatever the wall clock says.
+    // The stale-PR pass keeps its hourly cap (#980): the sweep runs every 5 minutes, but a scheduled run acts only when the last stale pass is 60+ minutes old.
     const lastStale = Date.parse(readJsonMarker('stale-at', self?.body)?.at ?? '')
-    const staleDue = () => process.env.GITHUB_EVENT_NAME !== 'schedule' || !(Date.now() - lastStale < 45 * 60_000)
+    const staleDue = () => process.env.GITHUB_EVENT_NAME !== 'schedule' || !(Date.now() - lastStale < 60 * 60_000)
     const seen = readSeen(self?.body)
     const agentPrs = openPrs.filter((p) => isBot(p.user?.login) && isAgentPr(p))
     const plan = planReads({ prs: agentPrs.map((p) => ({ number: p.number, headSha: p.head?.sha, updated_at: p.updated_at })), seen })
