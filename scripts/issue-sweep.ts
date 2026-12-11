@@ -991,7 +991,10 @@ else if (isMain) try {
     const plan = planReads({ prs: agentPrs.map((p) => ({ number: p.number, headSha: p.head?.sha, updated_at: p.updated_at })), seen })
     const readDone: number[] = []
     const agentRuns = paused ? [] : recentAgentRuns()
-    const sf = paused ? [] : staleFacts(openPrs, checks, new Set(plan.read), readDone, facts, { agentRuns })
+    // A conflicting agent PR not yet sent at its head is always read in full: the loop's human-touch check needs its runs, which an unread PR lacks.
+    const mmMarker = readMergeMainMarker(self?.body)
+    const loopRead = process.argv.includes('--act') && hasMergeMainMode() ? agentPrs.filter((p) => conflicts.has(p.number) && mmMarker.sent[p.number] !== p.head?.sha).map((p) => p.number) : []
+    const sf = paused ? [] : staleFacts(openPrs, checks, new Set([...plan.read, ...loopRead]), readDone, facts, { agentRuns })
     const s = paused
       ? { actions: [], acted: [], deferred: [], waiting: [], marker: readStaleMarker(self?.body) }
       : planStale({ prs: sf, marker: readStaleMarker(self?.body), comments, waiting: new Set([...l.waiting, ...l.notices].map((w) => w.number).concat(l.retired)), act: process.argv.includes('--act') && staleDue(), max: MAX_STALE_DISPATCH })
@@ -1016,7 +1019,7 @@ else if (isMain) try {
       conflict: conflicts.has(p.number) ? true : typeof facts?.get(p.number)?.mergeable === 'boolean' ? false : byPr.get(p.number)?.conflict ?? null }))
     const order = l.order.map((e) => e.number)
     const taken = new Set<number>(s.actions.map((a) => a.pr))
-    const mergeMain = planMergeMain({ prs: loopPrs, order, marker: readMergeMainMarker(self?.body), skip: taken, act: loopAct })
+    const mergeMain = planMergeMain({ prs: loopPrs, order, marker: mmMarker, skip: taken, act: loopAct })
     for (const a of mergeMain.actions) taken.add(a.pr)
     // Every open PR's added migrations decide the taken numbers; main's own are read only when some PR adds one.
     const added = Object.fromEntries(Object.entries(files).map(([n, fs]) => [n, addedMigrations(fs)]).filter(([, fs]) => (fs as string[]).length)) as Record<number, string[]>
