@@ -15,15 +15,15 @@ assert.match(ok.comment, /\*\*Steward:\*\* CLEAN/)
 assert.match(ok.comment, /\*\*Reviewer:\*\* APPROVED/)
 assert.match(ok.comment, /\*\*Tests run:\*\* npx tsx agent\/tests\/x\.test\.ts passed/)
 assert.match(ok.comment, /\*\*Not run live:\*\* nothing listed/)
-for (const v of ['REFACTORED', 'BLOCK-resolved', 'OK']) {
+for (const v of ['REFACTORED', 'BLOCK-resolved']) {
   assert.equal(signoff({ body: body(`${v} reuse note`, 'APPROVED'), files: code }).statuses.steward.state, 'success', v)
 }
 
 // missing sections
 const none = signoff({ body: '## What changed\nx\n', files: code })
-assert.equal(none.statuses.steward.state, 'failure')
-assert.equal(none.statuses.reviewer.state, 'failure')
-assert.match(none.statuses.steward.description, /No verdict/)
+assert.equal(none.statuses.steward, null)
+assert.equal(none.statuses.reviewer, null)
+assert.match(none.comment, /missing: the PR body has no verdict line/)
 assert.match(none.comment, /not stated in the PR body/)
 
 // blocking verdicts
@@ -45,8 +45,17 @@ const tmpl = signoff({
   body: body('<!-- CLEAN | REFACTORED | BLOCK-resolved -->', '<!-- APPROVED | FIX FIRST -->'),
   files: code,
 })
-assert.equal(tmpl.statuses.steward.state, 'failure')
-assert.equal(tmpl.statuses.reviewer.state, 'failure')
+assert.equal(tmpl.statuses.steward, null)
+assert.equal(tmpl.statuses.reviewer, null)
+
+// the pre-pr-reviewer's own words
+assert.equal(signoff({ body: body('CLEAN', 'ship\nOPEN: 0 BLOCKER, 0 MAJOR, 0 MINOR'), files: code }).statuses.reviewer.state, 'success')
+assert.equal(signoff({ body: body('CLEAN', '**Verdict:** ship'), files: code }).statuses.reviewer.state, 'success')
+assert.equal(signoff({ body: body('CLEAN', 'fix first\nOPEN: 1 BLOCKER'), files: code }).statuses.reviewer.state, 'failure')
+assert.equal(signoff({ body: body('CLEAN', 'do not ship'), files: code }).statuses.reviewer.state, 'failure')
+
+// the template's own Live check placeholder is not a live check
+assert.match(signoff({ body: body('CLEAN', 'ship') + '\n## Tested\n<!-- Live check: <path> | x | y -->\n', files: code }).comment, /Not run live:\*\* nothing listed/)
 
 // verdict only at line start
 assert.equal(verdictOf('this is CLEAN').verdict, '')
@@ -88,21 +97,22 @@ assert.equal(posts[0].body.body, expected)
 assert.match(created.msg, /comment created/)
 assert.deepEqual(statusCalls(created.calls).map((c) => c.body.context).sort(), ['reviewer', 'steward'])
 
-const updated = run([{ id: 55, body: SIGNOFF_MARKER + '\nold', user: { type: 'Bot' } }])
+const updated = run([{ id: 55, body: SIGNOFF_MARKER + '\nold', user: { login: 'github-actions[bot]' } }])
 const patches = updated.calls.filter((c) => c.method === 'PATCH')
 assert.equal(patches.length, 1)
 assert.match(patches[0].path, /\/issues\/comments\/55$/)
 assert.match(updated.msg, /comment updated/)
 
-const same = run([{ id: 55, body: expected, user: { type: 'Bot' } }])
+const same = run([{ id: 55, body: expected, user: { login: 'github-actions[bot]' } }])
 assert.equal(same.calls.filter((c) => /comments/.test(c.path)).length, 0)
 assert.match(same.msg, /comment unchanged/)
 assert.equal(statusCalls(same.calls).length, 2)
 
-const human = run([{ id: 56, body: SIGNOFF_MARKER + '\nforged', user: { type: 'User' } }])
+const human = run([{ id: 56, body: SIGNOFF_MARKER + '\nforged', user: { login: 'someone', type: 'Bot' } }])
 assert.equal(human.calls.filter((c) => c.method === 'PATCH').length, 0)
 
 const failing = run([], { ...pr, body: body('BLOCK x', 'FIX FIRST') })
 assert.ok(statusCalls(failing.calls).every((c) => c.body.state === 'failure'))
+assert.equal(statusCalls(run([], { ...pr, body: '## What changed\nx\n' }).calls).length, 0)
 
 console.log('pr-signoff ok')
