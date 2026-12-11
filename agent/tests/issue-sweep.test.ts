@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { parseClaim } from '../src/claim.js'
 import { sweep, render, refs, ledger, renderLedger, refsOnly, notDone, findLedger, writeLedger, mergeOrder, isAgentPr, planNotes, writeNotes, ciState, signedOff, MERGE_MARKER, quote, groupComments, openQuestion, continueDecision, ciPending, ownerCommentsToHandle, LEDGER_MARKER, LEDGER_TITLE,
-  linkedByMergedPrs, proofPosted, PROOF_MARKER, isNotice, decidedByDocs, mergeNow, closeNow, overlappingPrs } from '../../scripts/issue-sweep.js'
+  linkedByMergedPrs, proofPosted, PROOF_MARKER, isNotice, decidedByDocs, mergeNow, closeNow, overlappingPrs, relatedOf, relatedLine, epicOf } from '../../scripts/issue-sweep.js'
 
 const now = Date.parse('2026-11-24T00:00:00Z')
 const d = (n: number) => new Date(now - n * 864e5).toISOString()
@@ -294,7 +294,7 @@ assert.deepEqual(notes.map((n) => [n.pr, n.action]), [[2, 'create'], [1, 'create
 assert.deepEqual(planNotes(mergeOrder({ openPrs: [pr(12, { head: { ref: 'feature', sha: 'z' } })] }), {}), [])
 assert.match(notes[0].body, /^<!-- merge-order -->\n\n\*\*Merge order: 1 of 7 open PRs\. Status: ready\.\*\*/)
 const existing = (n: number, body: string, who = 'github-actions[bot]', id = 500 + n) => ({ id, user: { login: who }, body, created_at: d(1) })
-const cm = { 2: [existing(2, notes[0].body)], 3: [existing(3, 'stale ' + MERGE_MARKER)], 1: [existing(1, notes[1].body, 'stranger')], 6: [existing(6, notes[2].body), existing(6, 'dup ' + MERGE_MARKER, 'github-actions[bot]', 999)] }
+const cm = { 2: [existing(2, notes[0].body)], 3: [existing(3, MERGE_MARKER + '\n\nstale')], 1: [existing(1, notes[1].body, 'stranger')], 6: [existing(6, notes[2].body), existing(6, 'dup ' + MERGE_MARKER, 'github-actions[bot]', 999)] }
 const again = planNotes(o, cm)
 assert.ok(!again.some((n) => n.pr === 2 || n.pr === 6), 'unchanged note: no write')
 assert.deepEqual(again.find((n) => n.pr === 3), { pr: 3, action: 'update', id: 503, body: notes[5].body }, 'a changed note edits the same comment')
@@ -342,7 +342,7 @@ const asked = (items: any[], comments: any) => mergeOrder({ openPrs: [pr(60, { d
 assert.equal(asked([issue(50, 'q', 3)], { 50: [c('github-actions[bot]', 'Question for owner: ok?', 1)] }), 'waiting on you')
 assert.equal(asked([issue(50, 'q', 3, { labels: [{ name: 'needs:founder' }] })], {}), 'waiting on you')
 assert.equal(asked([issue(50, 'q', 3)], {}), 'draft: CI green and steward signed off, mark it ready')
-// The agent never waits on CI: a hand-off of only pending checks starts no continuation (agent-ci-retry.yml follows them).
+// The agent never waits on CI: a hand-off of only pending checks starts no continuation (the CI sweep follows them).
 for (const item of ['checks pending on abc1234', 'agent-review pending on `0123456789abcdef0123456789abcdef01234567`', 'typecheck, agent-tests and frontend-lint pending on deadbee (run 1)'])
   assert.ok(ciPending(item), item)
 for (const item of ['wire the API', 'tests', 'agent-review did not run', 'checks failed on abc1234', 'pending on owner answer',
@@ -359,7 +359,7 @@ for (const item of ['wire the API', 'tests', 'agent-review did not run', 'checks
   assert.equal(continueDecision({ ...base, comments: [...pend, cc(BOTL, 'Question for owner: which?', 0.5)], ciGreen: true }).action, 'stop', 'an open question still stops')
   // A CI fix run or wrap-up that pushed is followed by CI; one that pushed nothing stops (no hard cap on fix runs).
   assert.equal(continueDecision({ ...base, trigger: 'wrapup' }).action, 'skip', 'a wrap-up that pushed: CI starts the next run')
-  // Its pushed head went green while it was live (agent-ci-retry.yml skipped the live run): the wrap-up starts here, once.
+  // Its pushed head went green while it was live (the CI sweep skips a live run): the wrap-up starts here, once.
   for (const trigger of ['ci-retry', 'wrapup']) {
     assert.deepEqual(continueDecision({ ...base, trigger, moved: true, ciGreen: true }), { action: 'wrapup' }, `${trigger} pushed, head green`)
     assert.equal(continueDecision({ ...base, trigger, moved: true, ciGreen: true, wrapupRan: true }).action, 'skip', `${trigger} pushed, wrap-up already ran`)
@@ -412,7 +412,7 @@ for (const item of ['wire the API', 'tests', 'agent-review did not run', 'checks
   assert.deepEqual(lu.waiting.map((w) => w.kind), ['decision', 'decision', 'physical'])
   const md = renderLedger(lu, [], 'https://github.com/o/r', new Date(now))
   assert.match(md, /## Needs you physically \(1\)\n- \[#71\]/)
-  assert.match(md, /## Waiting on you \(2\)\n- \[#60\].*\n.*> which model\?\n {2}Unlocks 2: \[#61\]\(https:\/\/github\.com\/o\/r\/pull\/61\), \[#62\]/)
+  assert.match(md, /## Waiting on you \(2\)\n- \[#60\].*\n.*> which model\?\n {2}Unlocks 2: \[#61\]\(https:\/\/github\.com\/o\/r\/pull\/61\) \(waiting on you\), \[#62\]/)
   assert.ok(md.indexOf('## Needs you physically') < md.indexOf('Waiting on you'), 'keyboard steps come before decisions')
   // Merge now: only a ready, non-draft PR with green checks.
   const mo = mergeOrder({ openPrs: prs3, checks: checks7, closing: new Map([[1, [50]], [2, [51, 52]]]) })
@@ -427,6 +427,62 @@ for (const item of ['wire the API', 'tests', 'agent-review did not run', 'checks
   assert.deepEqual(ov, [[82, 83], [84, 85]], 'a fork is never grouped')
   assert.match(renderLedger({ waiting: [], leftovers: [], overlaps: ov }, [], 'https://github.com/o/r', new Date(now)), /## Overlapping PRs \(2\)\n- \[#82\].*\[#83\]/)
 }
+// Related (#783): issues, epic, sibling PRs on the epic, open PRs changing the same files; derived, nothing stored.
+{
+  const its = [issue(200, 'Ledger epic', 20), { ...issue(201, 'First piece', 9), body: 'Part of #200' }, { ...issue(202, 'Second piece', 8), body: 'Part of #200' }]
+  const ps = [pr(301, { head: { ref: 'auto/201-a', sha: 's301' } }), pr(302, { head: { ref: 'auto/202-b', sha: 's302' } }), pr(303, { head: { ref: 'auto/999-z', sha: 's303' }, body: 'Part of #200\n## Steward\nCLEAN' }), pr(304, { head: { ref: 'auto/998-q', sha: 's304' } })]
+  const files = { 301: ['a.ts', 'package-lock.json'], 302: ['b.ts', 'a.ts', 'package-lock.json'], 303: ['a.ts'], 304: ['package-lock.json', 'CHANGELOG.md'] }
+  assert.equal(epicOf(its[1]), 200)
+  assert.equal(epicOf({ body: 'Fixes #5' }), null)
+  const r1 = relatedOf(301, { openPrs: ps, items: its, files })
+  assert.deepEqual(r1, { issues: [201], epic: 200, siblings: [302, 303], sameFiles: [{ pr: 302, files: ['a.ts'] }, { pr: 303, files: ['a.ts'] }], unread: [] })
+  assert.equal(relatedLine(r1), 'Related: issues #201; epic #200; sibling PRs `#302`, `#303`; same files as `#302` (`a.ts`), `#303` (`a.ts`).')
+  assert.equal(relatedLine(relatedOf(304, { openPrs: ps, items: its, files })), 'Related: issues #998.', 'a lockfile or the changelog is not a shared file')
+  assert.equal(relatedLine(relatedOf(999, { openPrs: ps })), '', 'an unknown PR is connected to nothing')
+  assert.equal(relatedOf(301, { openPrs: [ps[0], pr(305, { head: { ref: 'auto/201-b', sha: 's305' } })], items: its }).siblings[0], 305, 'two PRs on one issue are siblings')
+  const mo = mergeOrder({ openPrs: ps, items: its, files, checks: { s301: green } })
+  const notes = planNotes(mo, {})
+  assert.match(notes.find((n) => n.pr === 301)!.body, /\n\nWhy here: [^\n]*\n\nRelated: issues #201; epic #200; sibling PRs `#302`, `#303`; same files as/)
+  assert.deepEqual(planNotes(mo, { 301: [{ id: 9, user: { login: 'github-actions[bot]' }, body: notes.find((n) => n.pr === 301)!.body, created_at: d(1) }] }).map((n) => n.pr).includes(301), false, 'same related line: no write')
+  const unread = planNotes(mergeOrder({ openPrs: ps, items: its, files: {}, checks: { s301: green } }), { 301: [{ id: 9, user: { login: 'github-actions[bot]' }, body: notes.find((n) => n.pr === 301)!.body, created_at: d(1) }] })
+  assert.equal(unread.some((n) => n.pr === 301), false, 'unread file lists leave a note that names shared files as it is')
+  const prior301 = [{ id: 9, user: { login: 'github-actions[bot]' }, body: notes.find((n) => n.pr === 301)!.body, created_at: d(1) }]
+  const moved = planNotes(mergeOrder({ openPrs: ps, items: its, files: {}, checks: {} }), { 301: prior301 }).find((n) => n.pr === 301)!
+  assert.match(moved.body, /Related: issues #201; epic #200; sibling PRs `#302`, `#303`; same files as `#302` \(`a\.ts`\), `#303` \(`a\.ts`\)\./, 'the old Related line is kept')
+  assert.notEqual(moved.body, prior301[0].body, 'the rest of the note is still rewritten')
+  // One unread list only keeps that PR's entry; the others and the rest of the line are rebuilt.
+  const part = { ...files, 303: undefined as any }
+  delete part[303]
+  const mo2 = mergeOrder({ openPrs: ps.filter((x) => x.number !== 304), items: its, files: { ...part, 302: ['z.ts'] }, checks: { s301: green } })
+  const e301 = mo2.find((x) => x.number === 301)
+  assert.deepEqual(e301.related.unread, [303])
+  const part301 = planNotes(mo2, { 301: prior301 }).find((n) => n.pr === 301)!
+  assert.match(part301.body, /same files as `#303` \(`a\.ts`\)\./, 'the unread PR keeps its old entry; #302 no longer shares a file')
+  assert.match(relatedLine({ issues: [], epic: null, siblings: [], unread: [], sameFiles: [{ pr: 304, files: ['m/(tabs)/i.tsx'] }] }).replace(/^.*?same files as /, ''), /^`#304` \(`m\/\(tabs\)\/i\.tsx`\)\.$/)
+  assert.equal(relatedLine({ issues: [], epic: null, siblings: [], unread: [], sameFiles: [{ pr: 302, files: ['a', 'b', 'c', 'd'] }] }), 'Related: same files as `#302` (`a`, `b` and 2 more).')
+  // Ledger: waiting rows group under their epic with the epic's other open PRs.
+  const cm = { 201: [c('github-actions[bot]', 'Question for owner: which?', 3)], 202: [c('github-actions[bot]', 'Question for owner: and this?', 2)] }
+  const lw = ledger({ items: its, openPrs: ps, comments: cm, checks: { s301: green }, files })
+  assert.deepEqual(lw.waiting.map((w) => [w.number, w.epic, w.sameEpic]), [[201, 200, [302, 303]], [202, 200, [301, 303]]])
+  const md = renderLedger(lw, [], 'https://github.com/o/r', new Date(now))
+  assert.match(md, /## Waiting on you \(2\)\n\*\*Epic \[#200\]\(https:\/\/github\.com\/o\/r\/issues\/200\) Ledger epic\*\* \(2 waiting\)\n- \[#201\]/)
+  assert.match(md, /Unlocks 1: \[#301\][^\n]*\n {2}Same epic, open PRs: \[#302\]\([^)]*\) \([^)]*\), \[#303\]/)
+}
+// Two-way (#783): an issue row shows each open PR's status; a PR's note quotes the open questions on its related issues; an answered one clears.
+{
+  const its = [issue(200, 'Ledger epic', 20), { ...issue(201, 'First piece', 9), body: 'Part of #200' }]
+  const ps = [pr(301, { head: { ref: 'auto/201-a', sha: 's301' } })]
+  const cm = { 201: [c('github-actions[bot]', 'Question for owner: keep the old order?', 3)] }
+  const lw = ledger({ items: its, openPrs: ps, comments: cm, checks: { s301: green } })
+  const e = lw.order.find((x) => x.number === 301)!
+  assert.deepEqual(e.asks, [{ number: 201, text: 'keep the old order?' }], 'the issue question shows on its PR')
+  assert.match(planNotes(lw.order, {}).find((n) => n.pr === 301)!.body, /Open on issues: #201 "keep the old order\?"\./)
+  assert.match(renderLedger(lw, [], 'https://github.com/o/r', new Date(now)), /Unlocks 1: \[#301\]\([^)]*\) \(waiting on you\)/, 'the issue row names the PR status')
+  // The owner answers on another item, naming the issue: the row retires and the PR note no longer carries it.
+  const ans = ledger({ items: its, openPrs: ps, comments: { ...cm, 202: [c('Erriccc', 'Answers #201: yes keep it', 1)] }, checks: { s301: green } })
+  assert.deepEqual(ans.order.find((x) => x.number === 301)!.asks, [], 'an answered question clears from the PR')
+  assert.doesNotMatch(planNotes(ans.order, {}).find((n) => n.pr === 301)!.body, /Open on issues/)
+}
 {
   // A live call's "taken"/"released" marker, posted with the owner's token, is never an owner instruction or objection (#993).
   const at = (m: number) => new Date(Date.UTC(2026, 11, 1, 0, m)).toISOString()
@@ -435,5 +491,78 @@ for (const item of ['wire the API', 'tests', 'agent-review did not run', 'checks
   assert.deepEqual(ownerCommentsToHandle([mk('Erriccc', 'do A', 1), marker]).map((c) => c.body), ['do A'], 'ownerCommentsToHandle skips markers')
   assert.ok(proofPosted([mk('osborn-voice-native[bot]', `${PROOF_MARKER}\nproof`, 1), marker]), 'a marker after the proof is no objection')
 }
-console.log('issue-sweep ok')
 
+
+// #1009: the sweep decides the CI retry, the stop and the rate-limit rerun per open PR (no per-event decide job for a failed check).
+{
+  const { planCi } = await import('../../scripts/issue-sweep.js')
+  const HEAD = 'a'.repeat(40), OLD = 'b'.repeat(40)
+  const pr = (extra: any = {}) => ({ number: 40, title: 'Fix x', draft: true, head: { ref: 'auto/12-x', sha: HEAD, repo: { full_name: 'o/r' } }, base: { ref: 'main', repo: { full_name: 'o/r' } }, ...extra })
+  const run = (name: string, conclusion: string) => ({ id: 1, name, status: 'completed', conclusion })
+  const red = { checkRuns: [run('typecheck (agent)', 'failure')], statuses: [] }
+  const green = { checkRuns: [run('typecheck (agent)', 'success')], statuses: [{ context: 'agent-review', state: 'success', description: 'steward and pre-PR review passed' }] }
+  const failed = (names: string[]) => (sha: string) => ({ names: sha === HEAD ? names : ['typecheck'], runs: Object.fromEntries(names.map((n) => [n, { id: 7, url: 'u', attempt: 1, at: 0 }])) })
+  const base = { dispatched: () => [] as any[], limited: () => false, owner: 'Erriccc' }
+  const bot = (body: string, i = 0) => ({ user: { login: 'github-actions[bot]' }, body, created_at: new Date(now - (60 - i) * 6e4).toISOString() })
+  // A failed PR: one retry dispatched, the retry marker comment written.
+  let p = planCi({ ...base, openPrs: [pr()], checks: { [HEAD]: red }, comments: {}, failedOn: failed(['typecheck']) })
+  assert.deepEqual(p.actions, [{ action: 'retry', pr: 40, sha: HEAD, attempt: 1, run: 7, wf: 'typecheck' }])
+  assert.equal(p.posts.length, 1)
+  assert.match(p.posts[0].body, new RegExp(`<!-- agent-ci-retry:retry sha=${HEAD} n=1 wf=typecheck -->`))
+  // Once the marker is in the PR's comments the head is handled: one retry per head.
+  p = planCi({ ...base, openPrs: [pr()], checks: { [HEAD]: red }, comments: { 40: [bot(p.posts[0].body)] }, failedOn: failed(['typecheck']) })
+  assert.deepEqual(p.actions, []); assert.deepEqual(p.posts, [])
+  // A green PR: the wrap-up, no retry, no comment; one per head.
+  const wrapBase = { ...base, wrapUp: true, openPrs: [pr()], checks: { [HEAD]: green }, comments: {}, failedOn: failed([]), titleOf: () => 'Fix x' }
+  p = planCi(wrapBase)
+  assert.deepEqual([p.actions, p.posts], [[{ action: 'wrapup', pr: 40, sha: HEAD, attempt: 1 }], []], 'a green PR gets its wrap-up')
+  p = planCi({ ...wrapBase, dispatched: () => [{ display_title: `Wrap-up pr-40 ${HEAD}` }] })
+  assert.deepEqual(p.actions, [], 'a head already wrapped up gets none')
+  p = planCi({ ...wrapBase, dispatchedAll: () => [{ display_title: `Wrap-up pr-40 ${HEAD}` }] })
+  assert.deepEqual(p.actions, [], 'a wrap-up title past the newest dispatch page still counts')
+  p = planCi({ ...wrapBase, wrapUp: false })
+  assert.deepEqual(p.actions, [], 'no wrap-up line until the workflows that handle it are applied (OSBORN_SWEEP_WRAPUP)')
+  p = planCi({ ...wrapBase, live: () => [{ display_title: 'Continue pr-40 try 1', event: 'workflow_dispatch' }] })
+  assert.deepEqual(p.actions, [], 'a live issue-agent run for the PR holds it back')
+  p = planCi({ ...wrapBase, openPrs: [pr({ head: { ref: 'feature/x', sha: HEAD, repo: { full_name: 'o/r' } } })] })
+  assert.deepEqual(p.actions, [], 'not an agent PR')
+  // A repeat failure: the check that failed on the last retry's head fails again on the fix's head -> the stop question, no dispatch.
+  const prior = bot(`<!-- agent-ci-retry:retry sha=${OLD} n=1 wf=typecheck -->`)
+  p = planCi({ ...base, openPrs: [pr()], checks: { [HEAD]: red }, comments: { 40: [prior] }, failedOn: failed(['typecheck']) })
+  assert.deepEqual(p.actions, [])
+  assert.match(p.posts[0].body, /^Question for owner: typecheck failed again on aaaaaaa/)
+  assert.match(p.posts[0].body, new RegExp(`<!-- agent-ci-retry:stop sha=${HEAD} -->`))
+  // Only another check failing is progress.
+  p = planCi({ ...base, openPrs: [pr()], checks: { [HEAD]: red }, comments: { 40: [prior] }, failedOn: failed(['agent-tests']) })
+  assert.deepEqual(p.actions.map((a) => [a.action, a.attempt]), [['retry', 2]])
+  // A rate-limit-only failure is no try: its jobs are rerun, nothing is posted.
+  p = planCi({ ...base, limited: () => true, openPrs: [pr()], checks: { [HEAD]: red }, comments: {}, failedOn: failed(['typecheck']) })
+  assert.deepEqual(p.actions, [{ action: 'rerun', pr: 40, sha: HEAD, attempt: 1, run: 7, wf: 'typecheck' }]); assert.deepEqual(p.posts, [])
+  // The cheap comment checks run before any run list is read: a handled head or a stop reads none.
+  let reads = 0
+  const counted = (sha: string, n: number) => (reads++, failed(['typecheck'])(sha))
+  planCi({ ...base, openPrs: [pr()], checks: { [HEAD]: red }, comments: { 40: [bot(`<!-- agent-ci-retry:retry sha=${HEAD} n=1 wf=typecheck -->`)] }, failedOn: counted })
+  planCi({ ...base, openPrs: [pr({ head: { ref: 'feature/x', sha: HEAD, repo: { full_name: 'o/r' } } })], checks: { [HEAD]: red }, comments: {}, failedOn: counted })
+  assert.equal(reads, 0)
+  // An iOS or watchOS build is named `build` (all three workflows): skipped before any run list is read.
+  reads = 0
+  planCi({ ...base, openPrs: [pr()], checks: { [HEAD]: { checkRuns: [run('build', 'failure')], statuses: [] } }, comments: {}, failedOn: counted })
+  assert.equal(reads, 0, 'a red `build` reads no run list')
+  // A rate-limit failure under 10 minutes old waits for the next pass.
+  p = planCi({ ...base, limited: () => true, openPrs: [pr()], checks: { [HEAD]: red }, comments: {}, failedOn: (sha, n) => { const f = failed(['typecheck'])(sha); f.runs.typecheck.at = Date.now() - 60e3; return f } })
+  assert.deepEqual(p.actions, [])
+  // No retried check failed (an iOS build): no fix run. A fork and a non-agent branch get nothing.
+  assert.deepEqual(planCi({ ...base, openPrs: [pr()], checks: { [HEAD]: red }, comments: {}, failedOn: failed([]) }).actions, [])
+  assert.deepEqual(planCi({ ...base, openPrs: [pr({ head: { ref: 'auto/12-x', sha: HEAD, repo: { full_name: 'f/r' } } })], checks: { [HEAD]: red }, comments: {}, failedOn: failed(['typecheck']) }).actions, [])
+  assert.deepEqual(planCi({ ...base, openPrs: [pr({ head: { ref: 'feature/x', sha: HEAD, repo: { full_name: 'o/r' } } })], checks: { [HEAD]: red }, comments: {}, failedOn: failed(['typecheck']) }).actions, [])
+  // The stale pass acts once 55 minutes have passed since the last one, however late the cron run starts.
+  const { staleDue, readStaleAt, staleAtMarker } = await import('../../scripts/issue-sweep.js')
+  const T = Date.parse('2026-12-08T10:00:00Z')
+  assert.equal(readStaleAt(`x\n${staleAtMarker(T)}`), T); assert.equal(readStaleAt('no marker'), 0)
+  assert.equal(staleDue(0, T), true, 'no marker: act')
+  assert.equal(staleDue(T, T + 5 * 60e3), false); assert.equal(staleDue(T, T + 54 * 60e3), false)
+  assert.equal(staleDue(T, T + 61 * 60e3), true, 'a late run still acts once')
+  assert.ok(renderLedger({ ...ledger({ items: [], openPrs: [], mergedPrs: [], comments: {}, checks: {}, closing: new Map(), skip: [], decided: [], after: () => [] } as any), staleMarker: '<!-- stale-sweep {} -->', staleAtMarker: staleAtMarker(T) } as any, []).includes('stale-at'), 'the ledger body keeps the marker')
+}
+
+console.log('issue-sweep ok')

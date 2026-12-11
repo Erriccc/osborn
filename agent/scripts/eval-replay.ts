@@ -5,7 +5,7 @@
  */
 import { readFileSync } from 'node:fs'
 import Anthropic from '@anthropic-ai/sdk'
-import { MODEL as ISSUE_FILER_MODEL } from '../src/issue-filer.js'
+import { HAIKU_MODEL as ISSUE_FILER_MODEL } from '../src/anthropic-message.js'
 import { replay, formatReplay, validateCases, type Responder } from '../evals/replay.js'
 
 const args = process.argv.slice(2)
