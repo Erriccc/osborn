@@ -59,11 +59,11 @@ await t('posts only unfiled items; explicit-only for public repos', async () => 
   assert.equal(sent.length, 0)
   const held = L.readLoopRecords('s1', cwd).filter((x) => x.kind === 'held')
   assert.deepEqual(held.map((h) => [h.id, h.projectId]), [[L.loopIds.todo('wire the route'), P]])
-  // A different project has not held it: it would be sent for this one.
+  // A hold another repo recorded does not count here: the batch files under the folder's own project either way.
   L.appendLoopRecord('s1-other', cwd, { kind: 'todo', id: L.loopIds.todo('wire the route'), text: 'wire the route', status: 'pending', source: 'inferred', origin: 'tool', fg: true })
-  L.appendLoopRecord('s1-other', cwd, { kind: 'held', id: L.loopIds.todo('wire the route'), projectId: 'git:o/other' })
+  L.appendLoopRecord('s1-other', cwd, { kind: 'held', id: L.loopIds.todo('wire the route'), projectId: P, repo: 'o/other' })
   sent = []
-  await flushSession('s1-other', cwd, deps())
+  await flushSession('s1-other', cwd, deps({ linkedRepo: async () => 'o/r' }))
   assert.deepEqual(sent[0].items.map((i: any) => i.kind), ['todo'])
   assert.equal(sent[0].projectId, P)
 })
@@ -187,10 +187,10 @@ await t('an ask the repo held (security-sounding) is not re-sent to that repo', 
   const again = await flushSession('s-sec', cwd, deps({ fetchFn: holdAll }))
   assert.equal(again.status, 'nothing')
   assert.equal(sent.length, 1)
-  // Another project's hold does not stop it here.
+  // A hold another repo recorded does not stop it here.
   seed('s-sec2')
-  for (const r of L.readLoopRecords('s-sec', cwd).filter((x) => x.kind === 'held')) L.appendLoopRecord('s-sec2', cwd, { kind: 'held', id: r.id, projectId: 'git:o/private' })
-  await flushSession('s-sec2', cwd, deps())
+  for (const r of L.readLoopRecords('s-sec', cwd).filter((x) => x.kind === 'held')) L.appendLoopRecord('s-sec2', cwd, { kind: 'held', id: r.id, projectId: P, repo: 'o/private' })
+  await flushSession('s-sec2', cwd, deps({ linkedRepo: async () => 'o/r' }))
   assert.equal(sent[1].projectId, P)
 })
 

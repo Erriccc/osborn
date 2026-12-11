@@ -31,6 +31,12 @@ const linkedRepos: Record<string, string> = {}
 const heldKeys = new Map<string, 'security' | 'public'>() // keys the stub route holds
 const stub = (mode: 'normal' | 'fail' = 'normal') => (async (url: string, init: any) => {
   const body = JSON.parse(init.body)
+  // Before it counts a hold that names a repo, the flush asks /api/project-repo which repo the project is linked to
+  // now. That is not a follow-through post, so it stays out of `sent`.
+  if (String(url).endsWith('/api/project-repo')) {
+    const linked = linkedRepos[String(body.projectId)]
+    return new Response(JSON.stringify(linked ? { repo: linked } : {}), { status: 200 })
+  }
   sent.push({ url, body })
   if (mode === 'fail') return new Response('{}', { status: 503 })
   const repo = linkedRepos[body.projectId]
