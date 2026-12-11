@@ -141,6 +141,8 @@ await t('researchRefusal after a capture: gh/git on Osborn repo and reads in its
   assert.ok(cap.researchRefusal('Read', { file_path: '/home/u/osborn/agent/src/index.ts' }, null))
   assert.ok(cap.researchRefusal('Grep', { pattern: 'x', path: '/home/u/osborn/frontend/src' }, null))
   assert.ok(cap.researchRefusal('Glob', { pattern: '*.ts', path: '/home/u/osborn/agent/src' }, null))
+  assert.ok(cap.researchRefusal('Bash', { command: 'rg foo /home/u/osborn/agent/src' }, null))
+  assert.ok(cap.researchRefusal('Task', { prompt: 'look into it' }, null))
   // unrelated calls pass
   assert.equal(cap.researchRefusal('Bash', { command: 'ls -la' }, null), null)
   assert.equal(cap.researchRefusal('Bash', { command: 'gh issue list --repo someone/else' }, null), null)

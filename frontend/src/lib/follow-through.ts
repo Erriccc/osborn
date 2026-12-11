@@ -1,7 +1,7 @@
 // Follow-through (#378): the pure rules behind POST /api/follow-through.
 // Which repos may receive issues, what an item may say, and what may go public.
 import { redactSecrets } from './redactSecrets'
-import { FOLLOW_UP_ORIGINS, FOLLOW_UP_SOURCES, REPO, isUserExplicit, type FollowUpItem } from './github-issue-mirror'
+import { FOLLOW_UP_ORIGINS, FOLLOW_UP_SOURCES, isUserExplicit, type FollowUpItem } from './github-issue-mirror'
 import { createRateLimiter } from './demo-rate-limit'
 
 export const MAX_ITEMS = 20
@@ -107,12 +107,15 @@ function cleanSnapshot(raw: unknown): FollowUpItem['snapshot'] | null {
 const SECURITY_RE = /\b(security|vulnerabilit\w*|exploit\w*|cves?(?:-\d+)?|xss|csrf|ssrf|sql injection|rce|privilege escalation|auth(?:entication|orization)? bypass|api[ _-]?keys?|(?:leak(?:ed|s)?|exposed?|hard-?coded|stolen|compromised|plaintext)\s+(?:the\s+|a\s+|an\s+|our\s+)?(?:\w+\s+)?(?:keys?|tokens?|secrets?|passwords?|credentials?)|(?:keys?|tokens?|secrets?|passwords?|credentials?)\s+(?:is |are |was |were )?(?:leak(?:ed|s|ing)|exposed|stolen|compromised|in plaintext)|\w+_(?:key|secret|token|password))\b/i
 export const looksSecurityRelated = (text: string): boolean => SECURITY_RE.test(text)
 
+/** Osborn's own repo, the only one a capture files to; fixed, so a `GITHUB_REPO` override cannot hold every capture. */
+const OSBORN_OWN_REPO = 'erriccc/osborn'
+
 /**
  * Into a public (or unknown-visibility) repo only the user's own explicit asks from the mic file, and never a security one.
  * An Osborn capture (#583) files only into Osborn's own repo (`repo`), whatever its visibility, and never a security one.
  */
 export function mayFile(item: FollowUpItem, repoPrivate: boolean, repo?: string): boolean {
-  if (item.kind === 'osborn_report') return repo?.toLowerCase() === REPO.toLowerCase() && !looksSecurityRelated(`${item.text}\n${item.body ?? ''}`)
+  if (item.kind === 'osborn_report') return repo?.toLowerCase() === OSBORN_OWN_REPO && !looksSecurityRelated(`${item.text}\n${item.body ?? ''}`)
   if (repoPrivate) return true
   // A plan-file update edits an issue's body: private repos only (#451); nothing about a plan reaches a public repo without the owner's say.
   if (item.update) return false

@@ -81,8 +81,9 @@ export class OsbornCapture {
     const input = toolInput && typeof toolInput === 'object' ? toolInput : {}
     if (toolName === 'Bash') {
       const cmd = String(input.command ?? '')
-      return GIT_CMD_RE.test(cmd) && OSBORN_REPO_RE.test(cmd) ? RESEARCH_REFUSED : null
+      return (GIT_CMD_RE.test(cmd) && OSBORN_REPO_RE.test(cmd)) || OSBORN_SOURCE_RE.test(cmd) ? RESEARCH_REFUSED : null
     }
+    if (toolName === 'Task' || toolName === 'Agent') return RESEARCH_REFUSED
     if (PATH_TOOLS.has(toolName)) {
       const paths = [input.file_path, input.path, input.pattern].filter((p) => typeof p === 'string') as string[]
       return paths.some((p) => OSBORN_SOURCE_RE.test(p)) ? RESEARCH_REFUSED : null
