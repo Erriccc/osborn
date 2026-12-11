@@ -136,6 +136,19 @@ t('background (non-foreground) records are never fileable', () => {
 })
 
 
+t('an ask the user never confirmed is never fileable, whatever the repo (#854)', () => {
+  // The intent pass reads the turn and guesses; only a read-back yes makes an ask explicit (recordConfirmedAsks). The flush's
+  // own `explicit` rule drops non-explicit items for a public repo only, so a private repo would otherwise file the guess.
+  const guess = rec({ kind: 'ask', id: 'ask:g', text: 'rotate the staging key', source: 'inferred', origin: 'user_mic', fg: true })
+  assert.equal(L.openLoops([guess]).length, 1, 'it still rides in the next session\'s recap')
+  assert.deepEqual(L.fileableLoops([guess]), [])
+  // An inferred tangent or correction is a different thing: the issue filer still judges those (FILEABLE_INFERRED_KINDS).
+  const tangent = rec({ kind: 'tangent', id: 'tangent:t', text: 'the docs link is dead', source: 'inferred', origin: 'system', fg: true })
+  assert.deepEqual(L.fileableLoops([tangent]).map((i) => i.id), ['tangent:t'])
+  const said = rec({ kind: 'ask', id: 'ask:s', text: 'rotate the staging key', source: 'explicit', origin: 'user_mic', fg: true })
+  assert.deepEqual(L.fileableLoops([said]).map((i) => i.id), ['ask:s'])
+})
+
 t('queued: model-written is inferred, not explicit; typed text may be explicit', () => {
   const r = L.queuedLoopRecord('fix the login bug in osborn', 'osborn')
   assert.equal(r.source, 'inferred'); assert.equal(r.origin, 'tool')

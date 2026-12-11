@@ -349,7 +349,10 @@ export function fileableLoops(records: LoopRecord[]): LoopItem[] {
   // A point inferred from a long turn stays local until a read-back exists (#461).
   // Delegated work is tracked for delivery here, never filed.
   // A parked row is a local reminder: its text is the user's own speech and its claim ("work in flight") expires.
-  return openLoops(records).filter((i) => i.fg && i.kind !== 'point' && !isWorkKind(i.kind) && !isParkedId(i.id))
+  // An ask the user never said yes to is the model's reading of the turn (#854), not their request: it rides in the next
+  // session's recap and nothing files it. The flush's own `explicit` rule covers public repos only, so it belongs here.
+  return openLoops(records).filter((i) => i.fg && i.kind !== 'point' && !isWorkKind(i.kind) && !isParkedId(i.id)
+    && !(i.kind === 'ask' && i.source !== 'explicit'))
 }
 
 /** Plan files the foreground session rewrote after their issue was filed (#451): the flush updates those issues in place. */
