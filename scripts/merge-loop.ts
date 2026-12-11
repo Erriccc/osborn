@@ -1,6 +1,7 @@
 // The merge loop (#999): the owner merges every PR; the sweep gets each one to the point where merging is safe, in order.
 // Pure planners over facts the sweep already reads (check runs, commit statuses, mergeable state); no comment parsing, no labels.
 import { jsonMarker, readJsonMarker } from './gh-batch.js'
+import { CLAIMED_STATUSES } from '../frontend/src/lib/work-queue.js'
 
 /** Newest check run per name, then commit statuses (same rule as issue-sweep's checkStates, kept here so this file has no cycle). */
 const PASS = new Set(['success', 'neutral', 'skipped'])
@@ -8,7 +9,7 @@ export function fullyGreen(checkRuns: any[] = [], statuses: any[] = []): boolean
   const named = new Map<string, any>()
   for (const r of [...checkRuns].sort((a, b) => (a.id ?? 0) - (b.id ?? 0))) named.set(r.name, r)
   const runsOk = [...named.values()].every((r) => r.status === 'completed' && PASS.has(r.conclusion))
-  const statusOk = statuses.every((s) => s.state === 'success')
+  const statusOk = statuses.every((s) => s.state === 'success' || CLAIMED_STATUSES.includes(s.context))
   // agent-review must be there as a review: its pass on a non-agent PR is "not an agent PR".
   const review = statuses.find((s) => s.context === 'agent-review')
   const reviewed = (review && review.state === 'success' && review.description !== 'not an agent PR') || (named.get('agent-review')?.conclusion === 'success')

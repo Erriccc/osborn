@@ -80,9 +80,15 @@ assert.equal(noTestChecks(['.github/pull_request_template.md', '.github/workflow
 assert.equal(noTestChecks(['.github/workflows/ci.yml']), false)
 assert.equal(noTestChecks(['.github/a.md', 'agent/src/a.ts']), false)
 assert.equal(noTestChecks([]), false)
-const docs = signoff({ body: body('CLEAN', 'SHIP'), files: ['.github/pull_request_template.md'] })
+const docs = signoff({ body: body('CLEAN', 'SHIP', ''), files: ['.github/pull_request_template.md'] })
 assert.equal(docs.docsOnly, true)
-assert.match(docs.comment, /no test checks apply/)
+assert.match(docs.comment, /none stated: this PR changes only/)
+// the author's own Tested text is never replaced
+const docsTested = signoff({ body: body('CLEAN', 'SHIP', 'pre-pr-gate.test.ts passed'), files: ['.github/pull_request_template.md'] })
+assert.match(docsTested.comment, /Tests run:\*\* pre-pr-gate\.test\.ts passed/)
+// MINOR alone passes, even after fix first; a lowercase steward verdict counts
+assert.equal(signoff({ body: body('CLEAN', 'fix first\nOPEN: 0 BLOCKER, 0 MAJOR, 2 MINOR'), files: code }).statuses.reviewer.state, 'success')
+assert.equal(signoff({ body: body('clean', 'ship'), files: code }).statuses.steward.state, 'success')
 
 // Live check lines
 const live = signoff({

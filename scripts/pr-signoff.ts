@@ -5,12 +5,13 @@
 import { fileURLToPath } from 'node:url'
 import { bodySection, signedOff, stripComments, quote, upsertMarked, ghSend, ghOne, gh } from './issue-sweep.js'
 import { REPO } from '../frontend/src/lib/github-issue-mirror.js'
+import { LINE_PREFIX } from './post-merge-check.js'
 
 export const SIGNOFF_MARKER = '<!-- pr-signoff -->'
 // The steward's words and the pre-pr-reviewer's own (`ship | fix first | do not ship`, then `OPEN: n BLOCKER ...`).
 const VERDICT = /^\W*(?:Verdict:\W*)?(CLEAN|REFACTORED|BLOCK-resolved|BLOCK|DO NOT SHIP|SHIP|FIX FIRST|OPEN)\b/i
-/** A `Live check:` or `Verify:` line, bullet and checkbox prefix allowed (as in post-merge-check's parseLiveChecks). */
-const LIVE_LINE = /^[ \t]*(?:[-*][ \t]+)?(?:\[[ xX]\][ \t]+)?((?:Live check|Verify):.*)$/i
+/** A `Live check:` or `Verify:` line, bullet and checkbox prefix allowed. */
+const LIVE_LINE = new RegExp(`^${LINE_PREFIX}((?:Live check|Verify):.*)$`, 'i')
 /** agent-review.yml fails a PR only on an open BLOCKER or MAJOR; MINOR alone passes. */
 const openBlocking = (text: string) => {
   const open = /\bOPEN:(.*)/i.exec(text)?.[1] ?? ''
@@ -26,7 +27,7 @@ export function verdictOf(section: string) {
   const text = section.replace(/\r/g, '').trim()
   const first = text.split('\n')[0] ?? ''
   const m = VERDICT.exec(first)
-  return { verdict: m ? m[1] : '', good: !!m && (/^SHIP$/i.test(m[1]) ? !openBlocking(text) : /^OPEN$/i.test(m[1]) && !openBlocking(text)), text }
+  return { verdict: m ? m[1] : '', good: !!m && (/^(SHIP|OPEN)$/i.test(m[1]) || (/^FIX FIRST$/i.test(m[1]) && /\bOPEN:/i.test(text))) && !openBlocking(text), text }
 }
 
 export function signoff({ body, files = [] as string[] }: { body: string; files?: string[] }) {
@@ -44,7 +45,7 @@ export function signoff({ body, files = [] as string[] }: { body: string; files?
     '### Sign-off (claimed in the PR body, not re-run here)',
     row('Steward', steward),
     row('Reviewer', reviewer),
-    `**Tests run:** ${docsOnly ? 'none: this PR changes only `.github/` outside workflows, so no test checks apply.' : tested.split('\n').filter((l) => !LIVE_LINE.test(l)).map((l) => quote(l, 500)).filter(Boolean).join('\n') || 'not stated in the PR body'}`,
+    `**Tests run:** ${tested.split('\n').filter((l) => !LIVE_LINE.test(l)).map((l) => quote(l, 500)).filter(Boolean).join('\n') || (docsOnly ? 'none stated: this PR changes only `.github/` outside workflows.' : 'not stated in the PR body')}`,
     `**Not run live:** ${live.length ? `\n${live.map((l) => `- ${l}`).join('\n')}` : 'nothing listed'}`,
   ]
   // No verdict, no status: a PR whose body carries none (an issue-agent PR relies on agent-review) must not read as red.
