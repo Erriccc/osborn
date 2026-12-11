@@ -11,15 +11,12 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { today } from './content/content-llm.js'
 import { osbornHomeDir } from './lib/safe-artifact-path.js'
-import { cleanEnvKey, isAnthropicBase } from './env-key.js'
 import { envWholeNumber } from './env-keys.js'
 import { outboundText, type FollowThroughItem, type KnownIssue } from './follow-through-client.js'
 import { getIssueFilerPrompt } from './prompts.js'
-import { anthropicMessage } from './anthropic-message.js'
+import { runFilerModel, type FilerModelCall } from './filer-model.js'
 
-export { HAIKU_MODEL as MODEL } from './anthropic-message.js'
 const FILER_TIMEOUT_MS = 20_000
-const MAX_TOKENS = 1500
 
 /** Issues the filer may create per machine per UTC day: the route's per-account DAILY_ITEM_CAP (owner's choice on #457; issue-filer.test.ts keeps them equal). */
 const DEFAULT_FILER_DAILY_CAP = 30
@@ -90,23 +87,14 @@ export function parseFilerReply(text: string, items: FilerItem[], known: KnownIs
   return [...out.values()]
 }
 
-/** The key the filer may send to api.anthropic.com. A gateway's key is never sent there: with a non-Anthropic ANTHROPIC_BASE_URL set there is none, and nothing is filed. */
-export function filerApiKey(env: NodeJS.ProcessEnv = process.env): string {
-  return isAnthropicBase(env.ANTHROPIC_BASE_URL) ? cleanEnvKey(env.ANTHROPIC_API_KEY) : ''
-}
-
-/** One model call. Null on any failure (no key, HTTP error, bad reply): the items stay open for the next flush. */
+/** One model call on the main agent's own route (filer-model.ts). Null on any failure (no route, bad reply): the items stay open for the next flush. */
 export async function runIssueFiler(
   items: FilerItem[], known: KnownIssue[],
-  opts: { apiKey?: string; fetchFn?: typeof fetch } = {},
+  opts: { call?: FilerModelCall } = {},
 ): Promise<FilerDecision[] | null> {
-  const apiKey = opts.apiKey ?? filerApiKey()
   if (!items.length) return null
-  if (!apiKey) return null
   try {
-    const r = await anthropicMessage({ apiKey, system: getIssueFilerPrompt(), user: buildFilerInput(items, known), maxTokens: MAX_TOKENS, timeoutMs: FILER_TIMEOUT_MS, fetchFn: opts.fetchFn })
-    if (r.status !== 200) { console.warn(`[issue-filer] Anthropic answered HTTP ${r.status}; nothing filed this flush`); return null }
-    const text = r.text
-    return parseFilerReply(text, items, known)
+    const text = await (opts.call ?? runFilerModel)(getIssueFilerPrompt(), buildFilerInput(items, known), { timeoutMs: FILER_TIMEOUT_MS })
+    return text ? parseFilerReply(text, items, known) : null
   } catch { return null }
 }

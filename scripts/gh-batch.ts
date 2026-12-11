@@ -20,7 +20,7 @@ export function readJsonMarker(name: string, body: unknown): any {
 /** One GraphQL query for these PRs: `p<number>` aliases, each with head, mergeability, last 100 commits and up to 100 checks. */
 export function prFactsQuery(numbers: number[]): string {
   const one = (n: number) => `p${n}:pullRequest(number:${Number(n)}){number state merged mergeable headRefOid ` +
-    `commits(last:100){nodes{commit{committedDate authoredDate author{user{login} name email}}}} ` +
+    `files(first:100){nodes{path}} commits(last:100){nodes{commit{committedDate authoredDate author{user{login} name email}}}} ` +
     `headCommit:commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{__typename ` +
     `...on CheckRun{name status conclusion databaseId} ...on StatusContext{context state description}}}}}}}}`
   return `query($o:String!,$n:String!){repository(owner:$o,name:$n){${numbers.map(one).join(' ')}}}`
@@ -29,7 +29,7 @@ export function prFactsQuery(numbers: number[]): string {
 /** A commit author's login: a user's own, else a GitHub App's `<app>[bot]` (GraphQL gives a bot no `user`; REST names it by login, and `humanTouch` must not count it as a person). */
 const authorLogin = (a: any): string | null => a?.user?.login ?? (/\[bot\]$/.test(String(a?.name ?? '')) ? String(a.name) : null)
 
-/** A GraphQL pull node as the REST pieces the sweep reads: check runs, statuses, the pull's state, mergeable and commits. */
+/** A GraphQL pull node as the REST pieces the sweep reads: check runs, statuses, the pull's state, mergeable, commits and changed paths. */
 export function fromNode(node: any) {
   const contexts: any[] = node?.headCommit?.nodes?.[0]?.commit?.statusCheckRollup?.contexts?.nodes ?? []
   const lower = (s: any) => (typeof s === 'string' ? s.toLowerCase() : s)
@@ -41,7 +41,9 @@ export function fromNode(node: any) {
     author: authorLogin(c?.author) ? { login: authorLogin(c.author) } : null,
     commit: { author: { name: c?.author?.name, date: c?.authoredDate }, committer: { date: c?.committedDate } } }))
   const merged = !!node?.merged
-  return { checkRuns, statuses, commits, merged, state: merged ? 'merged' : lower(node?.state),
+  // The first 100 changed paths (null: none read).
+  const paths: string[] | null = Array.isArray(node?.files?.nodes) ? node.files.nodes.map((f: any) => String(f.path)) : null
+  return { checkRuns, statuses, commits, files: paths, merged, state: merged ? 'merged' : lower(node?.state),
     mergeable: node?.mergeable === 'MERGEABLE' ? true : node?.mergeable === 'CONFLICTING' ? false : null, headSha: node?.headRefOid as string }
 }
 
