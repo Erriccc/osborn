@@ -15,8 +15,8 @@ assert.doesNotMatch(items[0].detail, /ledger/)
 
 const now = Date.parse('2026-12-08T00:00:00Z')
 const runs = [
-  { id: 10, status: 'queued', display_title: 'Start issue-5', html_url: 'https://github.com/o/r/actions/runs/10', created_at: '2026-12-07T00:00:00Z' },
-  { id: 11, status: 'completed', conclusion: 'failure', display_title: 'CI retry pr-6 try 1', html_url: 'u', created_at: '2026-12-07T10:00:00Z', updated_at: '2026-12-07T11:00:00Z' },
+  { id: 10, event: 'workflow_dispatch', status: 'queued', display_title: 'Start issue-5', html_url: 'https://github.com/o/r/actions/runs/10', created_at: '2026-12-07T00:00:00Z' },
+  { id: 11, event: 'workflow_dispatch', status: 'completed', conclusion: 'failure', display_title: 'CI retry pr-6 try 1', html_url: 'u', created_at: '2026-12-07T10:00:00Z', updated_at: '2026-12-07T11:00:00Z' },
   { id: 12, status: 'completed', conclusion: 'failure', display_title: 'Fix x', html_url: 'u', created_at: '2026-12-06T10:00:00Z', updated_at: '2026-12-06T11:00:00Z' },
   { id: 13, status: 'completed', conclusion: 'success', display_title: 'Fix x', html_url: 'u', created_at: '2026-12-06T12:00:00Z', updated_at: '2026-12-06T13:00:00Z' },
   { id: 14, status: 'completed', conclusion: 'timed_out', display_title: 'Old', html_url: 'u', created_at: '2026-11-01T10:00:00Z', updated_at: '2026-11-01T11:00:00Z' },
@@ -26,6 +26,25 @@ const r = agentRunItems(runs, now)
 assert.deepEqual(r.map((i) => [i.runId, i.kind]), [[10, 'queued-run'], [11, 'stopped-run']])
 assert.equal(r[0].number, 5)
 assert.equal(r[1].number, 6)
+
+// Item numbers from a run title only on a dispatched run (our App sets those titles); any other event's title is not trusted.
+const dispatched = { id: 50, event: 'workflow_dispatch', status: 'queued', display_title: 'Start issue-8', html_url: 'u', created_at: '2026-12-07T00:00:00Z' }
+const fromIssue = { id: 51, event: 'issues', status: 'queued', display_title: 'issue-9', html_url: 'u', created_at: '2026-12-07T00:00:00Z' }
+const viaPr = { id: 52, event: 'pull_request', status: 'queued', display_title: 'issue-9', pull_requests: [{ number: 12 }], html_url: 'u', created_at: '2026-12-07T00:00:00Z' }
+const byEvent = agentRunItems([dispatched, fromIssue, viaPr], now)
+assert.equal(byEvent[0].number, 8, 'a dispatch run titled Start issue-<n> keeps its number')
+assert.equal(byEvent[1].number, undefined, 'an issues-event run titled issue-<n> has no number')
+assert.equal(byEvent[2].number, 12, 'another event takes its number from pull_requests[]')
+assert.ok(byEvent.every((i) => !i.adoptable), 'no trust check given: nothing adoptable')
+assert.deepEqual(agentRunItems([dispatched, viaPr], now, (n) => n === 8).map((i) => i.adoptable), [true, false], 'only numbers the trust check passes')
+
+// Idle adoption (#993): only same-repo PRs written by the owner or a bot; the read-out still lists every failing PR.
+const failing = [{ __typename: 'CheckRun', name: 'test', conclusion: 'FAILURE' }]
+const by = (n: number, login: string, bot: boolean, cross: boolean) => ({ ...pr(n, '2026-12-02T00:00:00Z', failing), isCrossRepository: cross, author: { login, __typename: bot ? 'Bot' : 'User' } })
+const trustQ = failingPrs([by(60, 'o', false, true), by(61, 'stranger', false, false), by(62, 'o', false, false), by(63, 'osborn-voice-native', true, false), by(64, 'github-actions', true, false), by(65, 'osborn-voice-native', false, false)], 'o')
+assert.deepEqual(trustQ.map((i) => i.number), [60, 61, 62, 63, 64, 65], 'the read-out lists them all')
+assert.deepEqual(trustQ.filter((i) => i.adoptable).map((i) => i.number), [62, 63, 64], 'a fork PR, a stranger\'s PR and a user posing as the bot are never adoptable')
+assert.ok(failingPrs([by(62, 'o', false, false)]).every((i) => !i.adoptable), 'no owner given: nothing adoptable')
 
 const q = orderQueue([...items, ...r])
 assert.deepEqual(q.map((i) => i.since), [...q.map((i) => i.since)].sort(), 'oldest first')
@@ -61,6 +80,17 @@ const snap = await readWorkSnapshot('o/r', { since: null }, fake)
 assert.equal(snap?.questions.length, 4, 'no design doc in this fake, so #17 stays open: 14, 20, 10, 17')
 assert.equal(calls.length, 2, 'one GraphQL call and one Actions list call')
 calls.length = 0
+// The snapshot marks run items adoptable only for issues/PRs a trusted author wrote.
+{
+  const iss = (n: number, login: string, bot = false) => ({ ...node(n, '2026-12-01T00:00:00Z', []), author: { login, __typename: bot ? 'Bot' : 'User' } })
+  const run = (id: number, n: number) => ({ id, event: 'workflow_dispatch', status: 'queued', display_title: `Start issue-${n}`, html_url: 'u', created_at: '2026-12-07T00:00:00Z' })
+  const f2: any = async (url: string) => String(url).endsWith('/graphql')
+    ? { ok: true, json: async () => ({ data: { repository: { issues: { nodes: [iss(70, 'o'), iss(71, 'stranger'), iss(72, 'osborn-voice-native', true)] }, pullRequests: { nodes: [by(73, 'stranger', false, true), by(74, 'o', false, false)] }, design: null } } }) }
+    : { ok: true, json: async () => ({ workflow_runs: [run(1, 70), run(2, 71), run(3, 72), run(4, 99)] }) }
+  const s2 = await readWorkSnapshot('o/r', { since: null }, f2, now)
+  assert.deepEqual(s2!.queue.filter((i) => i.adoptable).map((i) => i.number).sort(), [70, 72, 74], 'owner and bot issues, the owner\'s same-repo PR; a stranger\'s issue, a fork PR and an unknown number are not')
+  assert.equal(s2!.queue.length, 6, 'the read-out still lists everything')
+}
 await readWorkSnapshot('o/r', { runs: false }, fake)
 assert.equal(calls.length, 1, 'questions only: one call')
 // Taken markers (#993): only the owner's or the App's count; anyone else's is ignored.

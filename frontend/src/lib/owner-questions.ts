@@ -14,7 +14,8 @@ export const isLocalMarker = (c: { body?: string } | null | undefined) => String
 
 /**
  * The newest take/release marker on an item, counted only from the owner or the loop's App: anyone can comment on a
- * public repo. True when it says "taken" and is under `maxAgeMs` old.
+ * public repo. True when it says "taken" and is under `maxAgeMs` old. `owner` is the repo slug's owner, so on an org-owned
+ * repo no person matches and only the App's markers count: it fails safe (a marker is ignored, never wrongly honoured).
  */
 export function takenByLiveCall(comments: CommentLike[], owner: string, nowMs: number, maxAgeMs = 6 * 3600_000): boolean {
   const last = comments.filter((c) => (c.user?.login === owner || c.user?.login === APP_BOT) && isLocalMarker(c))

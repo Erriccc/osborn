@@ -3,7 +3,7 @@
 // make cloud agents skip an item (the issue-agent workflow looks for TAKEN_MARKER). SERVER ONLY. Never throws.
 import { GITHUB_API, explicitToken, ghHeaders, githubToken } from './github-app-token'
 import { redactSecrets } from './redactSecrets'
-import { FOUNDER_LABEL_NAME, LOCAL_MARKER, answeredElsewhere, decidedByDocs, isNotice, openQuestion, questionLine, takenByLiveCall, type CommentLike } from './owner-questions'
+import { FOUNDER_LABEL_NAME, LOCAL_MARKER, answeredElsewhere, decidedByDocs, isBot, isNotice, openQuestion, questionLine, takenByLiveCall, type CommentLike } from './owner-questions'
 import type { FounderItem } from './github-issue-mirror'
 
 export const TAKEN_MARKER = `${LOCAL_MARKER}taken -->`
@@ -25,6 +25,8 @@ export interface WorkQueueItem {
   since: string
   /** One line: the failing check's name, or what the run did. */
   detail: string
+  /** True only when idle adoption may take it unasked: a same-repo PR, or an issue, written by the owner or the loop's bots. */
+  adoptable?: boolean
 }
 
 const clean = (t: unknown, max: number) => redactSecrets(String(t ?? '').replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').replace(/\s+/g, ' ').trim()).slice(0, max)
@@ -34,33 +36,48 @@ const FAILED_CONCLUSIONS = new Set(['FAILURE', 'TIMED_OUT', 'STARTUP_FAILURE', '
 const FAILED_STATES = new Set(['FAILURE', 'ERROR'])
 
 const COMMENTS = 'comments(last:15){nodes{author{login __typename} body createdAt updatedAt}}'
-const ITEM = `number title url createdAt updatedAt labels(first:20){nodes{name}} ${COMMENTS}`
+const ITEM = `number title url author{login __typename} createdAt updatedAt labels(first:20){nodes{name}} ${COMMENTS}`
 const QUERY = `query($o:String!,$n:String!){repository(owner:$o,name:$n){` +
-  `pullRequests(states:OPEN,first:50,orderBy:{field:UPDATED_AT,direction:ASC}){nodes{${ITEM} isDraft commits(last:1){nodes{commit{statusCheckRollup{contexts(first:50){nodes{__typename ... on CheckRun{name conclusion} ... on StatusContext{context state}}}}}}}}}` +
+  `pullRequests(states:OPEN,first:50,orderBy:{field:UPDATED_AT,direction:ASC}){nodes{${ITEM} isDraft isCrossRepository commits(last:1){nodes{commit{statusCheckRollup{contexts(first:50){nodes{__typename ... on CheckRun{name conclusion} ... on StatusContext{context state}}}}}}}}}` +
   ` issues(states:OPEN,first:100,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{${ITEM}}}` +
   ` design:object(expression:"HEAD:docs/design"){... on Tree{entries{name object{... on Blob{text}}}}}}}`
 
-/** Pure: GraphQL PR nodes -> one item per PR with at least one failing check (named), oldest first. */
-export function failingPrs(nodes: any[]): WorkQueueItem[] {
+/** A GraphQL author as a REST login (a bot's login gets its `[bot]` suffix). */
+const loginOf = (a: any): string => a?.login ? `${a.login}${a.__typename === 'Bot' ? '[bot]' : ''}` : ''
+/** Written by the owner or one of the loop's bots (`BOTS`). */
+const trustedAuthor = (node: any, owner: string): boolean => { const l = loginOf(node?.author); return !!l && (l === owner || isBot(l)) }
+/** A PR idle adoption may take: from a branch of this repo (not a fork) and written by the owner or a bot. */
+const adoptablePr = (pr: any, owner: string): boolean => pr?.isCrossRepository === false && trustedAuthor(pr, owner)
+
+/**
+ * Pure: GraphQL PR nodes -> one item per PR with at least one failing check (named), oldest first. Every failing PR is
+ * listed for the read-out; `adoptable` (with `owner`) marks the ones idle adoption may take.
+ */
+export function failingPrs(nodes: any[], owner?: string): WorkQueueItem[] {
   const out: WorkQueueItem[] = []
   for (const pr of Array.isArray(nodes) ? nodes : []) {
     const ctx: any[] = pr?.commits?.nodes?.[0]?.commit?.statusCheckRollup?.contexts?.nodes ?? []
     const failed = ctx.filter((c) => (c?.__typename === 'CheckRun' && FAILED_CONCLUSIONS.has(c.conclusion)) || (c?.__typename === 'StatusContext' && FAILED_STATES.has(c.state)))
       .map((c) => clean(c.name ?? c.context, 60))
     if (!failed.length || !Number.isInteger(pr?.number)) continue
-    out.push({ kind: 'failing-pr', number: pr.number, title: clean(pr.title, 120), url: String(pr.url), since: String(pr.updatedAt ?? ''), detail: `failing: ${[...new Set(failed)].slice(0, 3).join(', ')}` })
+    out.push({ kind: 'failing-pr', number: pr.number, title: clean(pr.title, 120), url: String(pr.url), since: String(pr.updatedAt ?? ''), detail: `failing: ${[...new Set(failed)].slice(0, 3).join(', ')}`, adoptable: !!owner && adoptablePr(pr, owner) })
   }
   return out
 }
 
-/** Pure: issue-agent workflow runs -> queued runs, and runs that stopped (failed or timed out) with no newer success for the same title. */
-export function agentRunItems(runs: any[], nowMs: number): WorkQueueItem[] {
+/**
+ * Pure: issue-agent workflow runs -> queued runs, and runs that stopped (failed or timed out) with no newer success for the
+ * same title. The item number comes from the run's PR, else from the title of a dispatched run only (the App sets those).
+ * `trusted(number)` marks the items idle adoption may take; without it none are.
+ */
+export function agentRunItems(runs: any[], nowMs: number, trusted?: (number: number) => boolean): WorkQueueItem[] {
   const list = (Array.isArray(runs) ? runs : []).filter((r) => Number.isInteger(r?.id))
   const out: WorkQueueItem[] = []
   for (const r of list) {
-    const num = r.pull_requests?.[0]?.number ?? Number(/(?:pr|issue)-(\d+)/.exec(String(r.display_title))?.[1]) ?? undefined
+    const titled = r.event === 'workflow_dispatch' ? Number(/(?:pr|issue)-(\d+)/.exec(String(r.display_title))?.[1]) : undefined
+    const num = r.pull_requests?.[0]?.number ?? titled
     const number = Number.isInteger(num) && num > 0 ? num : undefined
-    const base = { number, runId: r.id as number, title: clean(r.display_title || r.name, 120), url: String(r.html_url), since: String(r.created_at ?? '') }
+    const base = { number, adoptable: number !== undefined && !!trusted?.(number), runId: r.id as number, title: clean(r.display_title || r.name, 120), url: String(r.html_url), since: String(r.created_at ?? '') }
     if (r.status === 'queued') { out.push({ kind: 'queued-run', ...base, detail: 'agent run queued, not started' }); continue }
     if (r.status !== 'completed' || (r.conclusion !== 'failure' && r.conclusion !== 'timed_out')) continue
     if (nowMs - Date.parse(r.updated_at ?? r.created_at) > STOPPED_WINDOW_MS) continue
@@ -78,7 +95,7 @@ const COMMENT_MAX = 600
 
 /** GraphQL comment nodes -> the REST shape the shared question rules read (a bot's login gets its `[bot]` suffix). */
 const restComments = (node: any): CommentLike[] => (node?.comments?.nodes ?? []).filter((c: any) => c && typeof c.createdAt === 'string')
-  .map((c: any) => ({ user: { login: c.author?.login ? `${c.author.login}${c.author.__typename === 'Bot' ? '[bot]' : ''}` : '' }, body: String(c.body ?? ''), created_at: c.createdAt, updated_at: c.updatedAt ?? c.createdAt }))
+  .map((c: any) => ({ user: { login: loginOf(c.author) }, body: String(c.body ?? ''), created_at: c.createdAt, updated_at: c.updatedAt ?? c.createdAt }))
 
 /**
  * Pure: the items waiting on the owner, from the GraphQL snapshot: an unanswered "Question for owner:" comment (the
@@ -105,7 +122,10 @@ export function waitingOnOwner(issueNodes: any[], prNodes: any[], docs: string[]
   return rows.sort((a, b) => (Date.parse(a.at) || 0) - (Date.parse(b.at) || 0)).map((r) => r.item)
 }
 
-/** PR nodes without a live "taken" marker from the owner or the App (anyone else's marker is ignored). */
+/**
+ * PR nodes without a live "taken" marker from the owner or the App (anyone else's marker is ignored). `owner` is the
+ * repo slug's owner: for an org repo no person matches it, so only the App's markers count (fails safe: nothing skipped wrongly).
+ */
 export const notTaken = (nodes: any[], owner: string, nowMs: number): any[] => (Array.isArray(nodes) ? nodes : []).filter((n) => !takenByLiveCall(restComments(n), owner, nowMs))
 
 export interface WorkSnapshot { questions: FounderItem[]; queue: WorkQueueItem[] }
@@ -128,10 +148,14 @@ export async function readWorkSnapshot(repo: string, { since = null, runs = true
     const repoNode = g?.data?.repository
     if (!repoNode) return null
     const r: any = runRes ? await runRes.json() : null
+    const prNodes = Array.isArray(repoNode.pullRequests?.nodes) ? repoNode.pullRequests.nodes : []
+    const issueNodes = Array.isArray(repoNode.issues?.nodes) ? repoNode.issues.nodes : []
+    // A run's item may be adopted only when it names an open issue or PR this snapshot shows as trusted.
+    const trusted = new Set<number>([...issueNodes.filter((n: any) => trustedAuthor(n, owner)), ...prNodes.filter((n: any) => adoptablePr(n, owner))].map((n: any) => n.number))
     const docs = (repoNode.design?.entries ?? []).filter((e: any) => /\.md$/.test(String(e?.name)) && typeof e?.object?.text === 'string').map((e: any) => e.object.text as string)
     return {
       questions: waitingOnOwner(repoNode.issues?.nodes, repoNode.pullRequests?.nodes, docs, owner, since),
-      queue: runs ? orderQueue([...failingPrs(notTaken(repoNode.pullRequests?.nodes, owner, nowMs)), ...agentRunItems(r?.workflow_runs, nowMs)]) : [],
+      queue: runs ? orderQueue([...failingPrs(notTaken(prNodes, owner, nowMs), owner), ...agentRunItems(r?.workflow_runs, nowMs, (n) => trusted.has(n))]) : [],
     }
   } catch { return null }
 }

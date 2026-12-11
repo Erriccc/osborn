@@ -2950,12 +2950,15 @@ async function main() {
     console.log(`⏻ [IDLE-EXIT] armed (${IDLE_EXIT_GRACE_MS / 60000} min) — reason: ${reason}`)
     idleExitTimer = setTimeout(() => {
       idleExitTimer = null
-      const stillIdle = livekitState.status === 'idle' || livekitState.status === 'failed'
-      const empty = !activeRoom || peopleIn(activeRoom) === 0
-      if (stillIdle && empty && !agentsActive()) {
+      const idleNow = () => (livekitState.status === 'idle' || livekitState.status === 'failed') && (!activeRoom || peopleIn(activeRoom) === 0) && !agentsActive()
+      if (idleNow()) {
         console.log(`⏻ [IDLE-EXIT] still idle after grace — exiting 0 so Fly stops the machine (billing stops; next Resume boots it)`)
         // File open follow-through items, give the log tee a beat to flush, then stop the machine.
-        void Promise.race([releaseTakenWork(), new Promise((r) => setTimeout(r, 5000))]).then(() => flushLastSessionThenExit('idle_exit', 0, 2000))
+        // releaseAll resolves at once when nothing is taken; re-checked after, since a call may have joined during the release.
+        void Promise.race([releaseTakenWork(), new Promise((r) => setTimeout(r, 5000))]).then(() => {
+          if (idleNow()) return flushLastSessionThenExit('idle_exit', 0, 2000)
+          console.log(`⏻ [IDLE-EXIT] aborted after release — status=${livekitState.status} participants=${peopleIn(activeRoom)}`)
+        })
       } else {
         console.log(`⏻ [IDLE-EXIT] aborted — status=${livekitState.status} participants=${peopleIn(activeRoom)}`)
       }
@@ -3808,8 +3811,9 @@ async function main() {
       const client = founderClient()
       if (!client?.queue) return
       lastAdoptAt = now  // a failed read waits out the gap too
-      // Only items with an issue or PR to release on: a run with no number could be cancelled but never handed back.
-      const queue = (await client.queue())?.filter((w) => !adoptedEver.has(workKey(w)) && w.number)
+      // Only items with an issue or PR to release on (a run with no number could be cancelled but never handed back), and
+      // only ones the frontend marked adoptable (trusted author, same repo); the read-out still lists the rest.
+      const queue = (await client.queue())?.filter((w) => !adoptedEver.has(workKey(w)) && w.number && w.adoptable)
       if (!queue?.length) return
       const pick = queue.find((w) => w.kind === 'stopped-run') ?? queue[0]
       if (!hubIdle() || Date.now() - lastUserSpeechAt < ADOPT_SILENCE_MS) return  // the user spoke during the read

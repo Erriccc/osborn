@@ -213,6 +213,12 @@ await t('client.queue reads items, drops non-github urls and unknown kinds', asy
   assert.equal(q!.length, 1)
 })
 
+await t('client.queue keeps adoptable only when the frontend says exactly true', async () => {
+  const f: any = async () => ({ status: 200, json: async () => ({ items: [w({ adoptable: true }), w({ adoptable: 'true' }), w()] }) })
+  const q = await frontendFounderClient('https://x', 'tok', 'o/r', f).queue!()
+  assert.deepEqual(q!.map((i) => i.adoptable), [true, false, false])
+})
+
 await t('client.read returns items (with the question) and the queue from one call', async () => {
   const calls: any[] = []
   const f: any = async (_u: string, init: any) => { calls.push(JSON.parse(init.body)); return { status: 200, json: async () => ({ items: [{ ...item(7), question: 'pick A or B?' }], queue: [w()] }) } }

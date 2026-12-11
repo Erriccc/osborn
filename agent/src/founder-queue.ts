@@ -12,7 +12,7 @@ export interface FounderComment { author: string; at: string; text: string }
 export interface FounderItem { number: number; kind: 'issue' | 'pr'; title: string; url: string; updatedAt: string; comments: FounderComment[]; /** First line of the open "Question for owner:" comment (#993). */ question?: string }
 
 /** One line of the repo's work queue (#993); the frontend's `WorkQueueItem` in `lib/work-queue.ts`. */
-export interface WorkItem { kind: 'failing-pr' | 'queued-run' | 'stopped-run'; number?: number; runId?: number; title: string; url: string; since: string; detail: string }
+export interface WorkItem { kind: 'failing-pr' | 'queued-run' | 'stopped-run'; number?: number; runId?: number; title: string; url: string; since: string; detail: string; /** Idle adoption may take it unasked (the frontend's trust check). */ adoptable?: boolean }
 
 /** What the queue needs from GitHub; the real one is `frontendFounderClient`, tests pass a fake. */
 export interface FounderClient {
@@ -53,7 +53,7 @@ const parseItems = (raw: any): FounderItem[] | null => {
 }
 const parseQueue = (raw: any): WorkItem[] | null => Array.isArray(raw)
   ? raw.filter((i: any) => typeof i?.title === 'string' && typeof i?.url === 'string' && URL_RE.test(i.url) && ['failing-pr', 'queued-run', 'stopped-run'].includes(i?.kind))
-    .map((i: any): WorkItem => ({ kind: i.kind, number: Number.isInteger(i.number) ? i.number : undefined, runId: Number.isInteger(i.runId) ? i.runId : undefined, title: i.title, url: i.url, since: String(i.since ?? ''), detail: String(i.detail ?? '') }))
+    .map((i: any): WorkItem => ({ kind: i.kind, number: Number.isInteger(i.number) ? i.number : undefined, runId: Number.isInteger(i.runId) ? i.runId : undefined, title: i.title, url: i.url, since: String(i.since ?? ''), detail: String(i.detail ?? ''), adoptable: i.adoptable === true }))
   : null
 
 export function frontendFounderClient(frontendUrl: string, syncToken: string | undefined, repo: string, fetchFn: typeof fetch = fetch, onFailure?: (d: string) => void): FounderClient {
