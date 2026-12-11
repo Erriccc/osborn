@@ -220,6 +220,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPO: ${{ github.repository }}
           OSBORN_ENGINE_TOKEN: ${{ secrets.OSBORN_ENGINE_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           SHA: ${{ github.event.deployment.sha }}
         run: |
           if [ -n "$OSBORN_ENGINE_TOKEN" ]; then echo "::add-mask::$OSBORN_ENGINE_TOKEN"; fi

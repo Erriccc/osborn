@@ -90,6 +90,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
           NUM: ${{ github.event.issue.number || inputs.pr }}
           IS_PR: ${{ (github.event.issue.pull_request || (github.event_name == 'workflow_dispatch' && inputs.mode != 'start')) && 'true' || 'false' }}
           EVENT: ${{ github.event_name }}
@@ -97,6 +98,7 @@ jobs:
           SHA: ${{ inputs.sha }}
           MODE: ${{ inputs.mode }}
           REASON: ${{ inputs.reason }}
+          LIMIT: ${{ inputs.limit }}
           BODY: ${{ github.event.comment.body }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
@@ -124,8 +126,19 @@ jobs:
             if [ "$MODE" = wrapup ]; then
               first=$(gh api "repos/$GH_REPO/actions/workflows/issue-agent.yml/runs?event=workflow_dispatch&per_page=100" \
                 --jq "[.workflow_runs[] | select(.display_title == \"Wrap-up pr-$NUM $SHA\")] | min_by(.id) | .id // empty")
-              [ "$first" = "$GITHUB_RUN_ID" ] || { echo "Another wrap-up run ($first) has $SHA, so no run."; exit 0; }
+              # The Flash fallback of that oldest run (#1011) carries its title too; only that run's fallback-dispatch sends `limit`.
+              [ "$first" = "$GITHUB_RUN_ID" ] || [ -n "$LIMIT" ] || { echo "Another wrap-up run ($first) has $SHA, so no run."; exit 0; }
             fi
+          fi
+          # Taken by a live call (#993): while its newest marker comment on this issue or PR says "taken" (and is under 6 hours
+          # old), no automatic cloud run starts (a continuation, CI fix, wrap-up or rework); the call's hand-off comment
+          # ("released") or the 6 hour limit frees it. The owner's own /agent comment always runs. Only the owner's or the
+          # App's markers count: anyone can comment on a public repo.
+          last=$(gh api --paginate "repos/$GH_REPO/issues/$NUM/comments?per_page=100" \
+            --jq '.[] | select((.user.login == $ENV.OWNER or .user.login == "osborn-voice-native[bot]") and (.body | startswith("<!-- osborn-local:"))) | [.created_at, (.body | split("\n")[0])] | @tsv' | tail -1)
+          if [ "$EVENT" != issue_comment ] && [[ "$last" == *"osborn-local:taken"* ]]; then
+            age=$(( $(date +%s) - $(date -d "${last%%$'\t'*}" +%s) ))
+            if [ "$age" -lt 21600 ]; then echo "#$NUM is taken locally by a live call, so no run."; exit 0; fi
           fi
           issue="$NUM"; pr=""
           if [ "$IS_PR" = true ]; then
@@ -272,6 +285,9 @@ jobs:
           PR: ${{ needs.target.outputs.pr }}
         run: |
           npx --yes tsx@4.23.15 scripts/issue-images.ts $ISSUE $PR --out scratch/issue-images
+      # .githooks/pre-push is the push backstop in both normal and Flash fallback runs, set here so it never depends on
+      # Claude Code's SessionStart hook (.claude/settings.json sets the same).
+      - run: git config core.hooksPath .githooks
       # Claude first, always (#1011). A run with `inputs.limit` set is the Flash fallback: ONE job cannot mix the Claude login and
       # OpenRouter, so the earlier run's fallback-dispatch started this run with the login left out (the OAuth token below is
       # empty there, so it never reaches the process) and Claude Code pointed at OpenRouter, on the pinned preset, in acceptEdits
@@ -283,6 +299,9 @@ jobs:
           OSBORN_AGENT_BRANCH: ${{ needs.target.outputs.branch }}
           ANTHROPIC_BASE_URL: ${{ inputs.limit != '' && 'https://openrouter.ai/api' || '' }}
           ANTHROPIC_AUTH_TOKEN: ${{ inputs.limit != '' && secrets.OPENROUTER_API_KEY || '' }}
+          # Sub-agents too: the plugin agents pin model opus/sonnet, which only FORCE overrides (they then inherit the preset;
+          # agent/src/claude-auth.ts OpenRouter tier). Claude Code reads an empty value as unset.
+          CLAUDE_CODE_SUBAGENT_MODEL_FORCE: ${{ inputs.limit != '' && '1' || '' }}
         with:
           claude_code_oauth_token: ${{ inputs.limit == '' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
           anthropic_api_key: ${{ inputs.limit != '' && secrets.OPENROUTER_API_KEY || '' }}
@@ -296,7 +315,7 @@ jobs:
             --plugin-dir agent/plugin --permission-mode ${{ inputs.limit != '' && 'acceptEdits' || 'auto' }}${{ inputs.limit != '' && ' --model "@preset/ds-flex"' || '' }} --max-turns ${{ inputs.mode == 'wrapup' && '60' || '200' }}
             --disallowedTools "Bash(gh pr merge:*)" "Bash(gh pr close:*)" "Bash(git push origin main:*)"
             "Bash(gh issue close:*)" "Bash(git push origin HEAD:main:*)" "Bash(git push -f:*)" "Bash(git push --force:*)"
-            --allowedTools "Bash(gh issue comment:*)" "Bash(gh issue edit:*)" "Bash(gh pr create:*)" "Bash(gh pr edit:*)" "Bash(gh issue view:*)" "Bash(gh issue list:*)" "Bash(gh issue create:*)" "Bash(gh pr view:*)" "Bash(gh pr diff:*)" "Bash(gh pr list:*)" "Bash(gh pr checks:*)" "Bash(gh run view:*)" "Bash(gh run list:*)" "Bash(date:*)" "Bash(.claude/hooks/record-review.sh comment-id:*)" "Bash(gh pr ready:*)"${{ inputs.limit != '' && ' "Bash(git add:*)" "Bash(git commit:*)" "Bash(git status:*)" "Bash(git diff:*)" "Bash(git log:*)" "Bash(git fetch:*)" "Bash(git merge:*)" "Bash(git push origin HEAD:*)"' || '' }} "Bash(gh api --method PATCH repos/${{ github.repository }}/issues/comments/* -F body=@scratch/*)" "Bash(curl -sS --max-time 600 -H Content-Type:application/json --data-binary @scratch/live-check.json http://127.0.0.1:8790/check)"
+            --allowedTools "Bash(gh issue comment:*)" "Bash(gh issue edit:*)" "Bash(gh pr create:*)" "Bash(gh pr edit:*)" "Bash(gh issue view:*)" "Bash(gh issue list:*)" "Bash(gh issue create:*)" "Bash(gh pr view:*)" "Bash(gh pr diff:*)" "Bash(gh pr list:*)" "Bash(gh pr checks:*)" "Bash(gh run view:*)" "Bash(gh run list:*)" "Bash(date:*)" "Bash(.claude/hooks/record-review.sh comment-id:*)" "Bash(gh pr ready:*)"${{ inputs.limit != '' && ' "Bash(git add:*)" "Bash(git commit:*)" "Bash(git status:*)" "Bash(git diff:*)" "Bash(git log:*)" "Bash(git fetch:*)" "Bash(git merge:*)" "Bash(git checkout:*)" "Bash(git switch:*)" "Bash(git cherry-pick:*)" "Bash(git rev-list:*)" "Bash(git format-patch:*)" "Bash(git push origin HEAD:*)" "Bash(git push -u origin HEAD:*)"' || '' }} "Bash(gh api --method PATCH repos/${{ github.repository }}/issues/comments/* -F body=@scratch/*)" "Bash(curl -sS --max-time 600 -H Content-Type:application/json --data-binary @scratch/live-check.json http://127.0.0.1:8790/check)"
           # Commits authored as the owner (CLAUDE.md), not the default claude[bot].
           bot_id: '97201349'
           bot_name: Erriccc
@@ -332,7 +351,7 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           if git show "origin/$DEFAULT_BRANCH:scripts/claude-limit.ts" > "$RUNNER_TEMP/claude-limit.ts"; then
-            out=$(npx --yes tsx@4.23.15 "$RUNNER_TEMP/claude-limit.ts" "$EXECUTION_FILE" | tail -n 1) || out=ok
+            out=$(cd "$RUNNER_TEMP" && npx --yes tsx@4.23.15 "$RUNNER_TEMP/claude-limit.ts" "$EXECUTION_FILE" | tail -n 1) || out=ok
           else
             out=ok
           fi

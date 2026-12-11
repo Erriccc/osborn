@@ -17,6 +17,7 @@ import { getResearchSystemPrompt, getDirectModeResearchPrompt, getTurnShapeRemin
 import { dispatchCallRefusal, DISPATCH_TOOL, DELEGATION_CALLS } from './dispatch.js'
 import { founderCallRefusal } from './founder-queue.js'
 import { mailCallRefusal } from './mail.js'
+import { captureCallRefusal, activeCaptureRefusal } from './osborn-capture.js'
 import { steersTurn, cleanTurnText, cutAttachments } from './content/transcript-sanitizer.js'
 import { userEchoText } from './transcript-wiring.js'
 import { phoneToolPolicy } from './data-sender-auth.js'
@@ -42,7 +43,7 @@ import { stripInjected } from './content/lens-strip.js'
 import { outboundText } from './follow-through-client.js'
 import { writeLastSession } from './content/lens-paths.js'
 import { parseStewardVerdict, appendStewardRecord, agentResultRecord, githubIssueBase, type StewardRecord } from './steward-verdict.js'
-import { ROLES, EDIT_TOOLS, roleModelsFromEnv, roleOf, coreRole, installsSkillsSilently, parseFrontMatter, OSBORN_PLUGINS, PLUGIN_DIR, type Role, type WriteRule } from './agent-store.js'
+import { ROLES, EDIT_TOOLS, roleModelsFromEnv, roleOf, coreRole, installsSkillsSilently, parseFrontMatter, pluginKeyed, bareAgentName, OSBORN_PLUGINS, PLUGIN_DIR, type Role, type WriteRule } from './agent-store.js'
 import { isOwnApiCurl } from './canvas-key.js'
 import { currentIdOnPush, isSilencePlaceholder } from './stale-turn.js'
 import { markPush, markHookDone } from './turn-timing.js'
@@ -1795,16 +1796,18 @@ export class ClaudeLLM extends llm.LLM {
   /** PreToolUse(Task) capture: remember the dispatching tool_use_id per type (FIFO). */
   noteTaskDispatch(toolUseId: string | undefined, subagentType: string | undefined): void {
     if (!toolUseId || !subagentType) return
-    const q = this.#pendingToolUseByType.get(subagentType) || []
+    const key = bareAgentName(subagentType)
+    const q = this.#pendingToolUseByType.get(key) || []
     q.push(toolUseId)
-    this.#pendingToolUseByType.set(subagentType, q)
+    this.#pendingToolUseByType.set(key, q)
   }
 
   /** SubagentStart claim: pair this agent_id with the oldest unclaimed dispatch of its type. */
   claimTaskDispatch(agentId: string | undefined, subagentType: string | undefined): void {
     if (!agentId || !subagentType) return
-    this.#typeByAgentId.set(agentId, subagentType)
-    const q = this.#pendingToolUseByType.get(subagentType)
+    const key = bareAgentName(subagentType)
+    this.#typeByAgentId.set(agentId, key)
+    const q = this.#pendingToolUseByType.get(key)
     if (q?.length) {
       // Prefer the oldest dispatch the registry has seen START (task_started
       // already mapped its tool_use_id): a denied/errored Task never starts,
@@ -1838,7 +1841,7 @@ export class ClaudeLLM extends llm.LLM {
     if (msg.subtype === 'task_started') {
       this.#tasksById.set(msg.task_id, {
         toolUseId: msg.tool_use_id,
-        subagentType: msg.subagent_type,
+        subagentType: bareAgentName(msg.subagent_type),
         description: msg.description,
         status: 'running',
         startedAt: Date.now(),
@@ -2634,7 +2637,7 @@ class ClaudeLLMStream extends llm.LLMStream {
           // Auto-approve writes to session workspace (but block spec.md and library/ — fast brain manages those)
           if (toolName === 'Write' || toolName === 'Edit') {
             const filePath = String(input?.file_path || '')
-            const agentType = input?.agent_type || null
+            const agentType = bareAgentName(input?.agent_type) || null
             const toolUseId = (_options as any)?.toolUseID
               const toolInput = input?.tool_input || {}
               console.log('input,', input, 'input.file_path', filePath, 'agent_type', agentType)
@@ -2709,7 +2712,7 @@ class ClaudeLLMStream extends llm.LLMStream {
             hooks: [async (input: any) => {
               const toolName = input?.tool_name || 'unknown'
               const toolInput = input?.tool_input || {}
-              const agentType = input?.agent_type || null
+              const agentType = bareAgentName(input?.agent_type) || null
               console.log(`🔍 PreToolUse: toolName=${toolName} agent_type=${agentType} agent_id=${(input as any)?.agent_id || 'none'} all_keys=[${Object.keys(input || {}).join(', ')}]`)
 
               // Phone call: talk-only. Runs before allowedTools, so it also stops the
@@ -2721,10 +2724,16 @@ class ClaudeLLMStream extends llm.LLMStream {
               }
 
               // Sub-agents inherit every tool, but only the main conversation may dispatch.
-              const dispatchRefusal = dispatchCallRefusal(toolName, agentType) ?? founderCallRefusal(toolName, agentType) ?? mailCallRefusal(toolName, agentType)
+              const dispatchRefusal = dispatchCallRefusal(toolName, agentType) ?? founderCallRefusal(toolName, agentType) ?? mailCallRefusal(toolName, agentType) ?? captureCallRefusal(toolName, agentType)
               if (dispatchRefusal) {
                 this.#eventEmitter.emit('tool_blocked', { name: toolName, reason: dispatchRefusal, agent: agentType })
                 return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny' }, reason: dispatchRefusal }
+              }
+              // #583: once this turn filed an Osborn issue, the hub does not go on to research it.
+              const captureRefusal = this.#opts.hubTools ? activeCaptureRefusal(toolName, toolInput, agentType) : null
+              if (captureRefusal) {
+                this.#eventEmitter.emit('tool_blocked', { name: toolName, reason: captureRefusal, agent: agentType ?? 'main' })
+                return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny' }, reason: captureRefusal }
               }
 
               // Spoken-progress cadence + runaway backstop (main orchestrator only).
@@ -2826,7 +2835,7 @@ class ClaudeLLMStream extends llm.LLMStream {
               // Capture the dispatch description/prompt per subagent_type so SubagentStart
               // can show WHAT a sub-agent is working on (see #pendingTaskByType).
               if (toolName === 'Task' || toolName === 'Agent') {
-                const st = String((toolInput as any)?.subagent_type || (toolInput as any)?.agent_type || '')
+                const st = bareAgentName(String((toolInput as any)?.subagent_type || (toolInput as any)?.agent_type || ''))
                 const d = String((toolInput as any)?.description || (toolInput as any)?.prompt || '')
                 if (st && d) this.#pendingTaskByType.set(st, d)
                 // Per-flow stop correlation: remember the dispatching tool_use_id so
@@ -2854,7 +2863,7 @@ class ClaudeLLMStream extends llm.LLMStream {
               const toolName = input?.tool_name || 'unknown'
               const toolInput = input?.tool_input || {}
               const toolResponse = input?.tool_response  // Capture actual tool output for fast brain processing
-              const agentTypePost = input?.agent_type || null
+              const agentTypePost = bareAgentName(input?.agent_type) || null
               console.log(`✅ Done: ${toolName}`)
               if (toolName === 'Task' || toolName === 'Agent') {
                 const agentId = input?.tool_input?.agent_id ?? input?.tool_input?.id ?? undefined
@@ -3319,13 +3328,13 @@ class ClaudeLLMStream extends llm.LLMStream {
               // Running panel shows the task while it's in flight, before any result lands.
               // The SDK hook may carry the initial prompt/description; fall back to the last
               // Task/Agent dispatch of this type captured at PreToolUse. Best-effort.
-              const at0 = input?.agent_type
+              const at0 = bareAgentName(input?.agent_type)
               const rawTask = input?.prompt ?? input?.description ?? (at0 ? this.#pendingTaskByType.get(String(at0)) : undefined)
               if (at0) this.#pendingTaskByType.delete(String(at0))
               const task = rawTask ? String(rawTask).replace(/\s+/g, ' ').trim().slice(0, 160) : undefined
               // Pair this agent_id with its dispatching tool_use_id (per-flow stop chain).
               this.#llmRef.claimTaskDispatch(input?.agent_id, at0 ? String(at0) : undefined)
-              this.#eventEmitter.emit('agent_started', { agent_type: input?.agent_type, agent_id: input?.agent_id, task })
+              this.#eventEmitter.emit('agent_started', { agent_type: at0, agent_id: input?.agent_id, task })
               if (input?.agent_id) {
                 // Work ledger: the delegation and its owner.
                 const wr = at0 ? roleOf(String(at0), this.#opts.agentRoles, NAMED_AGENTS) : undefined
@@ -3339,7 +3348,7 @@ class ClaudeLLMStream extends llm.LLMStream {
               // start-time entry the manager only knew about dispatches at completion,
               // so a reconcile had no authoritative live set to diff against.
               if (input?.agent_id) {
-                try { statusManager.upsertDispatch(input.agent_id, { subagentType: input?.agent_type, dispatchState: 'running' }) } catch {}
+                try { statusManager.upsertDispatch(input.agent_id, { subagentType: at0, dispatchState: 'running' }) } catch {}
               }
               return {}
             }]
@@ -3348,7 +3357,7 @@ class ClaudeLLMStream extends llm.LLMStream {
             matcher: '.*',
             hooks: [async (input: any) => {
               console.log('[LIFECYCLE-PROBE] SubagentStop', JSON.stringify(input))
-              const at = input?.agent_type
+              const at = bareAgentName(input?.agent_type)
               const msg = String(input?.last_assistant_message ?? '')
               const aid = input?.agent_id ?? ('sa-' + Date.now())
               statusManager.upsertDispatch(aid, { subagentType: at, dispatchState: 'completed', artifact: msg })
@@ -3434,11 +3443,12 @@ class ClaudeLLMStream extends llm.LLMStream {
         // opts.agents is undefined — the ?? NAMED_AGENTS fallback would skip
         // the override entirely. Always go through applyTurbo
         // so built-in agents get FAST_MODEL when turbo is on.
-        agents: applyGrounding(
+        // Built-ins go under `osborn:<name>` (#868): the plugin file is the base definition and this per-session copy overrides it.
+        agents: pluginKeyed(applyGrounding(
           applyTurbo(this.#opts.agents ?? NAMED_AGENTS, this.#llmRef.turbo, roleModelsFromEnv()),
           this.#sessionId,
           this.#opts.workingDirectory,
-        ),
+        ), NAMED_AGENTS),
       }
 
       // Run Claude Agent SDK query() and stream results

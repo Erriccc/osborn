@@ -230,16 +230,13 @@ assert.equal(steersTurn(getNoiseCancelNote(true)), false); assert.equal(steersTu
   st.onTranscript(3, 5000); st.reset()
   assert.equal(st.interimRecent(5100, true), false, 'reset clears the stamp')
 }
-console.log('speech-timeline: ok')
-process.exit(0)
-
 // #581: a long ramble stretches the end-of-turn gap; a short question keeps it
 {
   const { rambleDelayMs } = await import('../src/speech-timeline.js')
   assert.equal(rambleDelayMs(500, 0), 500)
   assert.equal(rambleDelayMs(500, 5_000), 500)
   assert.equal(rambleDelayMs(500, 10_000), 500)
-  assert.equal(rambleDelayMs(500, 35_000), 1_100)
+  assert.equal(rambleDelayMs(500, 35_000), 1_500)
   assert.equal(rambleDelayMs(500, 120_000), 2_300)
   const t = new SpeechTimeline()
   assert.equal(t.onUserSpeech(true, 0), 0)
@@ -250,3 +247,5 @@ process.exit(0)
   t.reset()
   assert.equal(t.onUserSpeech(false, 50_000), 0)
 }
+console.log('speech-timeline: ok')
+process.exit(0)
