@@ -100,17 +100,24 @@ export function textTurnOptions(cwd: string, abortController: AbortController): 
   }
 }
 
-/** Runs one read-only turn; resolves to the reply text ('' when the model said nothing). */
-export async function runTextTurn(text: string, cwd: string): Promise<string> {
+/** One SDK query to its final text ('' when none), aborted after timeoutMs. Shared by text turns and the issue filer. */
+export async function runOneShotQuery(prompt: string, options: Omit<Options, 'abortController'>, timeoutMs: number): Promise<string> {
   const ac = new AbortController()
-  const timer = setTimeout(() => ac.abort(), TIMEOUT_MS)
+  const timer = setTimeout(() => ac.abort(), timeoutMs)
   try {
     let out = ''
-    for await (const m of query({ prompt: text.slice(0, TEXT_TURN_MAX_INPUT), options: textTurnOptions(cwd, ac) })) {
+    for await (const m of query({ prompt, options: { ...options, abortController: ac } })) {
       if (m.type === 'result' && m.subtype === 'success') out = m.result
     }
-    return finishReply(out)
+    return out
   } finally {
     clearTimeout(timer)
   }
+}
+
+/** Runs one read-only turn; resolves to the reply text ('' when the model said nothing). */
+export async function runTextTurn(text: string, cwd: string): Promise<string> {
+  const ac = new AbortController()
+  const { abortController: _a, ...opts } = textTurnOptions(cwd, ac)
+  return finishReply(await runOneShotQuery(text.slice(0, TEXT_TURN_MAX_INPUT), opts, TIMEOUT_MS))
 }

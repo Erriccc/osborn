@@ -1,6 +1,6 @@
 # Agent email: owner setup (#469)
 
-The agent drafts an email, reads it back, and sends it only after the user's very next spoken turn is a whole yes (`agent/src/mail.ts`). Two backends sit behind that one send path. Everything below is for the owner: only you can create these accounts. Secrets go in `agent/.env` on the machine that runs the agent (local), or the Fly machine's secrets; never in the repo or an issue.
+The agent drafts an email, reads it back, and sends it only after the user's very next turn (spoken or typed) is a whole yes (`agent/src/mail.ts`). Two backends sit behind that one send path. Everything below is for the owner: only you can create these accounts. Secrets go in `agent/.env` on the machine that runs the agent (local), or the Fly machine's secrets; never in the repo or an issue.
 
 ## A. Own-domain address (Resend): works today, no review
 

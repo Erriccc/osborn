@@ -27,12 +27,36 @@ await t('notice quotes titles as data, one short message, no hidden characters',
   assert.match(n, /1 item is waiting/)
   assert.match(n, /which default\?/)
   assert.ok(!/\u202e/.test(n))
-  assert.match(n, /Never post without their spoken yes/)
+  assert.match(n, /Never post without their yes \(spoken or typed\)/)
 })
 
 await t('a spoken go alone never posts; only a whole yes counts', () => {
-  for (const s of ['yes', 'Yes, post it.', 'yeah', 'send it']) assert.equal(isSpokenYes(s), true, s)
-  for (const s of ['go', 'ok do it', 'go ahead', 'yes but change the second part', 'no', '']) assert.equal(isSpokenYes(s), false, s)
+  for (const s of ['yes', 'Yes, post it.', 'yeah', 'send it', 'Yeah, sure.', 'Yeah, go ahead and post that.', 'Go ahead and post that', 'yes please', 'yeah sure please', 'yes, confirm']) assert.equal(isSpokenYes(s), true, s)
+  for (const s of ['go', 'ok do it', 'go ahead', 'yes but change the second part', 'yeah sure but wait', 'no', '']) assert.equal(isSpokenYes(s), false, s)
+})
+
+await t('a wrapper-only turn between the draft and an older yes refuses the confirm', async () => {
+  const { answers, posted } = fake()
+  answers.noteUserTurn('use the second option')
+  answers.draft(7, 'second option')
+  answers.noteUserTurn('yes')
+  answers.noteUserTurn('<system-reminder>\nonly a reminder\n</system-reminder>')
+  assert.match(await answers.confirm(7), /^Not posted/)
+  assert.equal(posted.length, 0)
+})
+
+await t('a yes wrapped in system-reminder or time wrappers still confirms', async () => {
+  for (const wrap of [
+    (y: string) => `<system-reminder>\nSomething injected\n</system-reminder>\n${y}`,
+    (y: string) => `[time: 2026-12-10 10:00 local] ${y}`,
+  ]) {
+    const { answers, posted } = fake()
+    answers.noteUserTurn('use the second option')
+    answers.draft(7, 'second option')
+    answers.noteUserTurn(wrap('Yeah, sure.'))
+    assert.match(await answers.confirm(7), /^Posted to #7/)
+    assert.equal(posted.length, 1)
+  }
 })
 
 await t('draft posts nothing; confirm after a spoken yes posts the comment once', async () => {
@@ -252,7 +276,16 @@ await t('a release re-runs the queued run its take cancelled, once, also from re
 await t('issue-agent workflow: an owner /agent comment skips the "taken locally" check', async () => {
   const { readFileSync } = await import('node:fs')
   const yml = readFileSync(new URL('../../.github/workflow-proposals/issue-agent.yml', import.meta.url), 'utf8')
-  assert.match(yml, /if \[ "\$EVENT" != issue_comment \] && \[\[ "\$last" == \*"osborn-local:taken"\* \]\]; then/)
+  assert.match(yml, /if \[ "\$EVENT" != issue_comment \] && \[ "\$ACTION" != labeled \] && \[\[ "\$last" == \*"osborn-local:taken"\* \]\]; then/)
+})
+
+await t('issue-agent workflow: the agent:go label trigger (#668)', async () => {
+  const { readFileSync } = await import('node:fs')
+  const yml = readFileSync(new URL('../../.github/workflow-proposals/issue-agent.yml', import.meta.url), 'utf8')
+  assert.match(yml, /issues:\n\s+types: \[opened, labeled\]/)
+  assert.match(yml, /github\.event\.action == 'labeled' &&\s+github\.event\.label\.name == 'agent:go'/)
+  assert.match(yml, /github\.event\.sender\.login == 'Erriccc'/)
+  assert.match(yml, /github\.event\.action == 'opened'[\s\S]{0,300}!contains\(github\.event\.issue\.labels\.\*\.name, 'agent:go'\)/)
 })
 
 console.log(`${pass} passed`)
