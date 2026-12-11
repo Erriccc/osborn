@@ -146,6 +146,7 @@ export class SpokenYesGate {
   noteUserTurn(text: string): void {
     // Only what the person said: system-reminder, interrupt and time wrappers are not their words, and a turn that is all wrapper is not a turn.
     // Words the cleaner drops (a pasted transcript, a typed [SYSTEM line) still make a non-yes turn.
+    // The `<` clause is a guard for a caller that feeds text with its wrappers still on; current callers pass the raw turn.
     const said = cleanTurnText(text)
     if (said === null && (!text.trim() || text.trimStart().startsWith('<'))) return
     this.#turn++
