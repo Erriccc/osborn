@@ -54,8 +54,11 @@ def collect_settled(comments, owner, trust_bot=True):
             if not text.lstrip().startswith("<!-- osborn-local:"):
                 events.append((made, "owner", text))
         elif user in TRUSTED_BOTS and not re.search(r"<!-- agent-(?:continue|ci-retry):stop", text):
-            events.append((made, "bot", text))
-            if c.get("updated_at") and str(c["updated_at"]) > made and QUESTION in text:
+            edited = bool(c.get("updated_at")) and str(c["updated_at"]) > made
+            # An edited comment (not the review's own, which carries its asked state) holds its final body, so a question added later
+            # must not count at its creation: only at the edit.
+            events.append((made, "bot-quiet" if edited and not text.startswith("<!-- agent-review -->") else "bot", text))
+            if edited and QUESTION in text:
                 events.append((str(c["updated_at"]), "bot-edit", text))
     for _, kind, text in sorted(events, key=lambda e: e[0]):
         if kind == "owner":
@@ -67,7 +70,7 @@ def collect_settled(comments, owner, trust_bot=True):
                         add("owner", p)  # the owner keeps what the question named
                 asked = False  # the question is answered: a later `/agent fix X` is an instruction again
             lines(text, False)
-        else:
+        elif kind != "bot-quiet":
             asked = asked or (QUESTION in text if kind == "bot-edit" else ("Question for owner" in text))  # any trusted-bot question, or ASKED_LINE, which decide() keeps in every edit of the review comment
             if trust_bot and text.startswith("<!-- agent-review -->"):
                 lines(text, True)  # a bot never states a decision: only its own review comment's SETTLED: lines, as context
@@ -175,7 +178,7 @@ def main(argv):
         items = collect_settled(comments, env["OWNER"], env.get("TRUST_BOT") != "false")
         os.makedirs(os.path.join(tmp, "verdict"), exist_ok=True)
         json.dump(items, open(os.path.join(tmp, "verdict", "settled.json"), "w"))
-        label = {"owner": "Owner decision", "decision": "Owner decision", "settled": "Earlier review SETTLED (context only, not an owner decision)"}
+        label = {"owner": "Owner decision", "decision": "Owner decision", "asked_about": "Asked about (a bare `/agent keep` settles it)", "settled": "Earlier review SETTLED (context only, not an owner decision)"}
         shown = [i for i in items if i["src"] != "asked"]
         print("\n".join(f"- {label[i['src']]}: {i['text']}" for i in shown) or "(none)")
         return 0
