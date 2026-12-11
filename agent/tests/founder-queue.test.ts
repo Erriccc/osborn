@@ -35,7 +35,17 @@ await t('a spoken go alone never posts; only a whole yes counts', () => {
   for (const s of ['go', 'ok do it', 'go ahead', 'yes but change the second part', 'yeah sure but wait', 'no', '']) assert.equal(isSpokenYes(s), false, s)
 })
 
-await t('a yes wrapped in system-reminder or time wrappers still confirms; a wrapper-only turn is not a turn', async () => {
+await t('a wrapper-only turn between the draft and an older yes refuses the confirm', async () => {
+  const { answers, posted } = fake()
+  answers.noteUserTurn('use the second option')
+  answers.draft(7, 'second option')
+  answers.noteUserTurn('yes')
+  answers.noteUserTurn('<system-reminder>\nonly a reminder\n</system-reminder>')
+  assert.match(await answers.confirm(7), /^Not posted/)
+  assert.equal(posted.length, 0)
+})
+
+await t('a yes wrapped in system-reminder or time wrappers still confirms', async () => {
   for (const wrap of [
     (y: string) => `<system-reminder>\nSomething injected\n</system-reminder>\n${y}`,
     (y: string) => `[time: 2026-12-10 10:00 local] ${y}`,
@@ -43,7 +53,6 @@ await t('a yes wrapped in system-reminder or time wrappers still confirms; a wra
     const { answers, posted } = fake()
     answers.noteUserTurn('use the second option')
     answers.draft(7, 'second option')
-    answers.noteUserTurn('<system-reminder>\nonly a reminder\n</system-reminder>')
     answers.noteUserTurn(wrap('Yeah, sure.'))
     assert.match(await answers.confirm(7), /^Posted to #7/)
     assert.equal(posted.length, 1)
