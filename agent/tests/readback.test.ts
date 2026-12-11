@@ -74,8 +74,15 @@ const base = () => addCandidates(newReadback(), [{ text: 'rotate the staging key
   assert.equal(confirmedItems(s).length, 0)
   assert.equal(answer(newReadback(), 'yes').confirmed.length, 0) // a yes with nothing offered
 }
-// a disconnect read-back is the last: silence parks at once.
-assert.equal(looseEnds(silence(offer(base(), 'disconnect').state)).length, 2)
+// silence parks on the second unanswered read-back, not the first.
+{
+  const once = silence(offer(base()).state)
+  assert.equal(looseEnds(once).length, 0, 'one silence re-queues, it does not park')
+  assert.equal(looseEnds(silence(offer(once).state)).length, 2)
+  // A read-back with a one-offer budget (the last one of a session) parks at once.
+  const last = { maxOffers: 1 }
+  assert.equal(looseEnds(silence(offer(base(), last).state, last)).length, 2)
+}
 // a no drops the batch, never a guess at what it keeps.
 assert.equal(answer(offer(base()).state, 'no, just the retry one').kind, 'no')
 // a risky item needs its own word, not just a shared noun.

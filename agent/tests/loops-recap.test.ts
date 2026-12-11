@@ -92,14 +92,19 @@ t('the user\'s own mic prompt records an explicit ask for the foreground session
 })
 
 t('a read-back nobody answered parks the item as an inferred ask, never an explicit one', () => {
-  const llm: any = createClaudeLLM({ workingDirectory: cwd, followThrough: true })
+  // Its own working directory: the first noteUserTurn of a followThrough instance takes
+  // the project's recap, which on the shared cwd would consume the items the recap cases
+  // below assert on.
+  const parkCwd = join(home, 'park')
+  mkdirSync(parkCwd, { recursive: true })
+  const llm: any = createClaudeLLM({ workingDirectory: parkCwd, followThrough: true })
   llm.noteUserTurn('we need to rotate the staging key', 's-park')
   llm.addReadbackCandidates([{ text: 'rotate the staging key' }])
   assert.ok(llm.nextReadback('pause'))
   llm.readbackSilence()
   assert.ok(llm.nextReadback('pause'))
   llm.readbackSilence()
-  const [row] = L.openLoops(L.readLoopRecords('s-park', cwd)).filter((i: any) => i.kind === 'ask')
+  const [row] = L.openLoops(L.readLoopRecords('s-park', parkCwd)).filter((i: any) => i.kind === 'ask')
   assert.equal(row.text, 'rotate the staging key')
   assert.equal(row.source, 'inferred')
 })
