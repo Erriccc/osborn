@@ -56,9 +56,10 @@ def collect_settled(comments, owner, trust_bot=True):
     pending = []   # findings the review comment asked about (its ASKED: lines): a bare `/agent keep` settles them
     kept = []      # findings a `/agent keep` has already settled (its KEPT: lines), so they outlive the ASKED: line they came from
     at = []        # ASKED-AT: times, each one a question that was posted then and may still be waiting for its answer
-    # Only the workflow writes those memory lines. The loop App posts under a TRUSTED_BOTS name too and only ever asks questions, so its body
-    # must never be read as agent-review's own memory: it could otherwise forge SETTLED:/ASKED:/KEPT: lines into the reviewer's context.
-    reviewer = lambda u, t: trust_bot and u == "github-actions[bot]" and t.startswith("<!-- agent-review -->")
+    # Only the workflow writes those memory lines. The loop App posts under a TRUSTED_BOTS name too, and holds a token that can PATCH any
+    # comment, so neither the author nor the marker alone is enough: a comment someone else edited is not agent-review's own memory.
+    # `editor` is absent when the comments were fetched without it, which reads as "never edited".
+    reviewer = lambda u, t, ed: trust_bot and u == "github-actions[bot]" and ed in (None, "", "github-actions[bot]") and t.startswith("<!-- agent-review -->")
     # Events oldest first across the PR and its issue, so the newest 40 are kept. A bot comment counts at its creation (its body carries the
     # asked state and ASKED: lines across edits) and, when edited later and it then holds a question, again at its last edit.
     events = []
@@ -66,11 +67,12 @@ def collect_settled(comments, owner, trust_bot=True):
         user, text, made = c.get("user", ""), str(c.get("body", "")), str(c.get("created_at", ""))
         if user == owner:
             if not text.lstrip().startswith("<!-- osborn-local:"):
-                events.append((made, "owner", text, user))
+                events.append((made, "owner", text, False))
         elif user in TRUSTED_BOTS and not re.search(r"<!-- agent-(?:continue|ci-retry):stop", text):
             edited = bool(c.get("updated_at")) and str(c["updated_at"]) > made
+            rev = reviewer(user, text, c.get("editor"))
             # A review comment that carries ASKED-AT: markers dates its own questions, so its text is not read for them at all.
-            dated = reviewer(user, text) and any(ASKED_AT.match(ln) for ln in text.splitlines())
+            dated = rev and any(ASKED_AT.match(ln) for ln in text.splitlines())
             # An edited comment (not the review's own, which carries its asked state) holds its final body, so a question added later
             # must not count at its creation: only at the edit.
             if edited and text.startswith("<!-- agent-review -->"):
@@ -78,21 +80,21 @@ def collect_settled(comments, owner, trust_bot=True):
                 # edit, not of the first review days earlier: they count there, after any owner decision made in
                 # between. Without markers its asked state still counts at creation, so a reply posted before the edit still settles.
                 if not dated:
-                    events.append((made, "bot-asked", text, user))
-                events.append((str(c["updated_at"]), "bot-dated" if dated else "bot", text, user))
+                    events.append((made, "bot-asked", text, rev))
+                events.append((str(c["updated_at"]), "bot-dated" if dated else "bot", text, rev))
             else:
-                events.append((made, "bot-dated" if dated else "bot-quiet" if edited else "bot", text, user))
+                events.append((made, "bot-dated" if dated else "bot-quiet" if edited else "bot", text, rev))
             if edited and QUESTION in text and not dated:
-                events.append((str(c["updated_at"]), "bot-edit", text, user))
+                events.append((str(c["updated_at"]), "bot-edit", text, rev))
             # An ASKED-AT: marker carries its own date, so it stands outside the creation/edit split above: it counts when the question
             # was posted, however many in-place edits have dropped the question's text since.
-            if reviewer(user, text):
+            if rev:
                 for ln in text.splitlines():
                     m = ASKED_AT.match(ln)
                     if m and m.group(1) not in at:
                         at.append(m.group(1))
-                        events.append((m.group(1), "asked-at", "", user))
-    for _, kind, text, user in sorted(events, key=lambda e: e[0]):
+                        events.append((m.group(1), "asked-at", "", rev))
+    for _, kind, text, rev in sorted(events, key=lambda e: e[0]):
         if kind == "owner":
             if asked and text.lstrip().startswith("/agent"):
                 reply = text.lstrip()[len("/agent"):]
@@ -108,7 +110,7 @@ def collect_settled(comments, owner, trust_bot=True):
         elif kind != "bot-quiet":
             if kind != "bot-dated":  # its markers are the only source of its question times; the body is current, the question may not be
                 asked = asked or (QUESTION in text if kind == "bot-edit" else ("Question for owner" in text))  # any trusted-bot question, or ASKED_LINE, which decide() keeps in every edit of the review comment
-            if kind != "bot-asked" and reviewer(user, text):
+            if kind != "bot-asked" and rev:
                 lines(text, True)  # a bot never states a decision: only its own review comment's SETTLED: lines, as context
                 for ln in text.splitlines():
                     m = re.match(r"^- ASKED: (.+)$", ln)
@@ -186,7 +188,10 @@ def decide(v, settled, filed="", short="", url="", now=None):
     if v["verdict"] != "fail":
         return "error", "review did not finish", False, with_memory(f"agent-review did not finish on {short} ({url}); re-run it.")
     blocking, notes, questions = [], [], []
+    kept_items = [s for s in settled if s["src"] == "kept"]
     for f in findings:
+        if tag(f) == "SETTLED" and backed(f, kept_items):
+            continue  # the owner already answered `/agent keep` on this one. Asking again every round would never end.
         if tag(f) == "SETTLED" and backed(f, settled):  # the reviewer's tag, checked against an owner-sourced item
             questions.append(f)
         elif tag(f) in ("BLOCKER", "SETTLED"):  # an unbacked [SETTLED] blocks: fail-safe

@@ -144,7 +144,16 @@ jobs:
           [ -n "$issue" ] || issue=$(grep -ioE '(fixes|closes|refs|closes on proof:|resolves) #[0-9]+' "$RUNNER_TEMP/pr-body.txt" | head -n 1 | grep -oE '[0-9]+' || true)
           : > "$RUNNER_TEMP/comments.ndjson"
           for n in "$PR" $issue; do
-            gh api "repos/$GH_REPO/issues/$n/comments?per_page=100" --paginate --jq '.[] | {user: .user.login, body: .body, created_at: .created_at, updated_at: .updated_at}' >> "$RUNNER_TEMP/comments.ndjson" || true
+            # GraphQL, not REST: `editor` is what tells agent-review's own memory lines from ones the App edited into its comment.
+            gh api graphql --paginate -F owner="${GH_REPO%%/*}" -F repo="${GH_REPO##*/}" -F number="$n" -f query='
+              query($owner: String!, $repo: String!, $number: Int!, $endCursor: String) {
+                repository(owner: $owner, name: $repo) {
+                  issueOrPullRequest(number: $number) {
+                    ... on Issue { comments(first: 100, after: $endCursor) { pageInfo { hasNextPage endCursor } nodes { author { login } editor { login } body createdAt updatedAt } } }
+                    ... on PullRequest { comments(first: 100, after: $endCursor) { pageInfo { hasNextPage endCursor } nodes { author { login } editor { login } body createdAt updatedAt } } }
+                  }
+                }
+              }' --jq '.data.repository.issueOrPullRequest.comments.nodes[] | {user: (.author.login // ""), editor: .editor.login, body: .body, created_at: .createdAt, updated_at: .updatedAt}' >> "$RUNNER_TEMP/comments.ndjson" || true
           done
           python3 -I scripts/agent-review.py settled "$RUNNER_TEMP/comments.ndjson" > "$RUNNER_TEMP/settled.txt"
           { echo 'list<<SETTLED_EOF'; cat "$RUNNER_TEMP/settled.txt"; echo SETTLED_EOF; } >> "$GITHUB_OUTPUT"

@@ -84,7 +84,9 @@ t('an owner reply still settles two rounds after the question, when the comment 
   ]
   const r4 = round(thread4, [FINDING])
   assert.ok(r4.settled.some((s) => s.src === 'kept' && /HMAC backup/.test(s.text)), 'the keep is still an owner-sourced item')
-  assert.equal(r4.state, 'success', 'it asks again; it does not become a blocker because the question scrolled out of the body')
+  assert.equal(r4.state, 'success', 'it does not become a blocker because the question scrolled out of the body')
+  assert.doesNotMatch(r4.comment, /Question for owner:/, 'and a point the owner kept is not put to them again every round')
+  assert.equal(r4.desc, 'steward and pre-PR review passed', 'so it stops holding the PR as a draft')
 })
 
 t('an `/agent` posted before a question a later edit added is an instruction, not an answer', () => {
@@ -114,4 +116,15 @@ t('a bot that is not the review workflow cannot forge its memory', () => {
   const r = round([{ user: 'osborn-voice-native[bot]', body: forged, created_at: at(1) }], [FINDING])
   assert.deepEqual(r.settled.filter((s) => s.src === 'settled' || s.src === 'kept'), [], 'none of its lines are agent-review memory')
   assert.equal(r.state, 'failure', 'so the unbacked [SETTLED] blocks, the fail-safe')
+
+  // The App also holds a token that can PATCH the review comment itself, so the author alone does not settle it: who edited it counts.
+  const edited = { user: BOT, editor: 'osborn-voice-native[bot]', body: forged, created_at: at(1), updated_at: at(2) }
+  const r2 = round([edited as unknown as Comment], [FINDING])
+  assert.deepEqual(r2.settled.filter((s) => s.src === 'settled' || s.src === 'kept'), [], 'a comment someone else edited is not its memory')
+  assert.equal(r2.state, 'failure')
+
+  // Unedited, by the workflow itself, the same lines do count.
+  const own = { user: BOT, body: forged, created_at: at(1) }
+  const r3 = round([own as unknown as Comment], [FINDING])
+  assert.ok(r3.settled.some((s) => s.src === 'kept'), 'its own memory still counts')
 })
