@@ -149,8 +149,10 @@ t('the settled step hands the script bot logins in the [bot] form it matches on'
   // `github-actions[bot]`. The jq in the workflow is what bridges that, so run the real one.
   const wf: any = parseYaml(readFileSync(WORKFLOW, 'utf8'))
   const step = wf.jobs.review.steps.find((x: any) => x.id === 'settled')
-  const jqSrc = String(step.run).match(/--jq '([\s\S]*?)' >> "\$RUNNER_TEMP\/comments\.ndjson"/)
+  // Anchored on `def who:`: the step has an earlier --jq (the PR body read), and a plain non-greedy match spans from it.
+  const jqSrc = String(step.run).match(/--jq '(def who:[\s\S]*?)' >> "\$RUNNER_TEMP\/comments\.ndjson"/)
   assert.ok(jqSrc, 'the settled step still normalises the comments with a jq filter')
+  assert.ok(!jqSrc[1].includes("--jq"), 'and the filter is captured on its own')
   const node = {
     data: { repository: { issueOrPullRequest: { comments: { nodes: [
       { author: { login: 'github-actions', __typename: 'Bot' }, editor: null, body: 'b', createdAt: 'T0', updatedAt: 'T0' },
