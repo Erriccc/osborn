@@ -521,7 +521,7 @@ export function renderLedger(l, duplicates: number[][], url = `https://github.co
     ...(limited.length ? [sec('Deferred to the next sweep', limited)] : []),
     sec('Leftovers after merge', left),
     sec('Likely duplicates', dupes),
-    `Refreshed ${now.toISOString().slice(0, 16)}Z by the backlog-ledger workflow (\`scripts/issue-sweep.ts --ledger --write\`); do not edit by hand. It never closes issues or labels; Close? is for you to check, and each agent PR carries one merge-order comment it edits in place. Each full pass (hourly: the first pass 55 minutes after the last stale pass) restarts, redoes or updates agent PRs idle for 24h (planStale), closes one its redo superseded, and stops when the last try made no progress; with the merge loop on it also sends one conflicting agent PR a merge-main run per head, in merge order, and renumbers clashing migrations.`,
+    `Refreshed ${now.toISOString().slice(0, 16)}Z by the backlog-ledger workflow (\`scripts/issue-sweep.ts --ledger --write\`); do not edit by hand. It never closes issues or labels; Close? is for you to check, and each agent PR carries one merge-order comment it edits in place. Each full pass (hourly: the first pass 55 minutes after the last stale pass) restarts, redoes or updates agent PRs idle for 24h (planStale), closes one its redo superseded, and stops when the last try made no progress; with the merge loop on, any pass that finds a conflicting agent PR or a clashing migration is a full one too: it sends one conflicting PR a merge-main run per head, in merge order, and renumbers the clash.`,
   ].join('\n\n')
 }
 
@@ -961,7 +961,7 @@ export const staleActionLines = (actions: { action: string; pr: number; sha: str
  * act=false plans nothing new.
  */
 export function planStale({ prs, marker = {} as Record<string, StaleEntry>, comments = {} as Record<number, any[]>, waiting = new Set<number>(), now = Date.now(), owner = OWNER, act = true, max = Infinity }) {
-  const live = prs.filter((p) => /^open$/i.test(String(p.state ?? 'open')))
+  const live: any[] = prs.filter((p) => /^open$/i.test(String(p.state ?? 'open')))
   const queueHead = [...live].filter((p) => !p.draft && p.green).sort((a, b) => ms(a.created_at) - ms(b.created_at))[0]?.number
   const pred = predecessors(live, comments)
   const actions: { action: 'restart' | 'rework' | 'update' | 'supersede'; pr: number; sha: string; attempt: number }[] = []
@@ -1154,10 +1154,18 @@ else if (isMain) try {
   const selfEarly = process.argv.includes('--ledger') ? findLedger(issues) : null
   const staleAt = readStaleAt(selfEarly?.body)
   const staleAct = process.argv.includes('--act') && (process.env.OSBORN_STALE_NOW === 'on' || staleDue(staleAt, Date.now()))
-  // With the merge-main mode applied every pass is a full one (the merge loop acts each sweep); the stale pass still acts only when due.
+  // With the merge-main mode applied a not-due pass is full only when the merge loop has a target (below).
   const mergeMode = hasMergeMainMode()
   const dueNow = () => staleAct || process.env.GITHUB_EVENT_NAME !== 'schedule'
-  const ciOnly = process.argv.includes('--act') && process.argv.includes('--write') && !staleAct && !!selfEarly && !mergeMode
+  const quick = process.argv.includes('--act') && process.argv.includes('--write') && !staleAct && !!selfEarly
+  // A not-due pass still acts for the merge loop, but only when it has a target: an agent PR in conflict, or one adding a migration, at a head not yet sent or renumbered (one GraphQL read of the open PRs' facts).
+  const earlyFacts = quick && mergeMode && !paused ? prFacts(openPrs.map((p) => p.number)) : null
+  const loopTarget = (() => {
+    if (!earlyFacts) return false
+    const m = readMergeMainMarker(selfEarly?.body)
+    return openPrs.some((p) => { const g = earlyFacts.get(p.number); return isAgentPr(p) && !!g && g.headSha === p.head?.sha && (g.mergeable === false && m.sent[p.number] !== p.head?.sha || addedMigrations(g.files ?? []).length > 0 && m.renumbered[p.number] !== p.head?.sha) })
+  })()
+  const ciOnly = quick && !loopTarget
   // A low budget pauses the CI decisions as it pauses the stale pass: a CI-only pass then reads and dispatches nothing more.
   if (ciOnly && paused) {
     if (process.env.STALE_ACTIONS) writeFileSync(process.env.STALE_ACTIONS, '')
@@ -1192,7 +1200,7 @@ else if (isMain) try {
     // One read of each head's checks feeds the merge order and the stale sweep; unreadable (null) is not green.
     const checks: Record<string, Record<string, string> | null> = {}
     // One GraphQL call per 25 open PRs gives every head's checks, plus the mergeability and commits the stale pass reads; a PR it missed falls back to REST.
-    const facts = prFacts(openPrs.map((p) => p.number))
+    const facts = earlyFacts ?? prFacts(openPrs.map((p) => p.number))
     // The raw checks of each head, read once: the ledger's states and the CI pass (#1009) share them.
     const rawChecks: Record<string, { checkRuns: any[]; statuses: any[] } | null> = {}
     for (const p of openPrs) {
@@ -1256,10 +1264,10 @@ else if (isMain) try {
     l.closeNow = closeNow(l.close, l.leftovers, l.order)
     // --act only on the scheduled or manual run; a merge-triggered run keeps the marker and dispatches nothing.
     // A low installation budget pauses the stale-PR pass: no facts are read (about 4 calls per PR) and nothing is dispatched; the marker is kept.
-    const act0 = process.argv.includes('--act') && !paused
+    const act = process.argv.includes('--act') && !paused
     const seen = readSeen(self?.body)
     const agentPrs = openPrs.filter((p) => isBot(p.user?.login) && isAgentPr(p))
-    // A pass before the hourly stale pass is due reads in full only what the merge loop needs (loopRead: PRs the loop has not yet sent, renumbered or left to a person at their head); with nothing to do it ended early above, after the open PRs and their facts.
+    // A pass before the hourly stale pass is due reads in full only what the merge loop needs (loopRead: PRs the loop has not yet sent, renumbered or left to a person at their head); with no target the pass ended early above, after the open PRs and their facts.
     const plan = planReads({ prs: agentPrs.map((p) => ({ number: p.number, headSha: p.head?.sha, updated_at: p.updated_at })), seen, maxReads: dueNow() ? undefined : 0 })
     const readDone: number[] = []
     const agentRuns = paused ? [] : recentAgentRuns()
@@ -1272,7 +1280,7 @@ else if (isMain) try {
         targetTitles: [p.title, issue ? titleOf.get(issue) ?? '' : ''], comments: threadComments({ ...p, headRef: p.head?.ref }, comments) })
     }
     // Every open PR's added migrations decide the taken numbers; main's own are read only when some PR adds one.
-    const loopAct = act0 && mergeMode
+    const loopAct = act && mergeMode
     const order = l.order.map((e) => e.number)
     const added = Object.fromEntries(Object.entries(files).map(([n, fs]) => [n, addedMigrations(fs)]).filter(([, fs]) => (fs as string[]).length)) as Record<number, string[]>
     const mainNumbers = loopAct && Object.keys(added).length ? tryGh(() => ghOne(`repos/${REPO}/contents/${MIGRATION_DIR}`), [] as any[]).map((f: any) => +String(f.name).split('_')[0]).filter(Number.isInteger) : []
@@ -1285,7 +1293,6 @@ else if (isMain) try {
     const s = paused
       ? { actions: [], acted: [], deferred: [], waiting: [], marker: readStaleMarker(self?.body) }
       : planStale({ prs: sf, marker: readStaleMarker(self?.body), comments, waiting: new Set([...l.waiting, ...l.notices].map((w) => w.number).concat(l.retired)), act: staleAct, max: MAX_STALE_DISPATCH })
-    const act = act0
     l.budget = budgetLine(budget, paused)
     l.batch = batchLine({ read: readDone.length, skipped: plan.skipped.length, deferred: plan.deferred.length + plan.read.length - readDone.filter((n) => plan.read.includes(n)).length, calls: callsSpent(), notModified: notModifiedCount() })
     l.seenMarker = seenMarker(paused ? seen : recordSeen({ prs: agentPrs.map((p) => ({ number: p.number, headSha: p.head?.sha, updated_at: p.updated_at })), read: readDone, seen }))
