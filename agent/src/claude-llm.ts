@@ -13,7 +13,8 @@ import { EventEmitter } from 'events'
 import { cleanEnvKey } from './env-key.js'
 import { saveSessionMetadata, getSessionWorkspace, previewUserText, readSessionSpec } from './config.js'
 import { statusManager } from './status-manager.js'
-import { getResearchSystemPrompt, getDirectModeResearchPrompt, getTurnShapeReminder, SPEAK_CADENCE_N, getSpeakCadenceNudge, loadAgentDef, getChainReminder, getGroundingBlock, getRecalledContextBlock, getFollowThroughRecap, getPointsChecklist, getLongLocalWriteNote, PHONE_TOOLS_DENIED, SCREEN_NO_FRAME_NOTE, getScreenFrameCapNote } from './prompts.js'
+import { getResearchSystemPrompt, getDirectModeResearchPrompt, getTurnShapeReminder, SPEAK_CADENCE_N, getSpeakCadenceNudge, loadAgentDef, getChainReminder, getGroundingBlock, getRecalledContextBlock, getFollowThroughRecap, getPointsChecklist, getLongLocalWriteNote, PHONE_TOOLS_DENIED, SCREEN_NO_FRAME_NOTE, getScreenFrameCapNote, SCREEN_UNCHANGED_NOTE } from './prompts.js'
+import { createHash } from 'node:crypto'
 import { dispatchCallRefusal, DISPATCH_TOOL, DELEGATION_CALLS } from './dispatch.js'
 import { founderCallRefusal } from './founder-queue.js'
 import { mailCallRefusal } from './mail.js'
@@ -37,8 +38,7 @@ import { issueGate } from './issue-gate.js'
 import { addressedPoints, turnPoints } from './points.js'
 import { addCandidates, answer as answerReadback, looseEnds, newReadback, readbackEnabled, READBACK_DEFAULTS, offer as offerReadback, silence as readbackSilence, type ReadbackState } from './readback.js'
 import { runIntentPass, type IntentKind } from './intent-pass.js'
-import { anthropicMessage } from './anthropic-message.js'
-import { filerApiKey } from './issue-filer.js'
+import { filerRoute, runFilerModel } from './filer-model.js'
 import { filingPossible } from './loops-flush.js'
 import { testedChangeRecord } from './tested-change.js'
 import { saveResearchFinding } from './research-finding.js'
@@ -1383,11 +1383,12 @@ export class ClaudeLLM extends llm.LLM {
           this.#lastMicAt = Date.now()
           // The intent pass (#853) reads this turn in the background; a reply to a read-back is not read again.
           // It runs only where filing can happen (public mode with a repo); elsewhere nothing could be filed.
-          const key = filerApiKey()
+          // Same route the issue filer takes (#1056), not a raw key: a machine on a Claude login has no
+          // ANTHROPIC_API_KEY, and asking for one here would have kept the read-back off the whole fleet.
           const cwd = this.#opts.workingDirectory
-          if (key && r.kind === 'other' && said.trim() && cwd && filingPossible(cwd)) {
+          if (filerRoute() && r.kind === 'other' && said.trim() && cwd && filingPossible(cwd)) {
             const agent = this.#spoken[this.#spoken.length - 1]?.text
-            const complete = async (user: string) => { const m = await anthropicMessage({ apiKey: key, system: '', user, maxTokens: 600, timeoutMs: 8000 }); if (m.status !== 200) throw new Error(`HTTP ${m.status}`); return m.text }
+            const complete = async (user: string) => { const out = await runFilerModel('', user, { timeoutMs: 8000 }); if (!out) throw new Error('no answer from the filer route'); return out }
             void runIntentPass({ user: said, ...(agent ? { agent } : {}) }, complete).then((o) => this.addReadbackCandidates(o.items)).catch(() => {})
           }
         }
@@ -2069,6 +2070,7 @@ export class ClaudeLLM extends llm.LLM {
 
   #framesSent = 0       // this session's history: a session switch swaps it for the target's
   #frameBytes = 0
+  #lastFrameHash = ''   // newest frame in this session's history: an identical one is not sent again
   #shareFrames = 0      // this share: a new share resets it
   #shareSeen = shareEpoch()  // a rebuilt instance mid-share does not start the share over
 
@@ -2080,20 +2082,20 @@ export class ClaudeLLM extends llm.LLM {
     const key = this.#frameKey()
     if (key && key !== next) sessionFrameTotals.set(key, { frames: this.#framesSent, bytes: this.#frameBytes })
     const t = next && sessionFrameTotals.get(next)
-    this.#framesSent = t ? t.frames : 0; this.#frameBytes = t ? t.bytes : 0
+    this.#framesSent = t ? t.frames : 0; this.#frameBytes = t ? t.bytes : 0; this.#lastFrameHash = ''
   }
 
   /** Compaction dropped the old frames from the request: the session's frame budget starts again. */
   frameHistoryCompacted(): void {
     const key = this.#frameKey()
     if (key) sessionFrameTotals.delete(key)
-    this.#framesSent = 0; this.#frameBytes = 0
+    this.#framesSent = 0; this.#frameBytes = 0; this.#lastFrameHash = ''
   }
 
   /** The share's newest frame for a hub turn with the user's own words, or null (no share, background slot, cap
    *  reached; a [SYSTEM/[MEETING/[NOTIFICATION turn (steersTurn), or a client notice or [EMERGENCY STOP] (cleanTurnText)). One per turn.
    *  A new share gets a fresh budget up to a ceiling per session; `capped` names the cap that stopped it. */
-  async screenFrameFor(userText: string): Promise<{ image: ScreenImage | null; capped?: 'share' | 'session' }> {
+  async screenFrameFor(userText: string): Promise<{ image: ScreenImage | null; capped?: 'share' | 'session'; unchanged?: boolean }> {
     if (!this.#opts.hubTools || !turnTakesFrame(userText)) return { image: null }
     const epoch = shareEpoch()
     if (epoch !== this.#shareSeen) { this.#shareSeen = epoch; this.#shareFrames = 0 }
@@ -2105,6 +2107,13 @@ export class ClaudeLLM extends llm.LLM {
     }
     const image = await latestScreenImage()
     if (image) {
+      // The same picture as the last one sent adds nothing to the history and costs no budget.
+      const hash = createHash('sha1').update(image.data).digest('hex')
+      if (hash === this.#lastFrameHash) {
+        console.log('🖥️ [SCREEN-FRAME] unchanged since the last frame sent: not attached, not counted')
+        return { image: null, unchanged: true }
+      }
+      this.#lastFrameHash = hash
       this.#framesSent++; this.#shareFrames++
       this.#frameBytes += image.data.length
       const key = this.#frameKey()
@@ -2125,7 +2134,7 @@ export class ClaudeLLM extends llm.LLM {
     // Progressive-interrupt ladder: the SDK's own queue delivers mid-turn
     // messages at the next tool boundary (native fold) — default. 'now' =
     // native interrupt-and-redirect; 'later' = wait for the turn to finish.
-    pushOpts?: { priority?: 'now' | 'next' | 'later'; image?: ScreenImage | null; shareNoFrame?: boolean; frameCapped?: 'share' | 'session' },
+    pushOpts?: { priority?: 'now' | 'next' | 'later'; image?: ScreenImage | null; shareNoFrame?: boolean; frameCapped?: 'share' | 'session'; frameUnchanged?: boolean },
   ): void {
     // (Compaction/1M env is set once at module load — see ENABLE_1M_CONTEXT /
     // CLAUDE_AUTOCOMPACT_PCT_OVERRIDE near ensureCompactionSettings(). Setting it
@@ -2137,7 +2146,7 @@ export class ClaudeLLM extends llm.LLM {
         role: 'user',
         content: [
           { type: 'text', text: userText },
-          ...(!pushOpts?.image && pushOpts?.shareNoFrame ? [{ type: 'text', text: pushOpts.frameCapped ? getScreenFrameCapNote(pushOpts.frameCapped) : SCREEN_NO_FRAME_NOTE }] : []),
+          ...(!pushOpts?.image && pushOpts?.shareNoFrame ? [{ type: 'text', text: pushOpts.frameCapped ? getScreenFrameCapNote(pushOpts.frameCapped) : pushOpts.frameUnchanged ? SCREEN_UNCHANGED_NOTE : SCREEN_NO_FRAME_NOTE }] : []),
           ...(pushOpts?.image ? [{ type: 'image', source: { type: 'base64', media_type: pushOpts.image.mediaType, data: pushOpts.image.data } }] : []),
         ],
       } as any,
@@ -3551,7 +3560,7 @@ class ClaudeLLMStream extends llm.LLMStream {
           })
           return
         }
-        const { image, capped } = await this.#llmRef.screenFrameFor(userText)  // before the guards below, so they read state at push time
+        const { image, capped, unchanged } = await this.#llmRef.screenFrameFor(userText)  // before the guards below, so they read state at push time
         const steerNow = process.env.OSBORN_MSG_PRIORITY !== 'off'
           && steersTurn(userText)               // meeting chunks, [SYSTEM notes and spoke reports never abort a turn
           && !this.#llmRef.permissionPending    // don't abort the turn awaiting the user's answer
@@ -3560,7 +3569,7 @@ class ClaudeLLMStream extends llm.LLMStream {
           onSessionId: this.#onSessionId,
           onCheckpoint: this.#onCheckpoint,
           eventEmitter: this.#eventEmitter,
-        }, { ...(steerNow ? { priority: 'now' as const } : {}), image, shareNoFrame: !image && screenShareLive() && turnTakesFrame(userText), frameCapped: capped })
+        }, { ...(steerNow ? { priority: 'now' as const } : {}), image, shareNoFrame: !image && screenShareLive() && turnTakesFrame(userText), frameCapped: capped, frameUnchanged: unchanged })
 
         // Return immediately — queue closes, pipeline completes, say() handles play
         console.log('🚀 Direct mode: Claude query running in background, pipeline released')

@@ -42,20 +42,31 @@ await t('cap: the default is the follow-through route\'s own daily cap (owner\'s
   assert.equal(F.filerDailyCap({}), Number(/export const DAILY_ITEM_CAP = (\d+)/.exec(src)?.[1]))
 })
 
-await t('filer: no key, or a gateway base URL, calls nothing and answers null (items stay open)', async () => {
-  const saved = { k: process.env.ANTHROPIC_API_KEY, b: process.env.ANTHROPIC_BASE_URL }
-  let calls = 0
-  const fetchFn = (async () => { calls++; return new Response('{}', { status: 200 }) }) as any
+const FM = await import('../src/filer-model.js')
+
+await t('route: Claude login alone (no ANTHROPIC_API_KEY) is a route; without it falls back to key, z.ai, OpenRouter, in that order', () => {
+  const yes = () => true, no = () => false
+  assert.equal(FM.filerRoute({}, yes), 'claude-login')
+  assert.equal(FM.filerRoute({ ANTHROPIC_API_KEY: 'sk-ant-x', OPENROUTER_API_KEY: 'or' }, yes), 'claude-login')
+  assert.equal(FM.filerRoute({ ANTHROPIC_API_KEY: 'sk-ant-x', OPENROUTER_API_KEY: 'or' }, no), 'anthropic-key')
+  assert.equal(FM.filerRoute({ Z_AI_PERSONAL_API_KEY: 'zk', OPENROUTER_API_KEY: 'or' }, no), 'zai')
+  assert.equal(FM.filerRoute({ OPENROUTER_API_KEY: 'or' }, no), 'openrouter')
+  assert.equal(FM.filerRoute({}, no), null)
+})
+
+await t('filer: succeeds through the model call with no API key; a null or unusable answer leaves items open', async () => {
+  const saved = process.env.ANTHROPIC_API_KEY
+  delete process.env.ANTHROPIC_API_KEY
   try {
-    delete process.env.ANTHROPIC_API_KEY; delete process.env.ANTHROPIC_BASE_URL
-    assert.equal(await F.runIssueFiler(items as any, known, { fetchFn }), null)
-    process.env.ANTHROPIC_API_KEY = 'sk-ant-test-0123456789'; process.env.ANTHROPIC_BASE_URL = 'https://gateway.example.com'
-    assert.equal(await F.runIssueFiler(items as any, known, { fetchFn }), null)
-    assert.equal(calls, 0)
-  } finally {
-    if (saved.k === undefined) delete process.env.ANTHROPIC_API_KEY; else process.env.ANTHROPIC_API_KEY = saved.k
-    if (saved.b === undefined) delete process.env.ANTHROPIC_BASE_URL; else process.env.ANTHROPIC_BASE_URL = saved.b
-  }
+    let seen = ''
+    const good = await F.runIssueFiler(items as any, known, { call: async (_s, u) => { seen = u; return '```json\n' + reply(items.map((i) => ({ key: i.key, action: 'file' }))) + '\n```' } })
+    assert.equal(good?.length, 3)
+    assert.ok(seen.includes('<items>'))
+    assert.equal(await F.runIssueFiler(items as any, known, { call: async () => null }), null)
+    assert.equal(await F.runIssueFiler(items as any, known, { call: async () => 'not json' }), null)
+    assert.equal(await F.runIssueFiler(items as any, known, { call: async () => { throw new Error('x') } }), null)
+    assert.equal(await F.runIssueFiler([], known, { call: async () => reply([]) }), null)
+  } finally { if (saved !== undefined) process.env.ANTHROPIC_API_KEY = saved }
 })
 
 await t('daily count resets on a new UTC day', () => {
@@ -184,24 +195,21 @@ await t('flush: with little room an explicit ask is filed before an inferred one
   assert.deepEqual(posted[0].items.map((i: any) => i.text), ['explicit second'])
 })
 
-await t('flush: with no usable key it says so and never fetches the known issues', async () => {
+await t('flush: with no model route it says so in one line and never fetches the known issues', async () => {
   const s7 = 's-nokey'
-  L.appendLoopRecord(s7, cwd, { kind: 'ask', id: L.loopIds.ask('needs a key'), text: 'needs a key', source: 'explicit', origin: 'user_mic', fg: true })
-  const saved = { k: process.env.ANTHROPIC_API_KEY, b: process.env.ANTHROPIC_BASE_URL }
+  L.appendLoopRecord(s7, cwd, { kind: 'ask', id: L.loopIds.ask('needs a route'), text: 'needs a route', source: 'explicit', origin: 'user_mic', fg: true })
+  const names = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'Z_AI_PERSONAL_API_KEY', 'ZAI_API_KEY', 'OPENROUTER_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN']
+  const saved = names.map((n) => [n, process.env[n]] as const)
   let fetched = 0
   try {
-    delete process.env.ANTHROPIC_API_KEY; delete process.env.ANTHROPIC_BASE_URL
+    for (const n of names) delete process.env[n]
     const counting = (async () => { fetched++; return new Response('{}', { status: 200 }) }) as unknown as typeof fetch
     const r = await flushSession(s7, cwd, deps({ fetchFn: counting, now: Date.UTC(2026, 5, 20) }))
     assert.equal(r.status, 'error')
-    assert.match(String((r as any).detail), /ANTHROPIC_API_KEY/)
-    assert.equal(fetched, 0)
-    process.env.ANTHROPIC_API_KEY = 'sk-ant-test-0123456789'; process.env.ANTHROPIC_BASE_URL = 'https://gateway.example.com'
-    assert.equal((await flushSession(s7, cwd, deps({ fetchFn: counting, now: Date.UTC(2026, 5, 20) }))).status, 'error', 'a gateway URL gets no key')
+    assert.match(String((r as any).detail), /no model route/)
     assert.equal(fetched, 0)
   } finally {
-    if (saved.k === undefined) delete process.env.ANTHROPIC_API_KEY; else process.env.ANTHROPIC_API_KEY = saved.k
-    if (saved.b === undefined) delete process.env.ANTHROPIC_BASE_URL; else process.env.ANTHROPIC_BASE_URL = saved.b
+    for (const [n, v] of saved) if (v === undefined) delete process.env[n]; else process.env[n] = v
   }
 })
 
