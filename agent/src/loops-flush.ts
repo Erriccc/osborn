@@ -6,17 +6,20 @@
  * unfiled items the foreground session wrote, append `filed` for each one the
  * frontend confirms (created, or already on GitHub). Any failure writes
  * nothing, so the items stay open for the next flush or the next-start drain.
+ * Items go per project id (project-id.ts, #653): the server files into the repo
+ * the user confirmed for that project, and answers `needs link` when there is none.
  */
-import { existsSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { dirname } from 'node:path'
 import { acquireLock, releaseLock } from './content/lens-paths.js'
-import { fetchKnownIssues, postFollowThrough, type FollowThroughItem } from './follow-through-client.js'
+import { fetchKnownIssues, linkedRepoFor, postFollowThrough, NEEDS_LINK_DETAIL, type FollowThroughItem } from './follow-through-client.js'
 import { filerRoute } from './filer-model.js'
 import { addFiledToday, filedToday, filerDailyCap, runIssueFiler } from './issue-filer.js'
 import {
-  FILEABLE_INFERRED_KINDS, LOOPS_LOCK, LOOPS_LOCK_TTL_MS, appendLoopRecord, fileableLoops, type LoopItem, getLoopsPath, loopKey, planUpdates, readLoopRecords, repoFromCwd,
+  FILEABLE_INFERRED_KINDS, LOOPS_LOCK, LOOPS_LOCK_TTL_MS, appendLoopRecord, fileableLoops, getLoopsPath, loopKey, planUpdates, readLoopRecords, repoFromCwd,
+  type LoopItem,
 } from './loops-ledger.js'
 import { orderForDispatch } from './project-backlog.js'
+import { projectIdFor } from './project-id.js'
 import { osbornFrontendUrl } from './pushover.js'
 import { ignoredModeReason, readProjectLink, readPublicSince } from './config.js'
 
@@ -32,22 +35,32 @@ export const sweepDue = (now: number, lastAt: number, active: boolean): boolean 
 export const sweepable = (mtimeMs: number, now: number, idleMs: number, live: ReadonlySet<string>, sessionId: string): boolean =>
   now - mtimeMs >= idleMs && !live.has(sessionId)
 
-export type FlushStatus = 'locked' | 'incognito' | 'nothing' | 'no-repo' | 'no-token' | 'error' | 'capped' | 'done'
+export type FlushStatus = 'locked' | 'incognito' | 'nothing' | 'needs-link' | 'no-token' | 'error' | 'capped' | 'done'
+
+export interface FlushResult {
+  status: FlushStatus
+  filed: number
+  /** The project filed (the first one when a ledger holds items of several). */
+  projectId?: string
+  /** The repo the server reported filing into (informational). */
+  repo?: string
+  /** Projects with no confirmed repo link: their items stay open and nothing was sent to GitHub for them. */
+  needsLink?: string[]
+  /** Items the server kept off GitHub, and why. */
+  held?: Array<{ id: string; why?: string }>
+  detail?: string
+}
 
 export interface FlushDeps {
   fetchFn?: typeof fetch
   syncToken?: string
   frontendUrl?: string
-  /** Test seam: the repo for a cwd (default: the github.com origin). */
-  repoFor?: (cwd: string) => string | undefined
-  /** Test seam: the fallback repo when the cwd has no origin (default: OSBORN_FOLLOW_THROUGH_DEFAULT_REPO). */
-  defaultRepo?: string
   /** Test seam: when the project went public, ISO (default: the saved one; undefined = incognito). */
   publicSince?: (cwd: string) => string | undefined
-  /** Test seam: the cwd's linked repo (default: the saved link). */
-  linkedRepo?: (cwd: string) => string | undefined
   /** Test seam: the issue filer's daily cap (default: OSBORN_ISSUE_FILER_DAILY_CAP, else 30; null = the filer is off, the flush files as before). */
   filerCap?: number | null
+  /** Test seam: the repo the server has linked to a project id (default: asks /api/project-repo status). */
+  linkedRepo?: (projectId: string) => Promise<string | undefined>
   /** Test seam: the issue filer's model call. */
   filer?: typeof runIssueFiler
   now?: number
@@ -56,68 +69,51 @@ export interface FlushDeps {
 // Small enough that the route answers inside the client's timeout (it creates issues one by one).
 const MAX_BATCH = 10
 
-/** The cwd or any parent holds `.git`, as `git remote get-url` resolves it (a subfolder counts). */
-function inGitCheckout(cwd: string): boolean {
-  for (let d = resolve(cwd); ; d = dirname(d)) {
-    if (existsSync(join(d, '.git'))) return true
-    if (dirname(d) === d) return false
-  }
-}
-
 /**
- * Where a project's follow-through goes: the project's linked repo (#685) wins, then the cwd's own origin (public projects only, #841); a folder
- * with neither falls back to the configured default (validated by the route, whose refusal the worker logs). The
- * default applies only outside a git checkout.
+ * The repo to SUGGEST when offering a server link (#653): the repo the user confirmed locally (#685, it won over the
+ * origin on main, #841), else the cwd's github.com origin. Never a filing target: the server files only into the
+ * project's confirmed link.
  */
-export function filingRepo(cwd: string, deps: FlushDeps = {}): { repo?: string; via?: 'origin' | 'link' | 'default' } {
-  const origin = (deps.repoFor ?? repoFromCwd)(cwd)
-  const linked = (deps.linkedRepo ?? readProjectLink)(cwd)
-  // The user's confirmed link wins, even over the origin (#841). A public project with no link already chose to file
-  // (the Privacy chip, an earlier release), so its origin files; an origin never files before either (see `filingOffer`).
+export function suggestedRepo(cwd: string, seams: { repoFor?: (cwd: string) => string | undefined; linkedRepo?: (cwd: string) => string | undefined } = {}): { repo?: string; via?: 'origin' | 'link' } {
+  const linked = (seams.linkedRepo ?? readProjectLink)(cwd)
   if (linked) return { repo: linked, via: 'link' }
-  if (origin) return (deps.publicSince ?? readPublicSince)(cwd) ? { repo: origin, via: 'origin' } : {}
-  const fallback = inGitCheckout(cwd) ? undefined : deps.defaultRepo ?? (process.env.OSBORN_FOLLOW_THROUGH_DEFAULT_REPO?.trim() || undefined)
-  return fallback ? { repo: fallback, via: 'default' } : {}
-}
-
-/** The project's GitHub repo for reading (a saved link, else its github.com origin, else the default); reading public issues is not filing, so an incognito clone counts. */
-export function projectRepo(cwd: string, deps: FlushDeps = {}): string | undefined {
-  return filingRepo(cwd, deps).repo ?? (deps.repoFor ?? repoFromCwd)(cwd)
+  const origin = (seams.repoFor ?? repoFromCwd)(cwd)
+  return origin ? { repo: origin, via: 'origin' } : {}
 }
 
 /**
  * The one-time "file this project's items to <repo>?" offer (#841): the cwd's github.com origin when the project has
  * no stored link and is not yet public; a linked project is never offered another repo. Served by `filingState` as `offer`.
- * An origin files only after a link is saved or the project is public (`filingRepo`), so the yes (`POST /project-filing {repo}` or `{mode: 'public'}`, the spoken yes) saves the link; no yes, no filing.
+ * The yes is a server confirmation (#653), never an automatic link.
  */
-export function filingOffer(cwd: string, deps: FlushDeps = {}): string | undefined {
-  if ((deps.linkedRepo ?? readProjectLink)(cwd) || (deps.publicSince ?? readPublicSince)(cwd)) return undefined
-  return (deps.repoFor ?? repoFromCwd)(cwd)
+export function filingOffer(cwd: string, seams: { repoFor?: (cwd: string) => string | undefined; linkedRepo?: (cwd: string) => string | undefined; publicSince?: (cwd: string) => string | undefined } = {}): string | undefined {
+  if ((seams.linkedRepo ?? readProjectLink)(cwd) || (seams.publicSince ?? readPublicSince)(cwd)) return undefined
+  return (seams.repoFor ?? repoFromCwd)(cwd)
 }
+
+type ProjectOutcome = { status: 'done' | 'needs-link' | 'error' | 'capped'; filed: number; repo?: string; detail?: string }
 
 /** A plan file's key: the session and the file's id, so it is stable for a retried flush and distinct per session. */
 const planKey = (sessionId: string, id: string) => `${sessionId} ${id}`
 
-/** Sends each rewritten plan file's newest excerpt for its issue; a confirmed answer closes the update (`filed` clears the stale mark). Returns how many closed. */
-async function updateFiledPlans(sessionId: string, cwd: string, repo: string, updates: LoopItem[], deps: FlushDeps): Promise<number> {
-  const syncToken = deps.syncToken ?? process.env.OSBORN_SYNC_TOKEN
-  if (!syncToken) return 0
+/** Sends each rewritten plan file's newest excerpt for its issue in the project's linked repo; a confirmed answer closes the update (`filed` clears the stale mark). Returns how many closed. */
+async function updateFiledPlans(sessionId: string, cwd: string, projectId: string, updates: LoopItem[], syncToken: string, deps: FlushDeps): Promise<number> {
   const byKey = new Map(updates.slice(0, MAX_BATCH).map((it) => [loopKey(it.kind, planKey(sessionId, it.id)), it]))
   const payload: FollowThroughItem[] = [...byKey].map(([key, it]) => ({ key, kind: it.kind, text: it.text, body: it.body, update: true, source: it.source, origin: it.origin, ...(typeof it.turn === 'number' ? { turn: it.turn } : {}) }))
-  const results = await postFollowThrough(deps.frontendUrl ?? osbornFrontendUrl(), syncToken, repo, payload, deps.fetchFn, undefined, (d) => console.log(`[follow-through] plan update refused: ${d}`))
-  if (results === 'error') return 0
+  const results = await postFollowThrough(deps.frontendUrl ?? osbornFrontendUrl(), syncToken, projectId, payload, deps.fetchFn, undefined, (d) => console.log(`[follow-through] plan update refused: ${d}`))
+  if (results === 'error' || results === 'needs-link') return 0
   let sent = 0
   for (const r of results) {
     const it = byKey.get(r.key)
     if (!it) continue
-    // Held: the repo is public, so the update is never sent again from this repo (as an open item held is not).
-    if (r.action === 'held') appendLoopRecord(sessionId, cwd, { kind: 'held', id: it.id, repo })
-    else if (r.url && (r.action === 'updated' || r.action === 'skipped') && appendLoopRecord(sessionId, cwd, { kind: 'filed', id: it.id, url: r.url })) sent++
+    // Held: the repo is public, so the update is never sent again from this project (as an open item held is not).
+    if (r.action === 'held') appendLoopRecord(sessionId, cwd, { kind: 'held', id: it.id, projectId })
+    else if (r.url && (r.action === 'updated' || r.action === 'skipped') && appendLoopRecord(sessionId, cwd, { kind: 'filed', id: it.id, url: r.url, projectId })) sent++
   }
   return sent
 }
 
-export async function flushSession(sessionId: string, cwd: string, deps: FlushDeps = {}): Promise<{ status: FlushStatus; filed: number; repo?: string; via?: 'origin' | 'link' | 'default'; detail?: string }> {
+export async function flushSession(sessionId: string, cwd: string, deps: FlushDeps = {}): Promise<FlushResult> {
   // Incognito (the default) files nothing; a public project files only what was recorded after the switch.
   const since = (deps.publicSince ?? readPublicSince)(cwd)
   if (!since) {
@@ -131,91 +127,121 @@ export async function flushSession(sessionId: string, cwd: string, deps: FlushDe
     const open = fileableLoops(records).filter((i) => i.at >= since)
     const updates = planUpdates(records).filter((i) => i.at >= since)
     if (!open.length && !updates.length) return { status: 'nothing', filed: 0 }
-    const { repo, via } = filingRepo(cwd, deps)
-    if (!repo) return { status: 'no-repo', filed: 0 }
-    // Once this repo has held an item back it is known public: inferred items, and any ask it held
-    // (a security-sounding one), are not re-sent (they would only be held again; if the repo later
-    // turns private, they stay local). The user's own asks go first so a long tail of inferred
-    // items cannot starve them out.
-    const repoKey = repo.toLowerCase()
-    const heldHere = new Set(records.filter((r) => r.kind === 'held' && r.repo?.toLowerCase() === repoKey).map((r) => r.id))
-    const repoPublic = heldHere.size > 0
+    // The whole batch files under the session folder's own project: a stamp on a record (an id from before the folder
+    // had an origin, a room's id) must never strand an item on an id that is never offered a link.
+    const projectId = projectIdFor(cwd)
+    // Once a project has held an item back its repo is known public: inferred items, and any ask it held (a
+    // security-sounding one), are not re-sent (they would only be held again). The user's own asks go first so a
+    // long tail of inferred items cannot starve them out.
+    // A held record names the repo that held it; after a relink to another repo the old holds no longer count.
+    const heldRecords = records.filter((r) => r.kind === 'held' && r.id)
+    let currentRepo: string | undefined
+    if (heldRecords.some((r) => r.repo)) {
+      const token = deps.syncToken ?? process.env.OSBORN_SYNC_TOKEN
+      currentRepo = await (deps.linkedRepo ?? ((pid: string) => linkedRepoFor(deps.frontendUrl ?? osbornFrontendUrl(), token, pid, deps.fetchFn)))(projectId)
+    }
+    const heldIds = new Set<string>()
+    for (const r of heldRecords) {
+      if (r.repo && currentRepo !== undefined && r.repo !== currentRepo) continue
+      heldIds.add(r.id!)
+    }
+    const projectHeld = heldIds.size > 0
+    const items: LoopItem[] = []
+    for (const i of orderForDispatch(open)) {
+      if (projectHeld && (heldIds.has(i.id) || (i.source !== 'explicit' && !FILEABLE_INFERRED_KINDS.has(i.kind)))) continue
+      if (items.length < MAX_BATCH) items.push(i)
+    }
     // A plan file rewritten after its issue was filed (#451): the issue is edited in place. The issue filer is skipped (it
-    // would call the item a duplicate of its own issue); a public repo holds it back (the route answers `held`).
-    const hasToken = !!(deps.syncToken ?? process.env.OSBORN_SYNC_TOKEN)
-    if (!open.length && updates.length && !hasToken) return { status: 'no-token', filed: 0 }
-    const updated = updates.length && !repoPublic ? await updateFiledPlans(sessionId, cwd, repo, updates, deps) : 0
-    if (!open.length) return { status: updated ? 'done' : 'nothing', filed: 0, repo, via, ...(updated ? { detail: `${updated} plan update(s)` } : {}) }
-    const items = orderForDispatch(open.filter((i) => !(repoPublic && i.source !== 'explicit' && !FILEABLE_INFERRED_KINDS.has(i.kind)) && !heldHere.has(i.id)))
-      .slice(0, MAX_BATCH)
-    if (!items.length) return { status: updated ? 'done' : 'nothing', filed: 0, ...(updated ? { repo, via } : {}) }
+    // would call the item a duplicate of its own issue); a project that held something back is public, so it is not sent.
+    const planUpdateItems = projectHeld ? [] : updates
+    if (!items.length && !planUpdateItems.length) return { status: 'nothing', filed: 0 }
     const syncToken = deps.syncToken ?? process.env.OSBORN_SYNC_TOKEN
     if (!syncToken) return { status: 'no-token', filed: 0 }
+    const updated = planUpdateItems.length ? await updateFiledPlans(sessionId, cwd, projectId, planUpdateItems, syncToken, deps) : 0
+    if (!items.length) return { status: updated ? 'done' : 'nothing', filed: 0, ...(updated ? { detail: `${updated} plan update(s)` } : {}) }
 
-    const byKey = new Map<string, string>()
-    const payload: FollowThroughItem[] = []
-    for (const it of items) {
-      // A plan file's text changes on every rewrite, so its key is the session and the file's id: stable for a retried
-      // flush, yet distinct per session (the server dedupes on repo and key, so two sessions' plan.md must not collide).
-      const key = loopKey(it.kind, it.kind === 'plan_file' ? planKey(sessionId, it.id) : it.text)
-      if (byKey.has(key)) continue
-      byKey.set(key, it.id)
-      payload.push({ key, kind: it.kind, text: it.text, ...(it.kind === 'plan_file' && it.body ? { body: it.body } : {}), source: it.source, origin: it.origin, ...(typeof it.turn === 'number' ? { turn: it.turn } : {}), ...(it.detail ? { detail: it.detail } : {}), ...(it.snapshot ? { snapshot: it.snapshot } : {}) })
-    }
-    if (!payload.length) return { status: 'nothing', filed: 0 }
-
-    // The issue filer (#457) runs here, at the flush point, unless filerDailyCap() is null (`0`, `off`, not a whole number): it merges duplicates against the
-    // repo's open and closed issues and drops what is finished or noise. Capped or unreadable: nothing is filed, items stay open.
     const cap = deps.filerCap !== undefined ? deps.filerCap : filerDailyCap()
     const frontendUrl = deps.frontendUrl ?? osbornFrontendUrl()
-    const merged = new Map<string, string>()
+    const held: Array<{ id: string; why?: string }> = []
     let created = 0
-    if (cap) {
-      const room = cap - filedToday(deps.now)
-      if (room <= 0) return { status: 'capped', filed: 0, repo, via }
-      // No model route (Claude login, Anthropic key, z.ai, OpenRouter): say so (the flush log line prints `detail`) before the known-issues fetch, which could not help.
-      const route = deps.filer ? 'injected' : filerRoute()
-      if (!route) return { status: 'error', filed: 0, repo, via, detail: 'issue filer has no model route (no Claude login, ANTHROPIC_API_KEY, z.ai or OpenRouter key); items stay open' }
-      console.log(`[follow-through] issue filer route: ${route}`)
-      let knownDetail: string | undefined
-      const known = await fetchKnownIssues(frontendUrl, syncToken, repo, deps.fetchFn, undefined, (d) => { knownDetail = d })
-      if (!known) return { status: 'error', filed: 0, repo, via, detail: knownDetail ? `known issues unreadable: ${knownDetail}` : 'known issues unreadable' }
-      const decisions = await (deps.filer ?? runIssueFiler)(payload, known)
-      if (!decisions) return { status: 'error', filed: 0, repo, via, detail: 'issue filer gave no usable answer' }
-      const keep: FollowThroughItem[] = []
-      // Payload order (the user's own asks first), so a small `room` never goes to an inferred item ahead of an explicit one.
-      const byDecision = new Map(decisions.map((d) => [d.key, d]))
-      for (const it of payload) {
-        const d = byDecision.get(it.key)!
-        const id = byKey.get(d.key)!
-        // The user's own explicit ask is never judged away as noise: a skip or merge of one files it like 'file'.
-        if (d.action === 'skip' && it.source !== 'explicit') appendLoopRecord(sessionId, cwd, { kind: 'judged', id })
-        // Not 'filed': the recap would tell the user it was filed, and the issue may be closed.
-        else if (d.action === 'duplicate') appendLoopRecord(sessionId, cwd, { kind: 'judged', id })
-        else if (d.action === 'merge' && it.source !== 'explicit') merged.set(id, d.into)
-        else if (keep.length < room) keep.push(it)
-      }
-      payload.splice(0, payload.length, ...keep)
-      if (!payload.length) return { status: 'done', filed: 0, repo, via }
-    }
 
-    let detail: string | undefined
-    const results = await postFollowThrough(frontendUrl, syncToken, repo, payload, deps.fetchFn, undefined, (d) => { detail = d })
-    if (results === 'error') return { status: 'error', filed: 0, repo, via, ...(detail ? { detail } : {}) }
-    let filed = 0
-    for (const r of results) {
-      const id = byKey.get(r.key)
-      if (!id) continue
-      // Held: the repo is public (or its visibility unknown) and the item is not the user's own ask.
-      if (r.action === 'held') appendLoopRecord(sessionId, cwd, { kind: 'held', id, repo })
-      if (!r.url || (r.action !== 'created' && r.action !== 'skipped')) continue
-      if (appendLoopRecord(sessionId, cwd, { kind: 'filed', id, url: r.url })) filed++
-      if (r.action === 'created') created++
-      // Items the filer merged into this one are covered by its issue.
-      for (const [from, into] of merged) if (into === r.key) appendLoopRecord(sessionId, cwd, { kind: 'filed', id: from, url: r.url })
-    }
+    const outcome: ProjectOutcome | null = await (async (): Promise<ProjectOutcome | null> => {
+      const byKey = new Map<string, string>()
+      const payload: FollowThroughItem[] = []
+      for (const it of items) {
+        // A plan file's text changes on every rewrite, so its key is the session and the file's id: stable for a retried
+        // flush, yet distinct per session (the server dedupes on repo and key, so two sessions' plan.md must not collide).
+        const key = loopKey(it.kind, it.kind === 'plan_file' ? planKey(sessionId, it.id) : it.text)
+        if (byKey.has(key)) continue
+        byKey.set(key, it.id)
+        payload.push({ key, kind: it.kind, text: it.text, ...(it.kind === 'plan_file' && it.body ? { body: it.body } : {}), source: it.source, origin: it.origin, ...(typeof it.turn === 'number' ? { turn: it.turn } : {}), ...(it.detail ? { detail: it.detail } : {}), ...(it.snapshot ? { snapshot: it.snapshot } : {}) })
+      }
+      if (!payload.length) return null
+
+      // The issue filer (#457) runs here, at the flush point, unless filerDailyCap() is null (`0`, `off`, not a whole number): it merges duplicates against the
+      // linked repo's open and closed issues and drops what is finished or noise. Capped or unreadable: nothing is filed, items stay open.
+      const merged = new Map<string, string>()
+      if (cap) {
+        const room = cap - filedToday(deps.now) - created
+        if (room <= 0) return { status: 'capped', filed: 0 }
+        // No model route (Claude login, Anthropic key, z.ai, OpenRouter): say so (the flush log line prints `detail`) before the known-issues fetch, which could not help.
+        const route = deps.filer ? 'injected' : filerRoute()
+        if (!route) return { status: 'error', filed: 0, detail: 'issue filer has no model route (no Claude login, ANTHROPIC_API_KEY, z.ai or OpenRouter key); items stay open' }
+        console.log('[follow-through] issue filer route: ' + route)
+        let knownDetail: string | undefined
+        const known = await fetchKnownIssues(frontendUrl, syncToken, projectId, deps.fetchFn, undefined, (d) => { knownDetail = d })
+        if (!known && knownDetail === NEEDS_LINK_DETAIL) return { status: 'needs-link', filed: 0 }
+        if (!known) return { status: 'error', filed: 0, detail: knownDetail ? `known issues unreadable: ${knownDetail}` : 'known issues unreadable' }
+        const decisions = await (deps.filer ?? runIssueFiler)(payload, known)
+        if (!decisions) return { status: 'error', filed: 0, detail: 'issue filer gave no usable answer' }
+        const keep: FollowThroughItem[] = []
+        // Payload order (the user's own asks first), so a small `room` never goes to an inferred item ahead of an explicit one.
+        const byDecision = new Map(decisions.map((d) => [d.key, d]))
+        for (const it of payload) {
+          const d = byDecision.get(it.key)!
+          const id = byKey.get(d.key)!
+          // The user's own explicit ask is never judged away as noise: a skip or merge of one files it like 'file'.
+          if (d.action === 'skip' && it.source !== 'explicit') appendLoopRecord(sessionId, cwd, { kind: 'judged', id, projectId })
+          // Not 'filed': the recap would tell the user it was filed, and the issue may be closed.
+          else if (d.action === 'duplicate') appendLoopRecord(sessionId, cwd, { kind: 'judged', id, projectId })
+          else if (d.action === 'merge' && it.source !== 'explicit') merged.set(id, d.into)
+          else if (keep.length < room) keep.push(it)
+        }
+        payload.splice(0, payload.length, ...keep)
+        if (!payload.length) return { status: 'done', filed: 0 }
+      }
+
+      let detail: string | undefined
+      const results = await postFollowThrough(frontendUrl, syncToken, projectId, payload, deps.fetchFn, undefined, (d) => { detail = d })
+      // No confirmed link: nothing went to GitHub, every item stays open until the user confirms one (index.ts offers it).
+      if (results === 'needs-link') return { status: 'needs-link', filed: 0 }
+      if (results === 'error') return { status: 'error', filed: 0, ...(detail ? { detail } : {}) }
+      let filed = 0
+      const unjudgedN = results.filter((r) => r.action === 'error' && r.why === 'unjudged').length
+      if (unjudgedN) detail = `${unjudgedN} item${unjudgedN === 1 ? '' : 's'} not screened (the security check gave no verdict); nothing posted, the next flush asks again`
+      for (const r of results) {
+        const id = byKey.get(r.key)
+        if (!id) continue
+        // Held: security-sounding (never posted anywhere), or a public repo and not the user's own ask. Stays a local item.
+        if (r.action === 'held') {
+          appendLoopRecord(sessionId, cwd, { kind: 'held', id, projectId, ...(results.repo ? { repo: results.repo } : {}), ...(r.why ? { why: r.why } : {}) })
+          held.push({ id, ...(r.why ? { why: r.why } : {}) })
+        }
+        if (!r.url || (r.action !== 'created' && r.action !== 'skipped')) continue
+        if (appendLoopRecord(sessionId, cwd, { kind: 'filed', id, url: r.url, projectId })) filed++
+        if (r.action === 'created') created++
+        // Items the filer merged into this one are covered by its issue.
+        for (const [from, into] of merged) if (into === r.key) appendLoopRecord(sessionId, cwd, { kind: 'filed', id: from, url: r.url, projectId })
+      }
+      return { status: 'done', filed, ...(results.repo ? { repo: results.repo } : {}), ...(unjudgedN && detail ? { detail } : {}) }
+    })()
     if (cap) addFiledToday(created, deps.now)
-    return { status: 'done', filed, repo, via }
+
+    if (!outcome) return { status: updated ? 'done' : 'nothing', filed: 0, ...(updated ? { detail: `${updated} plan update(s)` } : {}) }
+    return {
+      status: outcome.status, filed: outcome.filed, projectId,
+      ...(outcome.repo ? { repo: outcome.repo } : {}), ...(outcome.status === 'needs-link' ? { needsLink: [projectId] } : {}), ...(held.length ? { held } : {}), ...(outcome.detail ? { detail: outcome.detail } : {}),
+    }
   } finally {
     releaseLock(lockDir, LOOPS_LOCK)
   }

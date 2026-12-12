@@ -13,6 +13,8 @@ import { loopKey } from './loops-ledger.js'
 import { postFollowThrough, type FollowThroughItem } from './follow-through-client.js'
 
 export const OSBORN_CAPTURE_REPO = 'Erriccc/osborn'
+/** The project id a capture posts under; the route files a capture-only batch into its own fixed repo and reads no link (#653). */
+export const OSBORN_CAPTURE_PROJECT = `git:${OSBORN_CAPTURE_REPO.toLowerCase()}`
 export const CAPTURE_SERVER = 'osborn'
 export const CAPTURE_TOOL = `mcp__${CAPTURE_SERVER}__capture_issue`
 
@@ -64,8 +66,8 @@ export class OsbornCapture {
     const item: FollowThroughItem = { key: loopKey('osborn_report', text), kind: 'osborn_report', text, ...(body ? { body } : {}), source: 'explicit', origin: 'tool' }
     this.#filed.push(now)
     let detail = ''
-    const reply = await postFollowThrough(this.opts.frontendUrl, token, OSBORN_CAPTURE_REPO, [item], this.opts.fetchFn ?? fetch, undefined, (d) => { detail = d })
-    const r = reply === 'error' ? null : reply.find((x) => x.key === item.key)
+    const reply = await postFollowThrough(this.opts.frontendUrl, token, OSBORN_CAPTURE_PROJECT, [item], this.opts.fetchFn ?? fetch, undefined, (d) => { detail = d })
+    const r = reply === 'error' || reply === 'needs-link' ? null : reply.find((x) => x.key === item.key)
     if (r && (r.action === 'created' || r.action === 'skipped' || r.action === 'updated') && r.url) {
       this.#capturedTurn = this.#turn
       return `Filed ${r.url} in Osborn's repo. Do not investigate or fix it in this session; it waits for the owner's /agent there. Tell the user it is filed and go on with their project.`

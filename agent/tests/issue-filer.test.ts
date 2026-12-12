@@ -113,7 +113,7 @@ const route = (async (url: string, init: any) => {
   posted.push(body)
   return new Response(JSON.stringify({ results: body.items.map((i: any, n: number) => ({ key: i.key, action: 'created', url: `https://github.com/o/r/issues/${20 + n}` })) }), { status: 200 })
 }) as unknown as typeof fetch
-const deps = (extra: any = {}) => ({ publicSince: () => '2000-01-01T00:00:00.000Z', syncToken: 'tok-0123456789abcdef', frontendUrl: 'https://f', repoFor: () => 'o/r', linkedRepo: () => 'o/r', fetchFn: route, filerCap: 5, now: Date.UTC(2026, 5, 1), ...extra })
+const deps = (extra: any = {}) => ({ publicSince: () => '2000-01-01T00:00:00.000Z', syncToken: 'tok-0123456789abcdef', frontendUrl: 'https://f', fetchFn: route, filerCap: 5, now: Date.UTC(2026, 5, 1), ...extra })
 const decide = (d: unknown) => (async () => d) as any
 
 await t('flush: file one (own words), merge one into it (an inferred one; an explicit ask is never merged), duplicate one, skip one (an explicit ask is filed anyway); nothing is judged twice', async () => {

@@ -61,7 +61,9 @@ async function main(): Promise<number> {
   for (const t of targets) {
     try {
       const r = await flushSession(t.id, t.cwd)
-      process.stderr.write(`[follow-through] ${new Date().toISOString()} ${reason} ${t.id.slice(0, 8)}: ${r.status} filed=${r.filed}${r.repo ? ` repo=${r.repo} (${r.via === 'default' ? 'no origin in cwd, OSBORN_FOLLOW_THROUGH_DEFAULT_REPO' : r.via === 'link' ? 'no origin in cwd, projectModes link' : 'cwd origin'})` : ''}${r.detail ? ` ${r.detail}` : ''}\n`)
+      // The repo is the one the server reports for the project's confirmed link (#653); `needs link` projects filed nothing.
+      const held = r.held?.length ? ` held=${r.held.map((h) => `${h.id}${h.why ? `(${h.why})` : ''}`).join(',')}` : ''
+      process.stderr.write(`[follow-through] ${new Date().toISOString()} ${reason} ${t.id.slice(0, 8)}: ${r.status} filed=${r.filed}${r.projectId ? ` project=${r.projectId}` : ''}${r.repo ? ` repo=${r.repo}` : ''}${r.needsLink?.length ? ` needs link=${r.needsLink.join(',')}` : ''}${held}${r.detail ? ` ${r.detail}` : ''}\n`)
     } catch (err) {
       process.stderr.write(`[follow-through] ${reason} ${t.id.slice(0, 8)}: error ${err instanceof Error ? err.message : String(err)}\n`)
     }

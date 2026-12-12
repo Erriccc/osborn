@@ -100,15 +100,16 @@ function cleanSnapshot(raw: unknown): FollowUpItem['snapshot'] | null {
 }
 
 /**
- * Wording that may describe an undisclosed vulnerability. A deliberately blunt, fail-closed screen
- * (a false hit only keeps an item local): the app has no private-advisory path, so a security
- * item must never become a public issue.
+ * Wording that may describe an undisclosed vulnerability: the base of security-hold.ts's wider, fail-closed screen
+ * (a false hit only keeps an item local).
  */
-const SECURITY_RE = /\b(security|vulnerabilit\w*|exploit\w*|cves?(?:-\d+)?|xss|csrf|ssrf|sql injection|rce|privilege escalation|auth(?:entication|orization)? bypass|api[ _-]?keys?|(?:leak(?:ed|s)?|exposed?|hard-?coded|stolen|compromised|plaintext)\s+(?:the\s+|a\s+|an\s+|our\s+)?(?:\w+\s+)?(?:keys?|tokens?|secrets?|passwords?|credentials?)|(?:keys?|tokens?|secrets?|passwords?|credentials?)\s+(?:is |are |was |were )?(?:leak(?:ed|s|ing)|exposed|stolen|compromised|in plaintext)|\w+_(?:key|secret|token|password))\b/i
+export const SECURITY_RE = /\b(security|vulnerabilit\w*|exploit\w*|cves?(?:-\d+)?|xss|csrf|ssrf|sql injection|rce|privilege escalation|auth(?:entication|orization)? bypass|api[ _-]?keys?|(?:leak(?:ed|s)?|exposed?|hard-?coded|stolen|compromised|plaintext)\s+(?:the\s+|a\s+|an\s+|our\s+)?(?:\w+\s+)?(?:keys?|tokens?|secrets?|passwords?|credentials?)|(?:keys?|tokens?|secrets?|passwords?|credentials?)\s+(?:is |are |was |were )?(?:leak(?:ed|s|ing)|exposed|stolen|compromised|in plaintext)|\w+_(?:key|secret|token|password))\b/i
 export const looksSecurityRelated = (text: string): boolean => SECURITY_RE.test(text)
 
 /**
- * Into a public (or unknown-visibility) repo only the user's own explicit asks from the mic file, and never a security one.
+ * Which items a public (or unknown-visibility) repo may receive: the user's own explicit asks from the mic, a tested
+ * change (#373) and a parked tangent (#884). Security is not judged here: the route also holds whatever
+ * `securityScreen` (security-hold.ts) holds or leaves unjudged. A private repo takes every item.
  * An Osborn capture (#583) files only into Osborn's own repo (`repo`), whatever its visibility, and never a security one.
  */
 export function mayFile(item: FollowUpItem, repoPrivate: boolean, repo?: string): boolean {
@@ -116,18 +117,9 @@ export function mayFile(item: FollowUpItem, repoPrivate: boolean, repo?: string)
   if (repoPrivate) return true
   // A plan-file update edits an issue's body: private repos only (#451); nothing about a plan reaches a public repo without the owner's say.
   if (item.update) return false
-  // A tested change (#373) is the tester's own record of a user-facing change: it files to a public repo too, unless any
-  // of it sounds security-related (held: this app has no private-advisory path yet, so it stays local).
-  if (item.kind === 'tested_change' && item.detail) {
-    const d = item.detail
-    return !looksSecurityRelated([item.text, ...d.steps, ...d.doneWhen, d.unfinished ?? '', ...d.tests].join('\n'))
-  }
-  // A parked tangent (#884) files to a public repo on the same terms, with its snapshot screened too.
-  if (item.kind === 'tangent' && item.snapshot) {
-    const d = item.snapshot
-    return !looksSecurityRelated([item.text, ...d.decisions, ...d.openQuestions, ...d.running].join('\n'))
-  }
-  // A correction the user repeated across sessions (#845) files on the same terms, screened for security.
-  if (item.kind === 'correction') return !looksSecurityRelated(item.text)
-  return isUserExplicit(item) && !looksSecurityRelated(item.text)
+  if (item.kind === 'tested_change' && item.detail) return true
+  if (item.kind === 'tangent' && item.snapshot) return true
+  // A correction the user repeated across sessions (#845); the route's security screen still applies.
+  if (item.kind === 'correction') return true
+  return isUserExplicit(item)
 }

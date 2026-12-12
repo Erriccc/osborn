@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { FOUNDER_ANSWER_MAX, listFounderQueue, postFounderAnswer } from '@/lib/github-issue-mirror'
-import { authorizeFollowThrough } from '@/lib/follow-through-auth'
+import { authorizeAccount, authorizeRepo } from '@/lib/follow-through-auth'
 import { readWorkSnapshot, releaseItem, takeItem } from '@/lib/work-queue'
 import { bearerToken } from '@/lib/sync-token-auth'
 
@@ -24,7 +24,9 @@ export async function POST(request: Request) {
   try { body = JSON.parse(raw) } catch {}
   const { repo, action } = body
   if (typeof repo !== 'string' || repo.length > 140 || !['list', 'answer', 'queue', 'read', 'take', 'release'].includes(action as string)) return NextResponse.json({ error: 'invalid request' }, { status: 400 })
-  const auth = await authorizeFollowThrough(token, repo)
+  const account = await authorizeAccount(token)
+  if ('refusal' in account) return account.refusal
+  const auth = await authorizeRepo(repo)
   if ('refusal' in auth) return auth.refusal
   const posInt = (v: unknown): number | undefined => (Number.isInteger(v) && (v as number) > 0 ? (v as number) : undefined)
   if (action === 'queue' || action === 'read') {

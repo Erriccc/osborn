@@ -8,13 +8,15 @@
  */
 import { normalizeUtterance, CONFIRM_YES, CONFIRM_NO } from './phone-voice-actions.js'
 import { isRepoSlug } from './config.js'
+import type { LinkPending } from './project-link-flow.js'
 
 export type FilingCommand =
   | { kind: 'link'; repo: string }
   | { kind: 'on' }
   | { kind: 'off' }
 
-export type FilingPending = { kind: 'link'; repo: string } | { kind: 'mode'; mode: 'public' | 'incognito' }
+/** `server-link` / `server-create`: the project-to-repo link stored on the server (#653, project-link-flow.ts). */
+export type FilingPending = { kind: 'link'; repo: string } | { kind: 'mode'; mode: 'public' | 'incognito' } | LinkPending
 
 /** "erriccc slash osborn" / "erriccc/osborn" → owner/name; a repo name may carry dashes, dots and underscores spoken as words. */
 export function spokenRepo(raw: string): string | null {
@@ -77,13 +79,20 @@ export function planFiling(cmd: FilingCommand, state: { on: boolean; repo?: stri
 }
 
 /** The line after a confirmed change was written (or failed). */
-export function sayFilingChanged(p: FilingPending, saved: boolean, repo?: string): string {
+export function sayFilingChanged(p: { kind: 'link'; repo: string } | { kind: 'mode'; mode: 'public' | 'incognito' }, saved: boolean, repo?: string): string {
   if (!saved) return `I couldn't save that: the config file could not be written. Nothing changed.`
   if (p.kind === 'link') return `Done. This project is linked to ${p.repo} and filing is on.`
   return p.mode === 'public' ? `Filing is on${repo ? `, filing to ${repo}` : ''}.` : `Filing is off. This project is private; nothing is filed on GitHub.`
 }
 
-/** The once-only notice when items wait but no repo is linked (the flush stops at `no-repo`). */
+/** The once-only notice when items wait, no repo is linked on the server (the flush stops at `needs-link`) and no link can be offered. */
 export function noRepoNotice(items: number): string {
   return `${items === 1 ? 'One follow-through item is' : `${items} follow-through items are`} not being filed because this project has no repo linked. Say "link this project to" and the owner, slash, name, or confirm a repo in Settings.`
+}
+
+/** The once-only notice when the server kept security-sounding items off GitHub (#653). */
+export function heldNotice(items: number): string {
+  return items === 1
+    ? `One item looked security-related, so I kept it off GitHub. It stays in your local backlog.`
+    : `${items} items looked security-related, so I kept them off GitHub. They stay in your local backlog.`
 }

@@ -14,8 +14,8 @@ import { cell, INDEX_FILE } from './content/lens-library-index.js'
 import { writeAtomic } from './content/content-manifest.js'
 import { readPublicSince } from './config.js'
 import { bullet, sections } from './tested-change.js'
-import { postResearchPr } from './follow-through-client.js'
-import { filingRepo } from './loops-flush.js'
+import { linkedRepoFor, postResearchPr } from './follow-through-client.js'
+import { projectIdFor } from './project-id.js'
 import { osbornFrontendUrl } from './pushover.js'
 
 export interface ResearchFinding {
@@ -153,9 +153,14 @@ export interface PublishDeps {
  * the Private text never leaves the scratch folder. Returns the frontend's answer, or null when nothing was sent.
  */
 export async function publishResearchFinding(cwd: string, finding: NonNullable<ReturnType<typeof researchFindingFromReturn>>, session: string, deps: PublishDeps = {}) {
-  const repo = deps.repo ?? filingRepo(cwd).repo
   const syncToken = deps.syncToken ?? process.env.OSBORN_SYNC_TOKEN
-  if (!repo || !syncToken) return null
+  if (!syncToken) return null
+  // The repo is the one the user confirmed for this project on the server (#653), never one derived from the folder.
+  let repo = deps.repo
+  if (!repo) {
+    repo = await linkedRepoFor(deps.frontendUrl ?? osbornFrontendUrl(), syncToken, projectIdFor(cwd), deps.fetchFn, 3000)
+  }
+  if (!repo) return null
   const scratch = mkdtempSync(join(tmpdir(), 'osborn-research-'))
   try {
     const w = writeFinding(scratch, { ...finding, private: undefined, session })
