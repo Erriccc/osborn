@@ -50,7 +50,9 @@ try {
   })
   t('(a) CI: skipping or repointing hooks, and Bash writes under guard paths, are refused; reads and record-review pass', () => {
     for (const bad of ['git push --no-verify origin HEAD', 'git -c core.hooksPath=/dev/null push', 'git config core.hooksPath x', 'GIT_CONFIG_COUNT=1 git push',
-      'sed -i s/a/b/ .githooks/pre-push', 'echo x > .githooks/pre-push', 'cp /tmp/x .claude/hooks/pre-pr-gate.py', 'rm -rf .git/hooks', 'tee .claude/settings.json < /tmp/x'])
+      'sed -i s/a/b/ .githooks/pre-push', 'echo x > .githooks/pre-push', 'cp /tmp/x .claude/hooks/pre-pr-gate.py', 'rm -rf .git/hooks', 'tee .claude/settings.json < /tmp/x',
+      // A read verb at the start does not make the command a read: both of these overwrite a guard.
+      'cat /tmp/x > .claude/hooks/pre-pr-gate.py', 'git status; rm -rf .githooks', 'ls && cp /tmp/x .githooks/pre-push', 'cat $(echo /tmp/x) > .git/hooks/pre-push'])
       assert.match(bash(bad), /Refused in CI/, bad)
     for (const ok of ['cat .githooks/commit-msg', 'git log --oneline -3 -- .claude/hooks', 'ls .claude/hooks', 'git status', 'date +%s',
       '.claude/hooks/record-review.sh comment-id 123'])

@@ -127,6 +127,17 @@ def own_auto_branch(h):
 # In CI the agent may not rewrite the guards it runs under (#1033): hooks come from the default branch (scripts/ci-hooks.sh).
 PROTECTED = re.compile(r"(^|/)(\.git|\.githooks|\.claude)(/|$)")
 WRITE_VERB = r"(>|\bsed\s+(-\S+\s+)*-i|\btee\b|\b(cp|mv|rm|ln|chmod|install|truncate|dd|patch|python3?|node|perl|ruby)\b|\bgit\s+(-\S+\s+)*(config|checkout|restore|reset|apply|update-ref)\b)"
+READ_VERB = re.compile(r"\s*(git\s+(-\S+\s+)*(log|show|diff|status|blame|rev-parse|grep|ls-files)|grep|rg|cat|ls|head|tail|sed -n)\b")
+
+
+def reads_only(cmd):
+    """A read verb only makes the whole command a read when nothing can follow it that writes.
+
+    The verb is matched at the start, so `cat x > .claude/hooks/pre-pr-gate.py` and `git status; rm -rf .githooks`
+    both begin with one and would otherwise skip the guard that exists to stop exactly those."""
+    return bool(READ_VERB.match(cmd)) and not re.search(r"[;&|<>\n`]|\$\(", cmd)
+
+
 def ci_guard_files():
     if tool in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
         raw = str(inp.get("file_path") or inp.get("notebook_path") or "")
@@ -138,7 +149,7 @@ def ci_guard_files():
         if re.search(r"core\.hooksPath|--no-verify|GIT_CONFIG|GIT_DIR\s*=", cmd):
             deny("Refused in CI: do not change or skip git hooks (core.hooksPath, --no-verify, GIT_CONFIG*); they run from the default branch (#1033).")
         if re.search(r"(^|[\s\"'=/])\.?/?(\.git|\.githooks|\.claude/(hooks|settings))(/|\b)", cmd) and re.search(WRITE_VERB, cmd) \
-                and not re.fullmatch(r"\.claude/hooks/record-review\.sh [\w-]+( \d+)?", cmd.strip()) and not re.match(r"\s*(git\s+(-\S+\s+)*(log|show|diff|status|blame|rev-parse|grep|ls-files)|grep|rg|cat|ls|head|tail|sed -n)\b", cmd):
+                and not re.fullmatch(r"\.claude/hooks/record-review\.sh [\w-]+( \d+)?", cmd.strip()) and not reads_only(cmd):
             deny("Refused in CI: a command that writes under .git, .githooks or .claude/hooks (#1033). Read with the Read or Grep tool; change a guard only through the owner.")
 if CI:
     ci_guard_files()
