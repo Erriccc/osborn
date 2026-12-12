@@ -208,15 +208,9 @@ t('a security finding hides only itself; the rest of the review is still posted 
   assert.doesNotMatch(none.comment, /GHSA/)
 })
 
-t('the owner clears a read advisory with `/agent security-reviewed <GHSA>`', () => {
-  // Nothing used to clear a security verdict: the PR stayed red for good once one was filed.
-  const r = round([{ user: OWNER, body: '/agent security-reviewed GHSA-aaaa-bbbb-cccc', created_at: at(1) }], ['[MINOR] a note'])
-  assert.ok(r.settled.some((s) => s.src === 'security_ok' && s.text === 'ghsa-aaaa-bbbb-cccc'), 'the reply is recorded against that advisory')
-})
 
 t('one advisory per PR, edited in place, and a refused one is not reported as filed', () => {
-  // A fresh GHSA each run makes the hold unclearable: `/agent security-reviewed <GHSA>` can never name the current
-  // one. It is also what let 23 drafts pile up (#1077).
+  // A fresh advisory each run is what let 23 drafts pile up, and left the owner a different GHSA to read each time (#1077).
   const wf: any = parseYaml(readFileSync(WORKFLOW, 'utf8'))
   const step = wf.jobs.review.steps.find((x: any) => x.id === 'advisory')
   const run = String(step.run)
@@ -228,14 +222,8 @@ t('one advisory per PR, edited in place, and a refused one is not reported as fi
   assert.equal(String(wf.jobs.review.outputs.filed), "${{ steps.advisory.outcome == 'success' }}", 'filed still reflects the step outcome')
 })
 
-t('a cleared advisory is not reused, and the issue-link fallback is a real word boundary', () => {
+t('the issue-link fallback is a real word boundary', () => {
   const wf: any = parseYaml(readFileSync(WORKFLOW, 'utf8'))
-  const advisory = String(wf.jobs.review.steps.find((x: any) => x.id === 'advisory').run)
-  // Once the owner has answered `/agent security-reviewed` on a draft, later findings must open a new one: filing
-  // them into the cleared draft would leave decide() no longer holding the check for them.
-  assert.match(advisory, /src'\) == 'security_ok'/, 'the step reads which advisories are already cleared')
-  assert.match(advisory, /case " \$cleared " in \*" \$\(echo "\$open" \| tr 'A-Z' 'a-z'\) "\*\) open= ;; esac/)
-
   // `\b` in a single-quoted shell string, not `\\b`, which grep reads as a literal backslash.
   const settled = String(wf.jobs.review.steps.find((x: any) => x.id === 'settled').run)
   const fallback = settled.split('\n').find((l) => l.includes('fixes|closes|refs'))

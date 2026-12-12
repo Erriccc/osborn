@@ -38,9 +38,6 @@ def one_line(s, n=MAX_LEN):
     return " ".join(str(s).split())[:n]
 
 
-SEC_OK = re.compile(r"security[- ]reviewed\s+(GHSA-[0-9a-z-]+)", re.I)   # an owner `/agent security-reviewed GHSA-x` clears that advisory
-
-
 def question_line(text):
     """A `Question for owner:` line of our own. A finding that quotes the phrase must not open a phantom question."""
     return any(ln.startswith(QUESTION) for ln in str(text).splitlines())
@@ -117,8 +114,6 @@ def collect_settled(comments, owner, trust_bot=True):
                         if p not in kept:
                             kept.append(p)  # the owner keeps what the question named, as a KEPT: line of its own
                 asked = False  # the question is answered: a later `/agent fix X` is an instruction again
-            for g in SEC_OK.findall(text):
-                add("security_ok", g.lower())  # the owner has read that advisory: it stops failing the check
             lines(text, False)
         elif kind == "asked-at":
             asked = True  # a question was posted at this time; an owner reply after it still settles
@@ -197,8 +192,6 @@ def decide(v, settled, filed="", short="", url="", now=None, ghsa=""):
     # #1077: only the items the reviewer called a vulnerability or a leaked secret go to the private advisory. Everything
     # else is posted as usual, so the issue agent can see and work it, and a fix run can start for it.
     private = int(v.get("security") or 0)
-    if private and ghsa and any(s["src"] == "security_ok" and s["text"] == ghsa.lower() for s in settled):
-        private = 0  # the owner replied `/agent security-reviewed <GHSA>`
     def held(state, desc, retry, text):
         """A private advisory is named, never quoted, and holds the check until the owner has read it."""
         if not private:
@@ -207,8 +200,8 @@ def decide(v, settled, filed="", short="", url="", now=None, ghsa=""):
             "a private security advisory (the repo's Security tab)" if filed == "true" else \
             "no advisory: it could not be filed, so the owner must re-run agent-review locally"
         note = (f"{private} finding(s) were a vulnerability or a leaked secret and are not in this comment: they are in {where}. "
-                f"Fix those from there; what is above is the rest of the review. The owner clears this with "
-                f"`/agent security-reviewed {ghsa or '<GHSA>'}`.")
+                f"Fix those from there; what is above is the rest of the review. This check stays red while one is open, "
+                f"and goes green on the run after they are fixed, like any other finding.")
         return "failure", f"{private} security finding(s); {desc}", retry, f"{text}\n\n{note}"
     if v["verdict"] == "pass":
         return held("success", "steward and pre-PR review passed", False, with_memory(f"agent-review passed on {short} ({url})."))
