@@ -17,6 +17,8 @@ assert.equal(fullyGreen([...green, run('lint', 'failure')], [review]), false, 'a
 assert.equal(fullyGreen([...green, run('lint', 'success', 'in_progress')], [review]), false, 'a running check is not green')
 assert.equal(fullyGreen(green, []), false, 'no agent-review verdict is not green')
 assert.equal(fullyGreen(green, [status('agent-review', 'success', 'not an agent PR')]), false)
+assert.equal(fullyGreen(green, [status('agent-review', 'success', '2 non-blocking finding(s)')]), false, 'a pass with notes keeps the PR a draft')
+assert.equal(fullyGreen([...green, run('agent-review', 'success')], [status('agent-review', 'success', '1 non-blocking finding(s)')]), false, 'the status wins over a check run')
 assert.equal(fullyGreen([run('typecheck', 'failure'), { ...run('typecheck'), id: Infinity }], [review]), true, 'the newest run of a name counts')
 assert.deepEqual(planReady([facts()]), [{ pr: 1, sha: sha('a') }], 'a fully green draft is marked ready')
 assert.deepEqual(planReady([facts({ statuses: [review, status('ci/other', 'error')] })]), [], 'green runs with a failing status are NOT marked ready')
