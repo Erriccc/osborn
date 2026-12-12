@@ -1,0 +1,71 @@
+# tsc on GitHub so an agent can check its work without installing: see .claude/skills/ci-typecheck/SKILL.md
+name: typecheck
+
+on:
+  workflow_dispatch:
+    inputs:
+      packages:
+        description: 'Packages to check'
+        type: choice
+        options: [both, agent, frontend]
+        default: both
+  push:
+    branches: ['check/**']
+  pull_request:
+    # Only what can change agent tsc output (tsconfig includes src/ only). frontend-lint.yml checks the frontend on PRs.
+    paths: ['agent/src/**/*.ts', 'agent/tsconfig.json', 'agent/package.json', 'agent/package-lock.json', 'scripts/*.ts', 'scripts/tsconfig.json', 'frontend/src/lib/**/*.ts', '.github/workflows/typecheck.yml']
+
+concurrency:
+  group: typecheck-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tsc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        package: ${{ fromJSON((github.event_name == 'pull_request' || inputs.packages == 'agent') && '["agent"]' || inputs.packages == 'frontend' && '["frontend"]' || '["agent","frontend"]') }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: ${{ matrix.package }}/package-lock.json
+      # Types only: no install scripts, so native modules are not built.
+      - name: Install
+        working-directory: ${{ matrix.package }}
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      # tsc's build info from an earlier run (same deps): tsc re-checks only changed files and their dependents.
+      # Agent only: frontend-lint.yml caches the frontend's on PRs and main.
+      - if: matrix.package == 'agent'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: agent/ci.tsbuildinfo
+          key: tsc-agent-${{ hashFiles('agent/package-lock.json') }}-${{ hashFiles('agent/tsconfig.json') }}-${{ github.sha }}
+          restore-keys: |
+            tsc-agent-${{ hashFiles('agent/package-lock.json') }}-${{ hashFiles('agent/tsconfig.json') }}-
+            tsc-agent-${{ hashFiles('agent/package-lock.json') }}-
+      - name: tsc --noEmit
+        working-directory: ${{ matrix.package }}
+        run: npx --no-install tsc --noEmit --incremental --tsBuildInfoFile ci.tsbuildinfo --pretty false
+
+  # scripts/ sits under no other tsconfig, so tsc (agent) never sees it (#1081). Types come from the agent's install.
+  scripts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: agent/package-lock.json
+      - name: Install
+        working-directory: agent
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: tsc --noEmit (scripts)
+        working-directory: scripts
+        run: ../agent/node_modules/.bin/tsc -p tsconfig.json --pretty false
