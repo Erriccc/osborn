@@ -260,7 +260,20 @@ jobs:
                             "description": "Head " + e["SHA"] + "\n\n" + open(os.path.join(e["RUNNER_TEMP"], "private.md")).read(),
                             "vulnerabilities": [{"package": {"ecosystem": "npm", "name": "osborn"}}]}))
           PY
-          echo "ghsa=$(gh api -X POST "repos/$GH_REPO/security-advisories" --input "$RUNNER_TEMP/advisory.json" --jq .ghsa_id)" >> "$GITHUB_OUTPUT"
+          # One advisory per PR, edited in place. A new one each run would give the owner a new GHSA every time, so the
+          # `/agent security-reviewed <GHSA>` that clears the hold could never name the current one -- and 23 drafts
+          # piled up before this (#1077). Not inside `echo`: a command substitution there hides the failure, and the
+          # step would report a filed advisory with an empty id while the findings went nowhere.
+          open=$(gh api --paginate "repos/$GH_REPO/security-advisories" \
+            --jq "[.[] | select(.state == \"draft\" and .summary == \"agent-review security finding on PR #$PR\")] | .[0].ghsa_id // empty")
+          if [ -n "$open" ]; then
+            gh api -X PATCH "repos/$GH_REPO/security-advisories/$open" --input "$RUNNER_TEMP/advisory.json" --silent
+            ghsa="$open"
+          else
+            ghsa=$(gh api -X POST "repos/$GH_REPO/security-advisories" --input "$RUNNER_TEMP/advisory.json" --jq .ghsa_id)
+          fi
+          [ -n "$ghsa" ] || { echo "advisory not filed"; exit 1; }
+          echo "ghsa=$ghsa" >> "$GITHUB_OUTPUT"
     outputs:
       filed: ${{ steps.advisory.outcome == 'success' }}
       ghsa: ${{ steps.advisory.outputs.ghsa }}

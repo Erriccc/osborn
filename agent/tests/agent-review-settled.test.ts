@@ -213,3 +213,17 @@ t('the owner clears a read advisory with `/agent security-reviewed <GHSA>`', () 
   const r = round([{ user: OWNER, body: '/agent security-reviewed GHSA-aaaa-bbbb-cccc', created_at: at(1) }], ['[MINOR] a note'])
   assert.ok(r.settled.some((s) => s.src === 'security_ok' && s.text === 'ghsa-aaaa-bbbb-cccc'), 'the reply is recorded against that advisory')
 })
+
+t('one advisory per PR, edited in place, and a refused one is not reported as filed', () => {
+  // A fresh GHSA each run makes the hold unclearable: `/agent security-reviewed <GHSA>` can never name the current
+  // one. It is also what let 23 drafts pile up (#1077).
+  const wf: any = parseYaml(readFileSync(WORKFLOW, 'utf8'))
+  const step = wf.jobs.review.steps.find((x: any) => x.id === 'advisory')
+  const run = String(step.run)
+  assert.match(run, /security-advisories" \\\n?\s*--jq "\[\.\[\] \| select\(\.state == \\"draft\\"/, 'it looks for this PR\'s open draft first')
+  assert.match(run, /gh api -X PATCH "repos\/\$GH_REPO\/security-advisories\/\$open"/, 'and edits that one')
+  assert.match(run, /\[ -n "\$ghsa" \] \|\| \{ echo "advisory not filed"; exit 1; \}/, 'a refused advisory fails the step')
+  // The id must not be captured inside echo: `echo "x=$(cmd)"` exits 0 even when cmd fails.
+  assert.doesNotMatch(run, /echo "ghsa=\$\(/, 'the id is captured where its failure is visible')
+  assert.equal(String(wf.jobs.review.outputs.filed), "${{ steps.advisory.outcome == 'success' }}", 'filed still reflects the step outcome')
+})
