@@ -40,6 +40,7 @@ declare global {
 }
 
 let lastLocation = ''
+let configured = false
 
 export default function GoogleAnalytics() {
   const id = gaMeasurementId()
@@ -66,16 +67,20 @@ export default function GoogleAnalytics() {
     const pageReferrer = lastLocation || scrubReferrer(document.referrer, origin)
     lastLocation = pageLocation
     const page = { page_location: pageLocation, page_referrer: pageReferrer, page_title: SITE_NAME }
+    // One config per page load, queued before gtag.js loads, with the automatic
+    // page_view off: gtag.js builds that hit from the live location/document.title/
+    // document.referrer, ignoring the scrubbed values (#1049, #1070). Later
+    // navigations only 'set' the scrubbed fields and send the explicit event.
+    if (!configured) {
+      configured = true
+      window.gtag('config', id, {
+        ...page,
+        send_page_view: false,
+        allow_google_signals: false,
+        allow_ad_personalization_signals: false,
+      })
+    }
     window.gtag('set', page)
-    // send_page_view:false because gtag.js builds the automatic page_view from the
-    // live location/document.title/document.referrer, ignoring the scrubbed values
-    // (#1049); the explicit event below carries them.
-    window.gtag('config', id, {
-      ...page,
-      send_page_view: false,
-      allow_google_signals: false,
-      allow_ad_personalization_signals: false,
-    })
     window.gtag('event', 'page_view', page)
   }, [id, valid, pathname])
 
