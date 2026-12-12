@@ -37,10 +37,14 @@ import { monitorEventLoopDelay } from 'node:perf_hooks'
 import { stewardGate } from './steward-gate.js'
 import { issueGate } from './issue-gate.js'
 import { addressedPoints, turnPoints } from './points.js'
+import { addCandidates, answer as answerReadback, looseEnds, newReadback, readbackEnabled, READBACK_DEFAULTS, offer as offerReadback, silence as readbackSilence, type ReadbackState } from './readback.js'
+import { runIntentPass, type IntentKind } from './intent-pass.js'
+import { filerRoute, runFilerModel } from './filer-model.js'
+import { filingPossible } from './loops-flush.js'
 import { testedChangeRecord } from './tested-change.js'
 import { saveResearchFinding } from './research-finding.js'
 import { buildTangentSnapshot, tangentRecord } from './tangent-snapshot.js'
-import { appendLoopRecord, classifyPromptOrigin, diffTodos, extractAsks, loopIds, MAX_PROMPT_BYTES, namesThread, parkableThreads, planFileRecord, readLoopRecords, takeLoopsRecap, workLedgerEnabled, type LoopRecordInput, type SpokenLine } from './loops-ledger.js'
+import { appendLoopRecord, classifyPromptOrigin, diffTodos, loopIds, MAX_PROMPT_BYTES, namesThread, parkableThreads, planFileRecord, readLoopRecords, takeLoopsRecap, workLedgerEnabled, type LoopRecordInput, type SpokenLine } from './loops-ledger.js'
 import { stripInjected } from './content/lens-strip.js'
 import { outboundText } from './follow-through-client.js'
 import { writeLastSession } from './content/lens-paths.js'
@@ -1348,9 +1352,8 @@ export class ClaudeLLM extends llm.LLM {
   }
 
   /**
-   * A real user turn (main thread): the raw prompt as evidence, the user's own asks as
-   * explicit items (mic only), the last-session pointer, and once per instance the
-   * recap of earlier open items (filed or not). Returns the context to add to the turn: the recap
+   * A real user turn (main thread): the raw prompt as evidence, the last-session pointer, and once per instance the
+   * recap of earlier open items (filed or not). Asks become explicit only after a read-back (#854). Returns the context to add to the turn: the recap
    * and, for a long turn, the points checklist ('' if none).
    */
   noteUserTurn(prompt: string, sessionId?: string | null): string {
@@ -1371,11 +1374,28 @@ export class ClaudeLLM extends llm.LLM {
           this.#lastAsk = said.replace(/\s+/g, ' ').trim().slice(0, 160)
           this.#lastAskSid = sessionId || this.#sessionId
         }
-        const asks = extractAsks(prompt)
-        for (const ask of asks) this.recordLoop({ kind: 'ask', id: loopIds.ask(ask), text: ask, source: 'explicit', origin }, sessionId)
+        // A reply to a read-back in progress (#854): a yes confirms its items, which become explicit asks.
+        if (this.#opts.followThrough) {
+          this.#readbackSid = sessionId || this.#sessionId
+          const r = answerReadback(this.#readback, said)
+          this.#readback = r.state
+          if (r.confirmed.length) this.recordConfirmedAsks(r.confirmed.map((i) => i.text), sessionId)
+          this.#recordParked()
+          this.#lastMicAt = Date.now()
+          // The intent pass (#853) reads this turn in the background; a reply to a read-back is not read again.
+          // It runs only where filing can happen (public mode with a repo); elsewhere nothing could be filed.
+          // Same route the issue filer takes (#1056), not a raw key: a machine on a Claude login has no
+          // ANTHROPIC_API_KEY, and asking for one here would have kept the read-back off the whole fleet.
+          const cwd = this.#opts.workingDirectory
+          if (filerRoute() && r.kind === 'other' && said.trim() && cwd && filingPossible(cwd)) {
+            const agent = this.#spoken[this.#spoken.length - 1]?.text
+            const complete = async (user: string) => { const out = await runFilerModel('', user, { timeoutMs: 8000 }); if (!out) throw new Error('no answer from the filer route'); return out }
+            void runIntentPass({ user: said, ...(agent ? { agent } : {}) }, complete).then((o) => this.addReadbackCandidates(o.items)).catch(() => {})
+          }
+        }
         // A long turn (#455): each point is a local `point` item; the checklist rides on this turn's context.
         // Only a mic turn replaces them: a [MEETING]/[SYSTEM]/[NOTIFICATION] message folded into the live turn must not.
-        const tp = this.#opts.followThrough ? turnPoints(prompt, asks) : { points: [] as string[], total: 0 }
+        const tp = this.#opts.followThrough ? turnPoints(prompt) : { points: [] as string[], total: 0 }
         points = tp.points
         pointsTotal = tp.total
         this.#turnDispatched = ''
@@ -1393,6 +1413,40 @@ export class ClaudeLLM extends llm.LLM {
     } catch {
       return ''
     }
+  }
+
+  #readback: ReadbackState = newReadback()
+  #readbackSid: string | null = null
+  #parkedRecorded = new Set<string>()
+  #lastMicAt = 0
+  /** Whether the user has been quiet long enough (READBACK_DEFAULTS.pauseSecondsMin) for a pause read-back. */
+  readbackDue(now = Date.now()): boolean { return this.#lastMicAt > 0 && now - this.#lastMicAt >= READBACK_DEFAULTS.pauseSecondsMin * 1000 }
+  /** Candidate items (the intent pass, #853) to read back later; with read-backs off they are recorded as local, inferred asks. */
+  addReadbackCandidates(items: Array<{ text: string; kind?: IntentKind }>): void {
+    if (!readbackEnabled()) { this.#recordInferred(items.map((i) => i.text)); return }
+    this.#readback = addCandidates(this.#readback, items)
+  }
+  /** The next read-back sentence for a pause (null: nothing to read back). */
+  nextReadback(): string | null {
+    const r = offerReadback(this.#readback)
+    this.#readback = r.state
+    return r.say
+  }
+  /** The user did not answer the read-back in progress. */
+  readbackSilence(): void { this.#readback = readbackSilence(this.#readback); this.#recordParked() }
+  /** Items the user never confirmed (parked after two unanswered read-backs) stay as inferred asks: the next session's recap still lists them, nothing files them as the user's own. */
+  #recordParked(): void { this.#recordInferred(looseEnds(this.#readback).map((i) => i.text)) }
+  #recordInferred(texts: string[]): void {
+    for (const t of texts) {
+      if (this.#parkedRecorded.has(t)) continue
+      this.#parkedRecorded.add(t)
+      this.recordLoop({ kind: 'ask', id: loopIds.ask(t), text: t, source: 'inferred', origin: 'user_mic' }, this.#readbackSid)
+    }
+  }
+
+  /** Items the user confirmed in a read-back (#854): the only way an item becomes `explicit`. */
+  recordConfirmedAsks(texts: string[], sessionId?: string | null): void {
+    for (const ask of texts) this.recordLoop({ kind: 'ask', id: loopIds.ask(ask), text: ask, source: 'explicit', origin: 'user_mic' }, sessionId)
   }
 
   /** Turn end (#455): close the points of this turn that the reply or its tool calls covered; the rest stay open. */
@@ -2944,7 +2998,7 @@ class ClaudeLLMStream extends llm.LLMStream {
                 // sub-agent JSONLs into session.db, guarded and fire-and-forget. Called after recall below so
                 // its synchronous parse/compress never runs ahead of the recall reads.
                 const sweepStore = () => { if (!fromSubagent && sid && this.#opts.workingDirectory) this.#llmRef.triggerStoreUpdate(sid, this.#opts.workingDirectory) }
-                // Follow-through ledger (#378): raw prompt + the user's own asks; recap once. The returned text is the recap plus any points checklist.
+                // Follow-through ledger (#378): raw prompt; recap once. The returned text is the recap plus any points checklist.
                 const loopRecap = fromSubagent ? '' : this.#llmRef.noteUserTurn(String(input?.prompt || ''), sid)
 
                 // Recall is best-effort and must never approach the SDK's 30s hook budget.

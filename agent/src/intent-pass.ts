@@ -1,9 +1,8 @@
 /**
  * intent-pass.ts — the model pass that reads asks and agreements from context (#853, part of #461).
  *
- * Pure: the model call is injected (`complete(prompt)`), nothing is read or written, and it is not wired into
- * filing yet. It replaces the phrase matcher (`ASK_RE` in loops-ledger.ts) as the source of candidate items
- * once the read-back issue wires it in. Bad or oversized model output gives no items, never a throw.
+ * Pure: the model call is injected (`complete(prompt)`), nothing is read or written. Its items are only
+ * candidates: `readback.ts` (#854) reads them back, and only a confirmed one is recorded as `explicit`. Bad or oversized model output gives no items, never a throw.
  *
  * Item text is always quoted from a turn (the user's words; for an agreement, the agent's one proposal), never
  * a model rewrite: a reply whose text is not found in the turns is dropped.
@@ -44,8 +43,8 @@ Rules:
 - A long turn yields at most about 4 items; keep the last restatement of a thing.
 - List nothing when unsure. An empty list is fine: {"items":[]}.`
 
-const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + '…' : s)
-const norm = (s: string) => s.toLowerCase().replace(/[\s"'“”‘’.,!?;:]+/g, ' ').trim()
+export const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + '…' : s)
+export const norm = (s: string) => s.toLowerCase().replace(/[\s"'“”‘’.,!?;:]+/g, ' ').trim()
 
 /** The prompt: rules, then the recent turns, the agent turn being answered and the user turn, as quoted data. */
 export function buildIntentPrompt(user: string, agent: string | undefined, recent: IntentTurn[] = [], s: Partial<IntentSettings> = {}): string {
@@ -60,7 +59,7 @@ export function buildIntentPrompt(user: string, agent: string | undefined, recen
 }
 
 const YES_RE = /^(?:(?:yes|yeah|yep|yup|sure|ok(?:ay)?|right|correct|please|alright|do it|go (?:ahead|for it)|sounds good|that works|let'?s do (?:it|that)|go with that|make it so)\b[\s,.!]*)+$/i
-const NO_RE = /^(?:no|nope|nah|not that|don'?t)\b/i
+export const NO_RE = /^(?:no|nope|nah|not that|don'?t)\b/i
 
 /** A short, bare yes (no content of its own). */
 export function isBareYes(user: string, maxWords = INTENT_DEFAULTS.maxYesWords): boolean {

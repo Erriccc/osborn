@@ -2,7 +2,7 @@
  * loops-ledger.ts — follow-through (#378): the per-session ledger of open items.
  *
  * Hooks append small JSON lines to `{osbDir}/loops.jsonl` with no model involved:
- * the user's own asks, todo and task changes, sub-agent dispatches that never
+ * the user's confirmed asks (read back first, #854), todo and task changes, sub-agent dispatches that never
  * stopped, unanswered questions, unsettled permission requests, refused
  * background sessions, work cut off by the tool-call limit and plan, spec,
  * findings, decision or design files written to the session workspace (recorded on Write only: an Edit or MultiEdit
@@ -11,8 +11,8 @@
  * through the frontend and appends `filed`, and the next session start recaps
  * up to three of them (`recapped`).
  *
- * Who said it matters: every record carries an `origin`. Only a verbatim ask in
- * the user's own prompt (`user_mic`) is `explicit`; meeting, phone, tool and
+ * Who said it matters: every record carries an `origin`. Only an item the user
+ * confirmed in a read-back (`readback.ts`, `user_mic`) is `explicit`; meeting, phone, tool and
  * system text is always `inferred`. Only the foreground voice session's records
  * (`fg`) are ever filed; background slots keep theirs local.
  */
@@ -177,20 +177,6 @@ export function classifyPromptOrigin(text: string, opts: { phone?: boolean } = {
   if (opts.phone) return 'phone'
   if (/^\[[A-Z][A-Z0-9 _-]*(?:\]|\s|—|:)/.test(t)) return 'system'
   return 'user_mic'
-}
-
-const ASK_RE = /\b(remind me|don'?t (?:let me )?forget|do not forget|let'?s not forget|remember to|(?:we|i) still need to|still have to|follow up (?:on|with)|note to self|make a note|add (?:this|that|it) to (?:the|my|our) (?:list|backlog|todos?)|(?:later|eventually|at some point),? (?:we|i) should|(?:we|i) should (?:later|eventually|at some point)|to-?do:)/i
-
-/** The user's own asks in a prompt, verbatim sentences, capped. Only meaningful for user_mic prompts. */
-export function extractAsks(text: string, max = 3): string[] {
-  const out: string[] = []
-  for (const raw of String(text || '').split(/(?<=[.!?])\s+|\n+/)) {
-    const s = raw.replace(/\s+/g, ' ').trim()
-    if (s.length < 6 || !ASK_RE.test(s)) continue
-    out.push(s.length > MAX_ITEM_CHARS ? s.slice(0, MAX_ITEM_CHARS - 1) + '…' : s)
-    if (out.length >= max) break
-  }
-  return out
 }
 
 /** One todo-list snapshot diff: new items and status changes, keyed by content. */
@@ -363,7 +349,10 @@ export function fileableLoops(records: LoopRecord[]): LoopItem[] {
   // A point inferred from a long turn stays local until a read-back exists (#461).
   // Delegated work is tracked for delivery here, never filed.
   // A parked row is a local reminder: its text is the user's own speech and its claim ("work in flight") expires.
-  return openLoops(records).filter((i) => i.fg && i.kind !== 'point' && !isWorkKind(i.kind) && !isParkedId(i.id))
+  // An ask the user never said yes to is the model's reading of the turn (#854), not their request: it rides in the next
+  // session's recap and nothing files it. The flush's own `explicit` rule covers public repos only, so it belongs here.
+  return openLoops(records).filter((i) => i.fg && i.kind !== 'point' && !isWorkKind(i.kind) && !isParkedId(i.id)
+    && !(i.kind === 'ask' && i.source !== 'explicit'))
 }
 
 /** Plan files the foreground session rewrote after their issue was filed (#451): the flush updates those issues in place. */

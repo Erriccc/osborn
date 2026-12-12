@@ -95,6 +95,11 @@ export function filingOffer(cwd: string, deps: FlushDeps = {}): string | undefin
   return (deps.repoFor ?? repoFromCwd)(cwd)
 }
 
+/** Whether `flushSession` can file anything for this project: public mode and a repo to file to (#854: no read-back otherwise). */
+export function filingPossible(cwd: string, deps: FlushDeps = {}): boolean {
+  return !!(deps.publicSince ?? readPublicSince)(cwd) && !!filingRepo(cwd, deps).repo
+}
+
 /** A plan file's key: the session and the file's id, so it is stable for a retried flush and distinct per session. */
 const planKey = (sessionId: string, id: string) => `${sessionId} ${id}`
 

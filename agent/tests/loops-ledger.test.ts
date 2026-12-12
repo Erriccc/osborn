@@ -129,19 +129,25 @@ t('origin: only a user_mic record can be explicit; meeting/phone/tool/system fol
   assert.equal(mine.source, 'explicit')
 })
 
-t('extractAsks: the user\'s own asks, verbatim and short', () => {
-  const asks = L.extractAsks('Okay. Remind me to rotate the key tomorrow. Also the weather is nice! We still need to fix login.')
-  assert.deepEqual(asks, ['Remind me to rotate the key tomorrow.', 'We still need to fix login.'])
-  assert.deepEqual(L.extractAsks('just chatting here'), [])
-  assert.ok(L.extractAsks('remind me to ' + 'a '.repeat(300))[0].length <= L.MAX_ITEM_CHARS)
-})
-
 t('background (non-foreground) records are never fileable', () => {
   const rs = [rec({ kind: 'ask', id: 'ask:b', text: 'remind me to x', source: 'explicit', origin: 'user_mic', fg: false }), rec({ kind: 'todo', id: 'todo:f', text: 'y', status: 'pending', fg: true })]
   assert.deepEqual(L.openLoops(rs).length, 2)
   assert.deepEqual(L.fileableLoops(rs).map((i) => i.id), ['todo:f'])
 })
 
+
+t('an ask the user never confirmed is never fileable, whatever the repo (#854)', () => {
+  // The intent pass reads the turn and guesses; only a read-back yes makes an ask explicit (recordConfirmedAsks). The flush's
+  // own `explicit` rule drops non-explicit items for a public repo only, so a private repo would otherwise file the guess.
+  const guess = rec({ kind: 'ask', id: 'ask:g', text: 'rotate the staging key', source: 'inferred', origin: 'user_mic', fg: true })
+  assert.equal(L.openLoops([guess]).length, 1, 'it still rides in the next session\'s recap')
+  assert.deepEqual(L.fileableLoops([guess]), [])
+  // An inferred tangent or correction is a different thing: the issue filer still judges those (FILEABLE_INFERRED_KINDS).
+  const tangent = rec({ kind: 'tangent', id: 'tangent:t', text: 'the docs link is dead', source: 'inferred', origin: 'system', fg: true })
+  assert.deepEqual(L.fileableLoops([tangent]).map((i) => i.id), ['tangent:t'])
+  const said = rec({ kind: 'ask', id: 'ask:s', text: 'rotate the staging key', source: 'explicit', origin: 'user_mic', fg: true })
+  assert.deepEqual(L.fileableLoops([said]).map((i) => i.id), ['ask:s'])
+})
 
 t('queued: model-written is inferred, not explicit; typed text may be explicit', () => {
   const r = L.queuedLoopRecord('fix the login bug in osborn', 'osborn')
