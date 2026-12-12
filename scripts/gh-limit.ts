@@ -8,7 +8,7 @@ export class RateLimitError extends Error {
   constructor(message: string, readonly resetAt: number) { super(message); this.name = 'RateLimitError' }
 }
 
-/** The one rate-limit text rule. The workflow proposals (agent-review, agent-ci-retry) grep for this same ERE; agent/tests/gh-limit.test.ts checks they carry it verbatim. */
+/** The one rate-limit text rule. agent-review greps for this same ERE; agent/tests/gh-limit.test.ts checks they carry it verbatim. */
 export const LIMIT_ERE = 'API rate limit (already )?exceeded|secondary rate limit|abuse detection|rate limit exceeded for installation|HTTP 429|GitHub API rate limit, resets'
 const LIMIT_TEXT = new RegExp(LIMIT_ERE, 'i')
 

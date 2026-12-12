@@ -5,12 +5,13 @@ import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { terms } from '../agent/src/stopwords.js'
 import { CLAIMED_LABEL, claimState, refs, branchIssue, labelNames, openPrRefs, liveBranchIssues, mentionedBy } from '../agent/src/claim.js'
+import { CLAIMED_STATUSES } from '../frontend/src/lib/work-queue.js'
 import { FOLLOW_THROUGH_LABEL, REPO } from '../frontend/src/lib/github-issue-mirror.js'
 import { APP_BOT, BOTS, isBot, isLocalMarker, openQuestion as openQuestionFor, isNotice, decidedByDocs, answeredElsewhere, questionLine, newest } from '../frontend/src/lib/owner-questions.js'
 import { planReads, readSeen, seenMarker, recordSeen, countCall, callsSpent, overCap, batchLine } from './batch-window.js'
 import { fromNode, readPrFacts, etagGet, fileStore, ghExec, jsonMarker, readJsonMarker, restFiles, type PrFile } from './gh-batch.js'
-import { planMergeMain, readMergeMainMarker, mergeMainMarker, migrationClashes, planRenumber, orderAfter, addedMigrations, MIGRATION_DIR } from './merge-loop.js'
-import { RateLimitError, isLimitError, withBackoff, readBudget, budgetLine, lowBudget, floorBudget, MAX_STALE_DISPATCH } from './gh-limit.js'
+import { planMergeMain, readMergeMainMarker, mergeMainMarker, migrationClashes, planRenumber, orderAfter, sharedFiles, addedMigrations, MIGRATION_DIR } from './merge-loop.js'
+import { RateLimitError, isLimitError, isRateLimited, withBackoff, readBudget, budgetLine, lowBudget, floorBudget, MAX_STALE_DISPATCH } from './gh-limit.js'
 
 /** True when the checked-out issue-agent.yml accepts `-f mode=merge-main`. */
 function hasMergeMainMode(): boolean {
@@ -18,8 +19,6 @@ function hasMergeMainMode(): boolean {
 }
 
 export const DAY = 864e5
-/** A scheduled run acts on the stale-PR pass only when the last pass is 55+ minutes old (#980; 55 not 60, so an hourly cron that starts a little earlier than the last pass ended is not skipped); any other event always may. */
-export const staleDue = ({ event, lastAt, now = Date.now() }: { event?: string; lastAt: number; now?: number }): boolean => event !== 'schedule' || !(now - lastAt < 55 * 60_000)
 /** A merged PR with no linked issue keeps its own Leftovers after merge row this many days after its merge. */
 const LEFTOVER_DAYS = 14
 /** docs/issue-sweep-config.json, and the issues it parks or leaves for a founder decision (no sweep entry, no fan-out run). */
@@ -112,15 +111,21 @@ export const groupComments = (all: any[]): Record<number, any[]> => {
   return out
 }
 
+/** The `#N` keyword lists, one place: what names an issue, what orders PRs, what names an epic. */
+const ISSUE_KEYS = 'fixes|closes(?: on proof)?|resolves|refs'
+const DEPENDS_KEYS = 'depends on|blocked by|based on|stacked on|builds on'
+const EPIC_KEYS = 'part of|parent|epic|child of'
 /** The issue a PR works on: its auto/<n>-* branch, else the first Fixes|Closes|Resolves|Refs|Closes on proof: #n (as agent-ci-retry, the prompt and issue-agent.yml's target job). */
 export function linkedIssue(pr: { head?: { ref?: string }; body?: string }): number | null {
   const b = branchIssue(pr.head?.ref ?? '')
   if (b) return b
-  return targets(pr.body ?? '', 'fixes|closes(?: on proof)?|resolves|refs')[0] ?? null
+  return targets(pr.body ?? '', ISSUE_KEYS)[0] ?? null
 }
 
 /** The owner's `/agent` comments: each starts a run and answers any stop. */
 const ownerAgents = (cs: any[], owner: string) => cs.filter((c) => c.user?.login === owner && String(c.body ?? '').startsWith('/agent'))
+/** A PR the issue agent can act on: an auto/* branch, or one an owner /agent comment started it on. */
+const agentWorked = (branch: unknown, ownerAsked: boolean) => String(branch ?? '').startsWith('auto/') || ownerAsked
 
 /** `Refs #N` and `Closes on proof: #N` targets in a PR body (not Fixes/Closes/Resolves): merging leaves the issue open. */
 export const refsOnly = (body: string): number[] => targets(body, 'refs|closes on proof(?=:)')
@@ -145,7 +150,7 @@ export const isAgentPr = (p: { head?: { ref?: string; repo?: any }; base?: { rep
   sameRepo(p) && /^auto\/\d+-/.test(p.head?.ref ?? '')
 
 /** A bot comment with a Not done list; the merge-order note and agent-review's comment say "Not done" themselves and are not one. */
-const botNotDone = (c: any) => isBot(c.user?.login) && String(c.body ?? '').includes('Not done') && !String(c.body).includes(MERGE_MARKER) && !String(c.body).includes('<!-- agent-review -->')
+const botNotDone = (c: any) => isBot(c.user?.login) && String(c.body ?? '').includes('Not done') && !String(c.body).includes(MERGE_MARKER) && !String(c.body).includes('<!-- agent-review -->') && !String(c.body).trimStart().startsWith('<!-- pr-signoff -->')
 /** The newest such comment: where the agent keeps its Not done list. */
 const newestNotDone = (cs: any[] = []) => newest(cs, botNotDone)
 /** The owner's own carry-over of a merged PR's leftovers onto the issue, headed "Not done (carried from merged PR #N)": the newest one. */
@@ -180,10 +185,13 @@ export function claimedItems(body: string): string[] {
 /** `<keyword> #N` targets in a PR body (comments removed): `Depends on|Blocked by|...` order PRs; `Refs`, `Fixes`... name its issue. */
 const targets = (body: string, keywords: string): number[] => [...stripComments(body).matchAll(new RegExp(`\\b(?:${keywords}):?\\s+#(\\d+)\\b`, 'gi'))].map((m) => +m[1])
 /** `Depends on|Blocked by|Based on #N` targets: the PR must merge after those. */
-const dependsOn = (body: string) => targets(body, 'depends on|blocked by|based on|stacked on|builds on')
+const dependsOn = (body: string) => targets(body, DEPENDS_KEYS)
+/** The steward's verdict word: the first word of a section's first line (`Verdict:` allowed). `BLOCK: not clean yet` is a BLOCK. */
+export const stewardWord = (section: string) => /^\W*(?:Verdict:\W*)?(CLEAN|REFACTORED|BLOCK-resolved|BLOCK)\b/i.exec(section.replace(/\r/g, '').trim().split('\n')[0] ?? '')?.[1] ?? ''
+export const stewardSigned = (section: string) => /^(CLEAN|REFACTORED|BLOCK-resolved)$/i.test(stewardWord(section))
 /** The verdict text in the PR body's "## Steward" section (the author's word, not read from the head commit). `agent` is an `auto/<n>-*` PR (`isAgentPr`); a same-repo PR on another branch, such as an owner `/agent` one, needs the verdict in its body. For an agent PR a passing agent-review check on the head counts too: it is the steward and reviewer run fresh in CI, and the issue agent need not copy its verdict into the body. */
 export const signedOff = (body: string, st?: Record<string, string> | null, agent = false): boolean =>
-  /\b(CLEAN|REFACTORED|BLOCK-resolved)\b/.test(bodySection(body, 'Steward')) || (agent && st?.['agent-review'] === 'pass')
+  stewardSigned(bodySection(body, 'Steward')) || (agent && st?.['agent-review'] === 'pass')
 /** The backlog-ledger workflow's own jobs: its `backlog-ledger` concurrency group does not cancel a running pass but replaces a waiting one (cancel-in-progress: false), so a replaced run's jobs on the same head end cancelled; a cancelled one of these is not a failure. */
 const LEDGER_JOBS = ['proof', 'ledger', 'stale-act', 'live-check']
 /** red | pending | green | none, from a head's check states (checkStates: runs and commit statuses, agent-review included). Unreadable (null) is pending, never green; a cancelled check, other than a superseded ledger job, is red. */
@@ -207,7 +215,7 @@ const plainLine = (p: { title: string; body?: string }, max = 140) => {
  * Shared files sequence PRs inside a group only (the older first), so they never pull a PR out of ready-first order; a
  * conflicting PR always goes after the PRs it shares files with.
  */
-export function mergeOrder({ openPrs, items = [] as any[], comments = {} as Record<number, any[]>, checks = {} as Record<string, Record<string, string> | null>, closing = new Map<number, number[]>(), owner = OWNER, after = {} as Record<number, number[]>, conflicts = new Set<number>() }: { openPrs: any[]; items?: any[]; comments?: Record<number, any[]>; checks?: Record<string, Record<string, string> | null>; closing?: Map<number, number[]>; owner?: string; after?: Record<number, number[]>; conflicts?: Set<number> }) {
+export function mergeOrder({ openPrs, items = [] as any[], comments = {} as Record<number, any[]>, checks = {} as Record<string, Record<string, string> | null>, closing = new Map<number, number[]>(), owner = OWNER, files = {} as Record<number, string[]>, mergedPrs = [] as any[], after = {} as Record<number, number[]>, closedNums = [] as number[], conflicts = new Set<number>() }: { closedNums?: number[]; openPrs: any[]; items?: any[]; comments?: Record<number, any[]>; checks?: Record<string, Record<string, string> | null>; closing?: Map<number, number[]>; owner?: string; files?: Record<number, string[]>; mergedPrs?: any[]; after?: Record<number, number[]>; conflicts?: Set<number> }) {
   const open = new Set(openPrs.map((p) => p.number))
   // A fork's branch names (its `main` too) are not this repo's: only a same-repo head can be stacked on or get a note.
   const headOf = new Map<string, number>(openPrs.filter((p) => p.head?.ref && sameRepo(p)).map((p) => [p.head.ref, p.number]))
@@ -239,7 +247,7 @@ export function mergeOrder({ openPrs, items = [] as any[], comments = {} as Reco
     const group = mark === 'ready' ? 0 : /CI red|blocked|waiting|findings/.test(mark) ? 2 : 1
     const closes = [...new Set(closing.get(p.number) ?? [])]
     return { number: p.number, title: p.title, line: plainLine(p), draft: !!p.draft, agent, ci, conflict,
-      created_at: p.created_at, mark, ready: mark === 'ready', group, blockedBy, goesAfter, closes, worksOn: issue && !closes.includes(issue) ? [issue] : [], unblocks: [] as number[] }
+      created_at: p.created_at, mark, ready: mark === 'ready', group, blockedBy, goesAfter, closes, worksOn: issue && !closes.includes(issue) ? [issue] : [], unblocks: [] as number[], related: relatedOf(p.number, { openPrs, items, files, closes, mergedPrs, closedNums }) }
   })
   const byNum = new Map(entries.map((e) => [e.number, e]))
   for (const e of entries) e.goesAfter = e.goesAfter.filter((n) => e.conflict || byNum.get(n)!.group === e.group)
@@ -257,42 +265,59 @@ export function mergeOrder({ openPrs, items = [] as any[], comments = {} as Reco
   }
   return order.map((e, i) => ({ ...e, position: i + 1, total: order.length, why: whyHere(e, reach(e.number).size) }))
 }
-const refList = (a: number[]) => a.map((n) => `#${n}`).join(', ')
+/** `a, b and N more`: the first `max` of `a`; `total` when more exist than were passed. */
+const more = (a: string[], max = 6, total = a.length) => { const shown = a.slice(0, max); return `${shown.join(', ')}${total > shown.length ? ` and ${total - shown.length} more` : ''}` }
+const refList = (a: number[], max = Infinity, total = a.length) => more(a.map((n) => `#${n}`), max, total)
 const whyHere = (e: { ci?: string; ready: boolean; mark: string; conflict?: boolean; blockedBy: number[]; goesAfter?: number[]; unblocks: number[]; closes: number[]; worksOn: number[] }, reach: number) => {
   const parts = [] as string[]
   if (e.blockedBy.length) parts.push(`merges after ${refList(e.blockedBy)}`)
   else if (e.ready) parts.push(`${e.ci === 'green' ? 'CI green' : 'no CI ran'} and steward verdict in the PR body or agent-review passed`)
   else parts.push(e.mark.replace('not ready: ', ''))
   if (e.goesAfter?.length) parts.push(`after ${refList(e.goesAfter)} (same files${e.conflict ? '; it conflicts with main, so it waits for them' : ''})`)
-  if (e.unblocks.length) parts.push(`unblocks ${refList(e.unblocks)}${reach > e.unblocks.length ? ` and ${reach - e.unblocks.length} more` : ''}`)
+  if (e.unblocks.length) parts.push(`unblocks ${refList(e.unblocks, Infinity, reach)}`)
   if (e.closes.length) parts.push(`closes ${refList(e.closes)}`)
   if (e.worksOn.length) parts.push(`works on ${refList(e.worksOn)}`)
   return parts.join('; ')
 }
 
 /** The one marker comment on an agent PR: its place in the merge order. No timestamps, so an unchanged order edits nothing. */
-const mergeNote = (e: { position: number; total: number; mark: string; why: string; blockedBy: number[]; unblocks: number[]; closes: number[]; worksOn: number[] }) => [
+const mergeNote = (e: { position: number; total: number; mark: string; why: string; blockedBy: number[]; unblocks: number[]; closes: number[]; worksOn: number[]; related?: ReturnType<typeof relatedOf>; asks?: { number: number; text: string }[] }, carried?: { pr: number; text: string }[]) => [
   MERGE_MARKER,
   `**Merge order: ${e.position} of ${e.total} open PRs. Status: ${e.mark}.**`,
   `Why here: ${e.why}.`,
+  ...(e.related ? [relatedLine(e.related, carried)] : []).filter(Boolean),
+  ...(e.asks?.length ? [asksLine(e.asks)] : []),
   'Edited in place by the backlog-ledger workflow; the full list is in the Backlog ledger issue.',
 ].join('\n\n')
 
-/** The merge-order note of every agent PR: one create or edit per PR (the bot's first comment holding the marker), nothing when unchanged. */
+/** The oldest bot comment that starts with `marker` (a hand-off that only quotes it does not count). */
+const markedPrior = (comments: any[], marker: string) =>
+  comments.filter((c) => isBot(c.user?.login) && String(c.body ?? '').trimStart().startsWith(marker)).sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))[0]
+/** One create or edit per agent PR: edits the bot's first marker comment, never adds a second; nothing when unchanged. */
 export function planNotes(order: any[], comments: Record<number, any[]>) {
   const plan = [] as { pr: number; action: 'create' | 'update'; id?: number; body: string }[]
   for (const e of order.filter((x) => x.agent)) {
-    const body = mergeNote(e)
-    const prior = (comments[e.number] ?? []).filter((c) => isBot(c.user?.login) && String(c.body ?? '').includes(MERGE_MARKER))
-      .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))[0]
+    const prior = markedPrior(comments[e.number] ?? [], MERGE_MARKER)
+    // A PR whose file list was not read says nothing about shared files: the note keeps its old "same files" entry for it, the rest is rebuilt.
+    const old = e.related?.unread?.length ? /^Related: .*?same files as .*$/m.exec(String(prior?.body))?.[0].replace(/^.*?same files as /, '') ?? '' : ''
+    const kept = [...old.matchAll(/`#(\d+)` \((?:`[^`]*`|, | and \d+ more)*\)/g)].map((m) => ({ pr: +m[1], text: m[0] })).filter((x) => e.related.unread.includes(x.pr) && !e.related.sameFiles.some((y) => y.pr === x.pr))
+    const body = mergeNote(e, kept)
     if (!prior) plan.push({ pr: e.number, action: 'create', body })
     else if (prior.body !== body) plan.push({ pr: e.number, action: 'update', id: prior.id, body })
   }
   return plan
 }
-
+/** One bot comment per PR holding `marker`, created or edited in place (the oldest one), nothing when unchanged. */
+const putComment = (send: typeof ghSend, pr: number, id: number | undefined, body: string) =>
+  id ? send('PATCH', `repos/${REPO}/issues/comments/${id}`, { body }) : send('POST', `repos/${REPO}/issues/${pr}/comments`, { body })
+export function upsertMarked(pr: number, marker: string, body: string, comments: any[], send = ghSend): 'created' | 'updated' | 'unchanged' {
+  const prior = markedPrior(comments, marker)
+  if (prior?.body === body) return 'unchanged'
+  putComment(send, pr, prior?.id, body)
+  return prior ? 'updated' : 'created'
+}
 export function writeNotes(plan: ReturnType<typeof planNotes>, send = ghSend) {
-  for (const n of plan) n.action === 'update' ? send('PATCH', `repos/${REPO}/issues/comments/${n.id}`, { body: n.body }) : send('POST', `repos/${REPO}/issues/${n.pr}/comments`, { body: n.body })
+  for (const n of plan) putComment(send, n.pr, n.action === 'update' ? n.id : undefined, n.body)
   return `Merge-order notes: ${plan.filter((n) => n.action === 'create').length} created, ${plan.filter((n) => n.action === 'update').length} updated`
 }
 
@@ -329,6 +354,45 @@ export function overlappingPrs(openPrs: any[], threshold = 0.5): number[][] {
 export const closeNow = (close: any[] = [], leftovers: any[] = [], order: any[] = []) =>
   close.filter((c) => !leftovers.some((x) => x.number === c.number) && !order.some((e) => [...e.closes, ...e.worksOn].includes(c.number)))
 
+// ---- Related (#783): derived each run from #N links, closing references, branch names and shared changed files; nothing stored. ----
+const RELATED_KEYS = `${ISSUE_KEYS}|${EPIC_KEYS}|found while working on`
+/** The epic an issue or PR belongs to: `Part of|Parent|Epic|Child of #E` in its body. */
+export const epicOf = (x: { body?: string } | undefined): number | null => targets(x?.body ?? '', EPIC_KEYS)[0] ?? null
+/** Open same-repo PRs on epic `e`, except `skip`. */
+const prsOnEpic = (e: number, openPrs: any[], items: any[], skip = -1) => openPrs.filter((q) => q.number !== skip && sameRepo(q) && prEpic(q, items) === e)
+/** A PR's epic: its own body, else its issue's. */
+const prEpic = (p: any, items: any[]) => { const i = linkedIssue(p); return epicOf(p) ?? (i ? epicOf(items.find((x) => x.number === i)) : null) }
+/** Every PR number known: open, merged and closed (a number in a link that is one of these is a PR, not an issue). */
+const prNumbers = (openPrs: any[], mergedPrs: any[], closedNums: number[]) => new Set([...openPrs, ...mergedPrs].map((x) => x.number).concat(closedNums))
+/** What a PR is connected to: issues it names or closes, its epic, open sibling PRs on the same epic or issue, open PRs changing the same files. `files`: {[pr]: changed paths}. */
+export function relatedOf(n: number, { openPrs = [] as any[], items = [] as any[], files = {} as Record<number, string[]>, closes = [] as number[], mergedPrs = [] as any[], closedNums = [] as number[] }) {
+  const p = openPrs.find((x) => x.number === n)
+  if (!p) return { issues: [], epic: null, siblings: [], sameFiles: [], unread: [] as number[] }
+  const prNums = prNumbers(openPrs, mergedPrs, closedNums)
+  const issue = linkedIssue(p), epic = prEpic(p, items)
+  const issues = [...new Set([...targets(p.body ?? '', RELATED_KEYS), ...(issue ? [issue] : []), ...closes])].filter((x) => x !== n && x !== epic && !prNums.has(x)).sort((a, b) => a - b)
+  const others = openPrs.filter((q) => q.number !== n && sameRepo(q))
+  const onEpic = new Set(epic ? prsOnEpic(epic, openPrs, items, n).map((q) => q.number) : [])
+  const siblings = others.filter((q) => onEpic.has(q.number) || (!!issue && linkedIssue(q) === issue)).map((q) => q.number).sort((a, b) => a - b)
+  const sameFiles = others.map((q) => ({ pr: q.number, files: sharedFiles(files[n] ?? [], files[q.number] ?? []).sort() })).filter((x) => x.files.length).sort((a, b) => a.pr - b.pr)
+  // PRs whose shared files are unknown: every other PR when this one's list is unread, else only those whose own list is.
+  const unread = others.filter((q) => !files[n] || !files[q.number]).map((q) => q.number).sort((a, b) => a - b)
+  return { issues, epic, siblings, sameFiles, unread }
+}
+/** One line for the merge-order note; '' when the PR is connected to nothing. */
+export function relatedLine(r: ReturnType<typeof relatedOf>, carried: { pr: number; text: string }[] = []): string {
+  const same = [...r.sameFiles.map((x) => ({ pr: x.pr, text: `\`#${x.pr}\` (${more(x.files.map((f) => `\`${f}\``), 2)})` })), ...carried].sort((a, b) => a.pr - b.pr)
+  const parts = [
+    r.issues.length ? `issues ${more(r.issues.map((x) => `#${x}`))}` : '',
+    r.epic ? `epic #${r.epic}` : '',
+    r.siblings.length ? `sibling PRs ${more(r.siblings.map((x) => `\`#${x}\``))}` : '',
+    same.length ? `same files as ${more(same.map((x) => x.text), 4)}` : '',
+  ].filter(Boolean)
+  return parts.length ? `Related: ${parts.join('; ')}.` : ''
+}
+/** Open owner questions on the issues a PR is related to (#783): quoted in one line each; an answered one is already retired from the waiting rows, so it never shows. */
+const asksLine = (a: { number: number; text: string }[]) => `Open on issues: ${more(a.map((x) => `#${x.number}${x.text ? ` "${x.text}"` : ' (needs:founder)'}`), 3)}.`
+
 /**
  * items: open issues AND PRs (the issues API shape: number, title, created_at, labels, pull_request?);
  * openPrs: open PRs {number,title,body,draft,created_at,head,base}; mergedPrs: {number,title,body,merged_at,head?};
@@ -338,7 +402,7 @@ export const closeNow = (close: any[] = [], leftovers: any[] = [], order: any[] 
  * comment, the owner's newest "Not done (carried from merged PR #N)" comment and each such PR (prLeftovers), as one list;
  * a merged PR with no linked issue (merged at or after `orphanSince`, when given) is its own row, by PR number.
  */
-export function ledger({ items, openPrs = [] as any[], mergedPrs = [] as any[], comments = {} as Record<number, any[]>, checks = {} as Record<string, Record<string, string> | null>, closing = new Map<number, number[]>(), owner = OWNER, skip = [] as number[], decided = new Set<number>(), after = {} as Record<number, number[]>, conflicts = new Set<number>(), orphanSince = '' }) {
+export function ledger({ items, openPrs = [] as any[], mergedPrs = [] as any[], comments = {} as Record<number, any[]>, checks = {} as Record<string, Record<string, string> | null>, closing = new Map<number, number[]>(), owner = OWNER, skip = [] as number[], decided = new Set<number>(), files = {} as Record<number, string[]>, after = {} as Record<number, number[]>, closedNums = [] as number[], conflicts = new Set<number>(), orphanSince = '' }) {
   const own = new Set(skip)
   const live = items.filter((i) => !own.has(i.number))
   const waiting = []
@@ -354,15 +418,25 @@ export function ledger({ items, openPrs = [] as any[], mergedPrs = [] as any[], 
     if (!open && !founder) continue
     const line = open ? questionLine(q) : ''
     const openPr = i.pull_request ? openPrs.find((p) => p.number === i.number) : null
-    const row = { number: i.number, title: openPr ? plainLine(openPr) : i.title, pr: !!i.pull_request, since: open ? q.created_at : i.created_at, question: line.trim() ? quote(line) : null, needsFounder: founder }
+    const row = { number: i.number, title: openPr ? plainLine(openPr) : i.title, pr: !!i.pull_request, since: open ? q.created_at : i.created_at, question: line.trim() ? quote(line) : null, ask: line.trim() ? quote(line, 120).replace(/"/g, "'") : '', needsFounder: founder }
     if (open && isNotice(q) && !founder) { notices.push(row); continue }
     waiting.push(row)
   }
   const bySince = (a, b) => Date.parse(a.since) - Date.parse(b.since)
   notices.sort(bySince)
-  const order = mergeOrder({ openPrs, items, comments, checks, closing, owner, after, conflicts })
-  for (const w of waiting) { w.kind = askKind(w); w.unlocks = unlocksOf(w.number, { order, openPrs, items: live }) }
+  const order = mergeOrder({ openPrs, items, comments, checks, closing, owner, files, mergedPrs, after, closedNums, conflicts })
+  for (const w of waiting) {
+    w.kind = askKind(w); w.unlocks = unlocksOf(w.number, { order, openPrs, items: live })
+    // Group by epic (#783): the issue's own `Part of #E`, and the other open PRs on that epic beside what the answer unlocks.
+    const item = live.find((x) => x.number === w.number)
+    w.epic = epicOf(item) ?? null
+    w.epicTitle = w.epic ? (items.find((x) => x.number === w.epic)?.title ?? '') : ''
+    w.sameEpic = w.epic ? prsOnEpic(w.epic, openPrs, items, w.number).filter((p) => !w.unlocks.prs.includes(p.number)).map((p) => p.number).sort((a, b) => a - b) : []
+  }
   waiting.sort(byUnlock)
+  // Two-way (#783): the PR's note carries the open questions on its related issues (built from the rows above, no extra reads); the issue's row carries each PR's status (renderLedger).
+  const askOn = new Map<number, string>(waiting.filter((w) => !w.pr).map((w) => [w.number, w.ask]))
+  for (const e of order) e.asks = [...new Set([...e.related.issues, ...(e.related.epic ? [e.related.epic] : [])])].filter((x) => askOn.has(x)).map((x) => ({ number: x, text: askOn.get(x)! }))
   const inPr = new Map<number, number>()
   for (const p of openPrs) { const n = linkedIssue(p); if (n && !inPr.has(n)) inPr.set(n, p.number) }
   const openIssues = new Map<number, any>(live.filter((i) => !i.pull_request).map((i) => [i.number, i]))
@@ -393,13 +467,26 @@ export function renderLedger(l, duplicates: number[][], url = `https://github.co
   const link = (n: number, pr = false) => `[#${n}](${url}/${pr ? 'pull' : 'issues'}/${n})`
   const t = (s: string) => quote(s, 200)
   const merge = (l.order ?? []).map((e) => `${e.position}. ${link(e.number, true)} ${t(e.line)}: **${e.mark}**${e.draft && !e.mark.includes('draft') ? ' (draft)' : ''}.\n   Why here: ${e.why}.`)
+  const st = new Map<number, string>((l.order ?? []).map((e) => [e.number, e.mark]))
+  const prLink = (x: number) => `${link(x, true)}${st.has(x) ? ` (${st.get(x)})` : ''}`
   const unlock = (w) => {
     const u = w.unlocks, n = (u?.prs.length ?? 0) + (u?.issues.length ?? 0)
-    return n ? `\n  Unlocks ${n}: ${[...u.prs.map((x) => link(x, true)), ...u.issues.map((x) => link(x))].join(', ')}` : ''
+    return n ? `\n  Unlocks ${n}: ${[...u.prs.map(prLink), ...u.issues.map((x) => link(x))].join(', ')}` : ''
   }
-  const row = (w) => `- ${link(w.number, w.pr)} ${t(w.title)}: **waiting on you** (since ${w.since.slice(0, 10)}${w.needsFounder ? ', needs:founder' : ''})${w.question ? `\n  > ${w.question}` : ''}${w.note ? `\n  > ${quote(w.note)}` : ''}${unlock(w)}`
-  const waiting = l.waiting.filter((w) => w.kind !== 'physical').map(row)
-  const physical = l.waiting.filter((w) => w.kind === 'physical').map(row)
+  const row = (w) => `- ${link(w.number, w.pr)} ${t(w.title)}: **waiting on you** (since ${w.since.slice(0, 10)}${w.needsFounder ? ', needs:founder' : ''})${w.question ? `\n  > ${w.question}` : ''}${w.note ? `\n  > ${quote(w.note)}` : ''}${unlock(w)}${w.sameEpic?.length ? `\n  Same epic, open PRs: ${w.sameEpic.map(prLink).join(', ')}` : ''}`
+  // One epic's rows sit together under its name (at the place of its first row), so one answer shows everything it unblocks.
+  const byEpic = (ws: any[]) => {
+    const seen = new Set<number>()
+    return ws.flatMap((w) => {
+      if (!w.epic) return [row(w)]
+      if (seen.has(w.epic)) return []
+      seen.add(w.epic)
+      const g = ws.filter((x) => x.epic === w.epic)
+      return [`**Epic ${link(w.epic)}${w.epicTitle ? ` ${t(w.epicTitle)}` : ''}** (${g.length} waiting)\n${g.map(row).join('\n')}`]
+    })
+  }
+  const waiting = byEpic(l.waiting.filter((w) => w.kind !== 'physical'))
+  const physical = byEpic(l.waiting.filter((w) => w.kind === 'physical'))
   const now_ = (l.mergeNow ?? []).map((e) => `- ${link(e.number, true)} ${t(e.line)}${e.unblocks.length ? ` (unblocks ${refList(e.unblocks)})` : ''}`)
   const closeNowRows = (l.closeNow ?? []).map((c) => `- ${link(c.number)} ${t(c.title)}: ${[...c.prs.map((p) => `${p.how} in ${link(p.pr, true)}`), ...(c.proof ? ['proof posted'] : []), 'no unchecked leftovers, no open PR on it'].join(', ')}`)
   const overlaps = (l.overlaps ?? []).map((g) => `- ${g.map((n) => link(n, true)).join(' ')}: one piece of work, pick one or merge them in order`)
@@ -411,21 +498,21 @@ export function renderLedger(l, duplicates: number[][], url = `https://github.co
   const limited = (l.rateLimited ?? []).map((a) => `- ${link(a.number, true)} ${t(a.title)}: **deferred** (this run's cap of ${MAX_STALE_DISPATCH} restarts was used; ${verb[a.action] ?? a.action} next run, ${quote(a.sig)})`)
   const left = l.leftovers.map((x) => `${x.pr
     ? `### ${link(x.number, true)} ${t(x.title)}\n**merged with no linked issue**: open an issue for what is left.`
-    : `### ${link(x.number)} ${t(x.title)}\n${x.openPr ? `**blocked by ${link(x.openPr, true)}** (open PR)` : '**no open PR**: comment `/agent` on the issue to continue'}. Merged with Refs: ${x.prs.map((n) => link(n, true)).join(', ')}`}\n${x.items.map((s) => `- [ ] ${s}`).join('\n')}`)
+    : `### ${link(x.number)} ${t(x.title)}\n${x.openPr ? `**blocked by ${link(x.openPr, true)}** (open PR${st.has(x.openPr) ? `, ${st.get(x.openPr)}` : ''})` : '**no open PR**: comment `/agent` on the issue to continue'}. Merged with Refs: ${x.prs.map((n) => link(n, true)).join(', ')}`}\n${x.items.map((s) => `- [ ] ${s}`).join('\n')}`)
   const dupes = duplicates.map((g) => `- ${g.map((n) => link(n)).join(' ')}`)
   // A long section folds so the issue reads on a phone; the count stays in its header.
-  const sec = (h: string, a: string[]) => a.length > 3
-    ? `<details>\n<summary><b>${h} (${a.length})</b></summary>\n\n${a.join('\n')}\n\n</details>`
-    : `## ${h} (${a.length})\n${a.length ? a.join('\n') : 'none'}`
+  const sec = (h: string, a: string[], n = a.length) => n > 3
+    ? `<details>\n<summary><b>${h} (${n})</b></summary>\n\n${a.join('\n')}\n\n</details>`
+    : `## ${h} (${n})\n${a.length ? a.join('\n') : 'none'}`
   return [
-    l.staleMarker ? `${LEDGER_MARKER}\n${l.staleMarker}${l.seenMarker ? `\n${l.seenMarker}` : ''}${l.mergeMainMarker ? `\n${l.mergeMainMarker}` : ''}${l.staleAtMarker ? `\n${l.staleAtMarker}` : ''}` : LEDGER_MARKER,
+    l.staleMarker ? `${LEDGER_MARKER}\n${l.staleMarker}${l.staleAtMarker ? `\n${l.staleAtMarker}` : ''}${l.seenMarker ? `\n${l.seenMarker}` : ''}${l.mergeMainMarker ? `\n${l.mergeMainMarker}` : ''}` : LEDGER_MARKER,
     ...(l.budget ? [l.budget] : []),
     ...(l.batch ? [l.batch] : []),
     sec('Merge now', now_),
     `## Merge next (${merge.length})`,
     ...(merge.length ? ['In the order to merge them (ready ones first, then those that unblock the most):', merge.join('\n')] : ['none']),
-    sec('Needs you physically', physical),
-    sec('Waiting on you', waiting),
+    sec('Needs you physically', physical, l.waiting.filter((w) => w.kind === 'physical').length),
+    sec('Waiting on you', waiting, l.waiting.filter((w) => w.kind !== 'physical').length),
     sec('Workflow notices', notices),
     sec('Close now', closeNowRows),
     sec('Close?', close),
@@ -434,7 +521,7 @@ export function renderLedger(l, duplicates: number[][], url = `https://github.co
     ...(limited.length ? [sec('Deferred to the next sweep', limited)] : []),
     sec('Leftovers after merge', left),
     sec('Likely duplicates', dupes),
-    `Refreshed ${now.toISOString().slice(0, 16)}Z by the backlog-ledger workflow (\`scripts/issue-sweep.ts --ledger --write\`); do not edit by hand. It never closes issues or labels; Close? is for you to check, and each agent PR carries one merge-order comment it edits in place. Each scheduled run restarts, redoes or updates agent PRs idle for 24h (planStale), closes one its redo superseded, and stops when the last try made no progress; with the merge loop on it also sends one conflicting agent PR a merge-main run per head, in merge order, and renumbers clashing migrations.`,
+    `Refreshed ${now.toISOString().slice(0, 16)}Z by the backlog-ledger workflow (\`scripts/issue-sweep.ts --ledger --write\`); do not edit by hand. It never closes issues or labels; Close? is for you to check, and each agent PR carries one merge-order comment it edits in place. Each full pass (hourly: the first pass 55 minutes after the last stale pass) restarts, redoes or updates agent PRs idle for 24h (planStale), closes one its redo superseded, and stops when the last try made no progress; with the merge loop on it also sends one conflicting agent PR a merge-main run per head, in merge order, and renumbers clashing migrations.`,
   ].join('\n\n')
 }
 
@@ -457,7 +544,7 @@ const isHandoff = (c) => {
   const b = String(c.body ?? '')
   return botNotDone(c) && !b.startsWith('Issue agent result') && !/<!-- agent-(ci-retry|continue)/.test(b)
 }
-/** A Not done item that only waits on CI ("checks pending on <sha>", "agent-review pending on <sha>"): agent-ci-retry.yml
+/** A Not done item that only waits on CI ("checks pending on <sha>", "agent-review pending on <sha>"): the CI sweep (planCi)
  * follows the checks (a fix run when one goes red, a wrap-up when all are green), so it starts no continuation. */
 export const ciPending = (item: string) =>
   /^`?[\w.-]+`?(?:(?:, | and |, and )`?[\w.-]+`?)* pending on `?[0-9a-f]{7,40}`?(?: \([^()]*\))?\.?$/.test(String(item ?? '').trim())
@@ -471,10 +558,10 @@ const sameSet = (a: string[], b: string[]) => {
  * trigger: 'owner' (owner opened the issue or commented /agent), 'continue', 'rework' (the sweep's redo, in its new PR), 'ci-retry', 'merge-main' (the sweep's merge loop) or 'wrapup'; moved: the PR head moved in
  * this run; runStartedAt: this run's start; continueRuns: created_at of issue-agent runs titled "Continue pr-<pr> ";
  * ciGreen: agent-review and every other check passed on the head; wrapupRan: a "Wrap-up pr-<pr> <head>" run exists.
- * A CI fix run, merge-main run or wrap-up that pushed is followed by CI (agent-ci-retry.yml), never continued, or wrapped up here when its
+ * A CI fix run, merge-main run or wrap-up that pushed is followed by CI (the CI sweep (planCi)), never continued, or wrapped up here when its
  * head is already green; one that pushed nothing stops
  * (a fix run: CI is still red; a merge-main run: the PR still conflicts; a wrap-up: only when Not done has items). A Not done list of only pending checks waits for
- * agent-ci-retry.yml, or starts the wrap-up here when the checks already went green while this run was live.
+ * the CI sweep (planCi), or starts the wrap-up here when the checks already went green while this run was live.
  * No `needs:founder` check: nothing removes that label after an owner /agent (#719 unapplied), so it would stop every
  * later chain on the issue; openQuestion() is the stop. 'skip' posts nothing: only when Not done is empty or the chain is
  * not this run's (CI fix run, newer /agent: a stop note would be an open question that stops that chain); else 'stop'.
@@ -482,7 +569,7 @@ const sameSet = (a: string[], b: string[]) => {
 export function continueDecision({ comments, trigger, moved, runStartedAt, continueRuns = [] as string[], ciGreen = false, wrapupRan = false, owner = OWNER }: { comments: any[]; trigger: string; moved: boolean; runStartedAt: string; continueRuns?: string[]; ciGreen?: boolean; wrapupRan?: boolean; owner?: string }): { action: 'dispatch'; attempt: number } | { action: 'wrapup' } | { action: 'stop' | 'skip'; reason: string } {
   const followsCi = trigger === 'ci-retry' || trigger === 'merge-main' || trigger === 'wrapup'
   if (!['owner', 'continue', 'rework'].includes(trigger) && !followsCi) return { action: 'skip', reason: 'only an owner-started run, a continuation, a rework, a CI fix run, a merge-main run or a wrap-up continues' }
-  // A pushed head that went green while this run was live got no wrap-up from agent-ci-retry.yml (it skips a live run).
+  // A pushed head that went green while this run was live got no wrap-up from the CI sweep (planCi) (it skips a live run).
   if (followsCi && moved) return ciGreen && !wrapupRan ? { action: 'wrapup' }
     : { action: 'skip', reason: 'CI on the pushed commit starts the next run (a fix run or the wrap-up)' }
   if (!Date.parse(runStartedAt)) return { action: 'stop', reason: "could not read this run's start time" }
@@ -505,7 +592,7 @@ export function continueDecision({ comments, trigger, moved, runStartedAt, conti
   // No "Left off at:" line is fine: the next run resumes from the Not done list (issue-agent-prompt.md).
   if (openQuestion(cs, owner)) return { action: 'stop', reason: 'a question for the owner is open' }
   if (left.every(ciPending)) return ciGreen && !wrapupRan ? { action: 'wrapup' }
-    : { action: 'skip', reason: 'only checks are pending: agent-ci-retry.yml starts the wrap-up or a fix run when they finish' }
+    : { action: 'skip', reason: 'only checks are pending: the CI sweep (planCi) starts the wrap-up or a fix run when they finish' }
   const prev = hand.at(cur === hand.at(-1) ? -2 : -1)
   // An owner comment posted mid-run is new work for the next run, so the same Not done set is not "no progress".
   const midRun = ownerCommentsToHandle(cs, owner, runStartedAt).length > 0
@@ -540,7 +627,7 @@ export function wrapupDecision({ branch, pr, issue, sha, prComments = [] as any[
   dispatchedTitles = [] as string[], liveTitles = [] as string[], liveEventTitles = [] as string[], targetTitles = [] as string[], now = Date.now(), owner = OWNER }: {
   branch: string; pr: number; issue?: number | null; sha: string; prComments?: any[]; issueComments?: any[]; checkRuns?: any[]; statuses?: any[];
   dispatchedTitles?: string[]; liveTitles?: string[]; liveEventTitles?: string[]; targetTitles?: string[]; now?: number; owner?: string }): { action: 'wrapup' } | { action: 'skip'; reason: string } {
-  if (!String(branch).startsWith('auto/') && !ownerAgents(prComments, owner).length) return { action: 'skip', reason: 'not an auto/* branch and no owner /agent comment on the PR' }
+  if (!agentWorked(branch, ownerAgents(prComments, owner).length > 0)) return { action: 'skip', reason: 'not an auto/* branch and no owner /agent comment on the PR' }
   if (!reviewedGreen(checkRuns, statuses)) {
     const st = checkStates(checkRuns, statuses)
     const waiting = Object.keys(st).filter((k) => st[k] === 'pending').sort()
@@ -572,7 +659,10 @@ export function agentRunLive({ pr, issue, liveTitles = [] as string[], liveEvent
 }
 
 const cliArg = (argv: string[], k: string) => { const i = argv.indexOf(k); return i >= 0 ? String(argv[i + 1] ?? '') : '' }
-const dispatchedRuns = () => gh(`repos/${REPO}/actions/workflows/issue-agent.yml/runs?event=workflow_dispatch&per_page=100`).flatMap((p) => p.workflow_runs ?? [])
+const DISPATCHES = `repos/${REPO}/actions/workflows/issue-agent.yml/runs?event=workflow_dispatch&per_page=100`
+const dispatchedRuns = () => gh(DISPATCHES).flatMap((p) => p.workflow_runs ?? [])
+/** The newest 100 dispatches only, for the 5-minute CI pass: its retry count takes the larger of these runs and the PR's own retry markers, so a run off the page loses no try. */
+const dispatchedPage = () => ghOne(DISPATCHES).workflow_runs ?? []
 
 /** `--continue --pr P [--issue N] --moved true|false [--sha HEAD] --run-id ID --trigger T`: prints "dispatch <k>", "wrapup", "stop <reason>" or "skip <reason>". */
 function continueCli(argv: string[]) {
@@ -604,9 +694,133 @@ function wrapupCli(argv: string[]) {
   const d = wrapupDecision({ branch, pr: +pr, issue: issue ? +issue : null, sha, ...h,
     prComments: gh(`repos/${REPO}/issues/${pr}/comments?per_page=100`), issueComments: issue ? gh(`repos/${REPO}/issues/${issue}/comments?per_page=100`) : [],
     dispatchedTitles: dispatchedRuns().map((r) => r.display_title), liveTitles: live.map((r) => r.display_title),
-    liveEventTitles: live.filter((r) => r.event !== 'workflow_dispatch').map((r) => r.display_title),
+    liveEventTitles: live.filter((r) => r.event !== 'workflow_dispatch' && !(r.event === 'issues' && r.conclusion === 'skipped')).map((r) => r.display_title),
     targetTitles: [pr, issue].filter(Boolean).map((n) => ghOne(`repos/${REPO}/issues/${n}`).title) })
   return d.action === 'wrapup' ? 'wrapup' : `skip ${d.reason}`
+}
+
+// ---- CI retry (#1009): the sweep decides what agent-ci-retry.yml decided per check event, from the snapshot it already loads. ----
+/** The checks a red head is retried for (as agent-ci-retry.yml watched them); agent-review is retried through its own status, iOS builds never. */
+const CI_WATCHED = ['typecheck', 'agent-tests', 'frontend-lint']
+const RETRY_MARKER = /<!-- agent-ci-retry:(retry|stop) sha=([0-9a-f]{40})(?: n=([0-9]+))?(?: wf=([\w.-]+(?:,[\w.-]+)*))? -->/
+const checkName = (s: string) => /^[\w.-]+$/.test(s)
+
+/**
+ * A red head: retry (one fix run per head, numbered), stop (a check red on the last retry's head is red again: ask the owner) or skip.
+ * comments: the PR's and its issue's `{user:{login},body,created_at,on:'pr'|'issue'}` rows (markers count only on the PR);
+ * failedByHead: head sha -> checks failed on it (watched ones and agent-review; the last retry's head too);
+ * retryRuns: created_at of the "CI retry pr-<n> " issue-agent runs. Each retry comment ends with its hidden marker; no cap.
+ */
+export function retryDecision({ branch, head, failedByHead, comments, retryRuns = [] as string[], runUrl = '', first = '', owner = OWNER }: {
+  branch: string; head: string; first?: string; failedByHead: Record<string, string[]>; comments: any[]; retryRuns?: string[]; runUrl?: string; owner?: string
+}): { action: 'retry'; attempt: number; comment: string } | { action: 'stop'; comment: string } | { action: 'skip'; reason: string } {
+  const rows = [...comments].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
+  const isAgent = (r: any) => ownerAgents([r], owner).length > 0
+  const eligible = agentWorked(branch, rows.some((r) => r.on === 'pr' && isAgent(r)))
+  const lastAgent = rows.map(isAgent).lastIndexOf(true)
+  const marks: { i: number; kind: string; sha: string; wf?: string }[] = []
+  rows.forEach((r, i) => {
+    const m = r.on === 'pr' && isBot(r.user?.login) ? RETRY_MARKER.exec(String(r.body ?? '')) : null
+    if (m) marks.push({ i, kind: m[1], sha: m[2], wf: m[4] })
+  })
+  const recent = marks.filter((m) => m.i > lastAgent)
+  // The checks failed on the head the newest fix run started from: its wf= list plus any that failed there since (an older marker with no readable runs retries).
+  const last = [...recent].reverse().find((m) => m.kind === 'retry')
+  const prevFailed = new Set<string>(last ? [...(last.wf ? last.wf.split(',') : []), ...(failedByHead[last.sha] ?? [])] : [])
+  const since = lastAgent >= 0 ? Date.parse(rows[lastAgent].created_at) : 0
+  const tries = Math.max(recent.filter((m) => m.kind === 'retry').length, retryRuns.filter((t) => Date.parse(t) > since).length)
+  const nowFailed = [...new Set((failedByHead[head] ?? []).filter(checkName))].sort().sort((a, b) => +(b === first) - +(a === first))
+  const again = nowFailed.filter((n) => prevFailed.has(n))
+  if (!nowFailed.length) return { action: 'skip', reason: 'no retried check failed on the head' }
+  if (!eligible) return { action: 'skip', reason: 'not an auto/* branch and no owner /agent comment on the PR' }
+  if (marks.some((m) => m.sha === head)) return { action: 'skip', reason: `${head.slice(0, 7)} already handled` }
+  if (recent.some((m) => m.kind === 'stop')) return { action: 'skip', reason: 'stopped; waiting for an owner /agent comment' }
+  const short = head.slice(0, 7)
+  if (again.length) return { action: 'stop', comment: `Question for owner: ${again.join(', ')} failed again on ${short} (${runUrl}) after the automatic fix try for it. How should I proceed? Reply with \`/agent <instructions>\` to continue; that also allows new automatic tries.\n\n<!-- agent-ci-retry:stop sha=${head} -->\n` }
+  const attempt = tries + 1
+  return { action: 'retry', attempt, comment: `CI failed on ${short}: ${nowFailed[0]} (${runUrl}). Starting automatic fix try ${attempt}.\n\n<!-- agent-ci-retry:retry sha=${head} n=${attempt} wf=${nowFailed.join(',')} -->\n` }
+}
+
+/** The CI-retry state of one commit: the newest run of each watched workflow, failed (with its run) or not, plus agent-review through its own run title. */
+function failedChecksOn(sha: string, pr: number): { names: string[]; runs: Record<string, { id: number; url: string; attempt: number; at: number }> } {
+  const runs: Record<string, { id: number; url: string; attempt: number; at: number }> = {}
+  const newest = new Map<string, any>()
+  for (const r of ghOne(`repos/${REPO}/actions/runs?head_sha=${sha}&per_page=100`).workflow_runs ?? [])
+    if (CI_WATCHED.includes(r.name) && (!newest.has(r.name) || r.id > newest.get(r.name).id)) newest.set(r.name, r)
+  for (const [n, r] of newest) if (r.conclusion === 'failure') runs[n] = { id: r.id, url: r.html_url, attempt: r.run_attempt ?? 1, at: Date.parse(r.updated_at) || 0 }
+  const review = (ghOne(`repos/${REPO}/actions/workflows/agent-review.yml/runs?event=workflow_dispatch&per_page=100`).workflow_runs ?? []).filter((r) => r.display_title === `agent-review pr-${pr} ${sha}`).sort((a, b) => b.id - a.id)[0]
+  if (review?.conclusion === 'failure') runs['agent-review'] = { id: review.id, url: review.html_url, attempt: review.run_attempt ?? 1, at: Date.parse(review.updated_at) || 0 }
+  return { names: Object.keys(runs), runs }
+}
+/** A failed run whose log shows only a GitHub API rate limit (#980): not a failed try. */
+const rateLimited = (runId: number) => {
+  try { countCall(); return isRateLimited({ text: ghExec(['run', 'view', String(runId), '--log-failed', '-R', REPO]) }) } catch { return false }
+}
+
+/** The iOS and watchOS workflows (ios-build, rn-ios-build, watchos-build) each name their one job `build`; no retried workflow does. */
+const IOS_CHECK = (n: string) => /ios/i.test(n) || n === 'build'
+
+type CiAction = { action: 'retry' | 'rerun' | 'wrapup'; pr: number; sha: string; attempt: number; run?: number; wf?: string }
+/**
+ * Every open same-repo PR the issue agent works on with a red head: one retry (or the stop question, or a rerun of rate-limited jobs).
+ * A green head gets its one wrap-up (wrapupDecision; live and titleOf are read only once the cheap checks pass). Comment bodies in posts are written before the dispatch lines.
+ */
+export function planCi({ openPrs, checks, comments, dispatched, failedOn, live = () => [], titleOf = () => '', limited = rateLimited, owner = OWNER, wrapUp = process.env.OSBORN_SWEEP_WRAPUP === 'on', dispatchedAll = dispatched }: {
+  openPrs: any[]; checks: Record<string, { checkRuns: any[]; statuses: any[] } | null>; comments: Record<number, any[]>;
+  /** wrapUp: the sweep owns the wrap-up only once the ledger workflow handles `wrapup` lines and agent-ci-retry.yml's wrap-up job is retired (the proposals set OSBORN_SWEEP_WRAPUP=on); until then that job keeps it. dispatchedAll: every dispatch, so a long-green head's wrap-up title is found past the newest page. */
+  wrapUp?: boolean; dispatchedAll?: () => any[]
+  dispatched: () => any[]; failedOn: (sha: string, pr: number) => ReturnType<typeof failedChecksOn>; live?: () => any[]; titleOf?: (n: number) => string; limited?: (id: number) => boolean; owner?: string
+}) {
+  const actions: CiAction[] = [], posts: { pr: number; body: string }[] = [], log: string[] = []
+  for (const p of openPrs) {
+    const sha = p.head?.sha, h = checks[sha]
+    if (!sameRepo(p) || !sha || !h) continue
+    const own = (n: number | null) => (n ? (comments[n] ?? []) : [])
+    const issueNum = branchIssue(p.head?.ref ?? '') ?? null
+    const prC = own(p.number), issueC = issueNum && issueNum !== p.number ? own(issueNum) : []
+    const st = checkStates(h.checkRuns, h.statuses)
+    if (!failingChecks(withoutLedgerJobs(st)).length) {
+      if (!wrapUp) continue
+      // Green: the wrap-up. The comment-and-checks skips first; the run lists (live runs, dispatches, titles) only once they pass.
+      const wrap = (extra: object) => wrapupDecision({ branch: p.head.ref, pr: p.number, issue: issueNum, sha, ...h, prComments: prC, issueComments: issueC, owner, ...extra })
+      const first = wrap({})
+      if (first.action === 'skip') { if (/wrap-up|run for this PR/.test(first.reason)) log.push(`PR #${p.number}: ${first.reason}`); continue }
+      const l = live()
+      const d = wrap({ dispatchedTitles: dispatchedAll().map((r) => r.display_title), liveTitles: l.map((r) => r.display_title),
+        liveEventTitles: l.filter((r) => r.event !== 'workflow_dispatch').map((r) => r.display_title), targetTitles: [p.number, issueNum].filter((n): n is number => !!n).map(titleOf) })
+      if (d.action === 'wrapup') actions.push({ action: 'wrapup', pr: p.number, sha, attempt: 1 })
+      else log.push(`PR #${p.number}: ${d.reason}`)
+      continue
+    }
+    // The comment-only skips (not eligible, head already handled, stopped) come before any run list or log read.
+    const cheap = retryDecision({ branch: p.head.ref, head: sha, failedByHead: { [sha]: ['x'] }, owner,
+      comments: [...prC.map((c) => ({ ...c, on: 'pr' })), ...issueC.map((c) => ({ ...c, on: 'issue' }))] })
+    if (cheap.action === 'skip') { log.push(`PR #${p.number}: ${cheap.reason}`); continue }
+    // iOS builds are never retried: skip them before the two run-list calls failedOn makes every pass.
+    if (failingChecks(withoutLedgerJobs(st)).every(IOS_CHECK)) { log.push(`PR #${p.number}: red, but only an iOS build failed: no fix run`); continue }
+    const cur = failedOn(sha, p.number)
+    if (!cur.names.length) { log.push(`PR #${p.number}: red, but no retried check failed (iOS build or an unreadable run): no fix run`); continue }
+    // A check that failed only on a rate limit is not a failed try: its failed jobs are rerun. agent-review's log quotes findings, so it is never probed.
+    const probed = cur.names.filter((n) => n !== 'agent-review' && cur.runs[n].attempt < 3)
+    const limit = probed.filter((n) => limited(cur.runs[n].id))
+    const real = cur.names.filter((n) => !limit.includes(n))
+    if (limit.length && !real.length) {
+      // Rerun after the limit has had time to reset, not at the next pass: both reruns could otherwise be used up inside the limit.
+      if (limit.some((n) => Date.now() - cur.runs[n].at < 10 * 60e3)) { log.push(`PR #${p.number}: ${limit.join(', ')} failed on a rate limit under 10 minutes ago: rerun later`); continue }
+      for (const n of limit) actions.push({ action: 'rerun', pr: p.number, sha, attempt: 1, run: cur.runs[n].id, wf: n })
+      log.push(`PR #${p.number}: ${limit.join(', ')} failed on a GitHub API rate limit: not a failed try, rerun`)
+      continue
+    }
+    const prev = [...prC].filter((c) => isBot(c.user?.login)).map((c) => RETRY_MARKER.exec(String(c.body ?? ''))).filter((m) => m && m[1] === 'retry').map((m) => m![2]).pop()
+    const failedByHead = { [sha]: real, ...(prev && prev !== sha ? { [prev]: failedOn(prev, p.number).names } : {}) }
+    const d = retryDecision({ branch: p.head.ref, head: sha, failedByHead, owner, first: real[0], runUrl: cur.runs[real[0]].url,
+      comments: [...prC.map((c) => ({ ...c, on: 'pr' })), ...issueC.map((c) => ({ ...c, on: 'issue' }))],
+      retryRuns: dispatched().filter((r) => runFor(r.display_title, p.number, ['CI retry'])).map((r) => r.created_at) })
+    if (d.action === 'skip') { log.push(`PR #${p.number}: ${d.reason}`); continue }
+    posts.push({ pr: p.number, body: d.comment })
+    if (d.action === 'retry') actions.push({ action: 'retry', pr: p.number, sha, attempt: d.attempt, run: cur.runs[real[0]].id, wf: real[0] })
+  }
+  return { actions, posts, log }
 }
 
 // ---- Close? and stale agent PRs (hourly ledger run). The sweep decides here; backlog-ledger.yml's stale-act job,
@@ -660,6 +874,10 @@ export function readStaleMarker(body: string): Record<string, StaleEntry> {
 }
 /** One line, no `<` or `>`, so a check name cannot end the comment. */
 export const staleMarker = (entries: Record<string, StaleEntry>) => jsonMarker('stale-sweep', entries)
+/** When the last hourly stale pass acted (#1009: the sweep runs every 5 minutes, the stale restarts keep their 3-an-hour cap). A late cron run neither skips an hour nor doubles it. */
+export const readStaleAt = (body: string): number => { const t = Date.parse(String(readJsonMarker('stale-at', body) ?? '')); return Number.isFinite(t) ? t : 0 }
+export const staleAtMarker = (ms: number) => jsonMarker('stale-at', new Date(ms).toISOString())
+export const staleDue = (lastMs: number, nowMs: number) => nowMs - lastMs >= 55 * 60e3
 
 const PASS = new Set(['success', 'neutral', 'skipped'])
 /** Newest check run per name, then commit statuses: name -> pass, fail or pending. */
@@ -667,7 +885,7 @@ export function checkStates(checkRuns: any[] = [], statuses: any[] = []): Record
   const out: Record<string, 'pass' | 'fail' | 'pending'> = {}
   for (const r of [...checkRuns].sort((a, b) => (a.id ?? 0) - (b.id ?? 0)))
     out[r.name] = r.status !== 'completed' ? 'pending' : PASS.has(r.conclusion) ? 'pass' : 'fail'
-  for (const s of statuses) out[s.context] = s.state === 'success' ? 'pass' : s.state === 'pending' ? 'pending' : 'fail'
+  for (const s of statuses) if (!CLAIMED_STATUSES.includes(s.context)) out[s.context] = s.state === 'success' ? 'pass' : s.state === 'pending' ? 'pending' : 'fail'
   return out
 }
 export const failingChecks = (st: Record<string, string>) => Object.keys(st).filter((k) => st[k] === 'fail').sort()
@@ -724,8 +942,8 @@ const runKind = (action: string) => (action === 'restart' ? 'Continue' : 'Rework
 const ms = (s: any) => Date.parse(s) || 0
 
 /** One stale-act line per action: "<action> <pr> <sha> <n>", n the run's attempt, or for supersede the new PR. */
-export const staleActionLines = (actions: { action: string; pr: number; sha: string; attempt: number }[]) =>
-  actions.map((a) => `${a.action} ${a.pr} ${a.sha} ${a.attempt}`).join('\n')
+export const staleActionLines = (actions: { action: string; pr: number; sha: string; attempt: number; run?: number; wf?: string }[]) =>
+  actions.map((a) => `${a.action} ${a.pr} ${a.sha} ${a.attempt}${a.run ? ` ${a.run} ${a.wf ?? ''}`.trimEnd() : ''}`).join('\n')
 
 /**
  * prs: every open PR {number,title,body,created_at,draft,state,agent,headSha,headRef,conflict (true, false, or null
@@ -917,113 +1135,126 @@ export const ghSend = (method: string, path: string, body: object) => withBackof
   JSON.parse(execFileSync('gh', ['api', '-X', method, path, '--input', '-'], { input: JSON.stringify(body), encoding: 'utf8', maxBuffer: 1 << 26 }))))
 
 const isMain = process.argv[1] === fileURLToPath(import.meta.url)
+/** The open issues, open PRs and newest 100 closed PRs every run reads. */
+const readLists = () => ({ items: gh(`repos/${REPO}/issues?state=open&per_page=100`) as any[], openPrs: gh(`repos/${REPO}/pulls?state=open&per_page=100`) as any[], closedPrs: () => gh(`repos/${REPO}/pulls?state=closed&per_page=100`) as any[] })
 /** A decision that hit a rate limit (after waiting for the reset) answers "limited <reset time>": never "stop", so no stop notice is posted and no try is spent. */
 const decide = (f: (argv: string[]) => string, argv: string[]) => { try { return f(argv) } catch (e) { if (isLimitError(e)) return `limited ${e instanceof RateLimitError ? new Date(e.resetAt).toISOString() : 'at an unknown time'}`; throw e } }
 if (isMain && process.argv.includes('--continue')) console.log(decide(continueCli, process.argv))
 else if (isMain && process.argv.includes('--wrapup')) console.log(decide(wrapupCli, process.argv))
 else if (isMain) try {
   const budget = readBudget()
+  // A low installation budget pauses every acting pass (the CI-only pass below, the stale and CI passes of a full one).
+  const paused = !!budget && lowBudget(budget)
   // Almost no budget left: skip the whole pass (a read now would only fail and burn what the running workers need).
   if (budget && floorBudget(budget) && process.argv.includes('--ledger')) { console.log(`${budgetLine(budget, true)}; the ledger pass is skipped until then.`); process.exit(0) }
   const config = readConfig()
-  const items = gh(`repos/${REPO}/issues?state=open&per_page=100`)
+  const { items, openPrs, closedPrs } = readLists()
   const issues = items.filter((i) => !i.pull_request)
-  const ledgerMode = process.argv.includes('--ledger')
-  // The sweep runs every 5 minutes, but with no merge-main mode applied a scheduled run before the hourly stale pass is due
-  // does nothing: it ends right after the one conditional issues read, before the closed and open PR, branch and comment
-  // reads, so the call budget stays at one full sweep an hour.
-  const self = ledgerMode ? findLedger(issues) : undefined
-  const lastStale = Date.parse(readJsonMarker('stale-at', self?.body)?.at ?? '')
+  // #1009: the sweep runs every 5 minutes. Only the pass 55 minutes after the last (the `stale-at` marker) or one run by hand (OSBORN_STALE_NOW=on) does the rest (the ledger rewrite, the stale restarts, the merge loop: 3 restarts per pass, 3 an hour by #980); the other passes make only the CI decisions, decided here so they skip the closed-PR and branch reads.
+  const selfEarly = process.argv.includes('--ledger') ? findLedger(issues) : null
+  const staleAt = readStaleAt(selfEarly?.body)
+  const staleAct = process.argv.includes('--act') && (process.env.OSBORN_STALE_NOW === 'on' || staleDue(staleAt, Date.now()))
+  // With the merge-main mode applied every pass is a full one (the merge loop acts each sweep); the stale pass still acts only when due.
   const mergeMode = hasMergeMainMode()
-  const mmMarker = readMergeMainMarker(self?.body)
-  // The agent PRs the merge loop still has to act on at their current head: conflicting, or adding a migration whose number clashes.
-  // Read from the open PRs and their GraphQL facts only; a PR the loop already sent, renumbered or left to a person at its head is not listed.
-  const loopTargets = (openPrs: any[], facts: ReturnType<typeof prFacts>, order: number[]) => {
-    const agent = openPrs.filter((p) => isBot(p.user?.login) && isAgentPr(p))
-    const added: Record<number, string[]> = {}
-    for (const p of openPrs) { const f = facts?.get(p.number)?.files; const a = f ? addedMigrations(f) : []; if (a.length) added[p.number] = a }
-    const mainNumbers = Object.keys(added).length ? tryGh(() => ghOne(`repos/${REPO}/contents/${MIGRATION_DIR}`), [] as any[]).map((f: any) => +String(f.name).split('_')[0]).filter(Number.isInteger) : []
-    const clash = new Set(migrationClashes({ files: added, mainNumbers, order }).map((c) => c.pr))
-    return { read: agent.filter((p) => facts?.get(p.number)?.mergeable === false && mmMarker.sent[p.number] !== p.head?.sha || clash.has(p.number) && mmMarker.renumbered[p.number] !== p.head?.sha).map((p) => p.number) }
+  const dueNow = () => staleAct || process.env.GITHUB_EVENT_NAME !== 'schedule'
+  const ciOnly = process.argv.includes('--act') && process.argv.includes('--write') && !staleAct && !!selfEarly && !mergeMode
+  // A low budget pauses the CI decisions as it pauses the stale pass: a CI-only pass then reads and dispatches nothing more.
+  if (ciOnly && paused) {
+    if (process.env.STALE_ACTIONS) writeFileSync(process.env.STALE_ACTIONS, '')
+    console.log(`${budgetLine(budget)}; the CI-only pass is paused until then.`)
+    process.exit(0)
   }
-  // The open PRs and facts the shortcut read, reused by the full pass so they are paid for once.
-  let pre = undefined as { open: any[]; facts: ReturnType<typeof prFacts> } | undefined
-  if (ledgerMode && process.argv.includes('--act') && !staleDue({ event: process.env.GITHUB_EVENT_NAME, lastAt: lastStale })) {
-    // With merge-main applied a not-due pass still ends early unless the merge loop has a target: it reads only the open PRs and their facts.
-    // A low budget plans no loop action, and a PR with a live run is sent nothing, so neither keeps the pass going.
-    const early = !mergeMode || (!!budget && lowBudget(budget)) || (() => {
-      const open = gh(`repos/${REPO}/pulls?state=open&per_page=100`)
-      const facts = prFacts(open.map((p) => p.number))
-      pre = { open, facts }
-      const targets = loopTargets(open, facts, open.map((p) => p.number).sort((a, b) => a - b)).read
-      if (!targets.length) return true
-      const live = recentAgentRuns().filter((x) => x.status !== 'completed')
-      const titleOf = new Map<number, string>(items.map((i) => [i.number, i.title]))
-      const liveRun = (n: number) => {
-        const p = open.find((x) => x.number === n), issue = linkedIssue(p)
-        return agentRunLive({ pr: n, issue, liveTitles: live.map((x) => x.display_title), liveEventTitles: live.filter((x) => x.event !== 'workflow_dispatch').map((x) => x.display_title),
-          targetTitles: [p.title, issue ? titleOf.get(issue) ?? '' : ''] })
-      }
-      // planMergeMain's `held`: a conflicting PR already sent at its head with a live run stops the whole loop.
-      const held = open.some((p) => isBot(p.user?.login) && isAgentPr(p) && facts?.get(p.number)?.mergeable === false && mmMarker.sent[p.number] === p.head?.sha && liveRun(p.number))
-      return held || targets.every(liveRun)
-    })()
-    if (early) { console.log('Not due: the hourly stale pass ran less than 55 minutes ago.'); process.exit(0) }
-  }
-  const closedPrs = gh(`repos/${REPO}/pulls?state=closed&per_page=100`)
-  const prs = closedPrs.filter((p) => p.merged_at)
-  const openPrs = pre?.open ?? gh(`repos/${REPO}/pulls?state=open&per_page=100`)
+  // Read once, and not at all on a CI-only pass (#1009): that pass looks only at its own red PRs.
+  const closed = ciOnly ? [] : closedPrs()
+  const prs = closed.filter((p) => p.merged_at)
   // A branch whose PR is closed or merged is no longer a claim (the repo does not delete branches on merge); sweep() applies it.
-  const closedRefs = closedPrs.map((p) => p.head?.ref)
-  const branches = gh(`repos/${REPO}/branches?per_page=100`).map((b) => b.name)
+  const closedRefs = closed.map((p) => p.head?.ref)
+  const branches = ciOnly ? [] : gh(`repos/${REPO}/branches?per_page=100`).map((b) => b.name)
+  const ledgerMode = process.argv.includes('--ledger')
   let comments = {}
-  // Leftovers of a merged PR with no linked issue are listed for this long after its merge.
-  const orphanSince = new Date(Date.now() - LEFTOVER_DAYS * DAY).toISOString()
-  // The ledger reads every open issue's and PR's comments (questions, Not done lists), and those of the PRs merged inside the
-  // leftovers window (hand-offs), in one paginated call since the oldest of them; the sweep only claimed issues', one call each.
+  // The ledger reads every open issue's and PR's comments (questions, Not done lists) in one paginated call since the
+  // oldest open item (none can be older); the sweep only claimed issues', one call each. A CI-only pass reads only its red PRs' own (ciComments).
   if (ledgerMode) {
-    const oldest = [...items, ...prs.filter((p) => p.merged_at >= orphanSince)].map((i) => i.created_at).filter(Boolean).sort()[0]
-    if (oldest) comments = groupComments(gh(`repos/${REPO}/issues/comments?since=${encodeURIComponent(oldest)}&per_page=100`))
+    const oldest = items.map((i) => i.created_at).sort()[0]
+    if (oldest && !ciOnly) comments = groupComments(gh(`repos/${REPO}/issues/comments?since=${encodeURIComponent(oldest)}&per_page=100`))
   } else for (const i of issues.filter((x) => x.comments && claimed(x)))
     comments[i.number] = gh(`repos/${REPO}/issues/${i.number}/comments?per_page=100`)
   if (!ledgerMode) {
     const r = sweep({ issues, prs, openPrs, branches, closedRefs, comments, config })
     console.log(process.argv.includes('--json') ? JSON.stringify(r, null, 2) : render(r))
   } else {
+    const self = selfEarly
+    const mmMarker = readMergeMainMarker(self?.body)
     const skip = self ? [self.number] : []
-    const dueNow = () => staleDue({ event: process.env.GITHUB_EVENT_NAME, lastAt: lastStale })
-    const r = sweep({ issues: issues.filter((i) => !skip.includes(i.number)), prs, openPrs, branches, closedRefs, comments, config })
+    const r = ciOnly ? null : sweep({ issues: issues.filter((i) => !skip.includes(i.number)), prs, openPrs, branches, closedRefs, comments, config })
     // One read of each head's checks feeds the merge order and the stale sweep; unreadable (null) is not green.
     const checks: Record<string, Record<string, string> | null> = {}
-    // One GraphQL call per 25 open PRs gives every head's checks, files, mergeability and commits; a PR it missed falls back to REST.
-    const facts = pre?.facts ?? prFacts(openPrs.map((p) => p.number))
+    // One GraphQL call per 25 open PRs gives every head's checks, plus the mergeability and commits the stale pass reads; a PR it missed falls back to REST.
+    const facts = prFacts(openPrs.map((p) => p.number))
+    // The raw checks of each head, read once: the ledger's states and the CI pass (#1009) share them.
+    const rawChecks: Record<string, { checkRuns: any[]; statuses: any[] } | null> = {}
     for (const p of openPrs) {
-      const g = facts?.get(p.number)
-      checks[p.head?.sha] = g && g.headSha === p.head?.sha ? checkStates(g.checkRuns, g.statuses) : headStates(p.head?.sha)
+      const g = facts?.get(p.number), sha = p.head?.sha
+      rawChecks[sha] = g && g.headSha === sha ? g : headChecks(sha)
+      checks[sha] = rawChecks[sha] && checkStates(rawChecks[sha]!.checkRuns, rawChecks[sha]!.statuses)
+    }
+    // CI retry and wrap-up (#1009): the decisions agent-ci-retry.yml made per finished check, from the same snapshot. Acts only with --act, like the stale pass.
+    const lazy = <T,>(f: () => T) => { let v: T | undefined, done = false; return () => (done ? v! : ((done = true), (v = f()))) }
+    // A CI-only pass skipped the repo-wide comment read: it reads only each red or review-green same-repo PR's comments and its auto/<n>-* issue's, as conditional reads (an unchanged list answers 304, no rate limit).
+    const ciComments = (taken: Set<number>) => {
+      for (const p of openPrs) {
+        if (taken.has(p.number) || !sameRepo(p) || !checks[p.head?.sha] || !(failingChecks(withoutLedgerJobs(checks[p.head?.sha]!)).length || reviewedGreen(rawChecks[p.head?.sha]!.checkRuns, rawChecks[p.head?.sha]!.statuses))) continue
+        const issueNum = branchIssue(p.head?.ref ?? '')
+        for (const n of [p.number, issueNum].filter((x): x is number => !!x && !(x in comments))) comments[n] = gh(`repos/${REPO}/issues/${n}/comments?per_page=100`)
+      }
+    }
+    // Only with --act: the markers hide a head from a second pass.
+    const ciPass = (taken: Set<number>): ReturnType<typeof planCi> | null => {
+      if (!(process.argv.includes('--act'))) return null
+      try {
+        if (ciOnly) ciComments(taken)
+        // Only PRs planCi can act on: same repo, an auto/* branch or an owner /agent comment.
+        const eligible = openPrs.filter((p) => !taken.has(p.number) && sameRepo(p) && agentWorked(p.head?.ref, ownerAgents(comments[p.number] ?? [], OWNER).length > 0))
+        return planCi({ openPrs: eligible, comments, owner: OWNER,
+          checks: Object.fromEntries(eligible.map((p) => [p.head?.sha, rawChecks[p.head?.sha]])),
+          dispatched: lazy(dispatchedPage), dispatchedAll: lazy(dispatchedRuns), failedOn: failedChecksOn, live: lazy(liveAgentRuns), titleOf: (n) => ghOne(`repos/${REPO}/issues/${n}`).title })
+      } catch (e) { console.log(`CI retry pass skipped: ${String((e as Error)?.message).split('\n')[0].slice(0, 160)}`); return null }
+    }
+    // The marker comments go first: a dispatch is never unrecorded, and a refused comment dispatches nothing for that PR.
+    const writeCi = (ci: ReturnType<typeof planCi> | null) => {
+      const posted = new Set<number>()
+      for (const c of ci?.posts ?? []) try { ghSend('POST', `repos/${REPO}/issues/${c.pr}/comments`, { body: c.body }); posted.add(c.pr) } catch (e) { console.log(`PR #${c.pr}: CI retry comment not written (${(e as Error).message.split('\n')[0].slice(0, 120)})`); if (isLimitError(e)) break }
+      return (ci?.actions ?? []).filter((a) => a.action !== 'retry' || posted.has(a.pr))
+    }
+    if (ciOnly) {
+      const ci = ciPass(new Set())
+      for (const line of ci?.log ?? []) console.log(line)
+      const ciActions = writeCi(ci)
+      if (process.env.STALE_ACTIONS) writeFileSync(process.env.STALE_ACTIONS, staleActionLines(ciActions))
+      console.log(`CI-only pass: ${ciActions.length} action(s); ${batchLine({ read: 0, skipped: 0, deferred: 0, calls: callsSpent(), notModified: notModifiedCount() })}`)
+      process.exit(0)
     }
     const docs = (() => { try { return readdirSync(new URL('../docs/design/', import.meta.url)).filter((f) => f.endsWith('.md')) } catch { return [] } })().map((f) => readFileSync(new URL(`../docs/design/${f}`, import.meta.url), 'utf8'))
     // The files each open PR changes: shared files order PRs, added migrations are checked for number clashes.
-    // From the GraphQL read; REST (one call of up to 100 files, skipped past the call cap) when it missed the PR, listed
+    // From the GraphQL read; REST (one call of up to 100 files, skipped past the call cap or a low budget) when it missed the PR, listed
     // more than 100 files (the first 100 only), or a migration was renamed (only REST names the old path). Unread: absent, never empty.
     const files: Record<number, PrFile[]> = {}
     for (const p of openPrs) if (sameRepo(p)) {
       const g = facts?.get(p.number)?.files
       if (g && !g.some((f) => f.status === 'renamed' && f.path.startsWith(MIGRATION_DIR))) files[p.number] = g
-      else if (!overCap()) { const rest = tryGh(() => restFiles(gh(`repos/${REPO}/pulls/${p.number}/files?per_page=100`)), null); if (rest) files[p.number] = rest }
+      else if (!paused && !overCap()) { const rest = tryGh(() => restFiles(gh(`repos/${REPO}/pulls/${p.number}/files?per_page=100`)), null); if (rest) files[p.number] = rest }
     }
     const paths = Object.fromEntries(Object.entries(files).map(([n, fs]) => [n, fs.map((f) => f.path)]))
     const created = Object.fromEntries(openPrs.map((p) => [p.number, p.created_at]))
     const conflicts = new Set<number>(openPrs.filter((p) => facts?.get(p.number)?.mergeable === false).map((p) => p.number))
-    const l: any = ledger({ items, openPrs, mergedPrs: prs, comments, checks, closing: closingRefs('OPEN'), skip, decided: decidedByDocs(docs), after: orderAfter(paths, created), conflicts, orphanSince })
+    const l: any = ledger({ items, openPrs, mergedPrs: prs, comments, checks, closing: closingRefs('OPEN'), skip, decided: decidedByDocs(docs), files: paths, closedNums: closed.map((p) => p.number), after: orderAfter(paths, created), conflicts, orphanSince })
     const closing = closingRefs()
     l.close = linkedByMergedPrs(items.filter((i) => !skip.includes(i.number)), prs.map((p) => ({ number: p.number, body: p.body, closing: closing.get(p.number) ?? [] })), comments)
     l.mergeNow = mergeNow(l.order)
     l.closeNow = closeNow(l.close, l.leftovers, l.order)
     // --act only on the scheduled or manual run; a merge-triggered run keeps the marker and dispatches nothing.
     // A low installation budget pauses the stale-PR pass: no facts are read (about 4 calls per PR) and nothing is dispatched; the marker is kept.
-    const paused = !!budget && lowBudget(budget)
     const act0 = process.argv.includes('--act') && !paused
-    // The stale-PR pass keeps its hourly cap (#980): the sweep runs every 5 minutes, but a scheduled run acts only when the last stale pass is 55+ minutes old.
     const seen = readSeen(self?.body)
     const agentPrs = openPrs.filter((p) => isBot(p.user?.login) && isAgentPr(p))
     // A pass before the hourly stale pass is due reads in full only what the merge loop needs (loopRead: PRs the loop has not yet sent, renumbered or left to a person at their head); with nothing to do it ended early above, after the open PRs and their facts.
@@ -1051,7 +1282,7 @@ else if (isMain) try {
     const sf = paused ? [] : staleFacts(openPrs, checks, new Set([...plan.read, ...loopRead]), readDone, facts, { agentRuns })
     const s = paused
       ? { actions: [], acted: [], deferred: [], waiting: [], marker: readStaleMarker(self?.body) }
-      : planStale({ prs: sf, marker: readStaleMarker(self?.body), comments, waiting: new Set([...l.waiting, ...l.notices].map((w) => w.number).concat(l.retired)), act: process.argv.includes('--act') && dueNow(), max: MAX_STALE_DISPATCH })
+      : planStale({ prs: sf, marker: readStaleMarker(self?.body), comments, waiting: new Set([...l.waiting, ...l.notices].map((w) => w.number).concat(l.retired)), act: staleAct, max: MAX_STALE_DISPATCH })
     const act = act0
     l.budget = budgetLine(budget, paused)
     l.batch = batchLine({ read: readDone.length, skipped: plan.skipped.length, deferred: plan.deferred.length + plan.read.length - readDone.filter((n) => plan.read.includes(n)).length, calls: callsSpent(), notModified: notModifiedCount() })
@@ -1076,15 +1307,18 @@ else if (isMain) try {
     l.waiting = [...l.waiting, ...s.waiting].sort(byUnlock)
     l.acted = s.acted
     l.staleMarker = staleMarker(s.marker)
-    // Stamped on a due pass even when the budget skipped its work, so a low budget does not repeat the full read every 5 minutes.
-    l.staleAtMarker = jsonMarker('stale-at', { at: new Date(process.argv.includes('--act') && dueNow() ? Date.now() : Number.isNaN(lastStale) ? 0 : lastStale).toISOString() })
+    // Stamped by every stale pass, a paused one too (else each later 5-minute pass would be a full one); a CI-only pass keeps the old time.
+    l.staleAtMarker = staleAtMarker(staleAct ? Date.now() : staleAt)
+    const ci = paused ? null : ciPass(new Set([...s.actions, ...l.loopActions].map((a) => a.pr)))
+    for (const line of ci?.log ?? []) console.log(line)
     let body = renderLedger(l, r.duplicates)
     if (body.length > 65000) body = `${((cut) => cut + ((cut.match(/<details>/g) ?? []).length > (cut.match(/<\/details>/g) ?? []).length ? '\n\n</details>' : ''))(body.slice(0, 64000))}\n\n(truncated at GitHub's body limit: run \`npx tsx scripts/issue-sweep.ts --ledger\` for the full list)`
     if (!process.argv.includes('--write')) console.log(process.argv.includes('--json') ? JSON.stringify(l, null, 2) : body)
     else {
       console.log(writeLedger(self, body))
       // Written only after the ledger holds the marker, so a dispatch is never unrecorded.
-      if (act && process.env.STALE_ACTIONS) writeFileSync(process.env.STALE_ACTIONS, staleActionLines([...s.actions, ...l.loopActions]))
+      const ciActions = writeCi(ci)
+      if (act && process.env.STALE_ACTIONS) writeFileSync(process.env.STALE_ACTIONS, staleActionLines([...s.actions, ...l.loopActions, ...ciActions]))
       // The ledger is written; one refused comment (a locked PR) must not fail the run or skip the rest.
       for (const n of planNotes(l.order, comments)) try { console.log(writeNotes([n])) } catch (e) { console.log(`PR #${n.pr}: merge-order note not written (${(e as Error).message.split('\n')[0].slice(0, 120)})`) }
     }

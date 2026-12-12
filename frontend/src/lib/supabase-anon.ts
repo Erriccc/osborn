@@ -18,7 +18,7 @@ export function createSupabaseAnon() {
   const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
   // Return null when env is absent (e.g. a build with no Supabase vars) instead
   // of throwing "supabaseUrl is required" and crashing the build. Callers treat
-  // null as "no data" so pages fall back to on-demand ISR rather than failing.
+  // null as a failed lookup (the /p pages throw to the error state).
   if (!url || !key) return null
   // Pin the `public` schema explicitly. This project's PostgREST exposes many
   // schemas with `storage` listed FIRST, so an unqualified request can default

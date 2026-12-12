@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "task": {
+    "repo": "Erriccc/osborn",
+    "commit": "79ee9528a3f333bab10a14ee6ab3d4f809a46e60",
+    "issues": [571],
+    "acceptance": "Format example only: a real packet states a check that fails at the pinned commit and passes after the change",
+    "output": "pr"
+  },
+  "agents": [
+    {
+      "name": "packet-writer",
+      "description": "Implements the issue and its test, nothing else.",
+      "prompt": "Read the issue named in the packet. Make the smallest change that meets its acceptance check, add the test, and open a draft pull request. Do not push to main.",
+      "role": "writer",
+      "tools": ["Read", "Edit", "Write", "Bash", "Grep", "Glob"]
+    }
+  ],
+  "workflow": { "chain": ["packet-writer", "steward"] },
+  "budget": { "maxTurns": 60, "maxUsd": 5 },
+  "provenance": {
+    "sender": "osborn",
+    "project": "osborn",
+    "repo": "Erriccc/osborn",
+    "summary": "Work issue #571 in Erriccc/osborn at the pinned commit with one writer agent and the steward, ending in a draft pull request."
+  }
+}
