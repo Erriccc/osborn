@@ -1,5 +1,5 @@
 // #1033: the CI push guard (a) refuses edits to guard files and hook-skipping in CI, (b) ties "own branch" to the run's
-// issue (OSBORN_AGENT_ISSUE), and (a) loads git hooks from the default branch (scripts/ci-hooks.sh), driven through the real files.
+// issue (OSBORN_AGENT_ISSUE), and (a) loads git hooks from the default branch (.claude/hooks/ci-hooks.sh), driven through the real files.
 // Run: npx tsx agent/tests/ci-guard-hardening.test.ts
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const HOOK = join(ROOT, '.claude', 'hooks', 'pre-pr-gate.py')
-const CI_HOOKS = join(ROOT, 'scripts', 'ci-hooks.sh')
+const CI_HOOKS = join(ROOT, '.claude', 'hooks', 'ci-hooks.sh')
 
 const repo = mkdtempSync(join(tmpdir(), 'ci-guard-'))
 const git = (...a: string[]) => String(execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...a], { cwd: repo })).trim()
@@ -78,7 +78,7 @@ try {
       assert.equal(bash(ok), '', ok)
     assert.match(bash('grep -rn push agent/src'), /Grep tool/)
   })
-  t('(a) scripts/ci-hooks.sh: in CI core.hooksPath is the default branch\'s copy outside the checkout; locally .githooks', () => {
+  t('(a) .claude/hooks/ci-hooks.sh: in CI core.hooksPath is the default branch\'s copy outside the checkout; locally .githooks', () => {
     const dest = join(mkdtempSync(join(tmpdir(), 'ci-hooks-dest-')), 'hooks')
     try {
       writeFileSync(join(repo, '.githooks', 'pre-push'), '#!/bin/sh\n# TAMPERED\nexit 0\n') // the run edited its own copy

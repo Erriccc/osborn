@@ -50,9 +50,10 @@ def ci_gate():
     and `gh pr ready <n>` only once that status is green on the PR's current head."""
     if tool == "push":
         here = git("rev-parse", "--abbrev-ref", "HEAD")
+        issue = run_issue(here)
         def own(b):
             b = b[len("refs/heads/"):] if b.startswith("refs/heads/") else b
-            return bool(b) and bool((own_auto_branch(b) and re.fullmatch(r"auto/\d+-[A-Za-z0-9._/-]+", b)) or b == AGENT_BRANCH)
+            return bool(b) and bool((issue and re.fullmatch(rf"auto/{issue}-[A-Za-z0-9._/-]+", b)) or b == AGENT_BRANCH)
         shape = f"`git push origin HEAD` or `git push origin HEAD:{AGENT_BRANCH or here}`, as its own command"
         refuse = (f"Refused in GitHub Actions: push only as {shape}. Any command that says push (or sets git config, HOME or "
                   "builds a git call with $, ` or \\ in its subcommand) counts as one: put such text in a file (`git commit -F <file>`, `--body-file`); "
@@ -121,6 +122,17 @@ if tool == "Bash" and re.search(r"\bOSBORN_AGENT_ISSUE\s*=", cmd):
     deny("Refused: OSBORN_AGENT_ISSUE is set only by issue-agent.yml (.githooks/pre-push trusts it).")
 AGENT_BRANCH = os.environ.get("OSBORN_AGENT_BRANCH", "")
 AGENT_ISSUE = os.environ.get("OSBORN_AGENT_ISSUE", "")
+def run_issue(here):
+    """The issue this run owns: the workflow's OSBORN_AGENT_ISSUE, else the number HEAD's own auto/<n>- carries.
+
+    The fallback is not a convenience. With the variable unset the push target would be "any auto/*", so a run on
+    auto/123-work could push to auto/999-other -- wider than the rule this replaced."""
+    if AGENT_ISSUE.isdigit():
+        return AGENT_ISSUE
+    m = re.match(r"auto/(\d+)-", here or "")
+    return m.group(1) if m else ""
+
+
 def own_auto_branch(h):
     """auto/<n>-* for THIS run's issue (issue-agent.yml's OSBORN_AGENT_ISSUE); any auto/* only while the workflow does not pass it yet."""
     return h.startswith(f"auto/{AGENT_ISSUE}-") if AGENT_ISSUE.isdigit() else h.startswith("auto/")
@@ -148,10 +160,12 @@ def ci_guard_files():
     elif tool == "Bash":
         if re.search(r"core\.hooksPath|--no-verify|GIT_CONFIG|GIT_DIR\s*=", cmd):
             deny("Refused in CI: do not change or skip git hooks (core.hooksPath, --no-verify, GIT_CONFIG*); they run from the default branch (#1033).")
-        if re.search(r"(^|[\s\"'=/])\.?/?(\.git|\.githooks|\.claude/(hooks|settings))(/|\b)", cmd) and re.search(WRITE_VERB, cmd) \
+        # The same set Edit/Write is held to (PROTECTED): .claude/agents holds the steward and reviewer prompts that
+        # gate this very PR, and .claude/hooks holds this gate and ci-hooks.sh.
+        if re.search(r"(^|[\s\"'=/])\.?/?(\.git|\.githooks|\.claude)(/|\b)", cmd) and re.search(WRITE_VERB, cmd) \
                 and not re.fullmatch(r"\.claude/hooks/record-review\.sh [\w-]+( \d+)?", cmd.strip()) and not reads_only(cmd):
             deny("Refused in CI: a command that writes under .git, .githooks or .claude/hooks (#1033). Read with the Read or Grep tool; change a guard only through the owner.")
-if CI:
+if CI_TEXT:
     ci_guard_files()
 if tool == "mcp__github__create_pull_request":
     ref, draft = str(inp.get("head") or "HEAD").split(":")[-1], inp.get("draft") is True

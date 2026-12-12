@@ -10,7 +10,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"${CLAUDE_PROJECT_DIR:-.}/scripts/ci-hooks.sh\""
+            "command": "sh \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/ci-hooks.sh\""
           }
         ]
       }
