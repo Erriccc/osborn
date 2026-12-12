@@ -4,6 +4,7 @@
  * Server-only.
  */
 import { sameBytes, verifyHubSignature } from '@/lib/standard-webhook'
+import { postWhatsApp } from '@/lib/phone'
 
 /** Meta signs the raw body with the app secret (`X-Hub-Signature-256`). */
 export const verifyMetaSignature = verifyHubSignature
@@ -56,12 +57,7 @@ export async function sendWhatsAppText(
   phoneNumberId: string, accessToken: string, toDigits: string, text: string,
   fetchImpl: typeof fetch = fetch,
 ): Promise<boolean> {
-  const r = await fetchImpl(`https://graph.facebook.com/v21.0/${encodeURIComponent(phoneNumberId)}/messages`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ messaging_product: 'whatsapp', to: toDigits, type: 'text', text: { body: text.slice(0, WHATSAPP_MAX_TEXT) } }),
-    signal: AbortSignal.timeout(15000),
-  })
+  const r = await postWhatsApp(phoneNumberId, accessToken, { messaging_product: 'whatsapp', to: toDigits, type: 'text', text: { body: text.slice(0, WHATSAPP_MAX_TEXT) } }, fetchImpl)
   return r.ok
 }
 

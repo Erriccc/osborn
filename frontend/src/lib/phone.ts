@@ -84,8 +84,8 @@ export function smsDelivery(payload: SendSmsHookPayload): { to: string; otp: str
   return { to, otp }
 }
 
-/** WhatsApp Cloud API message for an authentication template with a copy-code button. */
-export function whatsappAuthMessage(to: string, otp: string, template: string, language = 'en_US') {
+/** WhatsApp Cloud API message for a template whose body holds one text variable. */
+export function whatsappBodyTemplateMessage(to: string, text: string, template: string, language = 'en_US', extraComponents: object[] = []) {
   return {
     messaging_product: 'whatsapp',
     to,
@@ -93,18 +93,30 @@ export function whatsappAuthMessage(to: string, otp: string, template: string, l
     template: {
       name: template,
       language: { code: language },
-      components: [
-        { type: 'body', parameters: [{ type: 'text', text: otp }] },
-        { type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: otp }] },
-      ],
+      components: [{ type: 'body', parameters: [{ type: 'text', text }] }, ...extraComponents],
     },
   }
+}
+
+/** The same for an authentication template with a copy-code button. */
+export function whatsappAuthMessage(to: string, otp: string, template: string, language = 'en_US') {
+  return whatsappBodyTemplateMessage(to, otp, template, language, [{ type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: otp }] }])
 }
 
 /** Graph API version for the WhatsApp Cloud API (META_WA_GRAPH_VERSION, default v23.0). */
 export function graphVersion(raw: string | undefined = process.env.META_WA_GRAPH_VERSION): string {
   const v = String(raw ?? '').trim()
   return /^v[0-9]+\.[0-9]+$/.test(v) ? v : 'v23.0'
+}
+
+/** One POST to the WhatsApp Cloud API's messages endpoint: the one place the URL, version and headers are built. */
+export function postWhatsApp(phoneNumberId: string, token: string, payload: object, fetchImpl: typeof fetch = fetch, timeoutMs = 15000): Promise<Response> {
+  return fetchImpl(`https://graph.facebook.com/${graphVersion()}/${encodeURIComponent(phoneNumberId)}/messages`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(timeoutMs),
+  })
 }
 
 /** The message id Meta returns for an accepted send (`messages[0].id`), or null. */
