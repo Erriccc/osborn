@@ -15,7 +15,7 @@
 // posted is started the same way (--coordinator), re-checked by the same rules.
 import { fileURLToPath } from 'node:url'
 import { REPO } from '../frontend/src/lib/github-issue-mirror.js'
-import { isLocalMarker } from '../frontend/src/lib/owner-questions.js'
+import { isLocalMarker, newest as newestOf } from '../frontend/src/lib/owner-questions.js'
 import { refs, sweep, isBot, findLedger, groupComments, linkedIssue, gh, readConfig, skipSet, APP_BOT, liveAgentRuns, sameRepo } from './issue-sweep.js'
 
 const FANOUT_MARKER = '<!-- agent-fanout -->'
@@ -139,8 +139,7 @@ export function coordinatorList(body: string): number[] | null {
 export function coordinatorComment(comments: any[], runStartedAt: string): { numbers: number[] } | { reason: string } {
   const start = Date.parse(runStartedAt)
   if (!start) return { reason: "could not read this run's start time" }
-  const newest = comments.filter((c) => String(c.body ?? '').startsWith(COORDINATOR_MARKER))
-    .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at)).at(-1)
+  const newest = newestOf(comments, (c) => String(c.body ?? '').startsWith(COORDINATOR_MARKER))
   if (!newest) return { reason: 'no coordinator comment' }
   if (newest.user?.login !== COORDINATOR_BOT) return { reason: "the newest coordinator comment is not the loop App's" }
   if (!(Date.parse(newest.created_at) >= start)) return { reason: 'the newest coordinator comment is from an earlier run' }

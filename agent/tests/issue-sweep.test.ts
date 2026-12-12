@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { parseClaim } from '../src/claim.js'
 import { sweep, render, refs, ledger, renderLedger, refsOnly, notDone, findLedger, writeLedger, mergeOrder, isAgentPr, planNotes, writeNotes, ciState, signedOff, MERGE_MARKER, quote, groupComments, openQuestion, continueDecision, ciPending, ownerCommentsToHandle, LEDGER_MARKER, LEDGER_TITLE,
-  linkedByMergedPrs, proofPosted, PROOF_MARKER, isNotice, decidedByDocs, mergeNow, closeNow, overlappingPrs, relatedOf, relatedLine, epicOf } from '../../scripts/issue-sweep.js'
+  linkedByMergedPrs, proofPosted, PROOF_MARKER, isNotice, decidedByDocs, mergeNow, closeNow, overlappingPrs, relatedOf, relatedLine, epicOf, mergeItems, prLeftovers, agentRunLive } from '../../scripts/issue-sweep.js'
 
 const now = Date.parse('2026-11-24T00:00:00Z')
 const d = (n: number) => new Date(now - n * 864e5).toISOString()
@@ -164,6 +164,7 @@ const calls: any[] = []
 const send = (m: string, path: string, b: any) => { calls.push([m, path, b.title ?? null]); return { number: 99 } }
 assert.equal(writeLedger({ number: 7 }, 'b', send), 'Updated #7')
 assert.equal(writeLedger(undefined, 'b', send), 'Created #99')
+assert.equal(writeLedger({ number: 7, body: 'x\n\nRefreshed 2026-12-08T10:00Z by the backlog-ledger workflow (a)' }, 'x\n\nRefreshed 2026-12-08T10:05Z by the backlog-ledger workflow (a)', send), 'Unchanged #7', 'only the timestamp moved: no write')
 assert.deepEqual(calls.map((x) => [x[0], x[2]]), [['PATCH', null], ['POST', LEDGER_TITLE]])
 assert.match(calls[0][1], /\/issues\/7$/)
 
@@ -426,6 +427,51 @@ for (const item of ['wire the API', 'tests', 'agent-review did not run', 'checks
   const ov = overlappingPrs([pr(82, { head: { ref: 'auto/90-a', sha: 'a' } }), pr(83, { head: { ref: 'auto/90-b', sha: 'b' } }), pr(84, { title: 'Voice fallback speech provider switch' }), pr(85, { title: 'Voice fallback speech provider switch retry' }), pr(86, { title: 'Unrelated thing', head: { ref: 'auto/86-x', sha: 'c' } }), pr(87, { head: { ref: 'auto/90-c', sha: 'd', repo: { full_name: 'fork/x' } }, base: { ref: 'main', repo: { full_name: 'o/r' } } })])
   assert.deepEqual(ov, [[82, 83], [84, 85]], 'a fork is never grouped')
   assert.match(renderLedger({ waiting: [], leftovers: [], overlaps: ov }, [], 'https://github.com/o/r', new Date(now)), /## Overlapping PRs \(2\)\n- \[#82\].*\[#83\]/)
+}
+// Leftovers after merge: the issue's newest bot list, the owner's carried list, the merged PR's body and its last hand-off, as one list.
+{
+  const BOT = 'github-actions[bot]'
+  const merged = (number: number, body: string, o: any = {}) => ({ number, title: `Merged ${number}`, body, merged_at: d(2), ...o })
+  const left = (o: any) => ledger({ items: [issue(23, 'Has leftovers', 4)], ...o }).leftovers
+  assert.deepEqual(mergeItems(['Add `tests`', 'b'], ['add  tests', 'B', 'c']), ['Add `tests`', 'b', 'c'], 'case, spaces and backticks do not make an item new')
+  // PR body: unticked items under its Not done heading; a template comment is not one.
+  const body = 'Refs #23\n\n## Not done\n- [ ] wire the API\n- [x] shipped\n- [ ] Add `tests`\n<!-- - [ ] template -->\n\n## Tested\n- [ ] t'
+  assert.deepEqual(prLeftovers({ number: 30, body }), ['wire the API', 'Add `tests`'])
+  assert.deepEqual(left({ mergedPrs: [merged(30, body)], comments: { 23: [c(BOT, 'Not done:\n- [ ] add tests\n- [ ] docs', 1)] } }),
+    [{ number: 23, title: 'Has leftovers', prs: [30], items: ['add tests', 'docs', 'wire the API'], openPr: null }], 'PR body items join the issue list, repeats dropped')
+  // The PR's last hand-off comment, not an earlier one, agent-review's or the merge-order note.
+  const pc = { 30: [c(BOT, 'Not done:\n- [ ] early', 5), c(BOT, 'Hand-off\nNot done:\n- [ ] late item\n- [ ] docs', 3),
+    c(BOT, '<!-- agent-review -->\nNot done:\n- [ ] review noise', 2), c(BOT, `${MERGE_MARKER}\nStatus: not ready: open findings in Not done\n- [ ] merge noise`, 1)] }
+  assert.deepEqual(left({ mergedPrs: [merged(30, 'Refs #23')], comments: { ...pc, 23: [c(BOT, 'Not done:\n- [ ] docs', 1)] } })[0].items, ['docs', 'late item'])
+  // An old merged PR adds no items of its own, but its issue keeps the row for the issue's own unticked list.
+  assert.deepEqual(left({ mergedPrs: [merged(30, 'Refs #23\n## Not done\n- [ ] from body', { merged_at: d(20) })], comments: { 23: [c(BOT, 'Not done:\n- [ ] docs', 1)] }, orphanSince: d(14) }),
+    [{ number: 23, title: 'Has leftovers', prs: [30], items: ['docs'], openPr: null }], 'a PR merged before the window is not read, the issue still gets its row')
+  // A later merged PR replaces an earlier one's list: what the earlier one left is judged by the newest.
+  assert.deepEqual(left({ mergedPrs: [merged(30, 'Refs #23\n## Not done\n- [ ] early gap', { merged_at: d(3) }), merged(31, 'Refs #23', { merged_at: d(2) })], comments: { 23: [c(BOT, 'Not done:\n- [ ] docs', 1)] } })[0].items, ['docs'])
+  // The owner's carried list counts (and dedupes); a stranger's look-alike does not.
+  const carried = (who: string) => c(who, '## Not done (carried from merged PR #30)\n- [ ] carried item\n- [ ] DOCS', 1)
+  assert.deepEqual(left({ mergedPrs: [merged(30, 'Refs #23')], comments: { 23: [c(BOT, 'Not done:\n- [ ] docs', 2), carried('Erriccc')] } })[0].items, ['docs', 'carried item'])
+  assert.deepEqual(left({ mergedPrs: [merged(30, 'Refs #23')], comments: { 23: [carried('stranger')] } }), [])
+  // A merged PR with no linked issue gets its own row, by PR number, only with unticked items and inside the window.
+  const solo = ledger({ items: [], mergedPrs: [merged(77, '## Not done\n- [ ] orphan item'), merged(78, '## Not done\n- [x] all done'), merged(79, 'Fixes #5\n## Not done\n- [ ] linked'), merged(80, '## Not done\n- [ ] old', { merged_at: d(30) })], comments: { 77: [c(BOT, 'Not done:\n- [ ] from hand-off', 1)] }, orphanSince: d(14) }).leftovers
+  assert.deepEqual(solo, [{ number: 77, title: 'Merged 77', prs: [77], items: ['orphan item', 'from hand-off'], openPr: null, pr: true }], 'nothing unticked, a linked PR and one merged before the window get no row')
+  const soloMd = renderLedger({ waiting: [], leftovers: solo }, [], 'https://github.com/o/r', new Date(now))
+  assert.match(soloMd, /### \[#77\]\(https:\/\/github\.com\/o\/r\/pull\/77\) Merged 77\n\*\*merged with no linked issue\*\*: open an issue for what is left\.\n- \[ \] orphan item/)
+  assert.doesNotMatch(soloMd, /comment `\/agent` on the issue/, 'no /agent line for a PR row')
+}
+// A merge-main run is followed by CI like a CI fix run; one that pushed nothing stops with a question.
+assert.equal(continueDecision({ ...base, trigger: 'merge-main' }).action, 'skip', 'a merge-main run that pushed: CI starts the next run')
+assert.deepEqual(continueDecision({ ...base, trigger: 'merge-main', moved: true, ciGreen: true }), { action: 'wrapup' })
+assert.deepEqual(continueDecision({ ...base, trigger: 'merge-main', moved: false }), { action: 'stop', reason: 'the merge-main run pushed no new commit' })
+// A live issue-agent run on the PR: any dispatched kind, a merge-main run included, its issue's start, a comment run, a fresh owner /agent.
+{
+  const live = (o: any) => agentRunLive({ pr: 40, issue: 12, now, ...o })
+  for (const t of ['Merge main pr-40 ' + 'a'.repeat(40), 'CI retry pr-40 try 1', 'Continue pr-40 try 2', 'Rework pr-40 try 1', 'Wrap-up pr-40 x', 'Start issue-12'])
+    assert.equal(live({ liveTitles: [t] }), true, t)
+  assert.equal(live({ liveTitles: ['Merge main pr-400 x', 'Start issue-120'] }), false, 'other PRs')
+  assert.equal(live({ liveEventTitles: ['The issue'], targetTitles: ['The PR', 'The issue'] }), true)
+  assert.equal(live({ comments: [{ user: { login: 'Erriccc' }, body: '/agent go', created_at: new Date(now - 10 * 60e3).toISOString() }] }), true)
+  assert.equal(live({}), false)
 }
 // Related (#783): issues, epic, sibling PRs on the epic, open PRs changing the same files; derived, nothing stored.
 {

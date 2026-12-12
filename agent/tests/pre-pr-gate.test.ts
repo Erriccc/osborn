@@ -238,14 +238,12 @@ try {
     assert.match(prompt, /never run `gh pr checks --watch`/)
     assert.doesNotMatch(prompt.replace('never run `gh pr checks --watch`', '').replace('(no `--watch`)', ''), /--watch/)
     assert.doesNotMatch(readFileSync(join(ROOT, '.claude', 'hooks', 'pre-pr-gate.py'), 'utf8'), /--watch/)
-    // The proposal is what `/apply-workflows` makes live, so it is the shape to hold; until then the live file is.
-    const proposed = existsSync(join(ROOT, '.github', 'workflow-proposals', 'agent-review.yml'))
-    const review = parseYaml(readFileSync(join(ROOT, '.github', proposed ? 'workflow-proposals' : 'workflows', 'agent-review.yml'), 'utf8'))
+    const review = parseYaml(readFileSync(join(ROOT, '.github', 'workflows', 'agent-review.yml'), 'utf8'))
     assert.deepEqual(Object.keys(review.on).sort(), ['pull_request', 'workflow_dispatch'], 'pull_request_target is blocked on public repos by default')
     assert.deepEqual(review.permissions, {})
     const job = review.jobs.review
     // The settled pass (#1010) reads the linked issue's comments, so the proposal also needs issues: read.
-    assert.deepEqual(job.permissions, proposed ? { contents: 'read', 'pull-requests': 'read', issues: 'read' } : { contents: 'read', 'pull-requests': 'read' })
+    assert.deepEqual(job.permissions, { contents: 'read', 'pull-requests': 'read', issues: 'read' })
     assert.equal(job.steps[0].with.ref, '${{ github.event.repository.default_branch }}', 'agents and prompt come from main')
     const args = job.steps.find((s: any) => s.id === 'claude').with.claude_args
     assert.match(args, /--disallowedTools "Write" "Edit"/)
@@ -256,13 +254,12 @@ try {
     for (const [name, j] of Object.entries<any>(review.jobs))
       if (name !== 'review') assert.ok(!JSON.stringify(j).includes('create-github-app-token'), `${name}: no App token`)
     // Job outputs and step env are printed in the public run log: finding text never travels through them.
-    assert.deepEqual(Object.keys(job.outputs), proposed ? ['filed', 'ghsa'] : ['filed'])
+    assert.deepEqual(Object.keys(job.outputs), ['filed', 'ghsa'])
   })
   t('agent-review fails only on BLOCKER, untagged or security findings; notes and settled items start no fix run (#1010)', () => {
     // The decisions live in scripts/agent-review.py; the workflow (or its proposal, until the owner applies it) calls it.
     const script = join(ROOT, 'scripts', 'agent-review.py')
-    const wfDir = existsSync(join(ROOT, '.github', 'workflow-proposals', 'agent-review.yml')) ? 'workflow-proposals' : 'workflows'
-    const review = parseYaml(readFileSync(join(ROOT, '.github', wfDir, 'agent-review.yml'), 'utf8'))
+    const review = parseYaml(readFileSync(join(ROOT, '.github', 'workflows', 'agent-review.yml'), 'utf8'))
     const prompt = review.jobs.review.steps.find((s: any) => s.id === 'claude').with.prompt
     assert.match(prompt, /starts with its tag.*\[BLOCKER\]/)
     assert.match(prompt, /steps\.settled\.outputs\.list/, 'every pass is told the settled items')

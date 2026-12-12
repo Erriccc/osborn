@@ -1,7 +1,12 @@
 // The merge loop (#999): the owner merges every PR; the sweep gets each one to the point where merging is safe, in order.
-// Pure planners over facts the sweep already reads (check runs, commit statuses, mergeable state); no comment parsing, no labels.
-import { jsonMarker, readJsonMarker } from './gh-batch.js'
+// Pure planners over facts the sweep already reads (mergeable state, changed files, live runs); no comment parsing, no labels.
+// Marking a PR ready is the sweep's, in its five-minute pass (owner decision, 2026-12-08): a PR that goes green
+// should not wait on the wrap-up run to leave draft.
+import { jsonMarker, readJsonMarker, type PrFile } from './gh-batch.js'
 import { CLAIMED_STATUSES } from '../frontend/src/lib/work-queue.js'
+
+/** Place of PR `n` in a merge order (PR numbers); one not in it goes last, by number. */
+const rank = (order: number[]) => (n: number) => { const i = order.indexOf(n); return i < 0 ? 1e9 + n : i }
 
 /** Newest check run per name, then commit statuses (same rule as issue-sweep's checkStates, this file does not import issue-sweep). */
 const PASS = new Set(['success', 'neutral', 'skipped'])
@@ -26,46 +31,58 @@ export const planReady = (prs: ReadyFacts[], mainRef = 'main') =>
   prs.filter((p) => p.agent && p.sameRepo && p.draft && p.baseRef === mainRef && p.conflict === false && p.behindBy === 0 && fullyGreen(p.checkRuns, p.statuses))
     .sort((a, b) => a.number - b.number).map((p) => ({ pr: p.number, sha: p.headSha }))
 
-// ---- Merge main after a merge: one dispatch per PR per window, one PR at a time, in merge order. ----
-/** A window is one main head: it changes with every merge. `sent` is the window each PR was last dispatched in. */
-export type MergeMainMarker = { main: string; sent: Record<string, string>; renumbered: Record<string, string> }
+// ---- Merge main into a conflicting agent PR: one dispatch per PR head, one PR at a time, in merge order. ----
+/** `sent` and `renumbered`: the PR head each PR was last dispatched at, or left to a person at (a human-touched PR is recorded too, so it is not re-read every pass); a new head may be sent again. */
+export type MergeMainMarker = { sent: Record<string, string>; renumbered: Record<string, string> }
 export const readMergeMainMarker = (body: unknown): MergeMainMarker => {
   const o = readJsonMarker('merge-main', body)
   const clean = (m: any) => Object.fromEntries(Object.entries(m && typeof m === 'object' ? m : {}).filter(([k, v]) => /^\d+$/.test(k) && /^[0-9a-f]{40}$/.test(String(v))))
-  return { main: /^[0-9a-f]{40}$/.test(String(o?.main)) ? o.main : '', sent: clean(o?.sent) as Record<string, string>, renumbered: clean(o?.renumbered) as Record<string, string> }
+  // An older marker kept main's shas under sent (it has a main key): they are not PR heads, so drop them.
+  return { sent: (o && 'main' in o ? {} : clean(o?.sent)) as Record<string, string>, renumbered: clean(o?.renumbered) as Record<string, string> }
 }
 export const mergeMainMarker = (m: MergeMainMarker) => jsonMarker('merge-main', m)
 
-export type ConflictFacts = { number: number; agent: boolean; headSha: string; conflict: boolean | null; busy: boolean }
+/** `live`: an issue-agent run for it is queued or running; `human`: a person pushed or triggered a run on it, so the loop leaves it alone. */
+export type ConflictFacts = { number: number; agent: boolean; headSha: string; conflict: boolean | null; live: boolean; human: boolean; unread?: boolean }
+
 /**
- * `order` is the ledger's merge order (PR numbers). A conflicting agent PR (mergeable false) gets exactly one merge-main
- * dispatch per window. One PR at a time: while a PR dispatched in this window still conflicts, nobody else is sent, so the
- * runs follow the merge order instead of fighting it. A PR with a live run, or one already in `skip` (the stale pass acts on it), is left.
+ * `order` is the ledger's merge order (PR numbers). A conflicting agent PR (mergeable false) gets one merge-main dispatch
+ * per head: the same head is never sent twice, a push (still conflicting) may be sent once more. One PR per pass, the first
+ * in merge order; none while a PR sent at its current head still has a run in flight, so the runs follow the order. A PR
+ * with a live run or one in `skip` (another action this pass) is left. act=false keeps the marker.
  */
-export function planMergeMain({ prs, order, mainSha, marker, skip = new Set<number>(), act = true }: { prs: ConflictFacts[]; order: number[]; mainSha: string; marker: MergeMainMarker; skip?: Set<number>; act?: boolean }) {
-  const next: MergeMainMarker = { main: mainSha, sent: marker.main === mainSha ? { ...marker.sent } : {}, renumbered: { ...marker.renumbered } }
-  const rank = (n: number) => { const i = order.indexOf(n); return i < 0 ? 1e9 + n : i }
-  const conflicting = prs.filter((p) => p.agent && p.conflict === true).sort((a, b) => rank(a.number) - rank(b.number))
-  const inFlight = conflicting.some((p) => next.sent[p.number] === mainSha)
-  const target = !act || inFlight || !mainSha ? undefined : conflicting.find((p) => !p.busy && !skip.has(p.number) && next.sent[p.number] !== mainSha)
-  if (!target) return { actions: [] as { action: 'merge-main'; pr: number; sha: string; attempt: number }[], marker: next }
-  next.sent[target.number] = mainSha
+export function planMergeMain({ prs, order, marker, skip = new Set<number>(), act = true }: { prs: ConflictFacts[]; order: number[]; marker: MergeMainMarker; skip?: Set<number>; act?: boolean }) {
+  const none = [] as { action: 'merge-main'; pr: number; sha: string; attempt: number }[]
+  if (!act) return { actions: none, marker }
+  const open = new Set(prs.map((p) => String(p.number)))
+  const next: MergeMainMarker = { sent: Object.fromEntries(Object.entries(marker.sent).filter(([k]) => open.has(k))), renumbered: Object.fromEntries(Object.entries(marker.renumbered).filter(([k]) => open.has(k))) }
+  const r = rank(order)
+  const conflicting = prs.filter((p) => p.agent && p.conflict === true).sort((a, b) => r(a.number) - r(b.number))
+  const held = conflicting.some((p) => next.sent[p.number] === p.headSha && p.live)
+  for (const p of conflicting) if (p.human && !p.live && p.headSha && !p.unread) next.sent[p.number] = p.headSha
+  const target = held ? undefined : conflicting.find((p) => !p.live && !p.human && !p.unread && !skip.has(p.number) && next.sent[p.number] !== p.headSha)
+  if (!target) return { actions: none, marker: next }
+  next.sent[target.number] = target.headSha
   return { actions: [{ action: 'merge-main' as const, pr: target.number, sha: target.headSha, attempt: 1 }], marker: next }
 }
 
 // ---- Migration numbers ----
 export const MIGRATION_DIR = 'frontend/supabase/migrations/'
 const migrationNumber = (path: string) => { const m = new RegExp(`^${MIGRATION_DIR.replace(/\//g, '\\/')}(\\d+)_[^/]+\\.sql$`).exec(path); return m ? +m[1] : null }
+/** The migrations a PR adds: added files, and renamed ones whose number changed (a rename with no known old path is left out). */
+export const addedMigrations = (files: PrFile[]): string[] => files.filter((f) => migrationNumber(f.path) != null && (f.status === 'added'
+  || (f.status === 'renamed' && !!f.previous && migrationNumber(f.previous) !== migrationNumber(f.path)))).map((f) => f.path)
 /**
- * `files`: the paths each open PR adds; `mainNumbers`: the migration numbers on main; `order`: merge order. A PR that adds a
- * migration whose number is on main, or taken by an earlier PR in the order, is flagged with the next free number above all of them.
+ * `files`: the migrations each open PR adds (addedMigrations); `mainNumbers`: the migration numbers on main; `order`: merge
+ * order. A PR that adds a migration whose number is on main, or taken by an earlier PR in the order, is flagged with the next
+ * free number above all of them. Every open PR counts toward the taken numbers; only agent PRs are renumbered (planRenumber).
  */
 export function migrationClashes({ files, mainNumbers, order }: { files: Record<number, string[]>; mainNumbers: number[]; order: number[] }) {
   const taken = new Set(mainNumbers)
   let top = Math.max(0, ...mainNumbers)
   const out: { pr: number; number: number; renumberTo: number }[] = []
-  const ranked = Object.keys(files).map(Number).sort((a, b) => { const r = (n: number) => { const i = order.indexOf(n); return i < 0 ? 1e9 + n : i }; return r(a) - r(b) })
-  for (const pr of ranked) {
+  const r = rank(order)
+  for (const pr of Object.keys(files).map(Number).sort((a, b) => r(a) - r(b))) {
     for (const n of [...new Set(files[pr].map(migrationNumber).filter((x): x is number => x != null))].sort((a, b) => a - b)) {
       if (taken.has(n)) { top += 1; out.push({ pr, number: n, renumberTo: top }); taken.add(top) }
       else { taken.add(n); top = Math.max(top, n) }
@@ -73,25 +90,28 @@ export function migrationClashes({ files, mainNumbers, order }: { files: Record<
   }
   return out
 }
-/** One renumber dispatch per PR head: a PR already dispatched at this head is left until it pushes. */
-export function planRenumber({ clashes, heads, marker }: { clashes: { pr: number; number: number; renumberTo: number }[]; heads: Record<number, string>; marker: MergeMainMarker }) {
+/** One renumber dispatch per pass, for the first clashing PR in merge order, and one per agent PR head: a PR already dispatched at this head, one with a live run, or one in `skip` (another action this pass) is left. */
+export function planRenumber({ clashes, prs, marker, skip = new Set<number>() }: { clashes: { pr: number; number: number; renumberTo: number }[]; prs: { number: number; agent: boolean; headSha: string; live: boolean; human: boolean; unread?: boolean }[]; marker: MergeMainMarker; skip?: Set<number> }) {
   const next = { ...marker, renumbered: { ...marker.renumbered } }
+  const by = new Map(prs.map((p) => [p.number, p]))
   const actions: { action: 'renumber'; pr: number; sha: string; attempt: number }[] = []
   for (const c of clashes) {
-    const sha = heads[c.pr]
-    if (!sha || next.renumbered[c.pr] === sha || actions.some((a) => a.pr === c.pr)) continue
-    next.renumbered[c.pr] = sha
-    actions.push({ action: 'renumber', pr: c.pr, sha, attempt: c.renumberTo })
+    if (actions.length) break
+    const p = by.get(c.pr)
+    if (p?.agent && p.headSha && !p.unread && p.human && !p.live) next.renumbered[c.pr] = p.headSha
+    if (!p?.agent || !p.headSha || p.unread || p.live || p.human || skip.has(c.pr) || next.renumbered[c.pr] === p.headSha) continue
+    next.renumbered[c.pr] = p.headSha
+    actions.push({ action: 'renumber', pr: c.pr, sha: p.headSha, attempt: c.renumberTo })
   }
   return { actions, marker: next }
 }
 
 // ---- Ordering: a PR that shares a file with an older open PR merges after it. ----
-/** Files nearly every PR touches: sharing them says nothing. */
-export const NOISE = /(^|\/)(package-lock\.json|package\.json|CHANGELOG\.md)$/
+/** Files nearly every PR touches (lockfiles, changelog, CLAUDE.md, README, docs): sharing one orders nothing. */
+export const NOISE = /(^|\/)(package-lock\.json|package\.json|CHANGELOG\.md|CLAUDE\.md|README\.md)$|^docs\//
 /** Paths both lists change, ignoring the files every PR touches. */
 export const sharedFiles = (a: string[], b: string[]): string[] => { const mine = new Set(b.filter((f) => !NOISE.test(f))); return a.filter((f) => !NOISE.test(f) && mine.has(f)) }
-/** `after[n]`: open PRs that should merge before n because they touch the same file (older first) or an earlier migration number. */
+/** `after[n]`: open PRs created before n that touch one of the same files (noise aside); they merge first. */
 export function orderAfter(files: Record<number, string[]>, created: Record<number, string>): Record<number, number[]> {
   const older = (a: number, b: number) => Date.parse(created[a]) - Date.parse(created[b]) || a - b
   const out: Record<number, number[]> = {}

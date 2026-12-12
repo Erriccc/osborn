@@ -306,13 +306,13 @@ await t('a release re-runs the queued run its take cancelled, once, also from re
 
 await t('issue-agent workflow: an owner /agent comment skips the "taken locally" check', async () => {
   const { readFileSync } = await import('node:fs')
-  const yml = readFileSync(new URL('../../.github/workflow-proposals/issue-agent.yml', import.meta.url), 'utf8')
+  const yml = readFileSync(new URL('../../.github/workflows/issue-agent.yml', import.meta.url), 'utf8')
   assert.match(yml, /if \[ "\$EVENT" != issue_comment \] && \[ "\$ACTION" != labeled \] && taken_locally "\$NUM"; then/)
 })
 
 await t('issue-agent workflow: a coordinator dispatch start (attempt 2) checks the marker of each issue it covers, before it returns', async () => {
   const { readFileSync } = await import('node:fs')
-  const yml = readFileSync(new URL('../../.github/workflow-proposals/issue-agent.yml', import.meta.url), 'utf8')
+  const yml = readFileSync(new URL('../../.github/workflows/issue-agent.yml', import.meta.url), 'utf8')
   const fn = yml.indexOf('taken_locally() {')
   const start = yml.indexOf('"$MODE" = start ]; then')
   const check = yml.indexOf('&& taken_locally "$n"; then')
@@ -324,7 +324,7 @@ await t('issue-agent workflow: a coordinator dispatch start (attempt 2) checks t
 
 await t('issue-agent workflow: the agent:go label trigger (#668)', async () => {
   const { readFileSync } = await import('node:fs')
-  const yml = readFileSync(new URL('../../.github/workflow-proposals/issue-agent.yml', import.meta.url), 'utf8')
+  const yml = readFileSync(new URL('../../.github/workflows/issue-agent.yml', import.meta.url), 'utf8')
   assert.match(yml, /issues:\n\s+types: \[opened, labeled\]/)
   assert.match(yml, /github\.event\.action == 'labeled' &&\s+github\.event\.label\.name == 'agent:go'/)
   assert.match(yml, /github\.event\.sender\.login == 'Erriccc'/)

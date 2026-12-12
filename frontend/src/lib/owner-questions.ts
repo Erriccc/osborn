@@ -18,13 +18,16 @@ export const isLocalMarker = (c: { body?: string } | null | undefined) => String
  * repo no person matches and only the App's markers count: it fails safe (a marker is ignored, never wrongly honoured).
  */
 export function takenByLiveCall(comments: CommentLike[], owner: string, nowMs: number, maxAgeMs = 6 * 3600_000): boolean {
-  const last = comments.filter((c) => (c.user?.login === owner || c.user?.login === APP_BOT) && isLocalMarker(c))
-    .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at)).pop()
+  const last = newest(comments, (c) => (c.user?.login === owner || c.user?.login === APP_BOT) && isLocalMarker(c))
   return !!last && String(last.body).trimStart().startsWith(`${LOCAL_MARKER}taken`) && nowMs - Date.parse(last.created_at) < maxAgeMs
 }
 
 /** A comment as the REST API shapes it: {user:{login}, body, created_at, updated_at?}. */
 export interface CommentLike { user?: { login?: string }; body?: string; created_at: string; updated_at?: string }
+
+/** The newest comment (by created_at) that passes `pred`. */
+export const newest = <T extends CommentLike>(cs: T[] = [], pred: (c: T) => boolean): T | undefined =>
+  [...cs].filter(pred).sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at)).pop()
 
 /** When the agent's question comment was asked: its last edit. */
 export const askedAt = (c: CommentLike) => Date.parse(c.updated_at ?? c.created_at)
