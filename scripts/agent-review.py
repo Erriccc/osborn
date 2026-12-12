@@ -243,7 +243,7 @@ def decide(v, settled, filed="", short="", url="", now=None, ghsa=""):
         # agent would read is empty, so the run would be spent re-reading a report it cannot see.
         return held("failure", f"{len(blocking)} finding(s)", bool(blocking) or not private, text)
     # NIT is a note in the comment but not counted: pre-pr-reviewer.md says NIT items are not findings. The description text
-    # "non-blocking finding(s)" is matched by .claude/hooks/pre-pr-gate.py (refuses `gh pr ready`) and scripts/merge-loop.ts (fullyGreen).
+    # "non-blocking finding(s)" is matched by .claude/hooks/pre-pr-gate.py (refuses `gh pr ready`) and scripts/merge-loop.ts.
     n = len([f for f in notes if tag(f) != "NIT"]) + len(questions)
     return held("success", f"{n} non-blocking finding(s)" if n else "steward and pre-PR review passed", False, text)
 
