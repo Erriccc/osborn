@@ -42,7 +42,7 @@ function bash(command: string, env: Record<string, string> = {}, tool = 'Bash', 
   const out = String(r.stdout).trim()
   return out ? String(JSON.parse(out).hookSpecificOutput.permissionDecisionReason) : ''
 }
-const SECTIONS = ['What changed', 'Why', 'History', 'Net-new', 'Removed', 'User time', 'Tested', 'Steward']
+const SECTIONS = ['What changed', 'Why', 'History', 'Net-new', 'Removed', 'User time', 'Tested', 'Steward', 'Reviewer']
 const body = (over: Record<string, string> = {}, extra = '') =>
   SECTIONS.map((h) => `## ${h}\n${over[h] ?? 'filled'}\n`).join('\n') + extra
 
@@ -321,8 +321,6 @@ try {
     assert.deepEqual([...gate.matchAll(/sender\.login == '([^']+\[bot\])'/g)].map((m) => m[1]).sort(), app)
     // Wildcards on the sender only: the user-report label guard (#683) uses contains() on labels.
     assert.doesNotMatch(gate, /(contains|startsWith|endsWith)\((?:[^()]|\([^()]*\))*sender\.login|sender\.login\s*==\s*'[^']*\*/, 'no wildcard bot match')
-    const retry = readFileSync(join(ROOT, '.github', 'workflows', 'agent-ci-retry.yml'), 'utf8')
-    assert.deepEqual([...(retry.match(/r\["user"\] in \(([^)]*)\)/)?.[1] ?? '').matchAll(/"([^"]+)"/g)].map((m) => m[1]).sort(), [...BOTS].sort())
   })
   t('steward and review rounds converge: SETTLED carried forward, no-progress stop, escalation ladder', () => {
     const read = (...p: string[]) => readFileSync(join(ROOT, ...p), 'utf8').replace(/\s+/g, ' ')

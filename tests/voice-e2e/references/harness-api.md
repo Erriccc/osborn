@@ -18,6 +18,7 @@
 | `GET /events` | SSE: live navigation/task/tab/journey/transcript/agent_output/lifecycle events (25-event replay on connect; `engine_stopping` announces sleep) |
 | `POST /act {instruction, clipSeconds?, settleMs?, vision?}` | natural-language action → returns clip + screenshot + devtools + tab; arms the ears on the tab so `/clip?n=N&audio=1` can carry its sound; a tab the action opens becomes your tab (`effect.openedTab`) |
 | `POST /input {type: key\|type\|click\|scroll, key?, text?, x?, y?, dy?}` | raw input on your tab: a real key press (`Enter` submits a form; `/act` fills fields but does not reliably press keys), keystrokes into the focused field, a click at frame fractions, a wheel scroll |
+| `POST /signin {}` | email-code sign-in of your tab: opens `/login`, enters the test account address (`OSBORN_TEST_EMAIL`), requests the code, reads it from the test inbox (`OSBORN_TEST_INBOX_CLIENT_ID`, `_CLIENT_SECRET`, `_REFRESH_TOKEN`: Gmail read-only; optional `OSBORN_TEST_INBOX_QUERY`) and types it. Returns `{ok, url}` (`alreadySignedIn: true` when `/login` redirects); the address and code are never returned or logged. 501 `not_configured`, 504 `no_code` |
 | `POST /say {text, ...}` | speak into the mic; returns a screenshot, `heard` (agent's spoken reply, transcribed) and a `clipUrl` that waits until the clip is encoded (`clipPending: true`; pass `waitClip: true` to get the clip in the reply) |
 | `POST /hear {lastMs}` | transcript of recent agent audio |
 | `POST /eval {expression}` | run JS in the page (the website console, programmatic); recorded as a journey step |
@@ -43,6 +44,7 @@
 - `OSBORN_RECOVER_JOURNEY` (default on; `=0` disables) — persist the active journey to `journey-state.json` in the results dir and ADOPT it on the next boot, so a mid-journey process restart (#120) keeps the journey instead of nulling it. `OSBORN_SAY_RETRIES` (default 2) — bounded in-process retries of a TRANSIENT (non-mic) speak failure at the Say step. (Caller-side: `drive.sh say` re-attaches once on an empty/gateway 502 — the restart signature — after polling `/status` for the engine to wake; `BSR_SAY_REATTACH=0` disables.)
 - `OSBORN_WEBHOOK_URL`/`OSBORN_WEBHOOK_TOKEN` — push events to any receiver.
 - `OSBORN_TEST_EMAIL/PASSWORD` + `OSBORN_SUPABASE_URL/ANON` — mint an auth profile at boot from secrets (cloud auth without baking cookies into images).
+- `OSBORN_TEST_INBOX_CLIENT_ID/_CLIENT_SECRET/_REFRESH_TOKEN` (+ optional `OSBORN_TEST_INBOX_QUERY`, default `newer_than:10m`) — Gmail read-only access to the test inbox so `POST /signin` can read the email code.
 - `OSBORN_DEVTOOLS=1` — DevTools panel on camera. `OSBORN_DISPLAY_SIZE` — virtual display size.
 
 ## Self-hosting the cloud engine (Fly)

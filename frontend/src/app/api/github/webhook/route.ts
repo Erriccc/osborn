@@ -27,9 +27,11 @@ import { createRateLimiter } from '@/lib/demo-rate-limit'
 // shared between replicas, so a redelivery then can start a second run; the workflow's concurrency group limits it.
 const seen = createRateLimiter({ limit: 1, windowMs: Infinity, maxKeys: 1000 })
 
-async function nudge(repo: string): Promise<void> {
+/** Machines that accepted the ping; logged, since the 200 goes out first. */
+async function nudge(repo: string): Promise<number> {
   const admin = serviceClient()
-  if (!admin) return
+  if (!admin) return 0
+  let nudged = 0
   const { data } = await admin.from('instances').select('user_id, sandbox_id, sync_token').not('sandbox_id', 'is', null).not('sync_token', 'is', null).limit(500)
   await Promise.all(((data ?? []) as InstanceRow[]).map(async (row) => {
     try {
@@ -37,9 +39,19 @@ async function nudge(repo: string): Promise<void> {
       if ((await checkSandboxClaim(null, row.sandbox_id, row.user_id)) !== 'mine') return
       const sb = await lookupSandbox(row.user_id, row.sandbox_id)
       if (!sb?.previewUrl || sb.status !== 'running') return
-      await agentFetch(sb.previewUrl, row.sync_token, { path: '/founder-nudge', method: 'POST', body: JSON.stringify({ repo }) }, 5000)
+      const res = await agentFetch(sb.previewUrl, row.sync_token, { path: '/founder-nudge', method: 'POST', body: JSON.stringify({ repo }) }, 5000)
+      if (res.body?.nudged === true) nudged++
     } catch (e) { console.warn(`[github-webhook] nudge failed: ${(e as Error).message}`) }
   }))
+  return nudged
+}
+
+/** A browser visit is the likeliest manual check: say what this URL is instead of a blank 405. */
+export function GET() {
+  return new NextResponse('GitHub App webhook for Osborn. It accepts only signed POST deliveries from GitHub; see the app\'s Advanced tab on GitHub for recent deliveries.\n', {
+    status: 405,
+    headers: { Allow: 'POST', 'Content-Type': 'text/plain; charset=utf-8' },
+  })
 }
 
 export async function POST(request: Request) {
@@ -51,23 +63,31 @@ export async function POST(request: Request) {
   try { payload = JSON.parse(body) } catch { return NextResponse.json({ error: 'invalid payload' }, { status: 400 }) }
   const event = request.headers.get('x-github-event') ?? ''
   const repo = pingRepo(event, payload)
-  // GitHub wants a fast 200: nudge in the background.
-  if (repo && !nudgeLimiter.limited(repo.toLowerCase())) {
-    void nudge(repo).catch((e) => console.error(`[github-webhook] ${(e as Error).message}`))
+  // GitHub wants a fast 200: nudge in the background. `outcome` names what happened (metadata only), so GitHub's
+  // delivery view tells "ignored" and "rate_limited" from a real nudge.
+  let outcome: 'ignored' | 'rate_limited' | 'nudging' = 'ignored'
+  if (repo && nudgeLimiter.limited(repo.toLowerCase())) outcome = 'rate_limited'
+  else if (repo) {
+    outcome = 'nudging'
+    void nudge(repo)
+      .then((n) => console.log(`[github-webhook] ${repo}: ${n} machine(s) nudged`))
+      .catch((e) => console.error(`[github-webhook] ${(e as Error).message}`))
   }
-  if (event === 'ping') return NextResponse.json({ ok: true })
+  if (event === 'ping') return NextResponse.json({ ok: true, outcome })
   const owners = (process.env.OSBORN_AGENT_OWNERS || 'Erriccc').split(',').map((s) => s.trim()).filter(Boolean)
   const decision = decideDispatch(event, payload as Record<string, unknown>, owners)
-  if (!decision.run) return NextResponse.json({ ok: true, skipped: decision.reason })
-  // Recorded before the dispatch (no await between check and record), released if it fails.
-  const delivery = request.headers.get('x-github-delivery')
-  if (delivery && seen.limited(delivery)) return NextResponse.json({ ok: true, skipped: 'duplicate delivery' })
+  if (!decision.run) return NextResponse.json({ ok: true, outcome, skipped: decision.reason })
+  // Credentials first: a 503 here must not spend the delivery id, or the redelivery after the App is configured
+  // would be dropped as a duplicate (GHSA-x3jv-hqfr-c682).
   const creds = appCredentials()
   if (!creds) return NextResponse.json({ error: 'app not configured' }, { status: 503 })
+  // Recorded before the dispatch (no await between check and record), released if it fails.
+  const delivery = request.headers.get('x-github-delivery')
+  if (delivery && seen.limited(delivery)) return NextResponse.json({ ok: true, outcome, skipped: 'duplicate delivery' })
   const r = await dispatchToCentral(decision, creds).catch((e) => ({ ok: false, status: 0, error: String(e?.name || e) }))
   if (!r.ok) {
     console.warn(`[github-webhook] dispatch failed: HTTP ${r.status}`)
     if (delivery) seen.release(delivery)
   }
-  return NextResponse.json({ ok: r.ok }, { status: r.ok ? 200 : 502 })
+  return NextResponse.json({ ok: r.ok, outcome }, { status: r.ok ? 200 : 502 })
 }
