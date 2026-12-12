@@ -18,7 +18,8 @@ import { askAgentForReply, sendWhatsAppText, textMessages, verifyChallenge, veri
  * The agent answers each text with one read-only turn (POST /text-turn) and the
  * reply goes back in the same chat, inside Meta's 24-hour window the text opened.
  * Caller ID is not proof of who types, so that turn cannot edit or run anything.
- * Not built yet: approved templates for messages outside the window, links for long results.
+ * Messages the agent starts (outside the window, as the approved template) go through /api/whatsapp/send.
+ * Not built yet: links for long results.
  */
 
 export async function GET(request: Request) {

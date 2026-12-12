@@ -11,8 +11,8 @@ const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
 const SOURCES = new Set<string>(FOLLOW_UP_SOURCES)
 const ORIGINS = new Set<string>(FOLLOW_UP_ORIGINS)
 
-/** `owner/repo` with GitHub's name characters only. */
-export const validRepo = (repo: string): boolean => REPO_RE.test(repo)
+/** `owner/repo` with GitHub's name characters only, and no `..` (as the agent's `isRepoSlug`). */
+export const validRepo = (repo: string): boolean => REPO_RE.test(repo) && !repo.includes('..')
 
 /** Items a single account may send to GitHub per rolling 24h. */
 export const DAILY_ITEM_CAP = 30

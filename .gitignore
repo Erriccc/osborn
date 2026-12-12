@@ -70,3 +70,4 @@ scratch/
 **/.claude/settings.local.json
 /tests/voice-e2e/scripts/
 /tests/voice-e2e/specs/
+__pycache__/

@@ -48,7 +48,7 @@ export type MirrorResult =
 
 // Default to this repo; overridable so forks/staging can retarget without code edits.
 export const REPO = (process.env.GITHUB_REPO || 'Erriccc/osborn').trim()
-const USER_REPORT_LABEL = 'user-report'
+export const USER_REPORT_LABEL = 'user-report'
 const USER_REPORT_SPEC = { color: '0e8a16', description: 'Filed by a user via the in-app report form' }
 
 // GITHUB_TOKEN when set, else a GitHub App installation token (#949).
