@@ -1173,9 +1173,11 @@ else if (isMain) try {
   const ledgerMode = process.argv.includes('--ledger')
   let comments = {}
   // The ledger reads every open issue's and PR's comments (questions, Not done lists) in one paginated call since the
-  // oldest open item (none can be older); the sweep only claimed issues', one call each. A CI-only pass reads only its red PRs' own (ciComments).
+  // oldest open item or PR merged inside the leftovers window (its hand-off comments feed the leftovers); the sweep only claimed issues', one call each. A CI-only pass reads only its red PRs' own (ciComments).
+  // Leftovers of a merged PR with no linked issue are listed for this long after its merge.
+  const orphanSince = new Date(Date.now() - LEFTOVER_DAYS * DAY).toISOString()
   if (ledgerMode) {
-    const oldest = items.map((i) => i.created_at).sort()[0]
+    const oldest = [...items, ...prs.filter((p) => p.merged_at >= orphanSince)].map((i) => i.created_at).filter(Boolean).sort()[0]
     if (oldest && !ciOnly) comments = groupComments(gh(`repos/${REPO}/issues/comments?since=${encodeURIComponent(oldest)}&per_page=100`))
   } else for (const i of issues.filter((x) => x.comments && claimed(x)))
     comments[i.number] = gh(`repos/${REPO}/issues/${i.number}/comments?per_page=100`)

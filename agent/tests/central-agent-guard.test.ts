@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { parse as parseYaml } from 'yaml'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
-const wf: any = parseYaml(readFileSync(join(ROOT, '.github', 'workflow-proposals', 'central-agent.yml'), 'utf8'))
+const wf: any = parseYaml(readFileSync(join(ROOT, '.github', 'workflows', 'central-agent.yml'), 'utf8'))
 const t = (name: string, fn: () => void) => { fn(); console.log('ok -', name) }
 
 const guard = wf.jobs.guard

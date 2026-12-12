@@ -17,7 +17,7 @@ target repo --issues / issue_comment--> App webhook
        agent job: checkout the target with a token for that one repo, run the agent
 ```
 
-Code: `frontend/src/lib/github-agent-dispatch.ts` (rules, dispatch; the token mint is `mintInstallationToken` in `github-app-token.ts`), `frontend/src/app/api/github/webhook/route.ts`, test `frontend/tests/github-agent-dispatch.test.ts`. The workflow is `.github/workflow-proposals/central-agent.yml` (the agent cannot push workflows: `/apply-workflows`).
+Code: `frontend/src/lib/github-agent-dispatch.ts` (rules, dispatch; the token mint is `mintInstallationToken` in `github-app-token.ts`), `frontend/src/app/api/github/webhook/route.ts`, test `frontend/tests/github-agent-dispatch.test.ts`. The workflow is `.github/workflows/central-agent.yml` (the agent cannot push workflows: `/apply-workflows`).
 
 Decisions and why:
 
