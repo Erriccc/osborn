@@ -16,6 +16,15 @@ The agent drafts an email, reads it back, and sends it only after the user's ver
 
 Free tier: 3,000 mails a month, 100 a day. The agent itself stops at 10 sends an hour.
 
+**This install:** `updates.voice-native.com` is verified on Resend (DKIM `resend._domainkey.updates`, SPF via
+`rsend.updates` / `send.updates`, GoDaddy DNS, region us-east-1), so the From address is
+`osborn@updates.voice-native.com`. It is a sending domain only — receiving is not enabled — so set
+`OSBORN_MAIL_REPLY_TO` to an address that can take replies, or they go nowhere.
+
+For cloud machines the value has to be on the frontend host (Railway) too, not only in a local `.env`:
+the keys are forwarded from there by `PLATFORM_FORWARD_KEYS` (frontend/src/lib/platform-env.ts), and a key
+absent from the host env is simply skipped.
+
 ## B. The user's own Gmail (`gmail.send` only): needs Google verification
 
 1. console.cloud.google.com → create a project → **APIs & Services** → **Library** → enable **Gmail API**.

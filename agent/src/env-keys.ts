@@ -63,6 +63,13 @@ export const AGENT_ENV_KEYS: AgentEnvKey[] = [
   { key: 'OSBORN_HOUSEKEEPING_DRYRUN', required: false, explicit: true, description: 'Set "0" to enable live housekeeping deletion; any other value / unset = dry-run (log only).' },
   { key: 'OSBORN_DISK_CLEANUP', required: false, explicit: true, description: 'Set "on" to let the disk cleanup (disk-cleanup.ts, Fly only, runs with housekeeping every 6 h) delete idle checkouts under /workspace/wt and /workspace/lanes; unset = dry-run (log only). Independent of OSBORN_HOUSEKEEPING_DRYRUN.' },
   { key: 'DEV_DOMAIN', required: false, explicit: true, description: 'Wildcard dev-routing domain.' },
+  // Agent email (#469). The Resend backend needs a key AND a verified sending domain; with either missing,
+  // mail.ts falls through to Gmail, and with neither the mail tools are simply absent.
+  { key: 'RESEND_API_KEY', required: false, explicit: true, description: 'Resend API key for agent email (mail.ts resendBackend).' },
+  { key: 'OSBORN_MAIL_DOMAIN', required: false, explicit: true, description: 'Verified Resend sending domain, e.g. updates.voice-native.com. Without it the Resend backend is skipped even when the key is set.' },
+  { key: 'OSBORN_MAIL_HANDLE', required: false, explicit: true, description: 'Local part the agent sends as (default: osborn), so the From is <handle>@<OSBORN_MAIL_DOMAIN>.' },
+  { key: 'OSBORN_MAIL_REPLY_TO', required: false, explicit: true, description: 'Reply-To on agent mail; the sending domain cannot receive, so replies need an address that can.' },
+  { key: 'OSBORN_MAIL_BACKEND', required: false, explicit: true, description: "Force one backend: 'gmail' or 'resend'. Unset picks Gmail when its credentials are set, else Resend." },
 ]
 
 /** Keys the agent treats as required — absence should be surfaced at startup. */

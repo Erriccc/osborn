@@ -49,6 +49,12 @@ export interface EnvKeySpec {
  * per-backend (their values depend on backend-specific ports/paths).
  */
 export const PLATFORM_ENV_SPEC: EnvKeySpec[] = [
+  // ── Agent email (#469) — platform-set, forwarded to every machine ──
+  { key: 'RESEND_API_KEY', source: 'host-env', scope: 'platform', required: false, secret: true, description: 'Resend API key for agent email.' },
+  { key: 'OSBORN_MAIL_DOMAIN', source: 'host-env', scope: 'platform', required: false, secret: false, description: 'Verified Resend sending domain; without it the Resend backend is skipped even when the key is set.' },
+  { key: 'OSBORN_MAIL_HANDLE', source: 'host-env', scope: 'platform', required: false, secret: false, description: 'Local part the agent sends as (default: osborn).' },
+  { key: 'OSBORN_MAIL_REPLY_TO', source: 'host-env', scope: 'platform', required: false, secret: false, description: 'Reply-To on agent mail; the sending domain cannot receive.' },
+  { key: 'OSBORN_MAIL_BACKEND', source: 'host-env', scope: 'platform', required: false, secret: false, description: "Force 'gmail' or 'resend'." },
   // ── LiveKit (voice transport) — platform-required ──
   { key: 'LIVEKIT_URL', source: 'host-env', scope: 'platform', required: true, secret: true, description: 'LiveKit server URL for the voice room.' },
   { key: 'LIVEKIT_API_KEY', source: 'host-env', scope: 'platform', required: true, secret: true, description: 'LiveKit API key (mints room tokens).' },
