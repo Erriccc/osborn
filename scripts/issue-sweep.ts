@@ -10,7 +10,7 @@ import { FOLLOW_THROUGH_LABEL, REPO } from '../frontend/src/lib/github-issue-mir
 import { APP_BOT, BOTS, isBot, isLocalMarker, openQuestion as openQuestionFor, isNotice, decidedByDocs, answeredElsewhere, questionLine, newest } from '../frontend/src/lib/owner-questions.js'
 import { planReads, readSeen, seenMarker, recordSeen, countCall, callsSpent, overCap, batchLine } from './batch-window.js'
 import { fromNode, readPrFacts, etagGet, fileStore, ghExec, jsonMarker, readJsonMarker, restFiles, type PrFile } from './gh-batch.js'
-import { planMergeMain, readMergeMainMarker, mergeMainMarker, migrationClashes, planRenumber, orderAfter, sharedFiles, addedMigrations, MIGRATION_DIR } from './merge-loop.js'
+import { planReady, planMergeMain, readMergeMainMarker, mergeMainMarker, migrationClashes, planRenumber, orderAfter, sharedFiles, addedMigrations, MIGRATION_DIR } from './merge-loop.js'
 import { RateLimitError, isLimitError, isRateLimited, withBackoff, readBudget, budgetLine, lowBudget, floorBudget, MAX_STALE_DISPATCH } from './gh-limit.js'
 
 /** True when the checked-out issue-agent.yml accepts `-f mode=merge-main`. */
@@ -1220,6 +1220,16 @@ else if (isMain) try {
         for (const n of [p.number, issueNum].filter((x): x is number => !!x && !(x in comments))) comments[n] = gh(`repos/${REPO}/issues/${n}/comments?per_page=100`)
       }
     }
+    // The ready flip runs in this five-minute pass, not the hourly one (owner decision, 2026-12-08): a PR that goes
+    // green should not wait up to an hour to leave draft. planReady is idempotent -- a PR already out of draft is
+    // filtered by `p.draft` -- so repeating it every five minutes flips each head exactly once.
+    const readyPass = (): { pr: number; sha: string }[] =>
+      !process.argv.includes('--act') || paused ? [] : planReady(openPrs.filter((p) => p.draft).map((p) => ({
+        number: p.number, draft: true, agent: isBot(p.user?.login) && isAgentPr(p), sameRepo: sameRepo(p), baseRef: p.base?.ref,
+        headSha: p.head?.sha, conflict: byPr.get(p.number)?.conflict ?? null,
+        behindBy: byPr.get(p.number) && !byPr.get(p.number).unread ? byPr.get(p.number).behindBy ?? -1 : -1,
+        checkRuns: facts?.get(p.number)?.checkRuns ?? [], statuses: facts?.get(p.number)?.statuses ?? [],
+      })))
     // Only with --act: the markers hide a head from a second pass.
     const ciPass = (taken: Set<number>): ReturnType<typeof planCi> | null => {
       if (!(process.argv.includes('--act'))) return null
@@ -1313,7 +1323,8 @@ else if (isMain) try {
     for (const a of mergeMain.actions) taken.add(a.pr)
     const renumber = planRenumber({ clashes, prs: loopPrs, marker: mergeMain.marker, skip: taken })
     l.mergeMainMarker = mergeMainMarker(renumber.marker)
-    l.loopActions = [...mergeMain.actions, ...renumber.actions]
+    // Ready flips first: a PR that is green should leave draft before anything is dispatched at it.
+    l.loopActions = [...readyPass().map((r) => ({ action: 'ready', pr: r.pr, sha: r.sha, attempt: 1 })), ...mergeMain.actions, ...renumber.actions]
     l.rateLimited = s.deferred
     l.waiting = [...l.waiting, ...s.waiting].sort(byUnlock)
     l.acted = s.acted

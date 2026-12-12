@@ -1,10 +1,35 @@
 // The merge loop (#999): the owner merges every PR; the sweep gets each one to the point where merging is safe, in order.
 // Pure planners over facts the sweep already reads (mergeable state, changed files, live runs); no comment parsing, no labels.
-// Marking a PR ready is the wrap-up run's (issue-agent.yml), never the sweep's.
+// Marking a PR ready is the sweep's, in its five-minute pass (owner decision, 2026-12-08): a PR that goes green
+// should not wait on the wrap-up run to leave draft.
 import { jsonMarker, readJsonMarker, type PrFile } from './gh-batch.js'
+import { CLAIMED_STATUSES } from '../frontend/src/lib/work-queue.js'
 
 /** Place of PR `n` in a merge order (PR numbers); one not in it goes last, by number. */
 const rank = (order: number[]) => (n: number) => { const i = order.indexOf(n); return i < 0 ? 1e9 + n : i }
+
+/** Newest check run per name, then commit statuses (same rule as issue-sweep's checkStates, this file does not import issue-sweep). */
+const PASS = new Set(['success', 'neutral', 'skipped'])
+/** agent-review's commit status is a clean pass: success, not "not an agent PR", and no non-blocking findings listed (scripts/agent-review.py; the PR stays a draft until they are handled). */
+const reviewPassedClean = (statuses: any[] = []) => {
+  const r = statuses.find((s) => s.context === 'agent-review')
+  return !!r && r.state === 'success' && r.description !== 'not an agent PR' && !/finding\(s\)$/.test(r.description ?? '')
+}
+export function fullyGreen(checkRuns: any[] = [], statuses: any[] = []): boolean {
+  const named = new Map<string, any>()
+  for (const r of [...checkRuns].sort((a, b) => (a.id ?? 0) - (b.id ?? 0))) named.set(r.name, r)
+  const runsOk = [...named.values()].every((r) => r.status === 'completed' && PASS.has(r.conclusion))
+  const statusOk = statuses.every((s) => s.state === 'success' || CLAIMED_STATUSES.includes(s.context))
+  // agent-review must be there as a clean review (a pass on a non-agent PR is "not an agent PR"; one with notes keeps the PR a draft).
+  const reviewed = reviewPassedClean(statuses) || (!statuses.some((s) => s.context === 'agent-review') && named.get('agent-review')?.conclusion === 'success')
+  return named.size + statuses.length > 0 && runsOk && statusOk && !!reviewed
+}
+
+export type ReadyFacts = { number: number; draft: boolean; agent: boolean; sameRepo: boolean; baseRef: string; headSha: string; conflict: boolean | null; behindBy: number; checkRuns: any[]; statuses: any[] }
+/** Draft agent PRs on main that are fully green (every check run passed AND every commit status success, agent-review included), conflict-free and up to date with main. The owner still merges. */
+export const planReady = (prs: ReadyFacts[], mainRef = 'main') =>
+  prs.filter((p) => p.agent && p.sameRepo && p.draft && p.baseRef === mainRef && p.conflict === false && p.behindBy === 0 && fullyGreen(p.checkRuns, p.statuses))
+    .sort((a, b) => a.number - b.number).map((p) => ({ pr: p.number, sha: p.headSha }))
 
 // ---- Merge main into a conflicting agent PR: one dispatch per PR head, one PR at a time, in merge order. ----
 /** `sent` and `renumbered`: the PR head each PR was last dispatched at, or left to a person at (a human-touched PR is recorded too, so it is not re-read every pass); a new head may be sent again. */

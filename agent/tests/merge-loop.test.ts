@@ -118,3 +118,17 @@ assert.match(renderLedger({ waiting: [], order, leftovers: [] }, [], 'https://gi
   assert.deepEqual(later, [20, 21], 'once #21 touches a file #20 touches, it goes after the older #20')
 }
 console.log('merge-loop ok')
+
+// The ready flip lives in the five-minute sweep, not the hourly pass (owner decision, 2026-12-08): a PR that goes
+// green should not wait up to an hour to leave draft.
+{
+  const { readFileSync } = await import('node:fs')
+  const sweep = readFileSync(new URL('../../scripts/issue-sweep.ts', import.meta.url), 'utf8')
+  assert.match(sweep, /const readyPass = \(\)/, 'the sweep plans ready flips itself')
+  assert.match(sweep, /l\.loopActions = \[\.\.\.readyPass\(\)/, 'and dispatches them with the other loop actions')
+  // It must not be behind the hourly `act`/stale gate: `--act` and the budget pause are the only guards.
+  const pass = sweep.slice(sweep.indexOf('const readyPass'), sweep.indexOf('const ciPass'))
+  assert.doesNotMatch(pass, /staleAct|ciOnly/, 'the hourly gate does not reach it')
+  assert.match(pass, /process\.argv\.includes\('--act'\) \|\| paused/, 'only --act and the budget pause do')
+  console.log('ok  the ready flip runs in the five-minute pass')
+}
