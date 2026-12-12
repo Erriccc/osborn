@@ -1,6 +1,6 @@
 // Close? and stale agent PR rules of the Backlog ledger sweep (scripts/issue-sweep.ts planStale, backlog-ledger.yml stale-act).
 import assert from 'node:assert/strict'
-import { readFileSync, mkdtempSync, existsSync } from 'node:fs'
+import { readFileSync, mkdtempSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import {
@@ -205,9 +205,7 @@ assert.deepEqual(renderLedger({ waiting: [], awaiting: [], leftovers: [] }, []).
 
 // backlog-ledger.yml: the ledger closes no issue and closes a PR only on a supersede line; the stale-act step dispatches
 // restart/rework, calls update-branch pinned to the sha, and reworks on any answer but 202.
-// A pending proposal (until /apply-workflows moves it in) is the file under test.
-const proposal = new URL('../../.github/workflow-proposals/backlog-ledger.yml', import.meta.url)
-const yml = readFileSync(existsSync(proposal) ? proposal : new URL('../../.github/workflows/backlog-ledger.yml', import.meta.url), 'utf8')
+const yml = readFileSync(new URL('../../.github/workflows/backlog-ledger.yml', import.meta.url), 'utf8')
 assert.ok(!/gh issue close|state=closed|-X (PATCH|POST)/.test(yml), 'the ledger workflow closes no issue')
 assert.deepEqual(yml.match(/gh pr close.*/g), ['gh pr close "$pr" --comment "Superseded by #$n" || failed=1'], 'one PR close, on a supersede line')
 const lines = yml.split('\n')
@@ -262,7 +260,7 @@ assert.deepEqual([bad.ok, bad.calls], [false, []], 'a malformed or unknown line 
 const agentYml = readFileSync(new URL('../../.github/workflows/issue-agent.yml', import.meta.url), 'utf8')
 assert.match(agentYml, /options: \[ci-retry, continue, rework(, merge-main)?(, start)?(, wrapup)?\]/)
 assert.match(agentYml, /inputs\.mode == 'rework' && 'Rework'/)
-assert.match(agentYml, /continue\|rework\) tries=/)
+assert.match(agentYml, /continue\|rework(\|merge-main)?\) tries=/)
 assert.deepEqual(agentYml.match(/^.*gh pr close.*$/gm), ['            --disallowedTools "Bash(gh pr merge:*)" "Bash(gh pr close:*)" "Bash(git push origin main:*)"'],
   'the agent cannot close PRs, even under auto mode; the sweep closes a superseded one')
 // A rework opens a new PR: the before-head and ci-dispatch pick the auto/<issue>- PR other than the old one, so its
@@ -279,6 +277,5 @@ assert.equal(agentYml.match(/^ {10}MODE: \$\{\{ inputs\.mode \}\}$/gm)?.length, 
 // where OSBORN_SWEEP_WRAPUP=on, so whichever file sets it (the proposal until /apply-workflows) must handle it.
 const applied = readFileSync(new URL('../../.github/workflows/backlog-ledger.yml', import.meta.url), 'utf8')
 for (const a of ['retry', 'rerun']) assert.match(applied, new RegExp('^ +' + a + '\\)', 'm'), 'the applied backlog-ledger.yml handles ' + a)
-for (const f of [applied, yml]) if (/OSBORN_SWEEP_WRAPUP/.test(f)) assert.match(f, /^ +wrapup\)/m, 'a workflow that turns the sweep wrap-up on handles it')
-if (existsSync(proposal)) assert.match(yml, /OSBORN_SWEEP_WRAPUP: 'on'/, 'the proposal turns the sweep wrap-up on')
+for (const f of [applied]) if (/OSBORN_SWEEP_WRAPUP/.test(f)) assert.match(f, /^ +wrapup\)/m, 'a workflow that turns the sweep wrap-up on handles it')
 console.log('stale-sweep ok')

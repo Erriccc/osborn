@@ -1163,7 +1163,9 @@ else if (isMain) try {
   const loopTarget = (() => {
     if (!earlyFacts) return false
     const m = readMergeMainMarker(selfEarly?.body)
-    return openPrs.some((p) => { const g = earlyFacts.get(p.number); return isAgentPr(p) && !!g && g.headSha === p.head?.sha && (g.mergeable === false && m.sent[p.number] !== p.head?.sha || addedMigrations(g.files ?? []).length > 0 && m.renumbered[p.number] !== p.head?.sha) })
+    // The same PRs the loop acts on (a bot's agent PR), and a migration PR only until a pass has read it at this head: with no clash nothing is ever recorded for it.
+    const seenEarly = readSeen(selfEarly?.body)
+    return openPrs.some((p) => { const g = earlyFacts.get(p.number); return isBot(p.user?.login) && isAgentPr(p) && !!g && g.headSha === p.head?.sha && (g.mergeable === false && m.sent[p.number] !== p.head?.sha || addedMigrations(g.files ?? []).length > 0 && m.renumbered[p.number] !== p.head?.sha && seenEarly[p.number]?.sha !== p.head?.sha) })
   })()
   const ciOnly = quick && !loopTarget
   // A low budget pauses the CI decisions as it pauses the stale pass: a CI-only pass then reads and dispatches nothing more.
@@ -1302,9 +1304,9 @@ else if (isMain) try {
     // sent). One dispatch per PR per pass: a PR the stale pass acts on gets neither.
     const byPr = new Map<number, any>(sf.map((x) => [x.number, x]))
     // An unread PR (past the read cap) has commits but no runs, so a person's change would not show: it counts as touched.
-    // No head is recorded for it (planMergeMain and planRenumber skip an empty one), so the next pass tries it again.
+    // Its real head still counts for the hold on a live run; nothing is recorded or targeted for it (`unread`), so the next pass tries it again.
     const unreadPr = (p) => !byPr.has(p.number) || !!byPr.get(p.number)?.unread
-    const loopPrs = agentPrs.map((p) => ({ number: p.number, agent: true, headSha: unreadPr(p) ? '' : p.head?.sha, live: loopAct && liveRun(p), human: loopAct && (unreadPr(p) || !!humanTouch({ commits: byPr.get(p.number)?.commits, runs: byPr.get(p.number)?.runs })),
+    const loopPrs = agentPrs.map((p) => ({ number: p.number, agent: true, headSha: p.head?.sha, unread: unreadPr(p), live: loopAct && liveRun(p), human: loopAct && (unreadPr(p) || !!humanTouch({ commits: byPr.get(p.number)?.commits, runs: byPr.get(p.number)?.runs })),
       conflict: conflicts.has(p.number) ? true : typeof facts?.get(p.number)?.mergeable === 'boolean' ? false : byPr.get(p.number)?.conflict ?? null }))
     const taken = new Set<number>(s.actions.map((a) => a.pr))
     const mergeMain = planMergeMain({ prs: loopPrs, order, marker: mmMarker, skip: taken, act: loopAct })

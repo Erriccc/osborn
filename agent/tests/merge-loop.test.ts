@@ -14,6 +14,10 @@ assert.deepEqual(p1.actions, [{ action: 'merge-main', pr: 3, sha: sha('b'), atte
 assert.deepEqual(p1.marker.sent, { 3: sha('b') }, 'the head it was sent at is recorded')
 // #3's run is in flight: nobody else goes, so the runs follow the merge order.
 assert.deepEqual(planMergeMain({ prs: [c(5), c(3, { live: true })], order: [3, 5], marker: p1.marker }).actions, [], 'held while the sent PR still has its run in flight')
+// A sent PR the sweep did not read this pass (past the read cap) still holds the queue while its run is live, and is never recorded or targeted itself.
+assert.deepEqual(planMergeMain({ prs: [c(5), c(3, { live: true, unread: true })], order: [3, 5], marker: p1.marker }).actions, [], 'an unread sent PR with a live run holds the queue')
+assert.deepEqual(planMergeMain({ prs: [c(3, { unread: true })], order: [3], marker: empty }).actions, [], 'an unread PR is not targeted')
+assert.deepEqual(planMergeMain({ prs: [c(3, { unread: true, human: true })], order: [3], marker: empty }).marker.sent, {}, 'an unread PR is not recorded')
 // #3's run ended and it still conflicts at the same head: it is not sent again, and the hold is released for #5.
 const p2 = planMergeMain({ prs: [c(5), c(3)], order: [3, 5], marker: p1.marker })
 assert.deepEqual(p2.actions.map((a) => a.pr), [5], 'once its run completed, the next PR goes')
