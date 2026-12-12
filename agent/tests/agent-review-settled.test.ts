@@ -197,6 +197,11 @@ t('a security finding hides only itself; the rest of the review is still posted 
   const b = run({ verdict: 'fail', findings: ['[BLOCKER] the token is read before the auth check'], security: 2, settled: [] })
   assert.equal(b.retry, 'true', 'the posted findings are workable, so the fix run runs')
 
+  // Only security findings: the comment the issue agent would read is empty, so no fix run is spent on it.
+  const onlyPrivate = run({ verdict: 'fail', findings: [], security: 1, settled: [] })
+  assert.equal(onlyPrivate.state, 'failure')
+  assert.equal(onlyPrivate.retry, 'false', 'nothing posted to work from')
+
   // With none, nothing changes.
   const none = run({ verdict: 'pass', findings: [], security: 0, settled: [] })
   assert.equal(none.state, 'success')

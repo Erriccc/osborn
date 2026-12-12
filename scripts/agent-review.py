@@ -243,7 +243,9 @@ def decide(v, settled, filed="", short="", url="", now=None, ghsa=""):
         parts.append(memory)
     text = "\n\n".join(parts)
     if blocking or not findings:
-        return held("failure", f"{len(blocking)} finding(s)", True, text)
+        # A fix run needs something to work from. With no posted finding and only private ones, the comment the issue
+        # agent would read is empty, so the run would be spent re-reading a report it cannot see.
+        return held("failure", f"{len(blocking)} finding(s)", bool(blocking) or not private, text)
     # NIT is a note in the comment but not counted: pre-pr-reviewer.md says NIT items are not findings. The description text
     # "non-blocking finding(s)" is matched by .claude/hooks/pre-pr-gate.py (refuses `gh pr ready`) and scripts/merge-loop.ts (fullyGreen).
     n = len([f for f in notes if tag(f) != "NIT"]) + len(questions)
