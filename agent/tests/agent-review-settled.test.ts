@@ -89,6 +89,8 @@ t('an owner reply still settles two rounds after the question, when the comment 
   assert.ok(r4.settled.some((s) => s.src === 'kept' && /HMAC backup/.test(s.text)), 'the keep is still an owner-sourced item')
   assert.equal(r4.state, 'success', 'it does not become a blocker because the question scrolled out of the body')
   assert.doesNotMatch(r4.comment, /Question for owner:/, 'and a point the owner kept is not put to them again every round')
+  assert.doesNotMatch(r4.comment, /Question for owner asked\./, 'nor does the comment claim one was asked')
+  assert.deepEqual(r4.comment.match(/^- ASKED-AT: .+$/gm), [marker![0]], 'and no second marker is dated for it')
   assert.equal(r4.desc, 'steward and pre-PR review passed', 'so it stops holding the PR as a draft')
 })
 

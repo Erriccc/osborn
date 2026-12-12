@@ -178,7 +178,11 @@ def decide(v, settled, filed="", short="", url="", now=None, ghsa=""):
     carried_at = [s["text"] for s in settled if s["src"] == "asked_at"]
     carried_kept = [s["text"] for s in settled if s["src"] == "kept"]
     open_q = any(s["src"] == "asked" for s in settled)
-    if open_q or any(tag(f) == "SETTLED" and backed(f, settled) for f in findings):
+    kept_items = [s for s in settled if s["src"] == "kept"]
+    # A finding a `/agent keep` already settled is dropped below, so it opens no question: counting it here would
+    # leave the comment claiming one was asked, and the owner's next plain `/agent` would be read as the answer.
+    asks_now = any(tag(f) == "SETTLED" and backed(f, settled) and not backed(f, kept_items) for f in findings)
+    if open_q or asks_now:
         memory = f"{memory}\n{ASKED_LINE}" if memory else ASKED_LINE
         if not open_q or not carried_at:  # a question opens here (or this is the first comment to carry markers at all): date it once
             carried_at.append(now or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
@@ -208,7 +212,6 @@ def decide(v, settled, filed="", short="", url="", now=None, ghsa=""):
     if v["verdict"] != "fail":
         return held("error", "review did not finish", False, with_memory(f"agent-review did not finish on {short} ({url}); re-run it."))
     blocking, notes, questions = [], [], []
-    kept_items = [s for s in settled if s["src"] == "kept"]
     for f in findings:
         if tag(f) == "SETTLED" and backed(f, kept_items):
             continue  # the owner already answered `/agent keep` on this one. Asking again every round would never end.
