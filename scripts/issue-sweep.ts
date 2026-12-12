@@ -94,7 +94,7 @@ export function render(r) {
 export const LEDGER_TITLE = 'Backlog ledger'
 export const LEDGER_MARKER = '<!-- backlog-ledger -->'
 export { APP_BOT, BOTS, isBot, isNotice, decidedByDocs }
-const OWNER = (process.env.OWNER || 'Erriccc').trim()
+export const OWNER = (process.env.OWNER || 'Erriccc').trim()
 
 /** Quoted issue text is data: no @mentions (zero-width space after @), no HTML, no links, images or code spans, one line. */
 export const quote = (s: string, max = 300) =>
@@ -123,7 +123,7 @@ export function linkedIssue(pr: { head?: { ref?: string }; body?: string }): num
 }
 
 /** The owner's `/agent` comments: each starts a run and answers any stop. */
-const ownerAgents = (cs: any[], owner: string) => cs.filter((c) => c.user?.login === owner && String(c.body ?? '').startsWith('/agent'))
+export const ownerAgents = (cs: any[], owner: string) => cs.filter((c) => c.user?.login === owner && String(c.body ?? '').startsWith('/agent'))
 /** A PR the issue agent can act on: an auto/* branch, or one an owner /agent comment started it on. */
 const agentWorked = (branch: unknown, ownerAsked: boolean) => String(branch ?? '').startsWith('auto/') || ownerAsked
 
@@ -892,7 +892,7 @@ export const failingChecks = (st: Record<string, string>) => Object.keys(st).fil
 /** The main ruleset's required checks all pass; with none required, every check passes (no checks at all counts as green). */
 export const checksGreen = (st: Record<string, string>, required: string[] = []) =>
   required.length ? required.every((c) => st[c] === 'pass') : Object.values(st).every((v) => v === 'pass')
-/** agent-review's pass is a review: agent-review.yml passes any other PR as "not an agent PR". */
+/** agent-review reviewed it as an agent PR (not the "not an agent PR" pass); non-blocking findings still count, the PR stays a draft. */
 const reviewedAsAgentPr = (statuses: any[] = []) => !statuses.some((s) => s.context === 'agent-review' && s.description === 'not an agent PR')
 /** agent-review passed as a review on the head and every other check passed (the wrap-up's bar). */
 const reviewedGreen = (checkRuns: any[] = [], statuses: any[] = []) => {

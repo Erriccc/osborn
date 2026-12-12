@@ -42,7 +42,7 @@ async function replyPath() {
   assert.equal(await askAgentForReply('https://a', 'tok', 'hi', (async () => ({ ok: false }) as any) as typeof fetch), null)
   calls.length = 0
   assert.equal(await sendWhatsAppText('P1', 'mt', '15551230000', 'x'.repeat(5000), ok({})), true)
-  assert.equal(calls[0].url, 'https://graph.facebook.com/v21.0/P1/messages')
+  assert.equal(calls[0].url, 'https://graph.facebook.com/v23.0/P1/messages')
   const sent = JSON.parse(calls[0].init.body)
   assert.equal(sent.to, '15551230000')
   assert.equal(sent.text.body.length, 4000)
