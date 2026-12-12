@@ -168,7 +168,7 @@ if bodycheck:
     missing = [h for h in headings if empty(h)]
     if missing:
         deny("Fill every PR template section (.github/pull_request_template.md) — empty or missing: " + ", ".join(missing) +
-             ". Net-new and Removed come from the steward's lists; Steward is its verdict line; History is its HISTORY lines; User time is its USER TIME line. "
+             ". Net-new and Removed come from the steward's lists; Steward is its verdict line; History is its HISTORY lines; User time is its USER TIME line; Reviewer is the pre-PR reviewer's verdict plus its OPEN line. "
              "(Not inspected: a `gh pr create --body` text.)")
 if CI and (tool == "push" or (h := git("rev-parse", "--abbrev-ref", "HEAD")).startswith("auto/") or (AGENT_BRANCH and h == AGENT_BRANCH)):
     ci_gate()  # every push in GitHub Actions, from any branch: only the own-branch shape passes

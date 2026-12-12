@@ -2,7 +2,7 @@
  * mail.ts (#469): the agent sends one email on the user's behalf, behind one send interface.
  *
  * Draft, read-back, confirm, as founder-queue.ts does: `MailDrafts.draft` stores the message and returns what the
- * model reads aloud; `confirm` sends only while the user's very next spoken turn was a whole yes (`SpokenYesGate`),
+ * model reads aloud; `confirm` sends only while the user's very next turn (spoken or typed) was a whole yes (`SpokenYesGate`),
  * so the approval mode (allow-all included) cannot send without it. Backends are separate: `resendBackend` (an address
  * on our own domain, no review needed) and `gmailBackend` (the user's own Gmail, scope `gmail.send` only).
  * Mail text and the recipient are data from the model: control characters are dropped, secrets redacted.

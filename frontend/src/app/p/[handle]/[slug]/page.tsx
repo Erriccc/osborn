@@ -3,7 +3,7 @@
  *
  * SERVER component. Reads ONE published row from the SAFE `public_content`
  * view (migration 007) matching handle+slug, via the cookie-less anon client
- * so the page stays statically cacheable (ISR, revalidate = 3600).
+ * so the page stays cookie-free; it is rendered per request (`force-dynamic`).
  *
  * public_content exposes only published items and a safe column list, so this
  * can never leak drafts or another user's private columns.
@@ -31,15 +31,15 @@ interface PageParams {
 /** Fetch one published row by handle + slug from the safe public view. */
 async function getItem(handle: string, slug: string): Promise<PublicContent | null> {
   const supabase = createSupabaseAnon()
-  if (!supabase) return null
+  if (!supabase) throw new Error('Could not load published page')
   const { data, error } = await supabase
     .from('public_content')
     .select('id, type, title, hook, body, transcript, slug, poster_path, published_at, handle, author_name')
     .eq('handle', decodeURIComponent(handle))
     .eq('slug', slug)
     .maybeSingle()
-  if (error || !data) return null
-  return data as PublicContent
+  if (error) throw new Error('Could not load published page')
+  return (data as PublicContent | null) ?? null
 }
 
 function absPosterUrl(poster: string | null): string {

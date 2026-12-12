@@ -44,7 +44,7 @@ import { mailServers } from './mail-tool.js'
 import { reachServers } from './reach-user.js'
 import { OsbornCapture, captureEnabled, setActiveCapture } from './osborn-capture.js'
 import { captureServers } from './osborn-capture-tool.js'
-import { FounderAnswers, WorkTaking, frontendFounderClient, unreadItems, unreadWork, workKey, getFounderQueueNote, type FounderItem } from './founder-queue.js'
+import { FounderAnswers, WorkTaking, frontendFounderClient, unreadItems, unreadWork, workKey, getFounderQueueNote, markTold, type FounderItem } from './founder-queue.js'
 import { newCanvasKey, secretMatches, withCanvasKey, canvasRouteAllowed, ttsLineSig } from './canvas-key.js'
 import httpProxy from 'http-proxy'
 import { createRequire } from 'node:module'
@@ -86,7 +86,7 @@ import { makeOfferer } from './loops-offer.js'
 import { canDemote, decideNextSession, planSwitch, resolveSessionCwd, keepNonConversationItems, recoverySessionId as pickRecoverySessionId, warmParkKey, sessionMessagesDir, createSwitchGuard, scanSlugCwd, connectWorkingDir } from './session-switch.js'
 import { confirmGate, dryRunKey, REWIND_PREVIEW_TTL_MS, type RewindPreviewed } from './rewind-confirm.js'
 import { createSmitheryProxy, destroySmitheryProxy, parseSmitheryUrl, isSmitheryUrl, SmitheryAuthorizationError } from './smithery-proxy.js'
-import { getWorkQueueNote, getAdoptionNote, NO_OWNER_QUESTION_NOTE, DIRECT_MODE_PROMPT, PHONE_PERMISSION_DENIED, getSpokeReport, getUndeliveredNote, getInterruptedWorkNote, getNoiseCancelNote, getDroppedUnspokenNote, getUnheardGapNote, getOpenPointsNote } from './prompts.js'
+import { getWorkQueueNote, getAdoptionNote, NO_OWNER_QUESTION_NOTE, DIRECT_MODE_PROMPT, PHONE_PERMISSION_DENIED, getSpokeReport, getUndeliveredNote, getInterruptedWorkNote, getNoiseCancelNote, getDroppedUnspokenNote, getUnheardGapNote, getOpenPointsNote, getTimeBoxWarningNote, getTimeBoxExpiryNote } from './prompts.js'
 import { MCP_CATALOG, readApprovalMode, isProjectMode, projectModeOf, readPublicSince, writeApprovalMode, writeProjectMode, writeCrossProjectRecall, isRepoSlug, type ProjectMode } from './config.js'
 import { launchLibraryOnSessionEnd, launchLibrarySweep, librarySweepHealth, setLibraryLiveSessions, isContentLensEnabled, launchLoopsFlush, flushLastSessionThenExit } from './content/lens-launch.js'
 import { hasContentModelKey } from './content/content-llm.js'
@@ -101,6 +101,7 @@ import { synthMeetingAudio, selectMeetingTtsProviders, isSonioxLimit } from './m
 import { MeetingTranscriptPoller } from './meeting-transcript-poller.js'
 import { envFlagOn, envFlagUnlessOff, envWholeNumber, missingRequiredEnv, parseAecWarmupMs, parseInterruptionMode } from './env-keys.js'
 import { requestPhoneCall } from './phone-call-out.js'
+import { suggestFromTalk, attentionCards } from './attention-source.js'
 import { armPermissionPush, handleWatchAck, setWatchResultHandler, osbornFrontendUrl, notifyPhone, isWatchBridgeEnabled, phonePushPending, settlePermissionPush } from './pushover.js'
 import { startWatchGateway } from './watch-gateway.js'
 import { noiseGate, isShhCue } from './noise-gate.js'
@@ -112,7 +113,9 @@ import { SlotRegistry, buildSlotEnv, cleanUpSlotOnFailure, moveListeners, type S
 import { PHONE_CODE_HANGUP_GRACE_MS, PHONE_CODE_TIMEOUT_MS, addCodeDigit, checkPhoneCode, heldCode, isPhoneLinePlayer as isLinePlayer, offerPhoneCode, phoneCallerAdmission, phoneCodeAction, removePhoneCaller } from './phone-code.js'
 import { alwaysScope, answerPending, answerPendingWithoutId, approvalModeAnnouncement, approvalModeLabel, autoApproval, describePermission, isAlwaysAllowed, isApprovalMode, newSessionAllows, phoneApprovalPrompt, speakablePermission, type ApprovalMode, type PermissionAnswer } from './approval-policy.js'
 import { filingOffer, filingRepo, projectRepo, sweepDue } from './loops-flush.js'
-import { filerApiKey, filerDailyCap } from './issue-filer.js'
+import { filerDailyCap } from './issue-filer.js'
+import { filerRoute } from './filer-model.js'
+import { matchTimeBoxCommand, startTimeBox, nextPhase, sayRemaining, remainingMs, sayTimeBoxSet, sayTimeBoxCleared, type TimeBox } from './time-box.js'
 import { matchFilingCommand, planFiling, filingAnswer, sayFilingChanged, noRepoNotice, type FilingPending } from './filing-voice.js'
 import { isFilingQuestion, sayFiling, matchVoiceAction, phoneMayChangeMode, promptHeard, sayBlocked, sayModeChanged, sayOutputs, saySessions, sayStatus, saySwitchOutcome, type SessionChoice, type VoiceAction } from './phone-voice-actions.js'
 import { readVolumeSyncStatus } from './volume-sync-status.js'
@@ -407,7 +410,7 @@ let founderNudgeHook: ((repo: string) => boolean) | null = null
 /** Whether the project files to GitHub and where: the follow-through route's own target (`filingRepo`). */
 const filingState = (cwd: string) => {
   const offer = filingOffer(cwd)
-  return { on: projectModeOf(cwd) === 'public', ...filingRepo(cwd), ...(offer ? { offer } : {}), ...(filerDailyCap() && !filerApiKey() ? { blocked: 'no-key' as const } : {}) }
+  return { on: projectModeOf(cwd) === 'public', ...filingRepo(cwd), ...(offer ? { offer } : {}), ...(filerDailyCap() && !filerRoute() ? { blocked: 'no-key' as const } : {}) }
 }
 /**
  * The one writer of a project's filing setting (Settings route, the Privacy picker, voice): a {repo} links and turns
@@ -3041,6 +3044,8 @@ async function main() {
   }
   const REATTACH_GRACE_MS = Number(process.env.OSBORN_REATTACH_GRACE_MS || 150_000)  // 2.5 min reconnect window (user: 2–3 min)
   const WARM_HARD_CEILING_MS = Number(process.env.OSBORN_WARM_CEILING_MS || 420_000) // 7 min absolute backstop
+  // Time-boxed session (#1046): declared here so every early assignment sees it.
+  let timeBox: TimeBox | null = null
   let warmLLM: ReturnType<typeof createClaudeLLM> | null = null
   let warmSessionId: string | null = null
   let warmExpiry = 0
@@ -3199,6 +3204,7 @@ async function main() {
   // we never strand an unkeyable subprocess.
   const parkWarm = (reason: string): void => {
     if (!currentLLM) return
+    timeBox = null  // the hand-off sweep needs the user in the room
     // Key by the init id, else the id the live query was spawned for (a primed /
     // just-switched session has no init id yet — killing it lost the warm brain).
     const sid = warmParkKey(currentLLM as any) || undefined
@@ -3340,6 +3346,7 @@ async function main() {
    */
   function killCurrentLLM(reason: string): void {
     if (!currentLLM) return
+    timeBox = null
     try {
       const llm = currentLLM as any
       cancelPushOf(llm)
@@ -3656,6 +3663,8 @@ async function main() {
   const NOTICE_GAP_MS = 20_000  // between an unprompted notice and the next
   let lastUnheardAt = 0  // the unheard-text restatement holds work notices off too
   const noticeTimes: number[] = []  // notices sent by this process, across session switches
+  const inNoticeGap = (now: number): boolean =>
+    (noticeTimes.length > 0 && now - noticeTimes[noticeTimes.length - 1] < NOTICE_GAP_MS) || now - lastUnheardAt < NOTICE_GAP_MS
   // A person is in the room, the agent is listening, the user is quiet, nothing is queued to speak, no meeting.
   const hubQuiet = (): boolean =>
     !!currentLLM && !!activeRoom && peopleIn(activeRoom) > 0 && !activeMeetingBotId
@@ -3709,7 +3718,7 @@ async function main() {
     try {
       if (!hubIdle()) return
       const now = Date.now()
-      if ((noticeTimes.length && now - noticeTimes[noticeTimes.length - 1] < NOTICE_GAP_MS) || now - lastUnheardAt < NOTICE_GAP_MS) return
+      if (inNoticeGap(now)) return
       const sid = currentLLM.sessionId
       const cwd = (currentLLM as any).workingDirectory as string | undefined
       if (!sid || !cwd) return
@@ -3722,7 +3731,7 @@ async function main() {
       currentLLM.chat({ chatCtx: ctx })
     } catch (err) { console.warn(`⚠️ Open-points surfacing failed: ${(err as Error).message}`) }
   }
-  setInterval(() => { surfaceUndelivered(); surfaceUnheard(); surfaceOpenPoints(); tellNoRepoOnce() }, 15_000).unref()
+  setInterval(() => { surfaceUndelivered(); surfaceUnheard(); surfaceOpenPoints(); tellNoRepoOnce(); tickTimeBox() }, 15_000).unref()
 
   // The hub's `dispatch` tool (dispatch.ts, dispatch-tool.ts): an in-process MCP tool, so a call is structured
   // input that the permission dialog describes as it will run. Not in allowedTools, so canUseTool and the
@@ -3744,7 +3753,7 @@ async function main() {
     const sent = await dispatchToSlot(pick.sessionId, instruction.trim(), { cwd, report: { project: pick.project } })
     return sent.ok ? `Sent to ${pick.project}. Its result comes back as a notification.` : `Not sent: ${sent.error}`
   }
-  // needs:founder queue (#885): read at a quiet pause, an answer posted only after a spoken yes (founder-queue.ts).
+  // needs:founder queue (#885): read at a quiet pause, an answer posted only after a yes (spoken or typed) (founder-queue.ts).
   let founderItems: FounderItem[] = []
   const founderTold = new Map<number, string>()  // issue/PR number -> ISO time it was last told
   let founderRead: string | null = null  // when the queue was last read; comments after it count as new
@@ -3767,13 +3776,18 @@ async function main() {
   releaseTakenWork = () => workTaking.releaseAll('The live call ended, so it released this. Check this thread for what was done locally.')
   const workTold = new Set<string>()
   let lastUserSpeechAt = Date.now()
-  const mailDrafts = new MailDrafts(() => mailBackendFromEnv())  // #469: draft, read-back, send only on the very next spoken yes
+  const mailDrafts = new MailDrafts(() => mailBackendFromEnv())  // #469: draft, read-back, send only on the very next yes (spoken or typed)
   // `nudged` (a webhook ping, #993) skips the 10-minute gap only; every other gate stays.
+  // A ping that lands while a gate holds is remembered and retried by the 30 s tick, so it is not lost.
+  let founderPings = 0, founderPingsHandled = 0  // a ping that lands during a read stays pending: only the count seen at its start is cleared
   async function surfaceFounderQueue(nudged = false): Promise<void> {
     try {
       const now = Date.now()
+      if (nudged) founderPings++
+      else nudged = founderPings > founderPingsHandled
+      const pingsSeen = founderPings
       if (!hubIdle() || (!nudged && now - founderLastAt < FOUNDER_GAP_MS) || inPhoneRoom()) return
-      if ((noticeTimes.length && now - noticeTimes[noticeTimes.length - 1] < NOTICE_GAP_MS) || now - lastUnheardAt < NOTICE_GAP_MS) return
+      if (inNoticeGap(now)) return
       if (process.env.OSBORN_FOUNDER_QUEUE === 'off') return
       const client = founderClient()
       if (!client) return
@@ -3781,14 +3795,17 @@ async function main() {
       // One snapshot when the client has it (#993), else the two separate reads.
       const snap = client.read ? await client.read(founderRead) : null
       const [items, queue] = snap ? [snap.items, snap.queue] : [await client.list(founderRead), null]
-      if (!items) return
-      founderRead = new Date(now).toISOString()
+      if (!items) { founderPingsHandled = pingsSeen; return }
+      const readAt = new Date(now).toISOString()
       founderItems = items
       const fresh = unreadItems(items, founderTold)
       const work = queue ? unreadWork(queue.filter((w) => !(w.number && workTaking.taken.has(w.number))), workTold) : []  // #993: the same pause read-out carries the work queue
-      if ((!fresh.length && !work.length) || !hubIdle()) return  // the user started talking, or a video started, during the read: next gap
-      for (const i of items) founderTold.set(i.number, founderRead)
-      for (const w of work) workTold.add(workKey(w))
+      if (!hubIdle()) return  // the user started talking, or a video started, during the read: a pending ping retries, and the read cursor stays put
+      founderRead = readAt
+      founderPingsHandled = pingsSeen
+      if (!fresh.length && !work.length) return
+      // Mark only what the note names; the rest is offered at the next pause.
+      markTold(fresh, work, founderTold, workTold, readAt)
       noticeTimes.push(Date.now())
       const ctx = new llm.ChatContext()
       ctx.addMessage({ role: 'user', content: [fresh.length ? getFounderQueueNote(fresh) : NO_OWNER_QUESTION_NOTE, work.length ? getWorkQueueNote(work) : ''].filter(Boolean).join('\n') })
@@ -5532,6 +5549,7 @@ async function main() {
 
       // 6. Arm the target — the next turn cold-starts with resume: target.
       currentLLM.setResumeSessionId(target)
+      timeBox = null  // the same hub object now runs another session
       currentResumeSessionId = target
       if (hostActive) { hostSessionId = target; hostWorkingDir = cwd }
 
@@ -7844,19 +7862,23 @@ async function main() {
       const data = JSON.parse(new TextDecoder().decode(payload))
       console.log('📨 Data:', data.type)
 
+      const OTHER_DEVICE = 'Another device controls this session'
       const senderCheck = checkControlSender(String(data.type), participant?.identity, controllingUserIdentity)
       if (!senderCheck.ok) {
         console.warn(`🚫 Dropped ${data.type}: ${senderCheck.reason}`)
         // A store request waits for its reply (the chat's askAgent): answer the sender now.
         if (Object.hasOwn(STORE_REPLY_TYPES, data.type) && participant?.identity) {
-          await sendToFrontend({ type: STORE_REPLY_TYPES[data.type], success: false, error: 'Another device controls this session' }, participant.identity)
+          await sendToFrontend({ type: STORE_REPLY_TYPES[data.type], success: false, error: OTHER_DEVICE }, participant.identity)
         }
         // A refused mode change: that tab's picker shows the mode that is really on.
         if (data.type === 'set_project_mode' && participant?.identity) {
-          await sendToFrontend({ type: 'project_mode', mode: projectModeOf(workingDir), error: 'Another device controls this session' }, participant.identity)
+          await sendToFrontend({ type: 'project_mode', mode: projectModeOf(workingDir), error: OTHER_DEVICE }, participant.identity)
         }
         if (data.type === 'set_approval_mode' && participant?.identity) {
-          await sendToFrontend({ type: 'approval_mode', mode: approvalMode, error: 'Another device controls this session' }, participant.identity)
+          await sendToFrontend({ type: 'approval_mode', mode: approvalMode, error: OTHER_DEVICE }, participant.identity)
+        }
+        if (data.type === 'attention_suggest' && participant?.identity) {
+          await sendToFrontend(attentionCards(data.id, { notes: [OTHER_DEVICE] }), participant.identity)
         }
         return
       }
@@ -8194,6 +8216,24 @@ async function main() {
         const busy = (currentLLM as any)?.busyState?.()
         const parks = KEEP_WARM && !activeMeetingBotId && !!warmParkKey(currentLLM as any)
         await sendToFrontend({ type: 'busy_state', idle: ((busy?.idle ?? true) || !!busy?.permissionPending) && !demotedBusy(), capMin: parks ? IDLE_EXIT_GRACE_MS / 60000 : 0, phone: isWatchBridgeEnabled() }, opts.sender)
+      }
+      else if (data.type === 'attention_suggest') {
+        // Attention funding (#575): only when the streamer asks, never on a timer. The card
+        // answers with the text it was sent matched to open issues that need help.
+        const cards = (r: Parameters<typeof attentionCards>[1]) => sendToFrontend(attentionCards(data.id, r), opts.sender)
+        try {
+          // Trust-boundary guards only: the chat (recent-talk.ts) already trims to its newest 4000 characters.
+          const topic = typeof data.topic === 'string' ? data.topic.trim().slice(0, 200) : ''
+          const talk = typeof data.text === 'string' ? data.text.slice(0, 4000) : ''
+          if (!topic) await cards({ notes: ['Give a topic.'] })
+          else if (!talk) await cards({ notes: ['Say something first, then ask again.'] })
+          else {
+            const r = await suggestFromTalk(talk, topic)
+            await cards({ ok: true, author: r.result.author, review: r.result.review, notes: r.notes })
+          }
+        } catch (e: any) {
+          await cards({ notes: [String(e?.message || e).slice(0, 200)] })
+        }
       }
       else if (data.type === 'keep_working') {
         keepWorkingRequested = true
@@ -9005,6 +9045,35 @@ async function main() {
     } catch {}
   }
 
+  // Time-boxed session (#1046): "time box this session to 20 minutes"; one budget, dropped when the session ends or switches.
+  function takeTimeBoxCommand(text: string): boolean {
+    const cmd = matchTimeBoxCommand(text, !!timeBox)
+    if (!cmd) return false
+    const say = (line: string) => void (currentSession as any)?.say?.(line)
+    if (cmd.kind === 'ask') say(sayRemaining(timeBox!, Date.now()))
+    else if (cmd.kind === 'cancel') { timeBox = null; say(sayTimeBoxCleared) }
+    else { timeBox = startTimeBox(cmd.minutes, Date.now()); say(sayTimeBoxSet(cmd.minutes)) }
+    return true
+  }
+  /** Warn once at 5 minutes left and sweep once at expiry, as a note to the hub at a quiet pause; a phase counts as sent only after the note went. */
+  function tickTimeBox(): void {
+    try {
+      const b = timeBox
+      if (!b || !currentLLM) return
+      if (!hubQuiet() || attention.holding()) return  // a busy hub still gets the note: steersTurn keeps a [SYSTEM turn from aborting a live one
+      const now = Date.now()
+      const phase = nextPhase(b, now)
+      if (phase === 'none') return
+      if (inNoticeGap(now)) return  // not in the tick of another notice
+      const ctx = new llm.ChatContext()
+      ctx.addMessage({ role: 'user', content: phase === 'warn' ? getTimeBoxWarningNote(b.minutes, Math.ceil(remainingMs(b, now) / 60_000)) : getTimeBoxExpiryNote(b.minutes) })
+      currentLLM.chat({ chatCtx: ctx })
+      noticeTimes.push(now)
+      if (phase === 'warn') b.warned = true
+      else b.expired = true
+    } catch (err) { console.warn(`⚠️ Time-box tick failed: ${(err as Error).message}`) }
+  }
+
   /** Spoken commands handled before the model turn: the phone actions, then "shh" (#587, any room; the gate's 'state' event tells the frontend). */
   function takeVoiceCommand(text: string): boolean {
     mailDrafts.noteUserTurn(text)
@@ -9020,6 +9089,7 @@ async function main() {
       return true
     }
     if (takeFilingCommand(text)) return true
+    if (takeTimeBoxCommand(text)) return true
     // On a call the caller gets no confirmation and has no voice way off: the classifier would drop directed speech.
     if (inPhoneRoom() || !isShhCue(text)) return false
     console.log('🤫 [shh] side-conversation filter on, no reply')

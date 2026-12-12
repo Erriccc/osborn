@@ -13,7 +13,7 @@ import { bearerToken } from '@/lib/sync-token-auth'
  *   `{ repo, action: 'take', number, runId? }` -> `{ commented, cancelled }`: the "taken locally" comment, and a queued run cancelled.
  *   `{ repo, action: 'release', number, text, runId? }` -> `{ ok, restarted }`: the hand-off comment, and the run the take cancelled re-run.
  *   `{ repo, action: 'answer', number, text }` -> `{ url, labelRemoved, asBot }`: posts the spoken answer as a comment
- *   (the new comment re-triggers the worker) and removes the label. The agent calls it only after a spoken yes.
+ *   (the new comment re-triggers the worker) and removes the label. The agent calls it only after a yes (spoken or typed).
  */
 export async function POST(request: Request) {
   const token = bearerToken(request)
@@ -36,7 +36,7 @@ export async function POST(request: Request) {
     const number = posInt(body.number), runId = posInt(body.runId)
     if (!number) return NextResponse.json({ error: 'invalid request' }, { status: 400 })
     const r = await takeItem(repo, { number, runId }, fetch, auth.repoPrivate)
-    return r.ok ? NextResponse.json({ commented: r.commented, cancelled: r.cancelled }) : NextResponse.json({ error: r.error }, { status: 502 })
+    return r.ok ? NextResponse.json({ commented: r.commented, cancelled: r.cancelled }) : NextResponse.json({ error: r.error }, { status: r.error === 'already taken' ? 409 : 502 })
   }
   if (action === 'release') {
     const number = posInt(body.number)
