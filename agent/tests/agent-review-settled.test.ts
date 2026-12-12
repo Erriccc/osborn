@@ -227,3 +227,19 @@ t('one advisory per PR, edited in place, and a refused one is not reported as fi
   assert.doesNotMatch(run, /echo "ghsa=\$\(/, 'the id is captured where its failure is visible')
   assert.equal(String(wf.jobs.review.outputs.filed), "${{ steps.advisory.outcome == 'success' }}", 'filed still reflects the step outcome')
 })
+
+t('a cleared advisory is not reused, and the issue-link fallback is a real word boundary', () => {
+  const wf: any = parseYaml(readFileSync(WORKFLOW, 'utf8'))
+  const advisory = String(wf.jobs.review.steps.find((x: any) => x.id === 'advisory').run)
+  // Once the owner has answered `/agent security-reviewed` on a draft, later findings must open a new one: filing
+  // them into the cleared draft would leave decide() no longer holding the check for them.
+  assert.match(advisory, /src'\) == 'security_ok'/, 'the step reads which advisories are already cleared')
+  assert.match(advisory, /case " \$cleared " in \*" \$\(echo "\$open" \| tr 'A-Z' 'a-z'\) "\*\) open= ;; esac/)
+
+  // `\b` in a single-quoted shell string, not `\\b`, which grep reads as a literal backslash.
+  const settled = String(wf.jobs.review.steps.find((x: any) => x.id === 'settled').run)
+  const fallback = settled.split('\n').find((l) => l.includes('fixes|closes|refs'))
+  assert.ok(fallback, 'the PR-body issue-link fallback is still there')
+  assert.ok(fallback!.includes("'\\b(fixes|"), `a literal backslash would never match: ${fallback!.trim().slice(0, 80)}`)
+  assert.ok(!fallback!.includes("'\\\\b("), 'not a doubled backslash')
+})
