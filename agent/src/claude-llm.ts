@@ -18,6 +18,7 @@ import { createHash } from 'node:crypto'
 import { dispatchCallRefusal, DISPATCH_TOOL, DELEGATION_CALLS } from './dispatch.js'
 import { founderCallRefusal } from './founder-queue.js'
 import { mailCallRefusal } from './mail.js'
+import { reachCallRefusal } from './reach-user.js'
 import { captureCallRefusal, activeCaptureRefusal } from './osborn-capture.js'
 import { steersTurn, cleanTurnText, cutAttachments } from './content/transcript-sanitizer.js'
 import { userEchoText } from './transcript-wiring.js'
@@ -2787,7 +2788,7 @@ class ClaudeLLMStream extends llm.LLMStream {
               }
 
               // Sub-agents inherit every tool, but only the main conversation may dispatch.
-              const dispatchRefusal = dispatchCallRefusal(toolName, agentType) ?? founderCallRefusal(toolName, agentType) ?? mailCallRefusal(toolName, agentType) ?? captureCallRefusal(toolName, agentType)
+              const dispatchRefusal = dispatchCallRefusal(toolName, agentType) ?? founderCallRefusal(toolName, agentType) ?? mailCallRefusal(toolName, agentType) ?? captureCallRefusal(toolName, agentType) ?? reachCallRefusal(toolName, agentType)
               if (dispatchRefusal) {
                 this.#eventEmitter.emit('tool_blocked', { name: toolName, reason: dispatchRefusal, agent: agentType })
                 return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny' }, reason: dispatchRefusal }

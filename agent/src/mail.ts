@@ -34,7 +34,7 @@ const CAP_WINDOW_MS = 60 * 60_000
 const ADDRESS_RE = /^[^\s@<>(),;:"\\]+@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+$/
 
 export const isMailAddress = (a: string): boolean => a.length <= 254 && ADDRESS_RE.test(a)
-const oneLine = (t: unknown, max: number): string => redactSecrets(String(t ?? '')).replace(HIDDEN, ' ').replace(/\s+/g, ' ').trim().slice(0, max)
+export const oneLine = (t: unknown, max: number): string => redactSecrets(String(t ?? '')).replace(HIDDEN, ' ').replace(/\s+/g, ' ').trim().slice(0, max)
 /** Body keeps its line breaks; every other control character goes. */
 const cleanBody = (t: unknown): string => redactSecrets(String(t ?? '')).replace(/\r\n?/g, '\n').replace(/[^\S\n]+/g, ' ').replace(HIDDEN, (c) => (c === '\n' ? c : '')).replace(/\n{3,}/g, '\n\n').trim().slice(0, BODY_MAX)
 

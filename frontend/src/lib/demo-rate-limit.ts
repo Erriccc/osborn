@@ -21,6 +21,8 @@ export function createRateLimiter({ limit, windowMs, maxKeys }: { limit: number;
     atLimit(key: string, now = Date.now()): boolean {
       return (hits.get(key) ?? []).filter((t) => now - t < windowMs).length >= limit
     },
+    /** Forgets key, so a failed attempt can be retried. */
+    release: (key: string) => { hits.delete(key) },
     size: () => hits.size,
   }
 }
