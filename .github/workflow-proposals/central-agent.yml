@@ -38,6 +38,7 @@ jobs:
           permission-metadata: read
           permission-administration: read
           permission-pull-requests: read
+          permission-issues: read
       - id: check
         env:
           GH_TOKEN: ${{ steps.mint.outputs.token }}
@@ -47,9 +48,26 @@ jobs:
           NUMBER: ${{ github.event.client_payload.number }}
           IS_PR: ${{ github.event.client_payload.is_pr }}
           CID: ${{ github.event.client_payload.comment_id }}
+          TRIGGER: ${{ github.event.client_payload.trigger }}
+          OWNER: ${{ vars.CENTRAL_AGENT_OWNER }}
         run: |
           [[ "$NUMBER" =~ ^[0-9]+$ ]] || { echo "bad number"; exit 1; }
           [ -z "$CID" ] || [[ "$CID" =~ ^[0-9]+$ ]] || { echo "bad comment id"; exit 1; }
+          # Who wrote it. The dispatcher and this job hold the same App token, so a dispatch proves only that the
+          # webhook route sent it, never that the owner asked: on a public repo anyone can open an issue or comment.
+          # Re-read the item here, with this job's own token, and refuse anything the owner did not write.
+          if [ "$TRIGGER" = comment ]; then
+            [ -n "$CID" ] || { echo "comment trigger with no comment id: refusing."; exit 1; }
+            author=$(gh api "repos/$REPO/issues/comments/$CID" --jq .user.login)
+            url=$(gh api "repos/$REPO/issues/comments/$CID" --jq .issue_url)
+            body=$(gh api "repos/$REPO/issues/comments/$CID" --jq .body)
+            [ "$author" = "$OWNER" ] || { echo "comment $CID is not the owner's: refusing."; exit 1; }
+            [ "${url##*/}" = "$NUMBER" ] || { echo "comment $CID is not on #$NUMBER: refusing."; exit 1; }
+            case "$body" in /agent*) ;; *) echo "comment $CID does not start with /agent: refusing."; exit 1 ;; esac
+          else
+            author=$(gh api "repos/$REPO/issues/$NUMBER" --jq .user.login)
+            [ "$author" = "$OWNER" ] || { echo "#$NUMBER was not opened by the owner: refusing."; exit 1; }
+          fi
           # A PR from a fork would make the agent check out and push on someone else's code: refuse it. No `|| true`: a failed lookup fails the guard.
           if [ "$IS_PR" = "true" ]; then
             cross=$(gh pr view "$NUMBER" -R "$REPO" --json isCrossRepository --jq .isCrossRepository)
