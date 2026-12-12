@@ -5,6 +5,7 @@ import { authorizeAccount, authorizeRepo } from '@/lib/follow-through-auth'
 import { bearerToken } from '@/lib/sync-token-auth'
 import { serviceClient } from '@/lib/sandbox-claims'
 import { insertLink, linkedRepo, replaceLink, rankCandidates, validProjectId, validRepoName } from '@/lib/project-repo'
+import { createRateLimiter } from '@/lib/demo-rate-limit'
 
 /**
  * POST /api/project-repo — a project's GitHub repo link for follow-through filing (#653).
@@ -22,6 +23,11 @@ import { insertLink, linkedRepo, replaceLink, rankCandidates, validProjectId, va
  * GitHub body or token.
  */
 const MAX_BODY = 4 * 1024
+// `create` makes a real repo in the server token's account, and the route can only take the caller's word that a
+// user said yes (GHSA-85vp-hppp-hx4q). A cap is not consent, but it bounds what a loop or a hostile caller can
+// make before anyone notices: a person linking projects by hand does not need more than this in a day.
+const CREATE_PER_DAY = 5
+const createLimiter = createRateLimiter({ limit: CREATE_PER_DAY, windowMs: 24 * 60 * 60_000, maxKeys: 10_000 })
 const json = (body: unknown, status = 200) => NextResponse.json(body, { status })
 
 export async function POST(request: Request) {
@@ -75,6 +81,9 @@ export async function POST(request: Request) {
   // create
   if (current) return json({ error: 'already linked' }, 409)
   if (!githubConfigured()) return json({ error: 'not configured' }, 503)
+  // Counted before the call, so a burst cannot race past it. A refused attempt still counts: `release` clears the
+  // key outright rather than decrementing it, which at a cap above 1 would hand back the whole day on one failure.
+  if (createLimiter.limited(userId)) return json({ error: 'too many repos created today' }, 429)
   const made = await createPrivateRepo(body.name as string)
   if (!made.ok) return made.error === 'exists' ? json({ error: 'name taken' }, 409) : json({ error: 'github failed' }, 502)
   const r = await insertLink(admin, userId, projectId, made.repo)

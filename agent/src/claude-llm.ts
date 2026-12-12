@@ -599,6 +599,12 @@ export const DEFAULT_FALLBACK_MODEL = 'deepseek/deepseek-v4.1-flash-1017'
 /**
  * The parent env minus the platform secrets the model must not hold (#653).
  *
+ * Defence in depth, NOT a gate. The model's Bash runs as the same user as this process, so it can still reach the
+ * token through /proc/<pid>/environ or agent/.env; withholding it raises the cost of stumbling into one, nothing
+ * more. The route cannot tell the agent from the model either, since both authenticate with the same token, so
+ * `confirmed: true` remains the caller's word. Real enforcement needs the consequential step confirmed somewhere
+ * the model cannot reach -- the signed-in browser -- or the model run as a different user.
+ *
  * OSBORN_SYNC_TOKEN authenticates every /api/* route as this machine's owner. The consent rules for what those
  * routes do -- relinking a project to another repo, creating one, posting a founder answer, sending mail -- are
  * held on the agent side (`filingPending`, `SpokenYesGate`), and the routes themselves can only take the caller's
