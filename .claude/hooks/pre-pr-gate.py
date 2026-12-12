@@ -36,7 +36,7 @@ RUNS = r"(^|[;&|(]\s*|\n\s*)"  # only when the command RUNS it, not when the tex
 # or \ with git), or sets config that can alias, re-point or unhook git. A command that only mentions push is refused
 # too (commit with -F <file>). .githooks/pre-push is the git-level backstop for what text cannot show.
 CI_PUSHY = re.compile(r"push|send-pack|GIT_CONFIG|GIT_EXEC_PATH|\bHOME=|include\.path|includeIf|core\.hooksPath|config-env"
-                      r"|\bgit\b.*[$`\\]|[$`\\].*\bgit\b", re.I | re.S)
+                      r"|\bgit\s+(?:-\S*\s+)*\S*[$`\\]", re.I | re.S)  # $ ` \ only where git's subcommand sits
 def runs_push(c):
     return bool(CI_PUSHY.search(c)) or any(git("config", "--get", f"alias.{w}") for w in re.findall(r"\bgit\s+(?:-\S+\s+)*([\w-]+)", c))
 # The one `gh pr create` shape allowed with findings open: a draft and nothing that could undo it.
@@ -50,13 +50,13 @@ def ci_gate():
     and `gh pr ready <n>` only once that status is green on the PR's current head."""
     if tool == "push":
         here = git("rev-parse", "--abbrev-ref", "HEAD")
-        issue = re.match(r"auto/(\d+)-", here)
         def own(b):
             b = b[len("refs/heads/"):] if b.startswith("refs/heads/") else b
-            return bool(b) and bool((issue and re.fullmatch(rf"auto/{issue.group(1)}-[A-Za-z0-9._/-]+", b)) or b == AGENT_BRANCH)
+            return bool(b) and bool((own_auto_branch(b) and re.fullmatch(r"auto/\d+-[A-Za-z0-9._/-]+", b)) or b == AGENT_BRANCH)
         shape = f"`git push origin HEAD` or `git push origin HEAD:{AGENT_BRANCH or here}`, as its own command"
         refuse = (f"Refused in GitHub Actions: push only as {shape}. Any command that says push (or sets git config, HOME or "
-                  "builds a git call with $, ` or \\) counts as one: put such text in a file (`git commit -F <file>`, `--body-file`).")
+                  "builds a git call with $, ` or \\ in its subcommand) counts as one: put such text in a file (`git commit -F <file>`, `--body-file`); "
+                  "to search for text use the Grep tool, not a shell command that says push.")
         if re.search(r"[;&|<>`$()\n\\]", cmd):
             deny(refuse)
         try:
@@ -117,7 +117,42 @@ if not CI and tool == "Bash" and re.search(r"\bGITHUB_ACTIONS\s*=", cmd):
     deny("Refused: GITHUB_ACTIONS is set only by GitHub Actions (.githooks/pre-push trusts it for auto/* pushes).")
 if tool == "Bash" and re.search(r"\bOSBORN_AGENT_BRANCH\s*=", cmd):
     deny("Refused: OSBORN_AGENT_BRANCH is set only by issue-agent.yml (.githooks/pre-push trusts it).")
+if tool == "Bash" and re.search(r"\bOSBORN_AGENT_ISSUE\s*=", cmd):
+    deny("Refused: OSBORN_AGENT_ISSUE is set only by issue-agent.yml (.githooks/pre-push trusts it).")
 AGENT_BRANCH = os.environ.get("OSBORN_AGENT_BRANCH", "")
+AGENT_ISSUE = os.environ.get("OSBORN_AGENT_ISSUE", "")
+def own_auto_branch(h):
+    """auto/<n>-* for THIS run's issue (issue-agent.yml's OSBORN_AGENT_ISSUE); any auto/* only while the workflow does not pass it yet."""
+    return h.startswith(f"auto/{AGENT_ISSUE}-") if AGENT_ISSUE.isdigit() else h.startswith("auto/")
+# In CI the agent may not rewrite the guards it runs under (#1033): hooks come from the default branch (scripts/ci-hooks.sh).
+PROTECTED = re.compile(r"(^|/)(\.git|\.githooks|\.claude)(/|$)")
+WRITE_VERB = r"(>|\bsed\s+(-\S+\s+)*-i|\btee\b|\b(cp|mv|rm|ln|chmod|install|truncate|dd|patch|python3?|node|perl|ruby)\b|\bgit\s+(-\S+\s+)*(config|checkout|restore|reset|apply|update-ref)\b)"
+READ_VERB = re.compile(r"\s*(git\s+(-\S+\s+)*(log|show|diff|status|blame|rev-parse|grep|ls-files)|grep|rg|cat|ls|head|tail|sed -n)\b")
+
+
+def reads_only(cmd):
+    """A read verb only makes the whole command a read when nothing can follow it that writes.
+
+    The verb is matched at the start, so `cat x > .claude/hooks/pre-pr-gate.py` and `git status; rm -rf .githooks`
+    both begin with one and would otherwise skip the guard that exists to stop exactly those."""
+    return bool(READ_VERB.match(cmd)) and not re.search(r"[;&|<>\n`]|\$\(", cmd)
+
+
+def ci_guard_files():
+    if tool in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
+        raw = str(inp.get("file_path") or inp.get("notebook_path") or "")
+        path = os.path.realpath(os.path.join(PROJECT, raw))
+        rel = os.path.relpath(path, os.path.realpath(PROJECT))
+        if raw and PROTECTED.search(rel.replace(os.sep, "/")):
+            deny(f"Refused in CI: {rel} is a guard file (.git, .githooks, .claude); the hooks run from the default branch and a change to them goes through the owner (#1033).")
+    elif tool == "Bash":
+        if re.search(r"core\.hooksPath|--no-verify|GIT_CONFIG|GIT_DIR\s*=", cmd):
+            deny("Refused in CI: do not change or skip git hooks (core.hooksPath, --no-verify, GIT_CONFIG*); they run from the default branch (#1033).")
+        if re.search(r"(^|[\s\"'=/])\.?/?(\.git|\.githooks|\.claude/(hooks|settings))(/|\b)", cmd) and re.search(WRITE_VERB, cmd) \
+                and not re.fullmatch(r"\.claude/hooks/record-review\.sh [\w-]+( \d+)?", cmd.strip()) and not reads_only(cmd):
+            deny("Refused in CI: a command that writes under .git, .githooks or .claude/hooks (#1033). Read with the Read or Grep tool; change a guard only through the owner.")
+if CI:
+    ci_guard_files()
 if tool == "mcp__github__create_pull_request":
     ref, draft = str(inp.get("head") or "HEAD").split(":")[-1], inp.get("draft") is True
 elif tool == "Bash" and re.search(RUNS + r"gh\s+pr\s+create\b", cmd):
@@ -170,7 +205,7 @@ if bodycheck:
         deny("Fill every PR template section (.github/pull_request_template.md) — empty or missing: " + ", ".join(missing) +
              ". Net-new and Removed come from the steward's lists; Steward is its verdict line; History is its HISTORY lines; User time is its USER TIME line; Reviewer is the pre-PR reviewer's verdict plus its OPEN line. "
              "(Not inspected: a `gh pr create --body` text.)")
-if CI and (tool == "push" or (h := git("rev-parse", "--abbrev-ref", "HEAD")).startswith("auto/") or (AGENT_BRANCH and h == AGENT_BRANCH)):
+if CI and (tool == "push" or own_auto_branch(h := git("rev-parse", "--abbrev-ref", "HEAD")) or (AGENT_BRANCH and h == AGENT_BRANCH)):
     ci_gate()  # every push in GitHub Actions, from any branch: only the own-branch shape passes
 
 if tool == "push":
