@@ -21,6 +21,9 @@ import { SITE_NAME } from '@/lib/document-title'
 //     carrying key-moment text, note attachment URLs).
 //   - "File downloads": sends the file URL.
 //   - "Form interactions": sends form ids/names/destinations.
+//   - Google tag settings (the stream's "Configure your tag settings"): a second
+//     destination or automatic event set there fires its own page_view and
+//     form_start from the live URL (#1085: gtm fragment za208). Remove it.
 // The stream's "Data redaction" (query parameters, emails) is an optional second
 // layer, not a substitute. An empty NEXT_PUBLIC_GA_MEASUREMENT_ID turns the tag
 // off. When it is unset, the default production id is used only on the
@@ -71,6 +74,9 @@ export default function GoogleAnalytics() {
     // page_view off: gtag.js builds that hit from the live location/document.title/
     // document.referrer, ignoring the scrubbed values (#1049, #1070). Later
     // navigations only 'set' the scrubbed fields and send the explicit event.
+    // 'set' goes first so a destination the Google tag adds from its own remote
+    // settings reads the scrubbed fields too, not the live URL and title.
+    window.gtag('set', page)
     if (!configured) {
       configured = true
       window.gtag('config', id, {
@@ -80,7 +86,6 @@ export default function GoogleAnalytics() {
         allow_ad_personalization_signals: false,
       })
     }
-    window.gtag('set', page)
     window.gtag('event', 'page_view', page)
   }, [id, valid, pathname])
 
