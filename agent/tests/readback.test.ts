@@ -100,6 +100,23 @@ assert.match(getReadbackNote('I\'m filing one thing: "x". Say yes to file it.'),
   assert.equal(answer(offer(s2).state, "yes, don't publish the release notes").confirmed.length, 0)
   assert.equal(classifyReply("yes, don't publish the release notes", offer(s2).offered), 'other')
 }
+
+// #1122: a lone non-yes word is not a cover; naming needs a distinguishing word and every risky action.
+{
+  for (const w of ['please', 'them', 'all', 'those']) {
+    const r = answer(offer(base()).state, w)
+    assert.equal(r.confirmed.length, 0, `a lone "${w}" confirms nothing`)
+    assert.notEqual(r.kind, 'cover')
+  }
+  assert.equal(answer(offer(base()).state, 'file them').confirmed.length, 2)
+  const two = addCandidates(newReadback(), [{ text: 'rotate the staging key' }, { text: 'rotate the staging database' }])
+  assert.deepEqual(answer(offer(two).state, 'yes, rotate the staging key').confirmed.map((i) => i.text), ['rotate the staging key'])
+  const comp = addCandidates(newReadback(), [{ text: 'delete the backup and publish the notes' }])
+  assert.equal(answer(offer(comp).state, 'yes, delete it').confirmed.length, 0)
+  assert.equal(answer(offer(comp).state, 'yes, delete the backup and publish the notes').confirmed.length, 1)
+  const mail = addCandidates(newReadback(), [{ text: 'send an email to the team' }])
+  assert.equal(answer(offer(mail).state, 'yes, email the team').confirmed.length, 1)
+}
 console.log('readback: ok')
 
 // The sentence must ask for a word the classifier accepts. "OK?" invited "ok", which is filler on purpose, so the
