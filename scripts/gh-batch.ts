@@ -35,7 +35,7 @@ export type PrFile = { path: string; status: string; previous?: string }
 export const restFiles = (fs: any[]): PrFile[] => fs.map((f) => ({ path: String(f.filename), status: String(f.status), ...(f.previous_filename ? { previous: String(f.previous_filename) } : {}) }))
 const CHANGE_TYPE: Record<string, string> = { ADDED: 'added', DELETED: 'removed', MODIFIED: 'modified', RENAMED: 'renamed', COPIED: 'copied', CHANGED: 'changed' }
 
-/** A GraphQL pull node as the REST pieces the sweep reads: check runs, statuses, the pull's state, mergeable, commits and files (null when the node has none or lists fewer than changedFiles). */
+/** A GraphQL pull node as the REST pieces the sweep reads: check runs, statuses, the pull's state, mergeable, commits and files (null when the node has none, has no changedFiles count, or lists fewer than it). */
 export function fromNode(node: any) {
   const contexts: any[] = node?.headCommit?.nodes?.[0]?.commit?.statusCheckRollup?.contexts?.nodes ?? []
   const lower = (s: any) => (typeof s === 'string' ? s.toLowerCase() : s)
@@ -48,7 +48,7 @@ export function fromNode(node: any) {
     commit: { author: { name: c?.author?.name, date: c?.authoredDate }, committer: { date: c?.committedDate } } }))
   const merged = !!node?.merged
   const fileNodes: any[] | undefined = node?.files?.nodes
-  const files: PrFile[] | null = Array.isArray(fileNodes) && !(typeof node?.changedFiles === 'number' && fileNodes.length < node.changedFiles)
+  const files: PrFile[] | null = Array.isArray(fileNodes) && typeof node?.changedFiles === 'number' && fileNodes.length >= node.changedFiles
     ? fileNodes.map((f) => ({ path: String(f?.path), status: CHANGE_TYPE[f?.changeType] ?? lower(f?.changeType) })) : null
   return { checkRuns, statuses, commits, merged, files, state: merged ? 'merged' : lower(node?.state),
     mergeable: node?.mergeable === 'MERGEABLE' ? true : node?.mergeable === 'CONFLICTING' ? false : null, headSha: node?.headRefOid as string }

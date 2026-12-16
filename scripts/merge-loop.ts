@@ -36,7 +36,8 @@ export const planReady = (prs: ReadyFacts[], mainRef = 'main') =>
 export type MergeMainMarker = { sent: Record<string, string>; renumbered: Record<string, string>; frozen: Record<string, string> }
 export const readMergeMainMarker = (body: unknown): MergeMainMarker => {
   const o = readJsonMarker('merge-main', body)
-  const clean = (m: any) => Object.fromEntries(Object.entries(m && typeof m === 'object' ? m : {}).filter(([k, v]) => /^\d+$/.test(k) && /^[0-9a-f]{40}$/.test(String(v))))
+  const clean = (m: any) => Object.fromEntries(Object.entries(m && typeof m === 'object' ? m : {})
+    .map(([k, v]) => [k, String(v).toLowerCase()]).filter(([k, v]) => /^\d+$/.test(k) && /^[0-9a-f]{40}$/.test(v)))
   // An older marker kept main's shas under sent (it has a main key): they are not PR heads, so drop them.
   return { sent: (o && 'main' in o ? {} : clean(o?.sent)) as Record<string, string>, renumbered: clean(o?.renumbered) as Record<string, string>, frozen: clean(o?.frozen) as Record<string, string> }
 }

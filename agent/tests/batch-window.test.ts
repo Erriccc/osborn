@@ -71,9 +71,10 @@ const node = (head: string) => ({ number: 7, state: 'OPEN', merged: false, merge
 const f = gb.fromNode(node(sha('a')))
 assert.ok(q.includes('files(first:100){nodes{path changeType}}'), 'changed paths ride the same query')
 assert.equal(f.files, null, 'no files in the node: unread')
-assert.deepEqual(gb.fromNode({ ...node(sha('a')), files: { nodes: [{ path: 'a.ts', changeType: 'ADDED' }] } }).files, [{ path: 'a.ts', status: 'added' }])
+assert.deepEqual(gb.fromNode({ ...node(sha('a')), changedFiles: 1, files: { nodes: [{ path: 'a.ts', changeType: 'ADDED' }] } }).files, [{ path: 'a.ts', status: 'added' }])
+assert.equal(gb.fromNode({ ...node(sha('a')), files: { nodes: [{ path: 'a.ts', changeType: 'ADDED' }] } }).files, null, 'no changedFiles count: unread')
 {
-  const cut = gb.fromNode({ ...node(sha('a')), files: { nodes: Array.from({ length: 100 }, (_, i) => ({ path: 'f' + i })) } })
+  const cut = gb.fromNode({ ...node(sha('a')), changedFiles: 100, files: { nodes: Array.from({ length: 100 }, (_, i) => ({ path: 'f' + i })) } })
   assert.equal(cut.files?.length, 100, '100 paths are kept for merge order')
   assert.equal(gb.fromNode({ ...node(sha('a')), changedFiles: 150, files: { nodes: [{ path: 'a.ts', changeType: 'ADDED' }] } }).files, null, 'a cut list is unread')
 }

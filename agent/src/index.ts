@@ -118,6 +118,8 @@ import { planLinkOffer, runLinkPending, type LinkPending } from './project-link-
 import { filerDailyCap } from './issue-filer.js'
 import { filerRoute } from './filer-model.js'
 import { matchTimeBoxCommand, startTimeBox, nextPhase, sayRemaining, remainingMs, sayTimeBoxSet, sayTimeBoxCleared, type TimeBox } from './time-box.js'
+import { readbackEnabled } from './readback.js'
+import { getReadbackNote } from './prompts.js'
 import { matchFilingCommand, planFiling, filingAnswer, sayFilingChanged, noRepoNotice, heldNotice, type FilingPending } from './filing-voice.js'
 import { isFilingQuestion, sayFiling, matchVoiceAction, phoneMayChangeMode, promptHeard, sayBlocked, sayModeChanged, sayOutputs, saySessions, sayStatus, saySwitchOutcome, type SessionChoice, type VoiceAction } from './phone-voice-actions.js'
 import { readVolumeSyncStatus } from './volume-sync-status.js'
@@ -2944,7 +2946,8 @@ async function main() {
   // remains for the woken-but-never-joined case (armed on connect).
   let fastLeaveTimer: ReturnType<typeof setTimeout> | null = null
   const POST_LEAVE_GRACE_MS = 20 * 1000
-  const armFastLeaveTimer = () => {
+  // `graceMs`: a brain parked after an abrupt drop (no hang-up, #1125) keeps the room for its reconnect grace.
+  const armFastLeaveTimer = (graceMs: number = POST_LEAVE_GRACE_MS) => {
     if (agentsActive()) return
     if (fastLeaveTimer) clearTimeout(fastLeaveTimer)
     fastLeaveTimer = null
@@ -2952,11 +2955,11 @@ async function main() {
     fastLeaveTimer = setTimeout(() => {
       fastLeaveTimer = null
       if (activeRoom && peopleIn(activeRoom) === 0 && livekitState.status === 'connected') {
-        console.log(`🚪 Room empty ${POST_LEAVE_GRACE_MS / 1000}s after session end (tab close / leave) — destroying room session`)
+        console.log(`🚪 Room empty ${graceMs / 1000}s after session end (tab close / leave) — destroying room session`)
         intentionalLeave = true
         destroyRoomSession('fast-leave').catch((e) => console.error('fast-leave destroyRoomSession failed:', e))
       }
-    }, POST_LEAVE_GRACE_MS)
+    }, graceMs)
   }
   const cancelFastLeaveTimer = () => { if (fastLeaveTimer) { clearTimeout(fastLeaveTimer); fastLeaveTimer = null } }
 
@@ -3899,6 +3902,30 @@ async function main() {
   // #583: file an Osborn problem in Osborn's own repo without researching it (OSBORN_CAPTURE=on).
   const osbornCapture = captureEnabled() ? new OsbornCapture({ frontendUrl: osbornFrontendUrl(), syncToken: () => process.env.OSBORN_SYNC_TOKEN }) : null
   setActiveCapture(osbornCapture)
+  // Read-back (#854): at a pause, one short question about the candidates the intent pass found; nothing is filed without a yes.
+  let readbackAt = 0
+  let readbackAsked = false
+  let readbackQuietAt = 0  // the 25 s no-answer clock runs from the last moment the agent was still talking, not from queueing
+  function surfaceReadback(): void {
+    try {
+      const llm_ = currentLLM as any
+      if (!llm_?.nextReadback) return
+      const now = Date.now()
+      if (readbackAsked && !hubIdle()) readbackQuietAt = now
+      if (readbackAsked && now - Math.max(readbackAt, readbackQuietAt) > 25_000) { llm_.readbackSilence(); readbackAsked = false }  // no answer: offered once more, then parked
+      if (readbackAsked || !hubIdle() || inPhoneRoom() || !llm_.readbackDue(now) || now - readbackAt < 60_000) return
+      if ((noticeTimes.length && now - noticeTimes[noticeTimes.length - 1] < NOTICE_GAP_MS) || now - lastUnheardAt < NOTICE_GAP_MS) return  // after a work or founder notice, wait
+      const say = llm_.nextReadback()
+      if (!say) return
+      readbackAt = now
+      readbackAsked = true
+      readbackQuietAt = now
+      const ctx = new llm.ChatContext()
+      ctx.addMessage({ role: 'user', content: getReadbackNote(say) })
+      llm_.chat({ chatCtx: ctx })
+    } catch (err) { console.warn(`⚠️ Read-back failed: ${(err as Error).message}`) }
+  }
+  if (readbackEnabled()) setInterval(surfaceReadback, 5_000).unref()
   const hubTools = () => ({ ...dispatchServers(dispatchByName)(), ...founderServers(founderAnswers, workTaking)(), ...mailServers(mailDrafts)(), ...(osbornCapture ? captureServers(osbornCapture)() : {}), ...reachServers(undefined, undefined, () => peopleIn(activeRoom) > 0)() })
 
   // Backlog loop (#462), opt-in: OSBORN_BACKLOG_LOOP=on AND approval mode allow-all (the user already let tools run
@@ -7860,7 +7887,8 @@ async function main() {
       clearPipelineFastBrainSession()
       releaseAgents(keepWorkingRequested) // "keep working" also keeps sessions a switch left running (#832)
       armMeetingLeaveGrace()
-      armFastLeaveTimer()
+      // Only a hang-up (CLIENT_INITIATED) is a leave; any other drop (iOS audio interruption, network) keeps the room for the reconnect grace (#1125).
+      armFastLeaveTimer(participant.disconnectReason === DisconnectReason.CLIENT_INITIATED ? POST_LEAVE_GRACE_MS : REATTACH_GRACE_MS)
       // "Keep working" chosen at End: after the teardown is armed (it checks agentsActive()).
       if (keepWorkingRequested) { keepWorkingRequested = false; keepWorkingAfterLeave() }
     } else {

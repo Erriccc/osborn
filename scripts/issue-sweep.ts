@@ -875,7 +875,15 @@ export function readStaleMarker(body: string): Record<string, StaleEntry> {
 /** One line, no `<` or `>`, so a check name cannot end the comment. */
 export const staleMarker = (entries: Record<string, StaleEntry>) => jsonMarker('stale-sweep', entries)
 /** When the last hourly stale pass acted (#1009: the sweep runs every 5 minutes, the stale restarts keep their 3-an-hour cap). A late cron run neither skips an hour nor doubles it. */
-export const readStaleAt = (body: string): number => { const t = Date.parse(String(readJsonMarker('stale-at', body) ?? '')); return Number.isFinite(t) ? t : 0 }
+/** An absent marker is 0 (due). A future time (clock skew, a bad write) is clamped to `nowMs` and a marker present but unreadable counts as written `nowMs`, both logged: the pass waits one interval and rewrites a good marker, instead of stalling for good or acting every 5 minutes unseen. */
+export const readStaleAt = (body: string, nowMs = Date.now()): number => {
+  const raw = readJsonMarker('stale-at', body)
+  if (raw && typeof raw === 'object' && !Array.isArray(raw) && !Object.keys(raw).length) return 0
+  const t = typeof raw === 'string' ? Date.parse(raw) : NaN
+  if (!Number.isFinite(t)) { console.warn(`[stale-at] unreadable marker, treated as written now`); return nowMs }
+  if (t > nowMs) { console.warn(`[stale-at] marker ${new Date(t).toISOString()} is in the future, clamped to now`); return nowMs }
+  return t
+}
 export const staleAtMarker = (ms: number) => jsonMarker('stale-at', new Date(ms).toISOString())
 export const staleDue = (lastMs: number, nowMs: number) => nowMs - lastMs >= 55 * 60e3
 

@@ -8,6 +8,11 @@ const sha = (c: string) => c.repeat(40)
 // Merge main into a conflicting agent PR: one dispatch per PR head, one PR per pass, in merge order.
 const c = (number: number, o: any = {}) => ({ number, agent: true, headSha: sha('b'), conflict: true, live: false, human: false, ...o })
 const empty = readMergeMainMarker('')
+{
+  const upper = 'ABCDEF0123456789ABCDEF0123456789ABCDEF01'
+  assert.deepEqual(readMergeMainMarker(mergeMainMarker({ sent: { '5': upper }, renumbered: { '6': upper } })),
+    { sent: { '5': upper.toLowerCase() }, renumbered: { '6': upper.toLowerCase() }, frozen: {} }, 'an uppercase head sha is kept, lowercased')
+}
 assert.deepEqual(empty, { sent: {}, renumbered: {}, frozen: {} })
 const p1 = planMergeMain({ prs: [c(5), c(3), c(4, { conflict: false })], order: [3, 5, 4], marker: empty })
 assert.deepEqual(p1.actions, [{ action: 'merge-main', pr: 3, sha: sha('b'), attempt: 1 }], 'the first conflicting PR in merge order only')
@@ -49,7 +54,7 @@ assert.deepEqual(planMergeMain({ prs: [c(3, { human: true }), c(4)], order: [3, 
 assert.deepEqual(planMergeMain({ prs: [c(3)], order: [3], marker: empty, skip: new Set([3]) }).actions, [], 'the stale pass already acts on it')
 assert.deepEqual(planMergeMain({ prs: [c(3, { agent: false })], order: [3], marker: empty }).actions, [], 'agent PRs only')
 const off = planMergeMain({ prs: [c(3)], order: [3], marker: p1.marker, act: false })
-assert.deepEqual(off, { actions: [], marker: p1.marker }, 'act=false plans nothing and keeps the marker')
+assert.deepEqual(off, { actions: [], marker: p1.marker, frozen: [] }, 'act=false plans nothing and keeps the marker')
 assert.deepEqual(Object.keys(planMergeMain({ prs: [c(5)], order: [5], marker: p2.marker }).marker.sent), ['5'], 'closed PRs drop out of the marker')
 
 
