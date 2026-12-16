@@ -479,6 +479,15 @@ assert.deepEqual(continueDecision({ ...base, trigger: 'merge-main', moved: false
   assert.equal(live({ liveEventTitles: ['The issue'], targetTitles: ['The PR', 'The issue'] }), true)
   assert.equal(live({ comments: [{ user: { login: 'Erriccc' }, body: '/agent go', created_at: new Date(now - 10 * 60e3).toISOString() }] }), true)
   assert.equal(live({}), false)
+  // #1103: bounded by run state, bad timestamps ignored, shared titles not matched.
+  const ask = (min: number) => [{ user: { login: 'Erriccc' }, body: '/agent go', created_at: new Date(now - min * 60e3).toISOString() }]
+  assert.equal(live({ comments: ask(200) }), false, 'runs not read: the 150-minute window holds')
+  assert.equal(live({ comments: ask(130) }), true)
+  assert.equal(live({ runsRead: true, liveTitles: ['Other thing'], comments: ask(200) }), true, 'queued behind another run past 150 minutes')
+  assert.equal(live({ runsRead: true, comments: ask(30) }), false, 'no run unfinished and no run created: only a short grace counts')
+  assert.equal(live({ runsRead: true, comments: ask(5) }), true, 'a run not yet created')
+  assert.equal(live({ comments: [...ask(10), { user: { login: 'Erriccc' }, body: '/agent x', created_at: 'garbage' }] }), true, 'a bad timestamp does not disable the /agent leg')
+  assert.equal(live({ liveEventTitles: ['Same'], targetTitles: ['Same'], otherTitles: ['Same'] }), false, 'a title another open item carries names no run')
 }
 // Related (#783): issues, epic, sibling PRs on the epic, open PRs changing the same files; derived, nothing stored.
 {
