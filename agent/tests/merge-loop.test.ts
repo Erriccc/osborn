@@ -8,6 +8,11 @@ const sha = (c: string) => c.repeat(40)
 // Merge main into a conflicting agent PR: one dispatch per PR head, one PR per pass, in merge order.
 const c = (number: number, o: any = {}) => ({ number, agent: true, headSha: sha('b'), conflict: true, live: false, human: false, ...o })
 const empty = readMergeMainMarker('')
+{
+  const upper = 'ABCDEF0123456789ABCDEF0123456789ABCDEF01'
+  assert.deepEqual(readMergeMainMarker(mergeMainMarker({ sent: { '5': upper }, renumbered: { '6': upper } })),
+    { sent: { '5': upper.toLowerCase() }, renumbered: { '6': upper.toLowerCase() } }, 'an uppercase head sha is kept, lowercased')
+}
 assert.deepEqual(empty, { sent: {}, renumbered: {} })
 const p1 = planMergeMain({ prs: [c(5), c(3), c(4, { conflict: false })], order: [3, 5, 4], marker: empty })
 assert.deepEqual(p1.actions, [{ action: 'merge-main', pr: 3, sha: sha('b'), attempt: 1 }], 'the first conflicting PR in merge order only')
