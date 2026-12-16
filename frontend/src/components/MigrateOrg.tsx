@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { MIGRATION_STEPS, deleteOldGate, type StepId } from '@/lib/org-migration-steps'
+import { DORMANT_REASON, MIGRATION_STEPS, deleteOldGate, type StepId } from '@/lib/org-migration-steps'
 import type { Backup, NameMap } from '@/lib/org-migration'
 
 /**
@@ -9,7 +9,8 @@ import type { Backup, NameMap } from '@/lib/org-migration'
  * (same surface, border and text tokens). Each step needs the one before it and a
  * confirm; the Fly tokens live only in this component's state and are sent per
  * request. Steps replicate..verify call /api/admin/migrate/fleet once per app (#862); cutover runs
- * backup -> dry-run plan -> commit through /api/admin/migrate/cutover.
+ * backup -> dry-run plan -> commit through /api/admin/migrate/cutover. The same steps also run unattended
+ * from the "org-migration" workflow (frontend/scripts/org-migration-runner.ts, #864).
  */
 
 type Phase = 'idle' | 'running' | 'done' | 'error'
@@ -151,7 +152,8 @@ export default function MigrateOrg() {
             }
             if (!r.ok || r.data.status === 'failed' || r.data.status === 'running') problems.push(`${app}: ${r.data?.reason || r.data?.error || 'not finished'}`)
             else if (r.data.status === 'ok' && !r.data.parity?.equal) problems.push(`${app}: ${r.data.parity?.src} sessions there, ${r.data.parity?.dst} here`)
-            else ok++ // skipped (dormant) has nothing to pull
+            else if (r.data.status === 'skipped' && r.data.reason !== DORMANT_REASON) problems.push(`${app}: ${r.data.reason || 'not pulled'}`) // only a dormant machine has nothing to pull
+            else ok++
           } else {
             const dstApp = dstOf(app)
             if (!dstApp) { problems.push(`${app}: no new name`); continue }

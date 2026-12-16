@@ -7,7 +7,8 @@
  * returns them.
  */
 import { createHash } from 'node:crypto'
-import { DST_SUFFIX, isPoolApp, resolveDstApp } from './org-migration'
+import { DST_SUFFIX, isPoolApp, resolveDstApp, type NameMap } from './org-migration'
+import { DORMANT_REASON } from './org-migration-steps'
 
 export type FlyApi = (
   method: 'GET' | 'POST' | 'DELETE',
@@ -64,6 +65,11 @@ export function newPoolAppName(src: string): string {
   return 'osborn-pool-' + createHash('sha256').update(src).digest('hex').slice(0, 12)
 }
 
+/** The new-org app a source app is replicated into: the override, else the pool hash name or the suffix rule. */
+export function dstAppFor(src: string, namemap: NameMap = {}, suffix = DST_SUFFIX): string | null {
+  return resolveDstApp(src, namemap, suffix) ?? newPoolAppName(src)
+}
+
 export interface FleetApp {
   app: string
   kind: 'sprite' | 'pool'
@@ -97,9 +103,42 @@ function must(r: { status: number; data: any }, what: string, tolerate?: RegExp)
 }
 
 async function listMachines(d: MigrationDeps, app: string, token: string): Promise<any[]> {
+  const ms = await dstMachines(d, app, token)
+  if (!ms) throw new Error(`list machines for ${app} failed (HTTP 404)`)
+  return ms
+}
+
+/** A destination app's machines, or null when the app does not exist (404). Any other failure throws. */
+async function dstMachines(d: MigrationDeps, app: string, token: string): Promise<any[] | null> {
   const r = await d.fly('GET', `/apps/${app}/machines`, token)
+  if (r.status === 404) return null
   must(r, `list machines for ${app}`)
   return Array.isArray(r.data) ? r.data : []
+}
+
+/** Machine metadata key the confirm run sets on a destination app once its pull is verified; the cutover requires it. */
+const VERIFIED_KEY = 'migration_verified'
+
+/** Set (a timestamp) or clear the verified mark on every machine of a destination app. Metadata writes do not restart a machine. */
+export async function setVerified(d: MigrationDeps, app: string, token: string, at: string | null): Promise<void> {
+  for (const m of (await dstMachines(d, app, token)) ?? []) {
+    if (!at && !m?.config?.metadata?.[VERIFIED_KEY]) continue // nothing to clear: no DELETE of an absent key
+    const path = `/apps/${app}/machines/${m.id}/metadata/${VERIFIED_KEY}`
+    must(at ? await d.fly('POST', path, token, { value: at }) : await d.fly('DELETE', path, token), `${at ? 'mark' : 'unmark'} ${app} verified`)
+  }
+}
+
+/** How long a verified mark lets the cutover flip: writes users make on the old machines after the pull are lost. */
+export const VERIFIED_MAX_AGE_H = 48
+
+/** Whether a destination app is ready to flip onto: missing (no app or no machine), unverified, stale (marked too long ago), or verified on every machine. */
+export async function verifiedState(d: MigrationDeps, app: string, token: string, nowMs = Date.now()): Promise<'missing' | 'unverified' | 'stale' | 'verified'> {
+  const ms = await dstMachines(d, app, token)
+  if (!ms?.length) return 'missing'
+  const marks = ms.map((m) => m?.config?.metadata?.[VERIFIED_KEY])
+  if (!marks.every(Boolean)) return 'unverified'
+  const fresh = marks.every((t) => { const at = Date.parse(String(t)); return Number.isFinite(at) && nowMs - at <= VERIFIED_MAX_AGE_H * 3600_000 && at <= nowMs + 60_000 })
+  return fresh ? 'verified' : 'stale'
 }
 
 /** Prefer the /workspace-mounted machine. */
@@ -122,7 +161,7 @@ export async function replicateApp(
   dstOverride?: string,
 ): Promise<ReplicateResult> {
   if (!isFleetApp(src)) throw new Error('bad app name')
-  const dst = dstOverride ?? (isPoolApp(src) ? newPoolAppName(src) : resolveDstApp(src, {}, opts.suffix))
+  const dst = dstOverride ?? dstAppFor(src, {}, opts.suffix)
   if (!isAppName(dst) || isPoolApp(dst) !== isPoolApp(src)) throw new Error('bad dest app name')
   const ms = await listMachines(d, src, t.src)
   if (!ms.length) throw new Error(`no source machines for ${src}`)
@@ -168,6 +207,7 @@ export async function replicateApp(
       for (const mt of cfg.mounts) mt.volume = volume
     }
     cfg.image = image
+    delete cfg.metadata?.[VERIFIED_KEY] // a source that was an earlier migration's target carries its mark: a new machine starts unverified
     const env: Record<string, string> = cfg.env ?? {}
     for (const k of Object.keys(env)) if (STRIP_ENV(k)) delete env[k]
     if ('FLY_API_TOKEN' in env) env.FLY_API_TOKEN = t.dst
@@ -207,6 +247,8 @@ async function sourceSyncToken(d: MigrationDeps, app: string, srcToken: string):
     if (t) return t
   }
   const out = await exec(d, app, srcToken, 'printenv OSBORN_SYNC_TOKEN', 30)
+  // A failed exec is not a dormant machine: say so instead of letting its data be skipped.
+  if (out.exitCode === null) throw new Error(`could not read the sync token of ${app}`)
   return out.stdout.trim() || null
 }
 
@@ -231,7 +273,7 @@ export async function pullStart(
   if (!(await wake(d, src, t.src))) return { ...base, reason: 'source did not wake' }
   const tok = await sourceSyncToken(d, src, t.src)
   // Dormant machine: no token anywhere. It self-heals, nothing to pull.
-  if (!tok) return { ...base, reason: 'no reachable sync token (dormant)' }
+  if (!tok) return { ...base, reason: DORMANT_REASON }
   if (!/^[A-Za-z0-9._~+=-]+$/.test(tok)) return { ...base, reason: 'sync token has unexpected characters' }
   if (!(await wake(d, dst, t.dst))) return { ...base, reason: 'dest did not wake' }
 
@@ -296,9 +338,7 @@ export async function parityReport(
   for (const p of pairs) {
     if (!isAppName(p.src) || !isAppName(p.dst)) continue
     // A missing dest app answers 404: not replicated yet. Any other failure (bad token, outage) throws.
-    const r = await d.fly('GET', `/apps/${p.dst}/machines`, t.dst)
-    if (r.status !== 404) must(r, `list machines for ${p.dst}`)
-    out.push({ ...p, replicated: Array.isArray(r.data) && r.data.length > 0 })
+    out.push({ ...p, replicated: !!(await dstMachines(d, p.dst, t.dst))?.length })
   }
   return out
 }

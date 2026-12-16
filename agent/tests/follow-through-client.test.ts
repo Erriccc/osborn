@@ -1,70 +1,128 @@
-// Follow-through (#378) client: the sync-token POST to the frontend, read strictly.
+// #653: the follow-through client sends {projectId, items} and never a repo; a 409 "needs link" is its own
+// answer; the network-error path returns 'error' and calls onFailure; logged detail never carries the sync
+// token, newlines or secrets.
 // Run: npx tsx agent/tests/follow-through-client.test.ts
 import assert from 'node:assert/strict'
-
-const { outboundText, postFollowThrough, readFollowThroughReply } = await import('../src/follow-through-client.js')
-const { loopKey } = await import('../src/loops-ledger.js')
+const { postFollowThrough, fetchKnownIssues, readFollowThroughReply, projectRepoCall } = await import('../src/follow-through-client.js') as any
 
 let pass = 0
 const t = async (name: string, fn: () => unknown) => {
   try { await fn(); pass++; console.log('ok   ', name) }
   catch (e: any) { console.log('FAIL ', name, '\n     ', String(e?.message ?? e).split('\n')[0]); process.exitCode = 1 }
 }
-const item = { key: 'abcdef012345', kind: 'ask', text: 'x', source: 'explicit' as const, origin: 'user_mic' as const }
+
+const TOKEN = 'sync-token-abcdef0123456789-SECRETVALUE'
+const PID = 'dir:0123456789abcdef'
+const item = { key: 'a'.repeat(12), kind: 'ask', text: 'remind me to ship', source: 'explicit' as const, origin: 'user_mic' as const }
 const reply = (status: number, body: unknown) => (async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch
 
-await t('no sync token returns error without a request', async () => {
-  let called = false
-  const r = await postFollowThrough('https://f', undefined, 'o/r', [item], (async () => { called = true; return new Response('{}') }) as any)
-  assert.equal(r, 'error')
-  assert.equal(called, false)
-})
-
-await t('non-200 or malformed reply leaves items open', async () => {
-  assert.equal(await postFollowThrough('https://f', 'tok-0123456789abcdef', 'o/r', [item], reply(503, { results: [] })), 'error')
-  assert.equal(await postFollowThrough('https://f', 'tok-0123456789abcdef', 'o/r', [item], reply(200, { nope: 1 })), 'error')
-  assert.equal(readFollowThroughReply(200, { results: [{ key: 'abcdef012345', action: 'created' }] }), 'error', 'created needs a github url')
-  assert.equal(readFollowThroughReply(200, { results: [{ key: 'bad', action: 'held' }] }), 'error')
-  assert.deepEqual(readFollowThroughReply(200, { results: [{ key: 'abcdef012345', action: 'held' }] }), [{ key: 'abcdef012345', action: 'held' }])
-})
-
-await t('bearer header carries the sync token', async () => {
+await t('sends {projectId, items} with the bearer token and never a repo', async () => {
   let seen: any
-  const f = (async (url: string, init: any) => { seen = { url, init }; return new Response(JSON.stringify({ results: [] }), { status: 200 }) }) as any
-  const r = await postFollowThrough('https://front.example', 'tok-0123456789abcdef', 'o/r', [item], f)
-  assert.deepEqual(r, [])
-  assert.equal(seen.url, 'https://front.example/api/follow-through')
-  assert.equal(seen.init.headers.Authorization, 'Bearer tok-0123456789abcdef')
-  assert.deepEqual(JSON.parse(seen.init.body), { repo: 'o/r', items: [item] })
+  const f = (async (url: string, init: any) => { seen = { url, init, body: JSON.parse(init.body) }; return new Response(JSON.stringify({ results: [{ key: item.key, action: 'created', url: 'https://github.com/o/r/issues/1' }], repo: 'o/r' }), { status: 200 }) }) as unknown as typeof fetch
+  const r = await postFollowThrough('https://f', TOKEN, PID, [item], f)
+  assert.ok(Array.isArray(r) && r[0].action === 'created')
+  assert.equal(seen.url, 'https://f/api/follow-through')
+  assert.equal(seen.body.projectId, PID)
+  assert.ok(!('repo' in seen.body), 'no repo field in the request')
+  assert.equal(seen.init.headers.Authorization, `Bearer ${TOKEN}`)
 })
 
-await t('timeout is bounded', async () => {
-  const hang = ((_: string, init: any) => new Promise((_res, rej) => init.signal.addEventListener('abort', () => rej(new Error('aborted'))))) as any
-  const keepAlive = setInterval(() => {}, 1000) // AbortSignal.timeout's timer is unref'd
-  const t0 = Date.now()
-  try {
-    assert.equal(await postFollowThrough('https://f', 'tok-0123456789abcdef', 'o/r', [item], hang, 100), 'error')
-    assert.ok(Date.now() - t0 < 2000)
-  } finally { clearInterval(keepAlive) }
+await t('409 "needs link" answers needs-link and logs nothing alarming', async () => {
+  const r = await postFollowThrough('https://f', TOKEN, PID, [item], reply(409, { error: 'needs link' }))
+  assert.equal(r, 'needs-link')
 })
 
-await t('loopKey is stable under case and punctuation', () => {
-  assert.equal(loopKey('todo', 'Fix the LOGIN bug!'), loopKey('todo', 'fix the login bug'))
+await t('a 409 with another error is an error, not needs-link', async () => {
+  const r = await postFollowThrough('https://f', TOKEN, PID, [item], reply(409, { error: 'something else' }))
+  assert.equal(r, 'error')
 })
 
-await t('outboundText redacts secrets and caps the text', () => {
-  const out = outboundText('use key sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAA please')
-  assert.ok(!out.includes('AAAAAAAAAAAA'), out)
-  assert.ok(outboundText('x'.repeat(500)).length <= 200)
+await t('no token, no url, no projectId or nothing to send: error without a request', async () => {
+  let n = 0
+  const f = (async () => { n++; return new Response('{}') }) as unknown as typeof fetch
+  assert.equal(await postFollowThrough('https://f', undefined, PID, [item], f), 'error')
+  assert.equal(await postFollowThrough('', TOKEN, PID, [item], f), 'error')
+  assert.equal(await postFollowThrough('https://f', TOKEN, '', [item], f), 'error')
+  assert.equal(await postFollowThrough('https://f', TOKEN, PID, [], f), 'error')
+  assert.equal(n, 0)
 })
 
-await t('postFollowThrough redacts every item itself (no caller can bypass it)', async () => {
-  let sent: any = null
-  const fetchFn = (async (_u: string, init: any) => { sent = JSON.parse(init.body); return new Response(JSON.stringify({ results: [] }), { status: 200 }) }) as any
-  await postFollowThrough('https://f', 'tok-0123456789abcdef', 'o/r', [{ ...item, text: 'key ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ' + 'y'.repeat(400) }], fetchFn)
-  assert.ok(sent, 'request was sent')
-  assert.ok(!JSON.stringify(sent).includes('ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'), JSON.stringify(sent))
-  assert.ok(sent.items[0].text.length <= 200)
+await t('readFollowThroughReply keeps why on held results and tolerates an informational repo', () => {
+  const r = readFollowThroughReply(200, { results: [{ key: item.key, action: 'held', why: 'security' }, { key: 'b'.repeat(12), action: 'held', why: 'public' }], repo: 'o/r' })
+  assert.ok(Array.isArray(r))
+  assert.deepEqual((r as any[]).map((x) => x.why), ['security', 'public'])
+})
+
+await t('network error: returns error and calls onFailure once', async () => {
+  const details: string[] = []
+  const f = (async () => { throw new Error('connect ECONNREFUSED 10.0.0.1:443') }) as unknown as typeof fetch
+  const r = await postFollowThrough('https://f', TOKEN, PID, [item], f, 1000, (d) => details.push(d))
+  assert.equal(r, 'error')
+  assert.equal(details.length, 1)
+  assert.ok(details[0].length > 0)
+})
+
+await t('the sync token never appears in a logged detail (network message, response error, known issues)', async () => {
+  const details: string[] = []
+  const f1 = (async () => { throw new Error(`fetch to https://f failed with header Authorization: Bearer ${TOKEN}`) }) as unknown as typeof fetch
+  await postFollowThrough('https://f', TOKEN, PID, [item], f1, 1000, (d) => details.push(d))
+  await postFollowThrough('https://f', TOKEN, PID, [item], reply(403, { error: `bad token ${TOKEN}` }), 1000, (d) => details.push(d))
+  await postFollowThrough('https://f', TOKEN, PID, [item], reply(500, { error: `echo ${TOKEN}` }), 1000, (d) => details.push(d))
+  await fetchKnownIssues('https://f', TOKEN, PID, f1, 1000, (d) => details.push(d))
+  await fetchKnownIssues('https://f', TOKEN, PID, reply(401, { error: `nope ${TOKEN}` }), 1000, (d) => details.push(d))
+  assert.ok(details.length >= 3, `details ${details.length}`)
+  for (const d of details) assert.ok(!d.includes(TOKEN) && !d.includes('SECRETVALUE'), `leaked: ${d}`)
+})
+
+await t('logged detail has no newlines or control characters and secrets are redacted', async () => {
+  const details: string[] = []
+  const ghp = 'ghp_' + 'A1b2C3d4E5'.repeat(4)
+  const ant = 'sk-ant-api03-' + 'x'.repeat(30)
+  const f = (async () => { throw new Error(`line one\r\nline two\n${ghp}\t${ant}\u0007bell\u001b[31m`) }) as unknown as typeof fetch
+  await postFollowThrough('https://f', TOKEN, PID, [item], f, 1000, (d) => details.push(d))
+  await postFollowThrough('https://f', TOKEN, PID, [item], reply(500, { error: `bad\nthing ${ghp}` }), 1000, (d) => details.push(d))
+  assert.ok(details.length === 2)
+  for (const d of details) {
+    assert.ok(!/[\r\n\u0000-\u0008\u000b-\u001f\u007f]/.test(d), `control chars in ${JSON.stringify(d)}`)
+    assert.ok(!d.includes(ghp) && !d.includes(ant), `secret in ${d}`)
+  }
+})
+
+await t('a very long error message is capped', async () => {
+  const details: string[] = []
+  const f = (async () => { throw new Error('x'.repeat(5000)) }) as unknown as typeof fetch
+  await postFollowThrough('https://f', TOKEN, PID, [item], f, 1000, (d) => details.push(d))
+  assert.ok(details[0].length < 400, `len ${details[0].length}`)
+})
+
+await t('fetchKnownIssues posts {projectId} and maps a 409 needs link to null', async () => {
+  let body: any
+  const f = (async (_u: string, init: any) => { body = JSON.parse(init.body); return new Response(JSON.stringify({ error: 'needs link' }), { status: 409 }) }) as unknown as typeof fetch
+  const r = await fetchKnownIssues('https://f', TOKEN, PID, f)
+  assert.equal(r, null)
+  assert.equal(body.projectId, PID)
+  assert.ok(!('repo' in body))
+})
+
+await t('fetchKnownIssues reads a valid list', async () => {
+  const r = await fetchKnownIssues('https://f', TOKEN, PID, reply(200, { issues: [{ number: 1, title: 'x', state: 'open', url: 'https://github.com/o/r/issues/1' }] }))
+  assert.equal(r?.length, 1)
+})
+
+await t('projectRepoCall: ok result, refusal and network error shapes; token never in detail', async () => {
+  let seen: any
+  const okF = (async (url: string, init: any) => { seen = { url, body: JSON.parse(init.body), auth: init.headers.Authorization }; return new Response(JSON.stringify({ linked: true, repo: 'o/r' }), { status: 200 }) }) as unknown as typeof fetch
+  const a = await projectRepoCall('https://f', TOKEN, { action: 'status', projectId: PID }, okF)
+  assert.equal(a.ok, true)
+  assert.deepEqual(a.data, { linked: true, repo: 'o/r' })
+  assert.equal(seen.url, 'https://f/api/project-repo')
+  assert.equal(seen.auth, `Bearer ${TOKEN}`)
+  const b = await projectRepoCall('https://f', TOKEN, { action: 'confirm' }, reply(400, { error: `confirmation required ${TOKEN}` }))
+  assert.equal(b.ok, false)
+  assert.ok(!b.detail.includes(TOKEN))
+  const c = await projectRepoCall('https://f', TOKEN, { action: 'status' }, (async () => { throw new Error(`down ${TOKEN}\n`) }) as unknown as typeof fetch)
+  assert.equal(c.ok, false)
+  assert.ok(!c.detail.includes(TOKEN) && !/\n/.test(c.detail))
 })
 
 console.log(`\n${pass} passed`)

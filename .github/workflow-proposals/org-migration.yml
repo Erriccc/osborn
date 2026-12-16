@@ -1,0 +1,75 @@
+name: org-migration
+
+# Runs the org-migration stepper unattended (#864, #507; owner decision: a workflow_dispatch from the
+# button, like the issue agents). scripts/org-migration-runner.ts replicates, pulls and verifies the
+# whole Fly fleet, then stops at each gated step and posts the prompt as a comment on the issue. The
+# owner answers by dispatching again with approve=confirm, then approve=confirm,cutover; every step before
+# the cutover is safe to repeat (the confirm run redoes replicate and pull; the 340-minute cap fits a large
+# fleet only when `only` splits it). The cutover run does not replicate or pull: it checks each new app carries the
+# confirm run's verified-pull mark and flips, so deploy the new Railway env just before it. A failed cutover restores the rows from
+# its in-memory backup. "Delete old org" is never run here. Secrets: MIGRATION_FLY_SRC_TOKEN,
+# MIGRATION_FLY_DST_TOKEN, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY.
+on:
+  workflow_dispatch:
+    inputs:
+      src_org:
+        description: 'Source Fly org slug'
+        required: true
+      issue:
+        description: 'Issue that gets the progress and gate comments'
+        required: true
+        default: '864'
+      approve:
+        description: 'Gates approved for this run: confirm, or confirm,cutover'
+        required: false
+        default: ''
+      deploy_live:
+        description: 'yes once the new Railway deploy is serving; the cutover refuses to flip without it'
+        required: false
+        default: ''
+      only:
+        description: 'Comma list of source apps (default: the whole fleet); name at least one user app, a pool-only run has no row to flip'
+        required: false
+        default: ''
+      namemap:
+        description: 'JSON {srcApp: dstApp} overrides (pool apps get fresh names on their own)'
+        required: false
+        default: ''
+
+permissions:
+  issues: write
+  contents: read
+
+concurrency:
+  group: org-migration
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    if: github.actor == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Install frontend dependencies
+        run: cd frontend && npm ci --ignore-scripts
+      - name: Run the migration
+        env:
+          FLY_SRC_TOKEN: ${{ secrets.MIGRATION_FLY_SRC_TOKEN }}
+          FLY_DST_TOKEN: ${{ secrets.MIGRATION_FLY_DST_TOKEN }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPO: ${{ github.repository }}
+          SRC_ORG: ${{ inputs.src_org }}
+          ISSUE: ${{ inputs.issue }}
+          APPROVE: ${{ inputs.approve }}
+          DEPLOY_LIVE: ${{ inputs.deploy_live }}
+          ONLY: ${{ inputs.only }}
+          NAMEMAP: ${{ inputs.namemap }}
+        run: cd frontend && npx --yes tsx@4.23.15 scripts/org-migration-runner.ts

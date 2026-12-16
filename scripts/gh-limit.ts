@@ -72,7 +72,7 @@ export const budgetLine = (b: Budget | null, limited = false) => b
   ? `GitHub API budget: ${b.remaining} of ${b.limit} left, resets ${new Date(b.reset).toISOString().slice(11, 16)}Z${limited ? '; the stale-PR pass is paused until then' : ''}`
   : 'GitHub API budget: unreadable'
 
-/** Fractions of the budget's own `limit` (5,000/hour for a user token, about 1,000/hour per repository for GITHUB_TOKEN): below LOW the hourly ledger skips its stale-PR pass, below FLOOR the whole pass. */
+/** Fractions of the budget's own `limit` (5,000/hour for a user token, about 1,000/hour per repository for GITHUB_TOKEN): below LOW the ledger sweep skips its stale-PR pass, below FLOOR the whole pass. */
 export const LOW_BUDGET_FRACTION = 0.08
 export const FLOOR_BUDGET_FRACTION = 0.024
 export const lowBudget = (b: Budget) => b.remaining < Math.ceil(b.limit * LOW_BUDGET_FRACTION)

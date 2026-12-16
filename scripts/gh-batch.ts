@@ -1,5 +1,5 @@
 // Fewer API calls per ledger run (#980). A sweep used to read each open PR's checks with 2 REST calls and each agent PR
-// with 2 more (pull, commits): about 4 to 6 per PR. `prFactsQuery` reads head, mergeability, commits and every check and
+// with 2 more (pull, commits): about 4 to 6 per PR. `prFactsQuery` reads head, mergeability, commits, the first 100 changed files and every check and
 // status of up to PR_CHUNK PRs in one GraphQL call; `fromNode` gives back the REST shapes the planners already take.
 // `etagGet` makes a repeat read of an unchanged list or object free: a 304 answer does not count against the rate limit.
 // The same 304 rule as agent/src/repo-match.ts `makeGh`, over the `gh` CLI (its transport is `fetch`, so the code is not shared).
@@ -17,10 +17,10 @@ export function readJsonMarker(name: string, body: unknown): any {
   try { return JSON.parse(m?.[1] ?? '{}') } catch { return null }
 }
 
-/** One GraphQL query for these PRs: `p<number>` aliases, each with head, mergeability, last 100 commits and up to 100 checks. */
+/** One GraphQL query for these PRs: `p<number>` aliases, each with head, mergeability, last 100 commits, up to 100 checks and the first 100 changed files. */
 export function prFactsQuery(numbers: number[]): string {
-  const one = (n: number) => `p${n}:pullRequest(number:${Number(n)}){number state merged mergeable headRefOid ` +
-    `files(first:100){nodes{path}} commits(last:100){nodes{commit{committedDate authoredDate author{user{login} name email}}}} ` +
+  const one = (n: number) => `p${n}:pullRequest(number:${Number(n)}){number state merged mergeable headRefOid changedFiles files(first:100){nodes{path changeType}} ` +
+    `commits(last:100){nodes{commit{committedDate authoredDate author{user{login} name email}}}} ` +
     `headCommit:commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{__typename ` +
     `...on CheckRun{name status conclusion databaseId} ...on StatusContext{context state description}}}}}}}}`
   return `query($o:String!,$n:String!){repository(owner:$o,name:$n){${numbers.map(one).join(' ')}}}`
@@ -29,7 +29,13 @@ export function prFactsQuery(numbers: number[]): string {
 /** A commit author's login: a user's own, else a GitHub App's `<app>[bot]` (GraphQL gives a bot no `user`; REST names it by login, and `humanTouch` must not count it as a person). */
 const authorLogin = (a: any): string | null => a?.user?.login ?? (/\[bot\]$/.test(String(a?.name ?? '')) ? String(a.name) : null)
 
-/** A GraphQL pull node as the REST pieces the sweep reads: check runs, statuses, the pull's state, mergeable, commits and changed paths. */
+/** A changed file of a PR, with REST's status words (`added`, `removed`, `modified`, `renamed`...); `previous` only from REST. */
+export type PrFile = { path: string; status: string; previous?: string }
+/** REST `pulls/<n>/files` entries as PrFile. */
+export const restFiles = (fs: any[]): PrFile[] => fs.map((f) => ({ path: String(f.filename), status: String(f.status), ...(f.previous_filename ? { previous: String(f.previous_filename) } : {}) }))
+const CHANGE_TYPE: Record<string, string> = { ADDED: 'added', DELETED: 'removed', MODIFIED: 'modified', RENAMED: 'renamed', COPIED: 'copied', CHANGED: 'changed' }
+
+/** A GraphQL pull node as the REST pieces the sweep reads: check runs, statuses, the pull's state, mergeable, commits and files (null when the node has none or lists fewer than changedFiles). */
 export function fromNode(node: any) {
   const contexts: any[] = node?.headCommit?.nodes?.[0]?.commit?.statusCheckRollup?.contexts?.nodes ?? []
   const lower = (s: any) => (typeof s === 'string' ? s.toLowerCase() : s)
@@ -41,9 +47,10 @@ export function fromNode(node: any) {
     author: authorLogin(c?.author) ? { login: authorLogin(c.author) } : null,
     commit: { author: { name: c?.author?.name, date: c?.authoredDate }, committer: { date: c?.committedDate } } }))
   const merged = !!node?.merged
-  // The first 100 changed paths (null: none read).
-  const paths: string[] | null = Array.isArray(node?.files?.nodes) ? node.files.nodes.map((f: any) => String(f.path)) : null
-  return { checkRuns, statuses, commits, files: paths, merged, state: merged ? 'merged' : lower(node?.state),
+  const fileNodes: any[] | undefined = node?.files?.nodes
+  const files: PrFile[] | null = Array.isArray(fileNodes) && !(typeof node?.changedFiles === 'number' && fileNodes.length < node.changedFiles)
+    ? fileNodes.map((f) => ({ path: String(f?.path), status: CHANGE_TYPE[f?.changeType] ?? lower(f?.changeType) })) : null
+  return { checkRuns, statuses, commits, merged, files, state: merged ? 'merged' : lower(node?.state),
     mergeable: node?.mergeable === 'MERGEABLE' ? true : node?.mergeable === 'CONFLICTING' ? false : null, headSha: node?.headRefOid as string }
 }
 

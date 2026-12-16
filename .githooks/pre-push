@@ -8,9 +8,14 @@ bad=0
 # on any other branch it is unknown and any auto/* branch counts.
 issue=""
 if [ "${GITHUB_ACTIONS:-}" = true ]; then
-  cur=$(git symbolic-ref --short -q HEAD || true)
-  case "$cur" in auto/[0-9]*-?*) issue=${cur#auto/}; issue=${issue%%-*} ;; esac
-  case "$issue" in *[!0-9]*) issue="" ;; esac
+  # issue-agent.yml passes the run's issue as OSBORN_AGENT_ISSUE (#1033); the branch name is only the fallback.
+  issue=${OSBORN_AGENT_ISSUE:-}
+  case "$issue" in ""|*[!0-9]*) issue="" ;; esac
+  if [ -z "$issue" ]; then
+    cur=$(git symbolic-ref --short -q HEAD || true)
+    case "$cur" in auto/[0-9]*-?*) issue=${cur#auto/}; issue=${issue%%-*} ;; esac
+    case "$issue" in *[!0-9]*) issue="" ;; esac
+  fi
 fi
 while read -r lref lsha rref rsha; do
   # The issue agent in GitHub Actions records no review on its branch (auto/<issue>-*, or the PR branch issue-agent.yml
