@@ -10,7 +10,7 @@ import { FOLLOW_THROUGH_LABEL, REPO } from '../frontend/src/lib/github-issue-mir
 import { APP_BOT, BOTS, isBot, isLocalMarker, openQuestion as openQuestionFor, isNotice, decidedByDocs, answeredElsewhere, questionLine, newest } from '../frontend/src/lib/owner-questions.js'
 import { planReads, readSeen, seenMarker, recordSeen, countCall, callsSpent, overCap, batchLine } from './batch-window.js'
 import { fromNode, readPrFacts, etagGet, fileStore, ghExec, jsonMarker, readJsonMarker, restFiles, type PrFile } from './gh-batch.js'
-import { planReady, planMergeMain, readMergeMainMarker, mergeMainMarker, migrationClashes, planRenumber, orderAfter, sharedFiles, addedMigrations, MIGRATION_DIR } from './merge-loop.js'
+import { planReady, planMergeMain, FROZEN_NOTE, readMergeMainMarker, mergeMainMarker, migrationClashes, planRenumber, orderAfter, sharedFiles, addedMigrations, MIGRATION_DIR } from './merge-loop.js'
 import { RateLimitError, isLimitError, isRateLimited, withBackoff, readBudget, budgetLine, lowBudget, floorBudget, MAX_STALE_DISPATCH } from './gh-limit.js'
 
 /** True when the checked-out issue-agent.yml accepts `-f mode=merge-main`. */
@@ -1321,6 +1321,9 @@ else if (isMain) try {
     const taken = new Set<number>(s.actions.map((a) => a.pr))
     const mergeMain = planMergeMain({ prs: loopPrs, order, marker: mmMarker, skip: taken, act: loopAct })
     for (const a of mergeMain.actions) taken.add(a.pr)
+    // A conflicting PR left to a person gets a ledger row with the reason, as a stale stop does, unless already listed.
+    const listed = new Set<number>([...l.waiting, ...l.notices, ...s.waiting].map((w) => w.number))
+    for (const n of mergeMain.frozen) if (!listed.has(n)) { const p = agentPrs.find((x) => x.number === n); s.waiting.push({ number: n, title: p?.title ?? '', pr: true, since: p?.updated_at ?? new Date().toISOString(), question: null, needsFounder: false, note: FROZEN_NOTE }) }
     const renumber = planRenumber({ clashes, prs: loopPrs, marker: mergeMain.marker, skip: taken })
     l.mergeMainMarker = mergeMainMarker(renumber.marker)
     // Ready flips first: a PR that is green should leave draft before anything is dispatched at it.
