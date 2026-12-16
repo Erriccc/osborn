@@ -90,4 +90,9 @@ hits([`git --exec-path /usr/lib/git-core push`, `git --exec-path=/x push`, `$'gi
 assert.equal(dirOf(`cd $'sub'; git push`), '/repo/sub')
 assert.equal(dirOf('cd --help; git push'), '/repo')
 
+// h. #1091: option words before the action in an interpreter payload
+hits([`python3 -c "import subprocess; subprocess.run(['git','-c','a=1','-c','b=2','-c','c=3','push'])"`], 'push')
+hits([`python3 -c "import subprocess; subprocess.run(['git','-c','a=1','-c','b=2','-c','c=3','commit','-m','x'])"`], 'commit')
+hits([`python3 -c "import subprocess; subprocess.run(['gh','--repo','O/R','pr','create'])"`], 'pr')
+
 console.log('all assertions passed')

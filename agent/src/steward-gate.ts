@@ -100,9 +100,9 @@ function optionLen(wrapper: string, w: string[]): { n: number; split?: string; c
 function textHits(s: string, dir: string | null): Hit[] {
   const t = s.replace(/['"`,\[\]()]/g, ' ')
   const out: Hit[] = []
-  if (/\bgit\b(?:\s+\S+){0,5}?\s+(push|send-pack)\b/.test(t)) out.push({ action: 'push', dir })
-  if (/\bgit\b(?:\s+\S+){0,5}?\s+(commit|commit-tree)\b/.test(t)) out.push({ action: 'commit', dir })
-  if (/\bgh\s+pr\s+(create|new)\b/.test(t)) out.push({ action: 'pr', dir })
+  if (/\bgit\b(?:\s+\S+){0,40}?\s+(push|send-pack)\b/.test(t)) out.push({ action: 'push', dir })
+  if (/\bgit\b(?:\s+\S+){0,40}?\s+(commit|commit-tree)\b/.test(t)) out.push({ action: 'commit', dir })
+  if (/\bgh\b(?:\s+\S+){0,40}?\s+pr\s+(create|new)\b/.test(t)) out.push({ action: 'pr', dir })
   return out
 }
 
