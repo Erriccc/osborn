@@ -7,6 +7,8 @@ import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 
+delete process.env.ANTHROPIC_API_KEY // noteUserTurn must never send a real intent-pass request from a test
+
 const home = mkdtempSync(join(tmpdir(), 'loops-recap-test-'))
 process.env.CLAUDE_CONFIG_DIR = join(home, '.claude')
 const cwd = join(home, 'proj')
@@ -58,6 +60,7 @@ t('a background (non-foreground) session never recaps and its records are not fi
   fileItems('s-prev3', 1)
   const bg: any = createClaudeLLM({ workingDirectory: cwd })
   assert.equal(bg.noteUserTurn('remind me to deploy tonight', 's-bg'), '')
+  bg.recordConfirmedAsks(['remind me to deploy tonight'], 's-bg')
   const rs = L.readLoopRecords('s-bg', cwd)
   assert.equal(L.openLoops(rs).length, 1)
   assert.equal(L.fileableLoops(rs).length, 0)
@@ -77,11 +80,33 @@ t('a meeting line and a phone line record a prompt but never an explicit ask', (
 t('the user\'s own mic prompt records an explicit ask for the foreground session', () => {
   const llm: any = createClaudeLLM({ workingDirectory: cwd, followThrough: true })
   llm.noteUserTurn('ok. Remind me to rotate the key.', 's-mic')
+  assert.equal(L.fileableLoops(L.readLoopRecords('s-mic', cwd)).length, 0) // nothing is filed without a read-back yes
+  llm.addReadbackCandidates([{ text: 'Remind me to rotate the key.' }])
+  assert.match(llm.nextReadback('pause'), /rotate the key/)
+  llm.noteUserTurn('yes please', 's-mic')
   const [item] = L.fileableLoops(L.readLoopRecords('s-mic', cwd))
   assert.equal(item.source, 'explicit')
   assert.equal(item.origin, 'user_mic')
   assert.equal(item.text, 'Remind me to rotate the key.')
   assert.equal(readLastSession()?.id, 's-mic')
+})
+
+t('a read-back nobody answered parks the item as an inferred ask, never an explicit one', () => {
+  // Its own working directory: the first noteUserTurn of a followThrough instance takes
+  // the project's recap, which on the shared cwd would consume the items the recap cases
+  // below assert on.
+  const parkCwd = join(home, 'park')
+  mkdirSync(parkCwd, { recursive: true })
+  const llm: any = createClaudeLLM({ workingDirectory: parkCwd, followThrough: true })
+  llm.noteUserTurn('we need to rotate the staging key', 's-park')
+  llm.addReadbackCandidates([{ text: 'rotate the staging key' }])
+  assert.ok(llm.nextReadback('pause'))
+  llm.readbackSilence()
+  assert.ok(llm.nextReadback('pause'))
+  llm.readbackSilence()
+  const [row] = L.openLoops(L.readLoopRecords('s-park', parkCwd)).filter((i: any) => i.kind === 'ask')
+  assert.equal(row.text, 'rotate the staging key')
+  assert.equal(row.source, 'inferred')
 })
 
 const { getFollowThroughRecap } = await import('../src/prompts.js')

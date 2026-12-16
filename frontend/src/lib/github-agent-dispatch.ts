@@ -3,7 +3,7 @@
  * The osborn-voice-native App's webhook (issues, issue_comment) lands on
  * /api/github/webhook; `decideDispatch` applies the trigger rules and
  * `dispatchToCentral` sends a `repository_dispatch` to the central repo, whose
- * workflow (.github/workflow-proposals/central-agent.yml) does the work.
+ * workflow (.github/workflows/central-agent.yml) does the work.
  * Server-only. Design and security model: docs/central-agent-workflow.md.
  */
 import { ghHeaders, GITHUB_API, mintInstallationToken } from './github-app-token'
