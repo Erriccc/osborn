@@ -133,3 +133,20 @@ console.log('readback: ok')
     assert.ok(!say.toLowerCase().includes(` ${grunt}?`), `the sentence must not invite "${grunt}"`)
   }
 }
+
+// #1128: "excluding/minus/leave" exclusions, nominalised risky actions, and a subset item named by its superset.
+{
+  const two = addCandidates(newReadback(), [{ text: 'delete the backup' }, { text: 'delete the archive' }])
+  for (const r of ['yes, delete the backup excluding the archive one', 'yes, delete the backup minus the archive', 'yes, delete the backup and leave the archive']) {
+    assert.equal(answer(offer(two).state, r).confirmed.length, 0, `exclusion "${r}" confirms nothing`)
+  }
+  for (const text of ['schedule the deletion of the prod backup', 'publication of the release notes', 'deployment of the build', 'publishing the post', 'merging the branch', 'removal of the old key']) {
+    const st = addCandidates(newReadback(), [{ text }])
+    assert.equal(answer(offer(st).state, 'yes please').confirmed.length, 0, `bare yes does not confirm risky "${text}"`)
+  }
+  const del = addCandidates(newReadback(), [{ text: 'schedule the deletion of the prod backup' }])
+  assert.equal(answer(offer(del).state, 'yes, delete the prod backup').confirmed.length, 1, 'naming the verb names the nominalised item')
+  const sub = addCandidates(newReadback(), [{ text: 'delete the backup' }, { text: 'delete the backup copy' }])
+  assert.deepEqual(answer(offer(sub).state, 'yes, delete the backup copy').confirmed.map((i) => i.text), ['delete the backup copy'])
+}
+console.log('readback #1128: ok')
