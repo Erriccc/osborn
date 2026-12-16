@@ -125,7 +125,13 @@ function ghApiHits(args: string[], dir: string | null): Hit[] {
   const path = endpoint.replace(/^https?:\/\/[^/]+\//, '').replace(/^\/+/, '').replace(/[?#].*$/, '').replace(/\/+$/, '')
   const out: Hit[] = []
   if (method === 'POST' && /(^|\/)pulls$/.test(path)) out.push({ action: 'pr', dir })
-  if (['POST', 'PATCH', 'PUT'].includes(method) && /(^|\/)git\/refs(\/|$)/.test(path)) out.push({ action: 'push', dir })
+  if (['POST', 'PATCH', 'PUT', 'DELETE'].includes(method) && /(^|\/)git\/refs(\/|$)/.test(path)) out.push({ action: 'push', dir })
+  // GraphQL: the mutation text sits in a field value, so scan every argument.
+  if (path === 'graphql') {
+    const q = args.join(' ')
+    if (/\bcreatePullRequest\b/.test(q)) out.push({ action: 'pr', dir })
+    if (/\b(createRef|updateRef|deleteRef|createCommitOnBranch)\b/.test(q)) out.push({ action: 'push', dir })
+  }
   return out
 }
 
