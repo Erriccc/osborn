@@ -91,6 +91,11 @@ export function filingOffer(cwd: string, seams: { repoFor?: (cwd: string) => str
   return (seams.repoFor ?? repoFromCwd)(cwd)
 }
 
+/** Whether `flushSession` can file anything for this project: public mode and a sync token (#854: no read-back otherwise). The repo is the server link (#653), resolved per flush. */
+export function filingPossible(cwd: string, deps: FlushDeps = {}): boolean {
+  return !!(deps.publicSince ?? readPublicSince)(cwd) && !!(deps.syncToken ?? process.env.OSBORN_SYNC_TOKEN)
+}
+
 type ProjectOutcome = { status: 'done' | 'needs-link' | 'error' | 'capped'; filed: number; repo?: string; detail?: string }
 
 /** A plan file's key: the session and the file's id, so it is stable for a retried flush and distinct per session. */

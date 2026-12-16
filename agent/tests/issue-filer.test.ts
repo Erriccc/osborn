@@ -102,7 +102,7 @@ await t('the filer prompt loads from its prompt file', async () => {
 // ── flush ──
 const sid = 's-filer'
 L.appendLoopRecord(sid, cwd, { kind: 'ask', id: L.loopIds.ask('ship the thing'), text: 'ship the thing', source: 'explicit', origin: 'user_mic', fg: true })
-L.appendLoopRecord(sid, cwd, { kind: 'ask', id: L.loopIds.ask('ship the thing please'), text: 'ship the thing please', source: 'inferred', origin: 'tool', fg: true })
+L.appendLoopRecord(sid, cwd, { kind: 'tangent', id: L.loopIds.tangent('ship the thing please'), text: 'ship the thing please', source: 'inferred', origin: 'system', fg: true })
 L.appendLoopRecord(sid, cwd, { kind: 'ask', id: L.loopIds.ask('already tracked'), text: 'already tracked', source: 'explicit', origin: 'user_mic', fg: true })
 L.appendLoopRecord(sid, cwd, { kind: 'ask', id: L.loopIds.ask('thanks bye'), text: 'thanks bye', source: 'explicit', origin: 'user_mic', fg: true })
 const key = (t: string) => L.loopKey('ask', t)
@@ -120,7 +120,7 @@ await t('flush: file one (own words), merge one into it (an inferred one; an exp
   posted = []
   const r = await flushSession(sid, cwd, deps({ filer: decide([
     { key: key('ship the thing'), action: 'file', text: 'Ship the thing' }, // a rewrite is ignored: the user's own words are filed
-    { key: key('ship the thing please'), action: 'merge', into: key('ship the thing') },
+    { key: L.loopKey('tangent', 'ship the thing please'), action: 'merge', into: key('ship the thing') },
     { key: key('already tracked'), action: 'duplicate', issue: 7 },
     { key: key('thanks bye'), action: 'skip' },
   ]) }))
@@ -130,7 +130,7 @@ await t('flush: file one (own words), merge one into it (an inferred one; an exp
   const recs = L.readLoopRecords(sid, cwd)
   const url = (id: string) => recs.filter((x) => x.kind === 'filed' && x.id === id).map((x) => x.url)
   assert.deepEqual(url(L.loopIds.ask('ship the thing')), ['https://github.com/o/r/issues/20'])
-  assert.deepEqual(url(L.loopIds.ask('ship the thing please')), ['https://github.com/o/r/issues/20'], 'merged into the filed one')
+  assert.deepEqual(url(L.loopIds.tangent('ship the thing please')), ['https://github.com/o/r/issues/20'], 'merged into the filed one')
   assert.deepEqual(url(L.loopIds.ask('already tracked')), [], 'a duplicate is judged, never claimed as filed')
   assert.ok(recs.some((x) => x.kind === 'judged' && x.id === L.loopIds.ask('already tracked')))
   assert.ok(!recs.some((x) => x.kind === 'judged' && x.id === L.loopIds.ask('thanks bye')))
@@ -175,23 +175,23 @@ await t('flush: with no cap the filer is off and the filer is never called', asy
 
 await t('flush: an inferred item the filer skips is judged and never posted', async () => {
   const s5 = 's-inferred'
-  L.appendLoopRecord(s5, cwd, { kind: 'ask', id: L.loopIds.ask('maybe later'), text: 'maybe later', source: 'inferred', origin: 'user_mic', fg: true })
+  L.appendLoopRecord(s5, cwd, { kind: 'tangent', id: L.loopIds.tangent('maybe later'), text: 'maybe later', source: 'inferred', origin: 'system', fg: true })
   posted = []
-  const r = await flushSession(s5, cwd, deps({ now: Date.UTC(2026, 5, 4), filer: decide([{ key: key('maybe later'), action: 'skip' }]) }))
+  const r = await flushSession(s5, cwd, deps({ now: Date.UTC(2026, 5, 4), filer: decide([{ key: L.loopKey('tangent', 'maybe later'), action: 'skip' }]) }))
   assert.equal(r.status, 'done')
   assert.equal(posted.length, 0)
   const recs = L.readLoopRecords(s5, cwd)
-  assert.ok(recs.some((x) => x.kind === 'judged' && x.id === L.loopIds.ask('maybe later')))
+  assert.ok(recs.some((x) => x.kind === 'judged' && x.id === L.loopIds.tangent('maybe later')))
   assert.equal(L.fileableLoops(recs).length, 0, 'never asked again')
 })
 
 await t('flush: with little room an explicit ask is filed before an inferred one, whatever order the model lists them', async () => {
   const s6 = 's-room'
-  L.appendLoopRecord(s6, cwd, { kind: 'ask', id: L.loopIds.ask('inferred first'), text: 'inferred first', source: 'inferred', origin: 'user_mic', fg: true })
+  L.appendLoopRecord(s6, cwd, { kind: 'tangent', id: L.loopIds.tangent('inferred first'), text: 'inferred first', source: 'inferred', origin: 'system', fg: true })
   L.appendLoopRecord(s6, cwd, { kind: 'ask', id: L.loopIds.ask('explicit second'), text: 'explicit second', source: 'explicit', origin: 'user_mic', fg: true })
   posted = []
   // Cap 1 on a fresh UTC day: room is 1.
-  await flushSession(s6, cwd, deps({ filerCap: 1, now: Date.UTC(2026, 5, 9), filer: decide([{ key: key('inferred first'), action: 'file' }, { key: key('explicit second'), action: 'file' }]) }))
+  await flushSession(s6, cwd, deps({ filerCap: 1, now: Date.UTC(2026, 5, 9), filer: decide([{ key: L.loopKey('tangent', 'inferred first'), action: 'file' }, { key: key('explicit second'), action: 'file' }]) }))
   assert.deepEqual(posted[0].items.map((i: any) => i.text), ['explicit second'])
 })
 
