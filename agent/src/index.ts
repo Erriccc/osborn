@@ -2946,7 +2946,8 @@ async function main() {
   // remains for the woken-but-never-joined case (armed on connect).
   let fastLeaveTimer: ReturnType<typeof setTimeout> | null = null
   const POST_LEAVE_GRACE_MS = 20 * 1000
-  const armFastLeaveTimer = () => {
+  // `graceMs`: a brain parked after an abrupt drop (no hang-up, #1125) keeps the room for its reconnect grace.
+  const armFastLeaveTimer = (graceMs: number = POST_LEAVE_GRACE_MS) => {
     if (agentsActive()) return
     if (fastLeaveTimer) clearTimeout(fastLeaveTimer)
     fastLeaveTimer = null
@@ -2954,11 +2955,11 @@ async function main() {
     fastLeaveTimer = setTimeout(() => {
       fastLeaveTimer = null
       if (activeRoom && peopleIn(activeRoom) === 0 && livekitState.status === 'connected') {
-        console.log(`🚪 Room empty ${POST_LEAVE_GRACE_MS / 1000}s after session end (tab close / leave) — destroying room session`)
+        console.log(`🚪 Room empty ${graceMs / 1000}s after session end (tab close / leave) — destroying room session`)
         intentionalLeave = true
         destroyRoomSession('fast-leave').catch((e) => console.error('fast-leave destroyRoomSession failed:', e))
       }
-    }, POST_LEAVE_GRACE_MS)
+    }, graceMs)
   }
   const cancelFastLeaveTimer = () => { if (fastLeaveTimer) { clearTimeout(fastLeaveTimer); fastLeaveTimer = null } }
 
@@ -7886,7 +7887,8 @@ async function main() {
       clearPipelineFastBrainSession()
       releaseAgents(keepWorkingRequested) // "keep working" also keeps sessions a switch left running (#832)
       armMeetingLeaveGrace()
-      armFastLeaveTimer()
+      // Only a hang-up (CLIENT_INITIATED) is a leave; any other drop (iOS audio interruption, network) keeps the room for the reconnect grace (#1125).
+      armFastLeaveTimer(participant.disconnectReason === DisconnectReason.CLIENT_INITIATED ? POST_LEAVE_GRACE_MS : REATTACH_GRACE_MS)
       // "Keep working" chosen at End: after the teardown is armed (it checks agentsActive()).
       if (keepWorkingRequested) { keepWorkingRequested = false; keepWorkingAfterLeave() }
     } else {
