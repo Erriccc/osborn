@@ -30,7 +30,7 @@ import React, { createContext, useCallback, useContext, useEffect, useLayoutEffe
 import { useRouter, useSearchParams } from 'next/navigation'
 import { connectWorkingDirectory as pickConnectCwd, liveSessionKey, sessionParamsFromSearch, takeoverSessionUrl } from '@/lib/chat-url'
 import { LiveKitRoom, RoomAudioRenderer, useDataChannel, useRoomContext, useVoiceAssistant } from '@livekit/components-react'
-import { DisconnectReason, Track, type Room, type RoomConnectOptions } from 'livekit-client'
+import { DisconnectReason, RoomEvent, Track, type Room, type RoomConnectOptions } from 'livekit-client'
 import { micRecovery } from '@/lib/mic-interruption'
 import '@livekit/components-styles'
 import { MIC_DENIED_EVENT, isMicDenied, reconcileMicDenied, type MicPermissionState } from '@/lib/mic-permission'
@@ -224,11 +224,11 @@ function CallRoomTracker({ roomRef, held, reportActivity, onActivity }: {
     const onShow = () => { bind(); void recover() }
     const onPublished = () => bind()
     bind()
-    room.on('localTrackPublished' as never, onPublished)
+    room.on(RoomEvent.LocalTrackPublished, onPublished)
     document.addEventListener('visibilitychange', onShow)
     window.addEventListener('pageshow', onShow)
     return () => {
-      room.off('localTrackPublished' as never, onPublished)
+      room.off(RoomEvent.LocalTrackPublished, onPublished)
       document.removeEventListener('visibilitychange', onShow)
       window.removeEventListener('pageshow', onShow)
       bound?.removeEventListener('mute', onMute)
