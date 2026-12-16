@@ -53,6 +53,13 @@ hits([
 ], 'push')
 none([`echo git push`, `grep -rn "git push" .`, `ls`])
 
+// e2. exec-capable words on the not-a-wrapper list (#1087)
+hits([
+  `find . -exec git push origin HEAD \\;`, `find . -execdir git push \\;`, `find . -ok git push \\;`,
+  `awk 'BEGIN{system("git push")}'`, `sed -n 's/.*/git push/e'`, `vim -c '!git push'`, `vim -es -c '!git push' -c q`,
+], 'push')
+none([`find . -name "git push"`, `awk '/git push/' f`, `sed -n '/git push/p' f`, `vim notes.md`])
+
 // f. interpreters, script files, plumbing
 hits([
   `python3 -c "import subprocess; subprocess.run(['git','push','origin','HEAD'])"`,

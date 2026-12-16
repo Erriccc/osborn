@@ -268,7 +268,21 @@ function scanInner(cmd: string, cwd: string | null, hits: Hit[]): { hits: Hit[];
         if (text !== null && !text.startsWith('\x7fELF')) { hits.push(...scan(text, cmdDir).hits); return }
       }
       // Presumptive wrapper: `frobnicator --flag git push` runs git for all we know.
-      if (NOT_WRAPPERS.has(name)) return
+      if (NOT_WRAPPERS.has(name)) {
+        // These can run another command: scan what they would run, but not a plain pattern or filename.
+        const args = w.slice(1)
+        if (name === 'find') {
+          const e = args.findIndex((x) => /^-(exec|execdir|ok|okdir)$/.test(x))
+          if (e >= 0) processWords(args.slice(e + 1), piped)
+        } else if (name === 'awk') {
+          if (args.some((a) => /system\s*\(|\|/.test(a))) for (const a of args) hits.push(...textHits(a, cmdDir))
+        } else if (name === 'sed') {
+          if (args.some((a) => /s(.).*\1.*\1[a-zA-Z0-9]*e|(^|[;{}\n])\s*e\b/.test(a))) for (const a of args) hits.push(...textHits(a, cmdDir))
+        } else if (name === 'vi' || name === 'vim') {
+          args.forEach((a, k) => { if (/^-[cS]$|^--cmd$/.test(a) && args[k + 1]) hits.push(...textHits(args[k + 1], cmdDir)); else if (/^\+/.test(a)) hits.push(...textHits(a, cmdDir)) })
+        }
+        return
+      }
       const j = w.findIndex((x, k) => k > 0 && (['git', 'gh', 'eval'].includes(base(x)) || SHELLS.has(base(x)) || x === 'cd'))
       if (j > 0 && w[j] !== 'cd') processWords(w.slice(j), piped)
       return
