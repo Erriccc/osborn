@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { planMergeMain, readMergeMainMarker, mergeMainMarker, migrationClashes, planRenumber, orderAfter, addedMigrations } from '../../scripts/merge-loop.js'
+import { MERGE_MAIN_HOLD_MS, planMergeMain, readMergeMainMarker, mergeMainMarker, migrationClashes, planRenumber, orderAfter, addedMigrations } from '../../scripts/merge-loop.js'
 import { mergeOrder, renderLedger, staleActionLines } from '../../scripts/issue-sweep.js'
 import { fromNode, prFactsQuery, restFiles } from '../../scripts/gh-batch.js'
 
@@ -54,7 +54,24 @@ assert.deepEqual(planMergeMain({ prs: [c(3, { human: true }), c(4)], order: [3, 
 assert.deepEqual(planMergeMain({ prs: [c(3)], order: [3], marker: empty, skip: new Set([3]) }).actions, [], 'the stale pass already acts on it')
 assert.deepEqual(planMergeMain({ prs: [c(3, { agent: false })], order: [3], marker: empty }).actions, [], 'agent PRs only')
 const off = planMergeMain({ prs: [c(3)], order: [3], marker: p1.marker, act: false })
-assert.deepEqual(off, { actions: [], marker: p1.marker, frozen: [] }, 'act=false plans nothing and keeps the marker')
+assert.deepEqual(off, { actions: [], marker: p1.marker, frozen: [], stuck: [] }, 'act=false plans nothing and keeps the marker')
+// A sent PR whose run stays live past the time-box stops holding the queue and is reported as stuck (#1104).
+{
+  const t0 = 1_000_000_000_000
+  const sent = planMergeMain({ prs: [c(3), c(5)], order: [3, 5], marker: empty, now: t0 })
+  assert.deepEqual(sent.marker.at, { 3: t0 }, 'the dispatch time is recorded')
+  const prs = [c(3, { live: true }), c(5)]
+  const early = planMergeMain({ prs, order: [3, 5], marker: sent.marker, now: t0 + MERGE_MAIN_HOLD_MS - 1 })
+  assert.deepEqual([early.actions, early.stuck], [[], []], 'inside the time-box the run holds the queue')
+  const late = planMergeMain({ prs, order: [3, 5], marker: sent.marker, now: t0 + MERGE_MAIN_HOLD_MS + 1 })
+  assert.deepEqual(late.actions.map((a) => a.pr), [5], 'past the time-box the next PR goes')
+  assert.deepEqual(late.stuck, [3], 'the stuck PR is reported')
+  // A marker with no time starts its clock when the run is first seen live.
+  const old = planMergeMain({ prs, order: [3, 5], marker: { sent: { 3: sha('b') }, renumbered: {}, frozen: {} }, now: t0 })
+  assert.deepEqual([old.actions, old.stuck, old.marker.at], [[], [], { 3: t0 }], 'an old marker holds, and is stamped')
+  assert.deepEqual(readMergeMainMarker(mergeMainMarker(late.marker)), late.marker, 'times round-trip through the ledger body')
+  assert.match(renderLedger({ waiting: [], leftovers: [], mergeStuck: [3] }, [], 'https://x'), /Merge-main stuck.*#3/, 'the ledger lists it')
+}
 assert.deepEqual(Object.keys(planMergeMain({ prs: [c(5)], order: [5], marker: p2.marker }).marker.sent), ['5'], 'closed PRs drop out of the marker')
 
 
