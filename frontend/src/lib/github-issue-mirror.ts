@@ -419,22 +419,68 @@ export async function listKnownIssues(repo: string): Promise<KnownIssue[] | null
 export type FollowUpResult = { ok: true; action: 'created' | 'updated' | 'skipped'; url: string } | { ok: false; error: string }
 
 /**
- * What the server's GitHub token may do in `repo`: push access, and visibility. Unknown
- * (no token, error, not found) is no access and public, so callers fail closed.
+ * What the server's GitHub token may do in `repo`: push access, visibility, and whether issues are on. Unknown
+ * (no token, error, not found) is no access, public and no issues, so callers fail closed.
  */
-export async function repoAccess(repo: string): Promise<{ canPush: boolean; isPrivate: boolean }> {
-  const none = { canPush: false, isPrivate: false }
+export async function repoAccess(repo: string): Promise<{ canPush: boolean; isPrivate: boolean; hasIssues: boolean }> {
+  const none = { canPush: false, isPrivate: false, hasIssues: false }
   const tok = await token(repo)
   if (!tok) return none
   try {
     const res = await fetch(`${GITHUB_API}/repos/${repo}`, { headers: ghJson(tok), ...withTimeout(FOLLOW_UP_FETCH_MS) })
     if (!res.ok) return none
-    const data = (await res.json()) as { private?: unknown; permissions?: { push?: unknown } }
+    const data = (await res.json()) as { private?: unknown; has_issues?: unknown; permissions?: { push?: unknown } }
     // A personal token must show push. An installation token is minted for issues:write only and GitHub's reply to
     // that mint says what was granted, so the App path trusts that, never the repo response's `permissions`.
-    return { canPush: explicitToken() ? data?.permissions?.push === true : appTokenPermissions(repo).issues === 'write', isPrivate: data?.private === true }
+    const canPush = explicitToken() ? data?.permissions?.push === true : appTokenPermissions(repo).issues === 'write'
+    return { canPush, isPrivate: data?.private === true, hasIssues: data?.has_issues === true }
   } catch {
     return none
+  }
+}
+
+export interface PushableRepo { repo: string; private: boolean }
+
+/** Up to 100 repos the server's GitHub token can push to, most recently updated first; null when GitHub cannot be read. */
+export async function listPushableRepos(): Promise<PushableRepo[] | null> {
+  const tok = explicitToken() // listing and creating repos need a user token; an App installation token cannot
+  if (!tok) return null
+  try {
+    const res = await fetch(`${GITHUB_API}/user/repos?per_page=100&sort=updated&affiliation=owner,collaborator,organization_member`, { headers: ghHeaders(tok), ...withTimeout(FOLLOW_UP_FETCH_MS) })
+    if (!res.ok) return null
+    const rows = (await res.json()) as Array<{ full_name?: unknown; private?: unknown; permissions?: { push?: unknown } }>
+    if (!Array.isArray(rows)) return null
+    return rows
+      .filter((r) => typeof r?.full_name === 'string' && r.permissions?.push === true)
+      .map((r) => ({ repo: r.full_name as string, private: r.private === true }))
+  } catch {
+    return null
+  }
+}
+
+export type CreateRepoResult = { ok: true; repo: string } | { ok: false; error: 'exists' | 'failed' }
+
+/**
+ * Create a PRIVATE repo named `name` under the server token's account, issues on. Visibility is fixed here and
+ * never taken from a caller; a reply that is not private counts as a failure. Never throws, never returns GitHub's body.
+ */
+export async function createPrivateRepo(name: string): Promise<CreateRepoResult> {
+  const tok = explicitToken() // listing and creating repos need a user token; an App installation token cannot
+  if (!tok) return { ok: false, error: 'failed' }
+  try {
+    const res = await fetch(`${GITHUB_API}/user/repos`, {
+      method: 'POST',
+      headers: ghHeaders(tok),
+      body: JSON.stringify({ name, private: true, has_issues: true }),
+      ...withTimeout(FOLLOW_UP_FETCH_MS),
+    })
+    if (res.status === 422) return { ok: false, error: 'exists' }
+    if (!res.ok) return { ok: false, error: 'failed' }
+    const data = (await res.json()) as { full_name?: unknown; private?: unknown }
+    if (typeof data?.full_name !== 'string' || data.private !== true) return { ok: false, error: 'failed' }
+    return { ok: true, repo: data.full_name }
+  } catch {
+    return { ok: false, error: 'failed' }
   }
 }
 

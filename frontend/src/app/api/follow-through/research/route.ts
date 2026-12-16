@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { RESEARCH_FILE_RE, RESEARCH_MAX_BYTES, openResearchPr } from '@/lib/github-issue-mirror'
-import { looksSecurityRelated } from '@/lib/follow-through'
-import { authorizeFollowThrough } from '@/lib/follow-through-auth'
+import { textHolds } from '@/lib/security-hold'
+import { authorizeAccount, authorizeRepo } from '@/lib/follow-through-auth'
 import { redactSecrets } from '@/lib/redactSecrets'
 import { bearerToken } from '@/lib/sync-token-auth'
 
@@ -25,9 +25,11 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'invalid request' }, { status: 400 })
   }
   if (redactSecrets(content) !== content) return NextResponse.json({ error: 'secret in content' }, { status: 422 })
-  const auth = await authorizeFollowThrough(token, repo)
+  const account = await authorizeAccount(token)
+  if ('refusal' in account) return account.refusal
+  const auth = await authorizeRepo(repo)
   if ('refusal' in auth) return auth.refusal
-  if (!auth.repoPrivate && looksSecurityRelated(`${title}\n${content}`)) return NextResponse.json({ action: 'held' })
+  if (!auth.repoPrivate && textHolds(`${title}\n${content}`)) return NextResponse.json({ action: 'held' })
   const r = await openResearchPr(repo, path, content, title.replace(/\s+/g, ' ').trim())
   if (!r.ok) return NextResponse.json({ error: 'github unavailable' }, { status: 503 })
   return NextResponse.json({ action: r.updated ? 'updated' : 'created', url: r.url })
