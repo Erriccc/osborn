@@ -91,4 +91,8 @@ the full contract. Reuse for a new org pair = just set the two tokens.
 Machines-API / Railway commands). Its read subcommands (`list`/`audit`/`cutover-plan`) are
 validated; it mirrors the proven 2026-11-23 run whose one-off scripts are kept at
 `~/Developer/osborn-fleet-backup/kelechi-*` as a rollback reference only (not maintained —
-don't edit both). An admin UI / background runner is tracked in the productization issue.
+don't edit both). The admin stepper
+(`MigrateOrg`) and an unattended runner (#864: `frontend/scripts/org-migration-runner.ts`, started by the
+`org-migration` workflow dispatch, proposal in `.github/workflow-proposals/`) run the same steps from
+`frontend/src/lib/org-migration-*.ts`; the runner stops at confirm and cutover until a dispatch passes
+`approve=confirm`, then `approve=confirm,cutover`.
