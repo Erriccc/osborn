@@ -1,7 +1,7 @@
 // Steward gate bypass spec (#247, #248, #252, #282, #293): every form below must be seen by gitActions.
 // Run: npx tsx agent/tests/steward-gate-bypass.test.ts
 import assert from 'node:assert'
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, writeFileSync, rmSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gitActions } from '../src/steward-gate.js'
@@ -68,6 +68,18 @@ const tmp = mkdtempSync(join(tmpdir(), 'steward-bypass-'))
 try {
   writeFileSync(join(tmp, 'ship.sh'), '#!/bin/sh\ngit push origin HEAD\n')
   writeFileSync(join(tmp, 'Makefile'), 'release:\n\tgit push origin HEAD\n')
+  // #1093: -f / -C choose the makefile and its directory; same-line recipes and parse-time $(shell)
+  writeFileSync(join(tmp, 'ship.mk'), 'all:\n\techo hi\nrelease:\n\tgit push origin HEAD\n')
+  mkdirSync(join(tmp, 'sub'))
+  writeFileSync(join(tmp, 'sub', 'Makefile'), 'release:\n\tgit push origin HEAD\n')
+  writeFileSync(join(tmp, 'inline.mk'), 'release: deps ; git push origin HEAD\n')
+  writeFileSync(join(tmp, 'shell.mk'), 'X := $(shell git push)\nall:\n\techo hi\n')
+  for (const c of ['make -f ship.mk release', 'make -fship.mk release', 'make --file=ship.mk release', 'make --makefile ship.mk release',
+    'make -C sub release', 'make -Csub release', 'make --directory=sub release', 'make -f inline.mk release', 'make -f shell.mk',
+    'make -C sub -f ../ship.mk release'])
+    assert.ok(acts(c, tmp).some((h) => h.action === 'push'), `make option: ${c}`)
+  assert.equal(acts('make -f ship.mk all', tmp).length, 0, 'an unrelated target of the -f file')
+  assert.equal(acts('make -C sub release', tmp).find((h) => h.action === 'push')?.dir, join(tmp, 'sub'), 'recipe runs in the -C directory')
   for (const c of ['bash ship.sh', 'sh ./ship.sh', './ship.sh', 'source ship.sh', '. ship.sh', 'make release'])
     assert.ok(acts(c, tmp).some((h) => h.action === 'push'), `script file with git push: ${c}`)
   // missing file, or a file with no git action

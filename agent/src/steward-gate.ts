@@ -114,19 +114,41 @@ function readText(path: string): string | null {
   } catch { return null }
 }
 
-/** Recipe lines of the make targets a `make` command runs (the first target when none is named). */
-function makeRecipe(dir: string, args: string[]): string {
-  const file = ['GNUmakefile', 'makefile', 'Makefile'].map((f) => readText(join(dir, f))).find((s) => s !== null)
-  if (!file) return ''
-  const wanted = args.filter((a) => !a.startsWith('-') && !a.includes('='))
+/** Recipe lines of the make targets a `make` command runs (the first target when none is named), read
+ *  from the makefile(s) `-f` names in the directory `-C` names; the recipes run in that directory. */
+function makeRecipe(dir: string, args: string[]): { text: string; dir: string } {
+  const files: string[] = [], wanted: string[] = []
+  const LONG: Record<string, string> = { file: 'f', makefile: 'f', directory: 'C' }
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]
+    const m = a.match(/^--(file|makefile|directory|include-dir|old-file|assume-old|what-if|eval)(?:=(.*))?$/s)
+      ?? a.match(/^-([fCIoWE])(.*)$/s)
+    if (!m) { if (!a.startsWith('-') && !a.includes('=')) wanted.push(a); continue }
+    const kind = m[1].length === 1 ? m[1] : LONG[m[1]]
+    const value = m[2] ? m[2] : args[++i] ?? ''
+    if (kind === 'f') files.push(value)
+    else if (kind === 'C') dir = isAbsolute(value) ? value : resolve(dir, value)
+  }
+  const text = files.length
+    ? files.map((f) => readText(resolve(dir, f)) ?? '').join('\n')
+    : ['GNUmakefile', 'makefile', 'Makefile'].map((f) => readText(join(dir, f))).find((s) => s !== null)
+  if (!text) return { text: '', dir }
   const out: string[] = []
   let current: string[] = [], first = true
-  for (const line of file.split('\n')) {
-    const m = line.match(/^([^\s#:=][^:=]*?)\s*:(?!=)/)
-    if (m) { current = m[1].split(/\s+/); if (first && !wanted.length) wanted.push(current[0]); first = false; continue }
-    if (line.startsWith('\t') && current.some((c) => wanted.includes(c))) out.push(line.replace(/^\t[@+-]*/, ''))
+  for (const line of text.split('\n')) {
+    const m = line.match(/^([^\s#:=][^:=]*?)\s*:(?!=)(.*)$/)
+    if (m) {
+      current = m[1].split(/\s+/)
+      if (first && !wanted.length) wanted.push(current[0])
+      first = false
+      const semi = m[2].indexOf(';')  // `target: deps ; recipe` keeps the recipe on the target line
+      if (semi >= 0 && current.some((c) => wanted.includes(c))) out.push(m[2].slice(semi + 1).replace(/^\s*[@+-]*/, ''))
+      continue
+    }
+    if (line.startsWith('\t')) { if (current.some((c) => wanted.includes(c))) out.push(line.replace(/^\t[@+-]*/, '')) }
+    else if (/\$[({]shell\b|!=/.test(line)) out.push(line)  // runs at parse time, whatever the target
   }
-  return out.join('\n')
+  return { text: out.join('\n'), dir }
 }
 
 export function gitActions(cmd: string, cwd: string): Hit[] {
@@ -255,7 +277,7 @@ function scanInner(cmd: string, cwd: string | null, hits: Hit[]): { hits: Hit[];
         return
       }
       if (name === 'make' || name === 'gmake') {
-        if (cmdDir !== null) hits.push(...scan(makeRecipe(cmdDir, w.slice(1)), cmdDir).hits)
+        if (cmdDir !== null) { const r = makeRecipe(cmdDir, w.slice(1)); hits.push(...scan(r.text, r.dir).hits) }
         return
       }
       if (INTERPRETERS.test(name)) {
