@@ -90,4 +90,20 @@ hits([`git --exec-path /usr/lib/git-core push`, `git --exec-path=/x push`, `$'gi
 assert.equal(dirOf(`cd $'sub'; git push`), '/repo/sub')
 assert.equal(dirOf('cd --help; git push'), '/repo')
 
+// h. a shell fed by redirection or herestring (#1089)
+hits([
+  `bash <<< 'git push'`, `sh -s <<< 'git push'`, `bash <<<'git push'`, `bash <<< "git push"`, `zsh -s <<<'git push'`,
+], 'push')
+{
+  const d = mkdtempSync(join(tmpdir(), 'gate-redir-'))
+  try {
+    writeFileSync(join(d, 'ship.sh'), 'git push\n')
+    for (const c of [`bash < ship.sh`, `bash <ship.sh`, `sh -s < ship.sh`, `bash -e < ship.sh`, `bash 0< ship.sh`]) {
+      assert.ok(acts(c, d).some((h) => h.action === 'push'), `expected push hit: ${c}`)
+    }
+    assert.equal(acts(`bash < missing.sh`, d).length, 0)
+  } finally { rmSync(d, { recursive: true, force: true }) }
+}
+none([`bash <<< 'echo hi'`, `bash < /nonexistent/file.sh`])
+
 console.log('all assertions passed')
