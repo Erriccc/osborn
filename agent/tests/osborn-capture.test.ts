@@ -62,7 +62,8 @@ await t('capture posts one item to /api/follow-through for Erriccc/osborn', asyn
   assert.equal(calls[0].init.method, 'POST')
   assert.match(JSON.stringify(calls[0].init.headers), /sync-token-abc/)
   const b = calls[0].body
-  assert.equal(b.repo, 'Erriccc/osborn')
+  assert.equal(b.projectId, 'git:erriccc/osborn')
+  assert.equal(b.repo, undefined)
   const items = b.items ?? [b.item]
   assert.equal(items.length, 1)
   assert.equal(items[0].kind, 'osborn_report')

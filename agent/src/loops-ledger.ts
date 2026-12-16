@@ -25,7 +25,8 @@ import { acquireLock, claudeDir, releaseLock } from './content/lens-paths.js'
 import { clip } from './content/lens-ingest.js'
 import { terms } from './stopwords.js'
 import { envFlagUnlessOff } from './env-keys.js'
-import { githubIssueBase } from './steward-verdict.js'
+import { projectIdFor, repoFromCwd } from './project-id.js'
+export { repoFromCwd }
 import type { TangentSnapshot } from './tangent-snapshot.js'
 import type { TestedChangeDetail } from './tested-change.js'
 
@@ -102,8 +103,12 @@ export interface LoopRecord {
   instruction?: string
   /** `backlog_state`: who moved the item (project-backlog.ts); `status` holds the new state. */
   handler?: BacklogHandler
-  /** `held`: the repo that held the item back (public or unknown visibility). */
+  /** `held` (older records): the repo that held the item back (public or unknown visibility). */
   repo?: string
+  /** `held`: why the server kept it off GitHub (#653). */
+  why?: 'security' | 'public' | 'unjudged'
+  /** The project the record belongs to (project-id.ts), stamped on append; the server link is stored under it (#653). */
+  projectId?: string
   truncated?: boolean
   /** `work_*`: who holds the work ('main', 'local:<role>', 'local:<project>'), its role, how it was sent. */
   owner?: string
@@ -155,6 +160,8 @@ export interface LoopItem {
   lastSurfacedAt?: string
   /** `work_*` rows only: the user's thread when the work opened. */
   thread?: string
+  /** From the opening record (#653); older ledgers have none, and the flush uses the cwd's. */
+  projectId?: string
 }
 
 // ── Pure helpers ────────────────────────────────────────────────────────────
@@ -336,6 +343,7 @@ export function foldLoops(records: LoopRecord[]): Map<string, LoopItem> {
       item.source = r.source === 'explicit' && origin === 'user_mic' ? 'explicit' : 'inferred'
       item.fg = r.fg === true
       if (typeof r.turn === 'number') item.turn = r.turn
+      if (r.projectId) item.projectId = r.projectId
     }
     // A plan file, tangent or correction the user closed (Backlog) or that was filed stays closed when it is rewritten.
     item.open = LOCAL_UNTIL_FILED_KINDS.has(r.kind) && prev ? prev.open : opens(r)
@@ -642,7 +650,7 @@ export function appendLoopRecord(sessionId: string, workingDir: string, input: L
   try {
     if (!sessionId || !workingDir) return false
     const { at, ...rest } = input
-    const rec: LoopRecord = { v: 1, at: at || new Date().toISOString(), ...rest }
+    const rec: LoopRecord = { v: 1, at: at || new Date().toISOString(), ...rest, projectId: rest.projectId || projectIdFor(workingDir) }
     appendJsonlLine(getLoopsPath(sessionId, workingDir), serializeLoopRecord(rec))
     return true
   } catch {
@@ -656,13 +664,6 @@ export function readLoopRecordsAt(path: string): LoopRecord[] {
 
 export function readLoopRecords(sessionId: string, workingDir: string): LoopRecord[] {
   return readLoopRecordsAt(getLoopsPath(sessionId, workingDir))
-}
-
-/** `owner/name` of the working repo's github.com origin, else undefined. */
-export function repoFromCwd(cwd: string): string | undefined {
-  const base = cwd ? githubIssueBase(cwd) : undefined
-  const m = base?.match(/github\.com\/([\w.-]+)\/([\w.-]+)\/issues\/?$/)
-  return m ? `${m[1]}/${m[2]}` : undefined
 }
 
 /** Every session ledger on this machine: `{sessionId, path, cwd}` (cwd from its `session` line). */

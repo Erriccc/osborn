@@ -5,9 +5,9 @@
 // Scope: the Osborn agent's own sessions. This repo's dev tooling has its own
 // pre-PR gate (.claude/hooks/pre-pr-gate.py); the two do not share a marker.
 import { execFile } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
-import { isAbsolute, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 
 const run = promisify(execFile)
@@ -38,24 +38,96 @@ export function stewardMode(env: Record<string, string | undefined> = process.en
 // counts: not `grep "git push"` or `echo "... git commit"`.
 // `dir: null` = the shell's directory there could not be worked out, so the
 // action is skipped rather than checked against a guess.
+// Not modelled (a guardrail, not a sandbox): variables holding a command name,
+// other interpreters' scripts beyond the text they name, `source` chains deeper
+// than MAX_DEPTH, and a script written and run in the same command.
 type Hit = { action: GitAction | GhAction; dir: string | null; args?: string[] }
-// Words that can precede a command: keywords, wrappers, and wrappers' options.
+// Words that can precede a command: keywords and wrappers. An unknown word in
+// command position that is followed by a git or gh word is treated as a wrapper
+// too (see `presumptiveWrapper`), so a wrapper nobody catalogued is still seen.
 const PREFIX = new Set(['sudo', 'command', 'exec', 'env', 'nohup', 'time', 'builtin', 'nice', 'xargs', 'timeout', 'setsid', 'stdbuf', 'doas', 'ionice',
   'then', 'do', 'else', 'elif', 'if', 'while', 'until', '!', '{', '}'])
-// Options that take a value, per wrapper.
-const TAKES_ARG: Record<string, Set<string>> = {
-  sudo: new Set(['-u', '-g', '-h', '-p', '-U', '-C', '-D', '-r', '-t', '-T']),
-  timeout: new Set(['-s', '-k', '--signal', '--kill-after']),
-  nice: new Set(['-n', '--adjustment']),
-  xargs: new Set(['-a', '-d', '-E', '-I', '-L', '-n', '-P', '-s', '--arg-file', '--delimiter', '--eof', '--max-lines', '--max-procs', '--max-args', '--max-chars']),
-  time: new Set(['-f', '-o', '--format', '--output']),
-  env: new Set(['-u', '--unset', '-C', '--chdir', '-S', '--split-string']),
-  exec: new Set(['-a']),
-  stdbuf: new Set(['-i', '-o', '-e']),
-  doas: new Set(['-u', '-C']),
-  ionice: new Set(['-c', '-n', '-p', '-P', '-u', '--class', '--classdata']),
+// Options that take a value, per wrapper: single letters (a cluster is read letter
+// by letter; a value left in the cluster is attached) and long names (any
+// unambiguous prefix counts, as in GNU getopt_long).
+const OPTS: Record<string, { short: string; long: string[] }> = {
+  sudo: { short: 'ugphUCDrtTRc', long: ['user', 'group', 'host', 'prompt', 'other-user', 'close-from', 'chdir', 'chroot', 'role', 'type', 'command-timeout', 'login-class'] },
+  timeout: { short: 'sk', long: ['signal', 'kill-after'] },
+  nice: { short: 'n', long: ['adjustment'] },
+  xargs: { short: 'adEILnPs', long: ['arg-file', 'delimiter', 'eof', 'max-lines', 'max-procs', 'max-args', 'max-chars', 'process-slot-var'] },
+  time: { short: 'fo', long: ['format', 'output'] },
+  env: { short: 'uCSa', long: ['unset', 'chdir', 'split-string', 'argv0'] },
+  exec: { short: 'a', long: [] },
+  stdbuf: { short: 'ioe', long: ['input', 'output', 'error'] },
+  doas: { short: 'uCa', long: [] },
+  ionice: { short: 'cnpPu', long: ['class', 'classdata', 'pid', 'pgid', 'uid'] },
 }
-const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash'])
+const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'fish', 'ksh', 'ash', 'csh', 'tcsh', 'mksh', 'busybox'])
+// Shell options that take the next word (so it is not mistaken for the script).
+const SHELL_ARG_OPTS = new Set(['-o', '+o', '-O', '+O', '--rcfile', '--init-file'])
+const INTERPRETERS = /^(python[\d.]*|node(js)?|deno|bun|perl|ruby|php|lua)$/
+// Words in command position that only print or look at their arguments.
+const NOT_WRAPPERS = new Set(['echo', 'printf', 'cat', 'grep', 'egrep', 'fgrep', 'rg', 'ag', 'man', 'which', 'type', 'whereis', 'less', 'more', 'head', 'tail',
+  'sed', 'awk', 'wc', 'diff', 'vi', 'vim', 'nano', 'code', 'open', 'touch', 'rm', 'mv', 'cp', 'mkdir', 'ls', 'tee', 'test', '[', '[[', 'read', 'export',
+  'alias', 'unset', 'set', 'true', 'false', 'find', 'sort', 'uniq', 'tr', 'cut', 'jq', 'basename', 'dirname', 'readlink', 'realpath', 'stat', 'file'])
+const MAX_DEPTH = 6
+const MAX_FILE = 256 * 1024
+let depth = 0
+
+const base = (w: string) => w.split('/').pop() || w
+
+/** Words consumed by one option of `wrapper` (1, or 2 when its value is the next word); `split` is env -S's string, `chdir` env/sudo's directory. */
+function optionLen(wrapper: string, w: string[]): { n: number; split?: string; chdir?: string } {
+  const t = w[0], spec = OPTS[wrapper]
+  if (!spec || t === '-') return { n: 1 }
+  if (t.startsWith('--')) {
+    if (t === '--') return { n: 1 }
+    const eq = t.indexOf('='), name = t.slice(2, eq < 0 ? undefined : eq)
+    const long = spec.long.find((l) => name.length > 0 && l.startsWith(name))
+    if (!long) return { n: 1 }
+    const value = eq >= 0 ? t.slice(eq + 1) : w[1], n = eq >= 0 ? 1 : 2
+    return { n, split: long === 'split-string' ? value : undefined, chdir: long === 'chdir' ? value : undefined }
+  }
+  for (let i = 1; i < t.length; i++) {
+    if (!spec.short.includes(t[i])) continue
+    const attached = t.slice(i + 1), value = attached || w[1], n = attached ? 1 : 2
+    return { n, split: wrapper === 'env' && t[i] === 'S' ? value : undefined, chdir: t[i] === 'C' && wrapper === 'env' ? value : undefined }
+  }
+  return { n: 1 }
+}
+
+/** git actions named in plain text (an interpreter's -c/-e string or a script it runs). */
+function textHits(s: string, dir: string | null): Hit[] {
+  const t = s.replace(/['"`,\[\]()]/g, ' ')
+  const out: Hit[] = []
+  if (/\bgit\b(?:\s+\S+){0,5}?\s+(push|send-pack)\b/.test(t)) out.push({ action: 'push', dir })
+  if (/\bgit\b(?:\s+\S+){0,5}?\s+(commit|commit-tree)\b/.test(t)) out.push({ action: 'commit', dir })
+  if (/\bgh\s+pr\s+(create|new)\b/.test(t)) out.push({ action: 'pr', dir })
+  return out
+}
+
+function readText(path: string): string | null {
+  try {
+    if (!existsSync(path) || !statSync(path).isFile() || statSync(path).size > MAX_FILE) return null
+    const s = readFileSync(path, 'utf8')
+    return s.includes('\0') ? null : s
+  } catch { return null }
+}
+
+/** Recipe lines of the make targets a `make` command runs (the first target when none is named). */
+function makeRecipe(dir: string, args: string[]): string {
+  const file = ['GNUmakefile', 'makefile', 'Makefile'].map((f) => readText(join(dir, f))).find((s) => s !== null)
+  if (!file) return ''
+  const wanted = args.filter((a) => !a.startsWith('-') && !a.includes('='))
+  const out: string[] = []
+  let current: string[] = [], first = true
+  for (const line of file.split('\n')) {
+    const m = line.match(/^([^\s#:=][^:=]*?)\s*:(?!=)/)
+    if (m) { current = m[1].split(/\s+/); if (first && !wanted.length) wanted.push(current[0]); first = false; continue }
+    if (line.startsWith('\t') && current.some((c) => wanted.includes(c))) out.push(line.replace(/^\t[@+-]*/, ''))
+  }
+  return out.join('\n')
+}
 
 export function gitActions(cmd: string, cwd: string): Hit[] {
   return scan(cmd, cwd).hits
@@ -65,6 +137,12 @@ export function gitActions(cmd: string, cwd: string): Hit[] {
  *  `cd` inside `eval`'s argument carries over to the commands after it. */
 function scan(cmd: string, cwd: string | null): { hits: Hit[]; dir: string | null } {
   const hits: Hit[] = []
+  if (depth >= MAX_DEPTH) return { hits, dir: cwd }
+  depth++
+  try { return scanInner(cmd, cwd, hits) } finally { depth-- }
+}
+
+function scanInner(cmd: string, cwd: string | null, hits: Hit[]): { hits: Hit[]; dir: string | null } {
   const home = process.env.HOME || '~'
   const resolveDir = (base: string | null, raw?: string) => {
     if (raw === undefined) return home  // bare `cd`
@@ -80,33 +158,49 @@ function scan(cmd: string, cwd: string | null): { hits: Hit[]; dir: string | nul
   let segDir = cwd  // dir at the start of the current simple command, for subshell revert
   const stack: (string | null)[] = []
   let words: string[] = [], word = '', inWord = false, quote: string | null = null, inBacktick = false
+  let lastWords: string[] = [], pipedSrc: string[] | null = null
   const endWord = () => { if (inWord) words.push(word); word = ''; inWord = false }
   const endCommand = () => {
     endWord()
-    let w = words; words = []
-    let wrapper = ''
+    const piped = pipedSrc; pipedSrc = null
+    lastWords = words
+    processWords(words, piped)
+    words = []
+  }
+  /** One simple command's words. `piped` = the words of the command whose output feeds it. */
+  const processWords = (all: string[], piped: string[] | null) => {
+    let w = all
+    let wrapper = '', cmdDir = dir, needDuration = false
     while (w.length) {
+      const redir = w[0].match(/^(\d*>>?&?|\d*<&?|&>>?|\d*>\|)(.*)$/s)
       if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w[0])) w = w.slice(1)
-      else if (PREFIX.has(w[0])) { wrapper = w[0]; w = w.slice(1) }
-      else if (wrapper === 'env' && /^(-S|--split-string)/.test(w[0])) {  // env -S runs its string as a command
-        const rest = w[0].includes('=') ? [w[0].split('=').slice(1).join('='), ...w.slice(1)] : w[0].length > 2 && w[0].startsWith('-S') ? [w[0].slice(2), ...w.slice(1)] : w.slice(1)
-        hits.push(...scan(rest.join(' '), dir).hits)  // env execs: a cd inside cannot outlive it
-        return
+      else if (redir) w = w.slice(redir[2] === '' ? 2 : 1)  // a leading redirection is not the command
+      else if (PREFIX.has(w[0])) { wrapper = w[0]; needDuration = wrapper === 'timeout'; w = w.slice(1) }
+      else if (wrapper && w[0].startsWith('-')) {
+        const o = optionLen(wrapper, w)
+        if (o.split !== undefined) {  // env -S runs its string as a command
+          // The string is the command; the words after it are its arguments, unless it names only a wrapper or a shell.
+          const first = base(o.split.trim().split(/\s+/)[0] ?? '')
+          const takesRest = PREFIX.has(first) || SHELLS.has(first) || ['git', 'gh', 'eval'].includes(first)
+          hits.push(...scan([o.split, ...(takesRest ? w.slice(o.n) : [])].join(' '), cmdDir).hits)  // env execs: a cd inside cannot outlive it
+          return
+        }
+        if (o.chdir !== undefined) cmdDir = resolveDir(cmdDir, o.chdir)
+        w = w.slice(o.n)
       }
-      else if (wrapper && w[0].startsWith('-')) w = w.slice(!w[0].includes('=') && TAKES_ARG[wrapper]?.has(w[0]) ? 2 : 1)
-      else if (wrapper === 'timeout' && /^\d+(\.\d+)?[smhd]?$/.test(w[0])) w = w.slice(1)  // timeout's duration
+      else if (needDuration && /^\d+(\.\d+)?[smhd]?$/.test(w[0])) { needDuration = false; w = w.slice(1) }  // timeout's duration
       else break
     }
-    if (!w.length) return
+    if (!w.length || needDuration) return  // (timeout with no duration is a usage error: it runs nothing)
     // eval runs its arguments as a command in THIS shell, so a `cd` among them
     // persists — whether it arrived bare (`eval cd sub`) or quoted (`eval 'cd sub'`).
     if (w[0] === 'eval') {
-      const sub = scan(w.slice(1).join(' '), dir)
+      const sub = scan(w.slice(1).join(' '), cmdDir)
       hits.push(...sub.hits)
-      dir = sub.dir ?? dir  // an unknowable cd inside eval must not blank what follows
+      if (cmdDir === dir) dir = sub.dir ?? dir  // an unknowable cd inside eval must not blank what follows
       return
     }
-    const name = w[0].split('/').pop()
+    const name = base(w[0])
     // `cd` takes options before the operand, so the operand is not always w[1]:
     // `cd -- sub` used to be read as a directory literally named "--".
     // (`pushd` is deliberately NOT tracked: without modelling `popd` too, a
@@ -115,57 +209,125 @@ function scan(cmd: string, cwd: string | null): { hits: Hit[]; dir: string | nul
     if (name === 'cd') {
       // Skip options (-L -P -e -@, zsh's -q -s, ...) to reach the operand; `--`
       // ends them. `-` alone is not an option, it is $OLDPWD.
-      let j = 1
-      while (j < w.length && w[j].startsWith('-') && w[j] !== '-') if (w[j++] === '--') break
+      let j = 1, longOpt = false
+      while (j < w.length && w[j].startsWith('-') && w[j] !== '-') { if (w[j] === '--') { j++; break } if (w[j++].startsWith('--')) longOpt = true }
+      // An unknown long option (`cd --help`) makes cd fail: the shell stays where it was.
+      if (longOpt && w[j] === undefined) return
       dir = resolveDir(dir, w[j])
       return
     }
     // A shell's -c can carry other flags with it (`sh -ec`, `bash -lc`,
-    // `bash -o pipefail -c`); its command runs in a subshell, so no cd escapes.
-    if (SHELLS.has(name!)) {
-      for (let i = 1; i < w.length; i++) {
-        if (w[i] === '-o' || w[i] === '+o') { i++; continue }
-        if (/^-[a-zA-Z]*c$/.test(w[i])) {
+    // `bash -o pipefail -c`, `bash --rcfile f -c`); its command runs in a
+    // subshell, so no cd escapes. Without -c it runs a script file or stdin.
+    if (SHELLS.has(name)) {
+      let i = 1
+      if (name === 'busybox') { if (!SHELLS.has(w[1] ?? '')) return; i = 2 }
+      for (; i < w.length; i++) {
+        if (SHELL_ARG_OPTS.has(w[i])) { i++; continue }
+        if (/^-[a-zA-Z]*c[a-zA-Z]*$/.test(w[i])) {
           const arg = w[i + 1] === '--' ? w[i + 2] : w[i + 1]
-          if (arg) hits.push(...scan(arg, dir).hits)
+          if (arg) hits.push(...scan(arg, cmdDir).hits)
           return
         }
-        if (!w[i].startsWith('-')) return
+        if (w[i] === '-s' || w[i] === '--') continue
+        if (!w[i].startsWith('-')) {
+          const text = cmdDir === null ? null : readText(resolve(cmdDir, w[i]))
+          if (text !== null) hits.push(...scan(text, cmdDir).hits)
+          return
+        }
       }
+      if (piped) hits.push(...scan(piped.slice(1).join(' '), cmdDir).hits)  // `echo 'git push' | bash`
       return
     }
     if (name === 'gh') {
       const rest = w.slice(1).filter((x, j, a) => !x.startsWith('-') && !['--repo', '-R', '--hostname'].includes(a[j - 1]))
       const create = rest[1] === 'create' || rest[1] === 'new'  // gh's own alias
-      if (rest[0] === 'pr' && create) hits.push({ action: 'pr', dir, args: w.slice(1) })
-      if ((rest[0] === 'issue' || rest[0] === 'repo') && create) hits.push({ action: rest[0] as GhAction, dir, args: w.slice(1) })
+      if (rest[0] === 'pr' && create) hits.push({ action: 'pr', dir: cmdDir, args: w.slice(1) })
+      if ((rest[0] === 'issue' || rest[0] === 'repo') && create) hits.push({ action: rest[0] as GhAction, dir: cmdDir, args: w.slice(1) })
       return
     }
-    if (name !== 'git') return
-    let gdir = dir, i = 1
+    if (name !== 'git') {
+      // A script the command runs: the gate reads the file, one level of scripts at a time.
+      if (name === 'source' || w[0] === '.') {
+        const f = w.slice(1).find((x) => !x.startsWith('-'))
+        const text = f && cmdDir !== null ? readText(resolve(cmdDir, f)) : null
+        if (text !== null) hits.push(...scan(text, cmdDir).hits)
+        return
+      }
+      if (name === 'make' || name === 'gmake') {
+        if (cmdDir !== null) hits.push(...scan(makeRecipe(cmdDir, w.slice(1)), cmdDir).hits)
+        return
+      }
+      if (INTERPRETERS.test(name)) {
+        for (const a of w.slice(1)) hits.push(...textHits(a, cmdDir))  // the -c / -e string (a script file is not read)
+        return
+      }
+      if (w[0].includes('/') && cmdDir !== null) {
+        const text = readText(resolve(cmdDir, w[0]))
+        if (text !== null && !text.startsWith('\x7fELF')) { hits.push(...scan(text, cmdDir).hits); return }
+      }
+      // Presumptive wrapper: `frobnicator --flag git push` runs git for all we know.
+      if (NOT_WRAPPERS.has(name)) return
+      const j = w.findIndex((x, k) => k > 0 && (['git', 'gh', 'eval'].includes(base(x)) || SHELLS.has(base(x)) || x === 'cd'))
+      if (j > 0 && w[j] !== 'cd') processWords(w.slice(j), piped)
+      return
+    }
+    let gdir = cmdDir, i = 1
+    const aliases: Record<string, string> = {}
+    const setAlias = (kv: string) => { const m = kv.match(/^alias\.([^=]+)=(.*)$/s); if (m) aliases[m[1]] = m[2] }
+    const gitDir = (v: string) => { const d = resolveDir(gdir, v); return d !== null && base(d) === '.git' ? dirname(d) : d }
     while (i < w.length && w[i].startsWith('-')) {
-      if (w[i] === '-C') { gdir = resolveDir(gdir, w[i + 1]); i += 2 }
-      else if (w[i] === '-c' || w[i] === '--git-dir' || w[i] === '--work-tree' || w[i] === '--namespace') i += 2
+      const o = w[i]
+      if (o === '-C') { gdir = resolveDir(gdir, w[i + 1]); i += 2 }
+      else if (o.startsWith('-C')) { gdir = resolveDir(gdir, o.slice(2)); i += 1 }
+      else if (o === '-c') { setAlias(w[i + 1] ?? ''); i += 2 }
+      else if (o === '--git-dir' || o === '--work-tree') { const d = o === '--git-dir' ? gitDir(w[i + 1] ?? '') : resolveDir(gdir, w[i + 1]); gdir = d; i += 2 }
+      else if (o.startsWith('--git-dir=')) { gdir = gitDir(o.slice(10)); i += 1 }
+      else if (o.startsWith('--work-tree=')) { gdir = resolveDir(gdir, o.slice(12)); i += 1 }
+      else if (o === '--namespace' || o === '--exec-path' || o === '--super-prefix' || o === '--config-env') i += 2
       else i += 1
     }
-    if (w[i] === 'commit' || w[i] === 'push') hits.push({ action: w[i] as GitAction, dir: gdir })
+    let sub = w[i]
+    let rest = w.slice(i + 1)
+    for (let n = 0; sub !== undefined && aliases[sub] !== undefined && n < 3; n++) {
+      const val = aliases[sub]
+      if (val.startsWith('!')) { hits.push(...scan([val.slice(1), ...rest].join(' '), gdir).hits); return }
+      const parts = val.split(/\s+/).filter(Boolean)
+      sub = parts[0]; rest = [...parts.slice(1), ...rest]
+    }
+    if (sub === 'commit' || sub === 'commit-tree') hits.push({ action: 'commit', dir: gdir })
+    // send-pack and update-ref move a branch without saying push
+    else if (sub === 'push' || sub === 'send-pack' || sub === 'update-ref') hits.push({ action: 'push', dir: gdir })
   }
   for (let k = 0; k < cmd.length; k++) {
     const c = cmd[k]
-    // Heredoc: its body is data, not commands. Skip to the line holding only the delimiter.
+    // Heredoc: its body is data, not commands, unless a shell reads it (`sh <<EOF`,
+    // `cat <<EOF | bash`): then it is a script. Skip to the line holding only the delimiter.
     if (!quote && c === '<' && cmd[k + 1] === '<' && cmd[k + 2] !== '<') {
       const m = cmd.slice(k).match(/^<<-?\s*(['"]?)([A-Za-z0-9_]+)\1/)
       if (m) {
         const nl = cmd.indexOf('\n', k)
         const head = nl < 0 ? cmd.slice(k + m[0].length) : cmd.slice(k + m[0].length, nl)
         const close = nl < 0 ? -1 : cmd.slice(nl + 1).search(new RegExp(`^\\s*${m[2]}\\s*$`, 'm'))
+        const receiver = [...words, ...(inWord ? [word] : [])]
+        if (nl >= 0 && (receiver.some((x) => SHELLS.has(base(x))) || /\|\s*(\S*\/)?(sh|bash|zsh|dash|ksh|fish|ash)\b/.test(head))) {
+          hits.push(...scan(close < 0 ? cmd.slice(nl + 1) : cmd.slice(nl + 1, nl + 1 + close), dir).hits)
+        }
         cmd = cmd.slice(0, k) + head + '\n' + (close < 0 ? '' : cmd.slice(nl + 1 + close).replace(/^[^\n]*\n?/, ''))
         k -= 1; continue
       }
     }
+    if (c === '\\' && cmd[k + 1] === '\n' && quote !== "'") { k++; continue }  // line continuation
     if (quote) { if (c === quote) quote = null; else if (c === '\\' && quote === '"') word += cmd[++k] ?? ''; else word += c; continue }
     if (c === '"' || c === "'") { quote = c; inWord = true; continue }
     if (c === '\\') { word += cmd[++k] ?? ''; inWord = true; continue }
+    // `$'...'` (ANSI-C) and `$"..."` quote like their plain forms; the `$` is not part of the word.
+    if (c === '$' && (cmd[k + 1] === "'" || cmd[k + 1] === '"')) continue
+    // An unquoted $IFS splits words like a space.
+    if (c === '$') {
+      const ifs = cmd.startsWith('${IFS}', k) ? 6 : /^\$IFS(?![A-Za-z0-9_])/.test(cmd.slice(k, k + 5)) ? 4 : 0
+      if (ifs) { endWord(); k += ifs - 1; continue }
+    }
     if (c === ';' || c === '\n') { endCommand(); segDir = dir; continue }
     // `&&` / `||` continue in this shell; a bare `|` (pipeline element) or `&`
     // (background job) runs its command in a SUBSHELL, so its `cd` dies with it.
@@ -175,7 +337,7 @@ function scan(cmd: string, cwd: string | null): { hits: Hit[]; dir: string | nul
       const chained = cmd[k + 1] === c
       endCommand()
       if (chained) k++
-      else dir = segDir
+      else { dir = segDir; if (c === '|') pipedSrc = lastWords }
       segDir = dir
       continue
     }
@@ -194,6 +356,7 @@ function scan(cmd: string, cwd: string | null): { hits: Hit[]; dir: string | nul
   endCommand()
   return { hits, dir }
 }
+
 
 const git = async (dir: string, args: string[]) => (await run('git', args, { cwd: dir })).stdout.trim()
 const workingTree = async (dir: string) => (await run('sh', ['-c', TREE_COMMAND], { cwd: dir })).stdout.trim()

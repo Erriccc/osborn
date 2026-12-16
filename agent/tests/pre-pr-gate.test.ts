@@ -36,7 +36,7 @@ function check(body: string): 'template' | 'pass' {
 /** The deny reason for a Bash command, or '' when the hook allows it. Local unless `env` says otherwise. */
 function bash(command: string, env: Record<string, string> = {}, tool = 'Bash', input: object = { command }): string {
   const r = spawnSync('python3', [HOOK], {
-    cwd: repo, env: { ...process.env, GITHUB_ACTIONS: '', CLAUDE_PROJECT_DIR: repo, ...env },
+    cwd: repo, env: { ...process.env, GITHUB_ACTIONS: '', OSBORN_AGENT_ISSUE: '', OSBORN_AGENT_BRANCH: '', CLAUDE_PROJECT_DIR: repo, ...env },
     input: JSON.stringify({ tool_name: tool, tool_input: input }),
   })
   const out = String(r.stdout).trim()
@@ -127,7 +127,7 @@ try {
     // A fake gh: the PR's head, and the agent-review state the test sets.
     const bin = mkdtempSync(join(tmpdir(), 'fake-gh-'))
     writeFileSync(join(bin, 'gh'), `#!/bin/sh\ncase "$1" in pr) echo ${head} ;; api) echo "$FAKE_STATE" ;; esac\n`, { mode: 0o755 })
-    const ci = (state = '') => ({ GITHUB_ACTIONS: 'true', GITHUB_REPOSITORY: 'o/r', FAKE_STATE: state, PATH: `${bin}:${process.env.PATH}` })
+    const ci = (state = '') => ({ GITHUB_ACTIONS: 'true', OSBORN_AGENT_ISSUE: '1', GITHUB_REPOSITORY: 'o/r', FAKE_STATE: state, PATH: `${bin}:${process.env.PATH}` })
     const draft = 'gh pr create --draft --title "Fix it" --body-file scratch/pr.md'
     // Not the agent's branch: CI still holds every push to the own-branch shape, so pushing it is refused.
     assert.match(bash('git push origin HEAD', ci()), /`HEAD` is not this run's own branch/)
@@ -140,7 +140,7 @@ try {
     // A teammate's or the owner's non-auto PR branch the /agent started on: pushable only to itself.
     git('checkout', '-q', '-B', 'teammate-fix')
     try {
-      const pr = { ...ci(), OSBORN_AGENT_BRANCH: 'teammate-fix' }
+      const pr = { ...ci(), OSBORN_AGENT_BRANCH: 'teammate-fix', OSBORN_AGENT_ISSUE: '2' } // a run for issue 2: auto/1-x is not its own
       assert.equal(bash('git push origin HEAD', pr), '')
       assert.equal(bash('git push origin HEAD:teammate-fix', pr), '')
       for (const bad of ['git push origin HEAD:main', 'git push origin HEAD:auto/1-x'])
@@ -166,14 +166,14 @@ try {
         ['git push --force origin HEAD', /no force push/], ['git push -f origin HEAD', /no force push/],
         ['git push --force-with-lease origin HEAD:auto/1-x', /no force push/], ['git push -uf origin HEAD', /no force push/],
         ['git push origin +HEAD:auto/1-x', /no force push/], ['git push origin HEAD:+auto/1-x', /no force push/],
-        ['git push --no-verify origin HEAD', /no --no-verify/],
+        ['git push --no-verify origin HEAD', /(no|skip git hooks.*) ?--no-verify/],
         ['git push origin HEAD:main', /not this run's own branch/], ['git push origin HEAD:auto/2-other', /not this run's own branch/],
         ['git push origin HEAD:auto/1-x HEAD:main', /one refspec per push/], ['git push origin HEAD auto/1-y', /one refspec per push/],
         ['git push --all origin', /one refspec per push/],
         ['git push origin --delete auto/1-x', /no branch delete/], ['git push origin :auto/1-x', /no branch delete/],
         ['git push -d origin auto/1-x', /no branch delete/],
         ['git push -u origin auto/1-x', /`auto\/1-x` is not this run's own branch/],['git push upstream HEAD', /push only as/], ['git push', /push only as/],
-        ['git push origin HEAD && git push -f origin HEAD:main', /push only as/], ['git -c core.hooksPath=/dev/null push origin HEAD', /push only as/],
+        ['git push origin HEAD && git push -f origin HEAD:main', /push only as/], ['git -c core.hooksPath=/dev/null push origin HEAD', /push only as|do not change or skip git hooks/],
       ]
       // Any way of running git push or send-pack counts as a push in CI, so ci_gate sees it.
       for (const bad of ['git -c "a=b c" push -f origin HEAD:main', ' git push --no-verify origin HEAD:main', 'env git push origin HEAD:main',
@@ -191,7 +191,7 @@ try {
         'git -c include.path=/tmp/c x origin HEAD:main', 'GIT_CONFIG_SYSTEM=/tmp/c git x', 'GIT_EXEC_PATH=/tmp/x git x',
         'git -c core.hooksPath=/tmp x', 'git -c includeIf.onbranch:auto/.path=/tmp/c x',
         'python3 -c "import subprocess;subprocess.run([\'git\',\'push\',\'-f\',\'origin\',\'HEAD:main\'])"'])
-        denied.push([bad, /Refused in GitHub Actions/])
+        denied.push([bad, /Refused in (GitHub Actions|CI)/])
       for (const [bad, why] of denied) assert.match(bash(bad, ci()), why, bad)
       // The accepted cost: a command that only mentions push is refused in CI, and the refusal says to use a file.
       assert.match(bash('git commit -m "push the fix"', ci()), /git commit -F <file>/)

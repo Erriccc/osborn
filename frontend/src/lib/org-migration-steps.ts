@@ -21,3 +21,6 @@ export const MIGRATION_STEPS: { id: StepId; title: string; detail: string; destr
   { id: 'cutover', title: 'Cutover', detail: 'Back up rows, then flip the pointers. Refuses without a backup.', destructive: true },
   { id: 'delete', title: 'Delete old org', detail: 'The old apps are the rollback until it opens.', destructive: true },
 ]
+
+/** The only pull skip that is fine: a machine with no sync token has nothing to pull and self-heals. */
+export const DORMANT_REASON = 'no reachable sync token (dormant)'

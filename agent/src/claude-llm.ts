@@ -596,6 +596,28 @@ export const DEFAULT_FALLBACK_MODEL = 'deepseek/deepseek-v4.1-flash-1017'
  * on each resolve, so a dashboard model switch takes effect on the next
  * re-resolve rather than the next deploy.
  */
+/**
+ * The parent env minus the platform secrets the model must not hold (#653).
+ *
+ * Defence in depth, NOT a gate. The model's Bash runs as the same user as this process, so it can still reach the
+ * token through /proc/<pid>/environ or agent/.env; withholding it raises the cost of stumbling into one, nothing
+ * more. The route cannot tell the agent from the model either, since both authenticate with the same token, so
+ * `confirmed: true` remains the caller's word. Real enforcement needs the consequential step confirmed somewhere
+ * the model cannot reach -- the signed-in browser -- or the model run as a different user.
+ *
+ * OSBORN_SYNC_TOKEN authenticates every /api/* route as this machine's owner. The consent rules for what those
+ * routes do -- relinking a project to another repo, creating one, posting a founder answer, sending mail -- are
+ * held on the agent side (`filingPending`, `SpokenYesGate`), and the routes themselves can only take the caller's
+ * word for it (`confirmed: true`). The hub's Bash is pre-approved, so with the token in its environment the model
+ * could call any of them itself and skip every one of those gates. Nothing it runs reads this variable: each
+ * reader is in agent/src (this process), and the org-migration skill reads the token off the remote machine's own
+ * Fly config, not its environment.
+ */
+export function modelEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const { OSBORN_SYNC_TOKEN: _withheld, ...rest } = env
+  return rest
+}
+
 export function fallbackModel(env: NodeJS.ProcessEnv = process.env): string {
   return cleanEnvKey(env.OSBORN_FALLBACK_MODEL) || DEFAULT_FALLBACK_MODEL
 }
@@ -2601,7 +2623,7 @@ class ClaudeLLMStream extends llm.LLMStream {
       const sdkOptions: Options = {
         cwd: this.#opts.workingDirectory,
         // osborn-recall reads OSBORN_RECALL_SCOPE as the active project (#657); OSBORN_RUNTIME mutes the cloud chain hooks.
-        env: { ...process.env, OSBORN_RUNTIME: '1', ...(this.#opts.workingDirectory ? { OSBORN_RECALL_SCOPE: this.#opts.workingDirectory } : {}) },
+        env: { ...modelEnv(process.env), OSBORN_RUNTIME: '1', ...(this.#opts.workingDirectory ? { OSBORN_RECALL_SCOPE: this.#opts.workingDirectory } : {}) },
         permissionMode: this.#opts.permissionMode,
         allowedTools,
         // Only the hub's own tools (not allowed, so each call asks); the config/toggle servers stay inert here.

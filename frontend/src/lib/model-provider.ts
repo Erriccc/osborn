@@ -10,6 +10,32 @@ export interface TextProvider {
  *  max_tokens (refine 2048, chat 1024) and the reply came back empty. Spread into every request body. */
 export const LOW_REASONING = { reasoning_effort: 'low' } as const
 
+/** One chat-completions call on the resolved provider: the answer text, or null on no provider, a non-2xx or no text. */
+export async function completeText(
+  system: string,
+  user: string,
+  opts: { maxTokens: number; temperature?: number; signal?: AbortSignal },
+): Promise<string | null> {
+  const p = resolveTextProvider()
+  if (!p) return null
+  const res = await fetch(p.url, {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + p.key, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      model: p.model,
+      ...LOW_REASONING,
+      temperature: opts.temperature ?? 0,
+      max_tokens: opts.maxTokens,
+      messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
+    }),
+    signal: opts.signal,
+  })
+  if (!res.ok) return null
+  const data = (await res.json()) as { choices?: Array<{ message?: { content?: unknown } }> }
+  const content = data?.choices?.[0]?.message?.content
+  return typeof content === 'string' ? content : null
+}
+
 export function resolveTextProvider(): TextProvider | null {
   const fw = process.env.FIREWORKS_API_KEY
   if (fw) {

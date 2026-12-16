@@ -181,6 +181,7 @@ t('queued: appendQueuedLoop writes into the target project ledger (not the hub),
   const { SlotRegistry } = await import('../src/slot-manager.js')
   const { resolveDispatchTarget } = await import('../src/dispatch.js')
   const { flushSession } = await import('../src/loops-flush.js')
+  const { projectIdFor } = await import('../src/project-id.js')
   const full = new SlotRegistry({ max: 1 }); full.add({ id: 'x', llm: {}, isFocused: false, workingDir: '/w' })
   const pick = resolveDispatchTarget('audos', [{ sessionId: 'aud-1', cwd: '/work/audos', timestamp: new Date(2026, 10, 1) }],
     { seat: (id) => full.admit(id), slotState: () => 'none', dirExists: () => true, now: Date.UTC(2026, 11, 1) })
@@ -195,10 +196,10 @@ t('queued: appendQueuedLoop writes into the target project ledger (not the hub),
     const body = JSON.parse(init.body); posts.push(body)
     return { status: 200, json: async () => ({ results: body.items.map((i: any) => ({ key: i.key, action: 'created', url: 'https://github.com/me/audos/issues/1' })) }) }
   }) as any
-  const flushed = await flushSession('aud-1', '/work/audos', { publicSince: () => '2000-01-01T00:00:00.000Z', fetchFn, filerCap: null, syncToken: 'x', frontendUrl: 'http://127.0.0.1:9', linkedRepo: () => 'me/audos', repoFor: (c) => (c === '/work/audos' ? 'me/audos' : 'me/hub') })
+  const flushed = await flushSession('aud-1', '/work/audos', { publicSince: () => '2000-01-01T00:00:00.000Z', fetchFn, filerCap: null, syncToken: 'x', frontendUrl: 'http://127.0.0.1:9' })
   t('spoken path: flush files it to the target project repo as inferred, once', () => {
     assert.equal(flushed.status, 'done'); assert.equal(flushed.filed, 1)
-    assert.equal(posts.length, 1); assert.equal(posts[0].repo, 'me/audos')
+    assert.equal(posts.length, 1); assert.equal(posts[0].projectId, projectIdFor('/work/audos')); assert.notEqual(posts[0].projectId, projectIdFor('/work/hub'))
     assert.equal(posts[0].items[0].kind, 'queued'); assert.equal(posts[0].items[0].source, 'inferred'); assert.equal(posts[0].items[0].origin, 'tool')
   })
 }
