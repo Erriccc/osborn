@@ -508,6 +508,7 @@ export function renderLedger(l, duplicates: number[][], url = `https://github.co
     l.staleMarker ? `${LEDGER_MARKER}\n${l.staleMarker}${l.staleAtMarker ? `\n${l.staleAtMarker}` : ''}${l.seenMarker ? `\n${l.seenMarker}` : ''}${l.mergeMainMarker ? `\n${l.mergeMainMarker}` : ''}` : LEDGER_MARKER,
     ...(l.budget ? [l.budget] : []),
     ...(l.batch ? [l.batch] : []),
+    ...(l.mergeStuck?.length ? [`**Merge-main stuck**: ${l.mergeStuck.map((n) => link(n, true)).join(', ')} still ${l.mergeStuck.length > 1 ? 'have runs' : 'has a run'} live over 2 hours after the merge-main dispatch; ${l.mergeStuck.length > 1 ? 'they' : 'it'} no longer hold${l.mergeStuck.length > 1 ? '' : 's'} the other conflicting PRs. Check or cancel ${l.mergeStuck.length > 1 ? 'them' : 'it'}.`] : []),
     sec('Merge now', now_),
     `## Merge next (${merge.length})`,
     ...(merge.length ? ['In the order to merge them (ready ones first, then those that unblock the most):', merge.join('\n')] : ['none']),
@@ -1334,6 +1335,7 @@ else if (isMain) try {
     for (const a of mergeMain.actions) taken.add(a.pr)
     const renumber = planRenumber({ clashes, prs: loopPrs, marker: mergeMain.marker, skip: taken })
     l.mergeMainMarker = mergeMainMarker(renumber.marker)
+    l.mergeStuck = mergeMain.stuck
     // Ready flips first: a PR that is green should leave draft before anything is dispatched at it.
     l.loopActions = [...readyPass().map((r) => ({ action: 'ready', pr: r.pr, sha: r.sha, attempt: 1 })), ...mergeMain.actions, ...renumber.actions]
     l.rateLimited = s.deferred
