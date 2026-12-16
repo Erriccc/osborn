@@ -70,7 +70,7 @@ export function offer(state: ReadbackState, s: Partial<ReadbackSettings> = {}): 
 // agent proposal): a batch of items to file needs a yes that is more than "yeah", so these differ on purpose.
 const FILLER_RE = /^(?:(?:yeah|yep|yup|yes|uh[- ]?huh|mm+(?:-?hm+)?|hm+|ok(?:ay)?|right|sure|alright|i guess|cool|fine|mhm+)\b[\s,.!?-]*)+$/i
 // A yes that clearly covers the batch: "yes please", "go ahead", "both", "file them", "do it".
-const COVER_RE = /^(?:(?:yes|yeah|yep|yup|sure|ok(?:ay)?|alright|please)[\s,.!?-]*)*(?:yes please|please|yes|correct|confirmed?|go ahead|do it|do that|do them|do both|file (?:it|them|those|that|both|all|all of them|both of them)|both|both of them|all of them|all of those|all|those|them|sounds good|that'?s right|that works|make it so)(?:[\s,.!?-]*(?:please|thanks|thank you|go ahead|do it))*[\s,.!?-]*$/i
+const COVER_RE = /^(?:(?:yes|yeah|yep|yup|sure|ok(?:ay)?|alright|please)[\s,.!?-]*)*(?:yes please|yes|correct|confirmed?|go ahead|do it|do that|do them|do both|file (?:it|them|those|that|both|all|all of them|both of them)|both|both of them|all of them|all of those|sounds good|that'?s right|that works|make it so)(?:[\s,.!?-]*(?:please|thanks|thank you|go ahead|do it))*[\s,.!?-]*$/i
 const REFUSE_RE = /^(?:not now|skip (?:it|that|them)|never mind|cancel)\b/i
 // A yes that is followed by an exclusion ("yeah, but not the retry one"): it confirms nothing.
 const EXCLUDE_RE = /\b(?:but|except|without|not|no|skip|instead)\b|n't\b/i
@@ -78,13 +78,36 @@ const EXCLUDE_RE = /\b(?:but|except|without|not|no|skip|instead)\b|n't\b/i
 /** What a reply to a read-back is. */
 export type ReplyKind = 'cover' | 'named' | 'filler' | 'no' | 'other'
 
-/** Words of an item the reply names (content words shared, with the item's own wording). */
-function names(reply: string, item: ReadbackItem): boolean {
-  const risky = item.text.match(RISKY_RE)
-  if (risky && !new RegExp(`\\b${risky[1]}`, 'i').test(reply)) return false // a risky item: the reply must say its word
+/** Risky words that mean the same action: naming one names the group ("email the team" for "send an email"). */
+const SEND_GROUP = /^(?:send|email|mail)$/i
+
+/** Every risky action of an item, as one pattern each; the reply must say each. */
+function riskyNeeds(text: string): RegExp[] {
+  const seen = new Set<string>()
+  const needs: RegExp[] = []
+  for (const m of text.matchAll(new RegExp(RISKY_RE.source, 'gi'))) {
+    const w = m[1].toLowerCase()
+    const key = SEND_GROUP.test(w) ? 'send' : w
+    if (seen.has(key)) continue
+    seen.add(key)
+    needs.push(key === 'send' ? /\b(?:send|email|mail)/i : new RegExp(`\\b${w}`, 'i'))
+  }
+  return needs
+}
+
+/**
+ * Whether the reply names this item. It must say every risky action of the item and share a word that tells the item
+ * apart from the other offered ones; an item with no such word (all its words are shared) needs all of them.
+ */
+function names(reply: string, item: ReadbackItem, offered: ReadbackItem[] = [item]): boolean {
+  if (!riskyNeeds(item.text).every((re) => re.test(reply))) return false
   const have = contentWords(reply)
   const want = [...contentWords(item.text)]
-  return want.length > 0 && want.some((w) => have.has(w))
+  if (!want.length) return false
+  const others = new Set<string>()
+  for (const o of offered) if (o.id !== item.id) for (const w of contentWords(o.text)) others.add(w)
+  const own = want.filter((w) => !others.has(w))
+  return own.length ? own.some((w) => have.has(w)) : want.every((w) => have.has(w))
 }
 const MAX_NAMED_WORDS = 8
 const LEAD_YES = /^(?:(?:yes|yeah|yep|yup|sure|ok(?:ay)?|alright|please|go ahead|do it)\b[\s,.!?-]*)+/i
@@ -97,7 +120,7 @@ export function classifyReply(text: string, offered: ReadbackItem[]): ReplyKind 
   if (m && EXCLUDE_RE.test(t.slice(m[0].length))) return 'other'
   // A short reply only: "ok so the login test is flaky" is a new request, not a yes to an item.
   const rest = t.slice(m ? m[0].length : 0)
-  if (m && rest.split(/\s+/).length <= MAX_NAMED_WORDS && offered.some((i) => names(rest, i))) return 'named'
+  if (m && rest.split(/\s+/).length <= MAX_NAMED_WORDS && offered.some((i) => names(rest, i, offered))) return 'named'
   if (COVER_RE.test(t)) return 'cover'
   if (FILLER_RE.test(t)) return 'filler'
   return 'other'
@@ -116,8 +139,8 @@ export function answer(state: ReadbackState, text: string, s: Partial<ReadbackSe
   const kind = classifyReply(text, offered)
   const body = text.trim().replace(LEAD_YES, '')
   const confirmedIds = new Set<string>()
-  if (kind === 'cover') for (const i of offered) if (!isRisky(i.text) || names(text, i)) confirmedIds.add(i.id)
-  if (kind === 'named') for (const i of offered) if (names(body, i)) confirmedIds.add(i.id)
+  if (kind === 'cover') for (const i of offered) if (!isRisky(i.text) || names(text, i, offered)) confirmedIds.add(i.id)
+  if (kind === 'named') for (const i of offered) if (names(body, i, offered)) confirmedIds.add(i.id)
   const dropped = kind === 'no'
   const next = state.items.map((i) => {
     if (i.status !== 'offered') return i
