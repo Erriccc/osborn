@@ -65,7 +65,8 @@ const OPTS: Record<string, { short: string; long: string[] }> = {
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'fish', 'ksh', 'ash', 'csh', 'tcsh', 'mksh', 'busybox'])
 // Shell options that take the next word (so it is not mistaken for the script).
 const SHELL_ARG_OPTS = new Set(['-o', '+o', '-O', '+O', '--rcfile', '--init-file'])
-const INTERPRETERS = /^(python[\d.]*|node(js)?|deno|bun|perl|ruby|php|lua)$/
+// Interpreters (version suffixes allowed: ruby3.2, php8.2, pypy3) and shells outside SHELLS (nu, pwsh) whose quoted -c/-e payload is text-scanned.
+const INTERPRETERS = /^(python[\d.]*|pypy[\d.]*|node(js)?[\d.]*|deno|bun|perl[\d.]*|ruby[\d.]*|php[\d.]*|lua(jit)?[\d.]*|nu|pwsh|powershell)$/
 // Words in command position that only print or look at their arguments.
 const NOT_WRAPPERS = new Set(['echo', 'printf', 'cat', 'grep', 'egrep', 'fgrep', 'rg', 'ag', 'man', 'which', 'type', 'whereis', 'less', 'more', 'head', 'tail',
   'sed', 'awk', 'wc', 'diff', 'vi', 'vim', 'nano', 'code', 'open', 'touch', 'rm', 'mv', 'cp', 'mkdir', 'ls', 'tee', 'test', '[', '[[', 'read', 'export',

@@ -60,6 +60,10 @@ hits([
   `node -e "require('child_process').execSync('git push')"`,
   `perl -e 'system("git push")'`, `ruby -e 'system("git push")'`,
   `git send-pack origin HEAD`, `git update-ref refs/heads/x HEAD`,
+  // #1092: unlisted shells and version-suffixed interpreters with a quoted payload
+  `nu -c 'git push'`, `pwsh -Command 'git push'`, `powershell -Command "git push"`,
+  `pypy3 -c "import os; os.system('git push')"`, `ruby3.2 -e 'system("git push")'`,
+  `php8.2 -r 'system("git push");'`, `perl5.38 -e 'system("git push")'`,
 ], 'push')
 hits([`git commit-tree HEAD^{tree}`], 'commit')
 none([`python3 -c "print(1)"`])
