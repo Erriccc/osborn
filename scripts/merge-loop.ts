@@ -32,8 +32,8 @@ export const planReady = (prs: ReadyFacts[], mainRef = 'main') =>
     .sort((a, b) => a.number - b.number).map((p) => ({ pr: p.number, sha: p.headSha }))
 
 // ---- Merge main into a conflicting agent PR: one dispatch per PR head, one PR at a time, in merge order. ----
-/** `frozen`: the PR head each conflicting PR was left to a person at, kept while it still conflicts at that head so the ledger keeps explaining it. `sent` and `renumbered`: the PR head each PR was last dispatched at, or left to a person at (a human-touched PR is recorded too, so it is not re-read every pass); a new head may be sent again. `at`: when each sent PR was dispatched (or first seen live). */
-export type MergeMainMarker = { sent: Record<string, string>; renumbered: Record<string, string>; frozen: Record<string, string>; at?: Record<string, number> }
+/** `frozen`: the PR head each conflicting PR was left to a person at, kept while it still conflicts at that head so the ledger keeps explaining it. `sent` and `renumbered`: the PR head each PR was last dispatched at, or left to a person at (a human-touched PR is recorded too, so it is not re-read every pass); a new head may be sent again. `retried`: the head whose dispatch started no run and was sent once more (never a third time). */
+export type MergeMainMarker = { sent: Record<string, string>; renumbered: Record<string, string>; retried: Record<string, string>; frozen: Record<string, string>; at?: Record<string, number> }
 /** A sent PR whose run is still live this long after the dispatch no longer holds the queue (a run is killed at 90 minutes). */
 export const MERGE_MAIN_HOLD_MS = 2 * 3600_000
 export const readMergeMainMarker = (body: unknown): MergeMainMarker => {
@@ -42,12 +42,16 @@ export const readMergeMainMarker = (body: unknown): MergeMainMarker => {
     .map(([k, v]) => [k, String(v).toLowerCase()]).filter(([k, v]) => /^\d+$/.test(k) && /^[0-9a-f]{40}$/.test(v)))
   // An older marker kept main's shas under sent (it has a main key): they are not PR heads, so drop them.
   const at = Object.fromEntries(Object.entries(o?.at && typeof o.at === 'object' ? o.at : {}).filter(([k, v]) => /^\d+$/.test(k) && Number.isFinite(v))) as Record<string, number>
-  return { sent: (o && 'main' in o ? {} : clean(o?.sent)) as Record<string, string>, renumbered: clean(o?.renumbered) as Record<string, string>, frozen: clean(o?.frozen) as Record<string, string>, ...(Object.keys(at).length ? { at } : {}) }
+  return { sent: (o && 'main' in o ? {} : clean(o?.sent)) as Record<string, string>, renumbered: clean(o?.renumbered) as Record<string, string>, retried: clean(o?.retried) as Record<string, string>, frozen: clean(o?.frozen) as Record<string, string>, ...(Object.keys(at).length ? { at } : {}) }
 }
 export const mergeMainMarker = (m: MergeMainMarker) => jsonMarker('merge-main', m)
 
 /** `live`: an issue-agent run for it is queued or running; `human`: a person pushed or triggered a run on it, so the loop leaves it alone. */
-export type ConflictFacts = { number: number; agent: boolean; headSha: string; conflict: boolean | null; live: boolean; human: boolean; unread?: boolean }
+export type ConflictFacts = { number: number; agent: boolean; headSha: string; conflict: boolean | null; live: boolean; human: boolean; unread?: boolean; started?: boolean }
+
+/** A dispatch recorded at this head whose run never started (`started` false: no non-cancelled run titled for the PR and head) and not yet retried: it is sent once more. */
+export const dispatchLost = (p: { number: number; headSha: string; live: boolean; human: boolean; unread?: boolean; started?: boolean }, recorded: Record<string, string>, marker: MergeMainMarker) =>
+  recorded[p.number] === p.headSha && p.started === false && !p.live && !p.human && !p.unread && marker.retried[p.number] !== p.headSha
 
 /**
  * `order` is the ledger's merge order (PR numbers). A conflicting agent PR (mergeable false) gets one merge-main dispatch
@@ -62,8 +66,9 @@ export function planMergeMain({ prs, order, marker, skip = new Set<number>(), ac
   const none = [] as { action: 'merge-main'; pr: number; sha: string; attempt: number }[]
   if (!act) return { actions: none, marker, frozen: [] as number[], stuck: [] as number[] }
   const open = new Set(prs.map((p) => String(p.number)))
-  const next: MergeMainMarker = { sent: Object.fromEntries(Object.entries(marker.sent).filter(([k]) => open.has(k))), renumbered: Object.fromEntries(Object.entries(marker.renumbered).filter(([k]) => open.has(k))), frozen: {} }
-  const at: Record<string, number> = Object.fromEntries(Object.entries(marker.at ?? {}).filter(([k]) => open.has(k)))
+  const keep = <T,>(m: Record<string, T>) => Object.fromEntries(Object.entries(m ?? {}).filter(([k]) => open.has(k))) as Record<string, T>
+  const next: MergeMainMarker = { sent: keep(marker.sent), renumbered: keep(marker.renumbered), retried: keep(marker.retried ?? {}), frozen: {} }
+  const at: Record<string, number> = keep(marker.at ?? {})
   const r = rank(order)
   const conflicting = prs.filter((p) => p.agent && p.conflict === true).sort((a, b) => r(a.number) - r(b.number))
   const sentLive = conflicting.filter((p) => next.sent[p.number] === p.headSha && p.live)
@@ -72,11 +77,15 @@ export function planMergeMain({ prs, order, marker, skip = new Set<number>(), ac
   const held = sentLive.some((p) => !stuck.includes(p.number))
   for (const p of conflicting) {
     if (p.human && !p.live && p.headSha && !p.unread) { next.sent[p.number] = p.headSha; next.frozen[p.number] = p.headSha }
-    else if (!p.live && marker.frozen[p.number] === p.headSha) next.frozen[p.number] = p.headSha
+    else if (!p.live && marker.frozen?.[p.number] === p.headSha) next.frozen[p.number] = p.headSha
   }
-  const target = held ? undefined : conflicting.find((p) => !p.live && !p.human && !p.unread && !skip.has(p.number) && next.sent[p.number] !== p.headSha)
   const left = Object.keys(next.frozen).map(Number)
-  if (target) { next.sent[target.number] = target.headSha; at[target.number] = now }
+  const target = held ? undefined : conflicting.find((p) => !p.live && !p.human && !p.unread && !skip.has(p.number) && (next.sent[p.number] !== p.headSha || dispatchLost(p, next.sent, marker)))
+  if (target) {
+    if (next.sent[target.number] === target.headSha) next.retried[target.number] = target.headSha
+    next.sent[target.number] = target.headSha
+    at[target.number] = now
+  }
   if (Object.keys(at).length) next.at = at
   return { actions: target ? [{ action: 'merge-main' as const, pr: target.number, sha: target.headSha, attempt: 1 }] : none, marker: next, frozen: left, stuck }
 }
@@ -108,15 +117,16 @@ export function migrationClashes({ files, mainNumbers, order }: { files: Record<
   return out
 }
 /** One renumber dispatch per pass, for the first clashing PR in merge order, and one per agent PR head: a PR already dispatched at this head, one with a live run, or one in `skip` (another action this pass) is left. */
-export function planRenumber({ clashes, prs, marker, skip = new Set<number>() }: { clashes: { pr: number; number: number; renumberTo: number }[]; prs: { number: number; agent: boolean; headSha: string; live: boolean; human: boolean; unread?: boolean }[]; marker: MergeMainMarker; skip?: Set<number> }) {
-  const next = { ...marker, renumbered: { ...marker.renumbered } }
+export function planRenumber({ clashes, prs, marker, skip = new Set<number>() }: { clashes: { pr: number; number: number; renumberTo: number }[]; prs: { number: number; agent: boolean; headSha: string; live: boolean; human: boolean; unread?: boolean; started?: boolean }[]; marker: MergeMainMarker; skip?: Set<number> }) {
+  const next = { ...marker, renumbered: { ...marker.renumbered }, retried: { ...marker.retried } }
   const by = new Map(prs.map((p) => [p.number, p]))
   const actions: { action: 'renumber'; pr: number; sha: string; attempt: number }[] = []
   for (const c of clashes) {
     if (actions.length) break
     const p = by.get(c.pr)
     if (p?.agent && p.headSha && !p.unread && p.human && !p.live) next.renumbered[c.pr] = p.headSha
-    if (!p?.agent || !p.headSha || p.unread || p.live || p.human || skip.has(c.pr) || next.renumbered[c.pr] === p.headSha) continue
+    if (!p?.agent || !p.headSha || p.unread || p.live || p.human || skip.has(c.pr) || (next.renumbered[c.pr] === p.headSha && !dispatchLost(p, next.renumbered, marker))) continue
+    if (next.renumbered[c.pr] === p.headSha) next.retried[c.pr] = p.headSha
     next.renumbered[c.pr] = p.headSha
     actions.push({ action: 'renumber', pr: c.pr, sha: p.headSha, attempt: c.renumberTo })
   }
