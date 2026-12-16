@@ -4,7 +4,7 @@
 // does not exist yet when the steward runs (it runs before the commit).
 // Scope: the Osborn agent's own sessions. This repo's dev tooling has its own
 // pre-PR gate (.claude/hooks/pre-pr-gate.py); the two do not share a marker.
-import { execFile } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
@@ -104,6 +104,15 @@ function textHits(s: string, dir: string | null): Hit[] {
   if (/\bgit\b(?:\s+\S+){0,5}?\s+(commit|commit-tree)\b/.test(t)) out.push({ action: 'commit', dir })
   if (/\bgh\s+pr\s+(create|new)\b/.test(t)) out.push({ action: 'pr', dir })
   return out
+}
+
+/** An alias saved in the repo's (or the user's) git config by an earlier command (#1090). */
+function configAlias(dir: string | null, name: string): string | undefined {
+  if (dir === null || !name || name.startsWith('-')) return undefined
+  try {
+    const v = execFileSync('git', ['config', '--get', `alias.${name}`], { cwd: dir, encoding: 'utf8', timeout: 2000, stdio: ['ignore', 'pipe', 'ignore'] }).replace(/\n$/, '')
+    return v || undefined
+  } catch { return undefined }
 }
 
 function readText(path: string): string | null {
@@ -289,8 +298,10 @@ function scanInner(cmd: string, cwd: string | null, hits: Hit[]): { hits: Hit[];
     }
     let sub = w[i]
     let rest = w.slice(i + 1)
-    for (let n = 0; sub !== undefined && aliases[sub] !== undefined && n < 3; n++) {
-      const val = aliases[sub]
+    // Git's own command names cannot be aliased; any other name may be an alias an earlier command saved.
+    const BUILTIN = ['commit', 'commit-tree', 'push', 'send-pack', 'update-ref']
+    const aliasOf = (name: string) => aliases[name] ?? (BUILTIN.includes(name) ? undefined : configAlias(gdir, name))
+    for (let n = 0, val: string | undefined; sub !== undefined && (val = aliasOf(sub)) !== undefined && n < 3; n++) {
       if (val.startsWith('!')) { hits.push(...scan([val.slice(1), ...rest].join(' '), gdir).hits); return }
       const parts = val.split(/\s+/).filter(Boolean)
       sub = parts[0]; rest = [...parts.slice(1), ...rest]
