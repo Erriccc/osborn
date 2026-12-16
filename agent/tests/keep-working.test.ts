@@ -77,7 +77,7 @@ const run = async () => {
   // after the hang-up released the agents and armed the room teardown.
   const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../src/index.ts'), 'utf8')
   const warm = src.indexOf("parkWarm('participant_disconnected')")
-  const leave = src.indexOf('armFastLeaveTimer()', warm)
+  const leave = src.indexOf('armFastLeaveTimer(', warm)
   const kw = src.indexOf('keepWorkingAfterLeave()', warm)
   assert.ok(warm > 0 && leave > warm && kw > leave && kw < src.indexOf('} else {', warm), 'keep-working starts after the keep-warm teardown is armed')
   // Background slots and the host anchor are released at hang-up, so the empty room tears down.
