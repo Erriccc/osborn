@@ -130,14 +130,21 @@ const agentWorked = (branch: unknown, ownerAsked: boolean) => String(branch ?? '
 /** `Refs #N` and `Closes on proof: #N` targets in a PR body (not Fixes/Closes/Resolves): merging leaves the issue open. */
 export const refsOnly = (body: string): number[] => targets(body, 'refs|closes on proof(?=:)')
 
-/** Unticked `- [ ]` lines after the first "Not done" in a comment, up to its "Verify after deploy" list or an owner question (either may be bold or a heading) or the next `## ` heading. */
+/** A "Not done" section header line: the words alone on their line (heading or bold markup, a trailing colon, a "(carried from ...)" note or "nothing" allowed); a prose mention is not one. */
+const NOT_DONE_HEADER = /^[ \t]*(?:#+[ \t]*|[>*_]+[ \t]*)?Not done(?:[ \t]*\([^)\n]*\))?[*_]*[ \t]*:?[*_]*[ \t]*(?:nothing\b.*)?$/i
+/** Unticked `- [ ]` lines under the first "Not done" header line of a comment or body, up to its "Verify after deploy" list (bold or heading) or the next `## ` heading, or an owner question once items were read (a question line before the first item is skipped, not an end). */
 export const notDone = (body: string): string[] => {
-  const s = String(body ?? '')
-  const at = s.indexOf('Not done')
+  const lines = String(body ?? '').split('\n')
+  const at = lines.findIndex((l) => NOT_DONE_HEADER.test(l))
   if (at < 0) return []
-  const lines = s.slice(at).split('\n')
-  const end = lines.findIndex((l, i) => i > 0 && /^\s*(?:[#*_]+\s*)?(?:Verify after deploy|Question for owner)|^## /.test(l))
-  return lines.slice(0, end < 0 ? undefined : end).map((l) => /^\s*[-*] \[ \]\s+(.+)$/.exec(l)?.[1]).filter(Boolean) as string[]
+  const items: string[] = []
+  for (const l of lines.slice(at + 1)) {
+    if (/^\s*(?:[#*_]+\s*)?Verify after deploy|^## /.test(l)) break
+    if (/^\s*(?:[#*_]+\s*)?Question for owner/.test(l)) { if (items.length) break; continue }
+    const m = /^\s*[-*] \[ \]\s+(.+)$/.exec(l)
+    if (m) items.push(m[1])
+  }
+  return items
 }
 
 /** #710's rule (shared with the live call, lib/owner-questions.ts): the newest bot "Question for owner:" comment with no later owner comment, else null. */
@@ -165,7 +172,7 @@ export const mergeItems = (...lists: string[][]): string[] => {
 /** What a merged PR left undone: unticked Not done items in its body and in its newest hand-off comment (botNotDone). */
 export const prLeftovers = (p: { number: number; body?: string }, comments: Record<number, any[]> = {}): string[] => {
   const h = newestNotDone(comments[p.number])
-  return mergeItems(notDone(stripComments(p.body ?? '')), h ? notDone(h.body) : [])
+  return mergeItems(notDone(stripComments(p.body ?? '')), h ? notDone(stripComments(h.body)) : [])
 }
 
 // ---- Merge order (#783): derived each run from PR links, CI and sign-off, never stored. ----
