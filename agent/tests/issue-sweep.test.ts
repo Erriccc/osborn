@@ -112,6 +112,13 @@ assert.deepEqual(notDone('Not done\n- [ ] a\n### Verify after deploy\n- [ ] v'),
 assert.deepEqual(notDone('Not done\n- [ ] Verify after deploy fails on iPad'), ['Verify after deploy fails on iPad'], 'an item that mentions it is still an item')
 assert.deepEqual(notDone('Not done\n- [ ] a\nQuestion for owner: which?\n- [ ] q'), ['a'])
 assert.deepEqual(notDone('## Not done\n- [ ] a\n## Tested\n- [ ] t'), ['a'], 'a heading line that holds Not done itself does not end it')
+// #1105: anchored on a header line, not the first text occurrence.
+assert.deepEqual(notDone('Open findings stay in Not done until fixed.\n- [ ] unrelated\n\nNot done:\n- [ ] real'), ['real'], 'a prose mention is not the header')
+assert.deepEqual(notDone('Question for owner: which?\nNot done:\n- [ ] a'), ['a'], 'a question before the header does not truncate')
+assert.deepEqual(notDone('Not done:\nQuestion for owner: which?\n- [ ] a\n- [ ] b'), ['a', 'b'], 'a question right after the header is skipped')
+assert.deepEqual(notDone('Not done (carried from merged PR #5)\n- [ ] c'), ['c'], 'a carried header counts')
+assert.deepEqual(notDone('Tested the Not done parser\n- [ ] no'), [], 'a line that only starts with the words is not a header')
+assert.deepEqual(prLeftovers({ number: 9, body: '' }, { 9: [c('github-actions[bot]', 'Not done:\n- [ ] shown\n<!-- - [ ] hidden -->', 1)] }), ['shown'], 'hidden comments in a hand-off leak nothing')
 assert.deepEqual(refsOnly('Closes on proof: #8\nRefs #9\nFixes #10'), [8, 9])
 const md = renderLedger(l, [[1, 2]], 'https://github.com/o/r', new Date(now))
 assert.ok(md.startsWith(LEDGER_MARKER))
