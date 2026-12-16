@@ -107,6 +107,28 @@ function textHits(s: string, dir: string | null): Hit[] {
   return out
 }
 
+/** `gh api` is gh's escape hatch: a POST to .../pulls opens a PR, a POST/PATCH/PUT to .../git/refs creates or moves a ref. */
+function ghApiHits(args: string[], dir: string | null): Hit[] {
+  const withValue = new Set(['-X', '--method', '-f', '--raw-field', '-F', '--field', '-H', '--header', '-q', '--jq', '-t', '--template', '--input', '--hostname', '--cache', '-p', '--preview'])
+  let method = '', fields = false, endpoint = ''
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]
+    if (a === '--') { endpoint = endpoint || args[i + 1] || ''; break }
+    if (a === '-X' || a === '--method') { method = (args[++i] ?? '').toUpperCase(); continue }
+    const m = a.match(/^(?:--method=|-X)(.+)$/)
+    if (m) { method = m[1].toUpperCase(); continue }
+    if (/^(-[fF]|--field|--raw-field|--input)/.test(a)) fields = true
+    if (withValue.has(a)) { i++; continue }
+    if (!a.startsWith('-') && !endpoint) endpoint = a
+  }
+  if (!method) method = fields ? 'POST' : 'GET'
+  const path = endpoint.replace(/^https?:\/\/[^/]+\//, '').replace(/^\/+/, '').replace(/[?#].*$/, '').replace(/\/+$/, '')
+  const out: Hit[] = []
+  if (method === 'POST' && /(^|\/)pulls$/.test(path)) out.push({ action: 'pr', dir })
+  if (['POST', 'PATCH', 'PUT'].includes(method) && /(^|\/)git\/refs(\/|$)/.test(path)) out.push({ action: 'push', dir })
+  return out
+}
+
 function readText(path: string): string | null {
   try {
     if (!existsSync(path) || !statSync(path).isFile() || statSync(path).size > MAX_FILE) return null
@@ -241,6 +263,7 @@ function scanInner(cmd: string, cwd: string | null, hits: Hit[]): { hits: Hit[];
       return
     }
     if (name === 'gh') {
+      if (w.slice(1).find((x) => !x.startsWith('-')) === 'api') { hits.push(...ghApiHits(w.slice(w.indexOf('api') + 1), cmdDir)); return }
       const rest = w.slice(1).filter((x, j, a) => !x.startsWith('-') && !['--repo', '-R', '--hostname'].includes(a[j - 1]))
       const create = rest[1] === 'create' || rest[1] === 'new'  // gh's own alias
       if (rest[0] === 'pr' && create) hits.push({ action: 'pr', dir: cmdDir, args: w.slice(1) })

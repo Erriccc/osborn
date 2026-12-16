@@ -107,3 +107,9 @@ hits([`python3 -c "import subprocess; subprocess.run(['git','-c','a=1','-c','b=2
 hits([`python3 -c "import subprocess; subprocess.run(['gh','--repo','O/R','pr','create'])"`], 'pr')
 
 console.log('all assertions passed')
+
+// gh api: PR and ref creation (#1088)
+hits([`gh api --method POST repos/O/R/pulls -f title=t -f head=feat -f base=main`, `gh api repos/O/R/pulls -f title=t -f head=f -f base=main`, `gh api -X POST /repos/O/R/pulls`, `gh api --method=POST repos/O/R/pulls`], 'pr')
+hits([`gh api repos/O/R/git/refs -X POST -f ref=refs/heads/x -f sha=abc`, `gh api -X PATCH repos/O/R/git/refs/heads/x -f sha=abc`, `bash -c 'gh api repos/O/R/git/refs -f ref=refs/heads/x -f sha=a'`], 'push')
+none([`gh api repos/O/R/pulls`, `gh api repos/O/R/git/refs`, `gh api user`, `gh api -X POST repos/O/R/issues -f title=t`])
+console.log('steward-gate-bypass: gh api ok')
