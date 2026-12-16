@@ -11,9 +11,9 @@ const empty = readMergeMainMarker('')
 {
   const upper = 'ABCDEF0123456789ABCDEF0123456789ABCDEF01'
   assert.deepEqual(readMergeMainMarker(mergeMainMarker({ sent: { '5': upper }, renumbered: { '6': upper } })),
-    { sent: { '5': upper.toLowerCase() }, renumbered: { '6': upper.toLowerCase() } }, 'an uppercase head sha is kept, lowercased')
+    { sent: { '5': upper.toLowerCase() }, renumbered: { '6': upper.toLowerCase() }, retried: {} }, 'an uppercase head sha is kept, lowercased')
 }
-assert.deepEqual(empty, { sent: {}, renumbered: {} })
+assert.deepEqual(empty, { sent: {}, renumbered: {}, retried: {} })
 const p1 = planMergeMain({ prs: [c(5), c(3), c(4, { conflict: false })], order: [3, 5, 4], marker: empty })
 assert.deepEqual(p1.actions, [{ action: 'merge-main', pr: 3, sha: sha('b'), attempt: 1 }], 'the first conflicting PR in merge order only')
 assert.deepEqual(p1.marker.sent, { 3: sha('b') }, 'the head it was sent at is recorded')
@@ -153,4 +153,27 @@ console.log('merge-loop ok')
   assert.doesNotMatch(pass, /staleAct|ciOnly/, 'the hourly gate does not reach it')
   assert.match(pass, /process\.argv\.includes\('--act'\) \|\| paused/, 'only --act and the budget pause do')
   console.log('ok  the ready flip runs in the five-minute pass')
+}
+
+// A dispatch that started no run (#1101) is sent once more at the same head, never a third time.
+{
+  const m0 = readMergeMainMarker('')
+  const first = planMergeMain({ prs: [c(7, { started: false })], order: [7], marker: m0 })
+  assert.equal(first.actions.length, 1)
+  assert.deepEqual(first.marker.retried, {})
+  assert.deepEqual(planMergeMain({ prs: [c(7, { started: true })], order: [7], marker: first.marker }).actions, [], 'a run exists: not resent')
+  assert.deepEqual(planMergeMain({ prs: [c(7, { started: false, live: true })], order: [7], marker: first.marker }).actions, [], 'live: not resent')
+  const again = planMergeMain({ prs: [c(7, { started: false })], order: [7], marker: first.marker })
+  assert.equal(again.actions.length, 1, 'no run came: sent once more')
+  assert.equal(again.marker.retried[7], sha('b'))
+  assert.deepEqual(planMergeMain({ prs: [c(7, { started: false })], order: [7], marker: again.marker }).actions, [], 'not a third time')
+  assert.equal(planMergeMain({ prs: [c(7, { started: false, headSha: sha('c') })], order: [7], marker: again.marker }).actions.length, 1, 'a new head is sent')
+  const clashes = [{ pr: 7, number: 5, renumberTo: 9 }]
+  const rp = (o: any, marker) => planRenumber({ clashes, prs: [{ number: 7, agent: true, headSha: sha('b'), live: false, human: false, ...o }], marker })
+  const r1 = rp({ started: false }, m0)
+  assert.equal(r1.actions.length, 1)
+  assert.equal(rp({ started: true }, r1.marker).actions.length, 0)
+  const r2 = rp({ started: false }, r1.marker)
+  assert.equal(r2.actions.length, 1, 'renumber sent once more')
+  assert.equal(rp({ started: false }, r2.marker).actions.length, 0, 'not a third time')
 }
