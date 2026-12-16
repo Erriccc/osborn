@@ -17,7 +17,7 @@ const GITHUB_MARK = 'M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.
 
 /** One OAuth sign-in button for every provider ("Continue with Google" / "Continue with GitHub").
  *  Same height as EmailOtpLogin's email field; `primary` fills it with the sign-in gradient, else it is bordered. GitHub asks for no extra scopes (permissions come from the GitHub App). */
-export default function OAuthSignInButton({ supabase, provider, onStart, primary = false }: { supabase: SupabaseClient; provider: 'google' | 'github'; onStart?: () => void; primary?: boolean }) {
+export default function OAuthSignInButton({ supabase, provider, onStart, primary = false, describedBy }: { supabase: SupabaseClient; provider: 'google' | 'github'; onStart?: () => void; primary?: boolean; describedBy?: string }) {
   const name = provider === 'github' ? 'GitHub' : 'Google'
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -50,6 +50,7 @@ export default function OAuthSignInButton({ supabase, provider, onStart, primary
         type="button"
         onClick={start}
         disabled={busy}
+        aria-describedby={describedBy}
         style={primary ? SIGN_IN_BUTTON_STYLE : undefined}
         className={'w-full h-11 rounded-lg font-semibold text-[15px] flex items-center justify-center gap-2 transition-all active:scale-[0.98] disabled:opacity-50 ' + (primary ? '' : 'border border-[var(--border)] bg-[var(--background)] text-[var(--text-primary)] hover:border-[var(--accent)]')}
       >

@@ -78,7 +78,7 @@ export default function ChatPage() {
         <SignInCard className="w-full max-w-md" title="Sign in to talk to your agent"
           body="Your agent is private to your account."
           href={signInHere()} label="Sign in"
-          secondary={{ label: 'Back', onClick: disconnect }} />
+          secondary={{ label: 'Back to dashboard', onClick: disconnect }} />
       </main>
     )
   }
