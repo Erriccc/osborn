@@ -34,9 +34,19 @@ export const READBACK_DEFAULTS: ReadbackSettings = { maxPerReadback: 3, maxOffer
 
 export const newReadback = (): ReadbackState => ({ items: [] })
 
+/**
+ * Risky actions, one group each: the verb and its noun and gerund forms ("deletion", "publication", "deploying"), so
+ * an item phrased that way is as risky as the verb and a reply naming any form of the group names it.
+ */
+const RISKY_GROUPS: RegExp[] = [
+  'public(?:ly)?', 'publi(?:sh\\w*|cation)', 'post(?:s|ed|ing)?', 'tweet\\w*', '(?:send\\w*|sent|e?mail\\w*)',
+  'push(?:es|ed|ing)?', 'merg(?:e|es|ed|ing)', 'deploy\\w*', 'releas(?:e|es|ed|ing)', 'ship(?:s|ped|ping|ment)?',
+  'delet(?:e|es|ed|ing|ion)', 'remov(?:e|es|ed|ing|al)', 'drop(?:s|ped|ping)?', 'wip(?:e|es|ed|ing)',
+  'eras(?:e|es|ed|ing|ure)', 'destr(?:oy\\w*|uction)', 'reset(?:s|ting)?', 'forc(?:e|es|ed|ing)',
+  'revo(?:ke|kes|ked|king|cation)', '(?:overwrit(?:e|es|ing|ten)|overwrote)',
+].map((p) => new RegExp(`\\b${p}\\b`, 'i'))
 /** Items that would publish or destroy something: a yes must name them. */
-const RISKY_RE = /\b(public(?:ly)?|publish|post|tweet|send|email|mail|push|merge|deploy|release|ship|delete|remove|drop|wipe|erase|destroy|reset|force|revoke|overwrite)\b/i
-const isRisky = (text: string): boolean => RISKY_RE.test(text)
+const isRisky = (text: string): boolean => RISKY_GROUPS.some((re) => re.test(text))
 
 /** Add candidates; an item already known (same text) is not added twice, and a dropped or parked one stays so. */
 export function addCandidates(state: ReadbackState, items: Array<{ text: string; kind?: IntentKind }>): ReadbackState {
@@ -73,27 +83,13 @@ const FILLER_RE = /^(?:(?:yeah|yep|yup|yes|uh[- ]?huh|mm+(?:-?hm+)?|hm+|ok(?:ay)
 const COVER_RE = /^(?:(?:yes|yeah|yep|yup|sure|ok(?:ay)?|alright|please)[\s,.!?-]*)*(?:yes please|yes|correct|confirmed?|go ahead|do it|do that|do them|do both|file (?:it|them|those|that|both|all|all of them|both of them)|both|both of them|all of them|all of those|sounds good|that'?s right|that works|make it so)(?:[\s,.!?-]*(?:please|thanks|thank you|go ahead|do it))*[\s,.!?-]*$/i
 const REFUSE_RE = /^(?:not now|skip (?:it|that|them)|never mind|cancel)\b/i
 // A yes that is followed by an exclusion ("yeah, but not the retry one"): it confirms nothing.
-const EXCLUDE_RE = /\b(?:but|except|without|not|no|skip|instead)\b|n't\b/i
+const EXCLUDE_RE = /\b(?:but|except|without|not|no|skip|skips|skipping|skipped|instead|exclud\w*|minus|leav(?:e|es|ing)|omit\w*|ignor\w*|besides|apart from|aside from|other than|rather than)\b|n't\b/i
 
 /** What a reply to a read-back is. */
 export type ReplyKind = 'cover' | 'named' | 'filler' | 'no' | 'other'
 
-/** Risky words that mean the same action: naming one names the group ("email the team" for "send an email"). */
-const SEND_GROUP = /^(?:send|email|mail)$/i
-
-/** Every risky action of an item, as one pattern each; the reply must say each. */
-function riskyNeeds(text: string): RegExp[] {
-  const seen = new Set<string>()
-  const needs: RegExp[] = []
-  for (const m of text.matchAll(new RegExp(RISKY_RE.source, 'gi'))) {
-    const w = m[1].toLowerCase()
-    const key = SEND_GROUP.test(w) ? 'send' : w
-    if (seen.has(key)) continue
-    seen.add(key)
-    needs.push(key === 'send' ? /\b(?:send|email|mail)/i : new RegExp(`\\b${w}`, 'i'))
-  }
-  return needs
-}
+/** Every risky action of an item, as one group pattern each (any form of the verb names it); the reply must say each. */
+const riskyNeeds = (text: string): RegExp[] => RISKY_GROUPS.filter((re) => re.test(text))
 
 /**
  * Whether the reply names this item. It must say every risky action of the item and share a word that tells the item
@@ -107,7 +103,16 @@ function names(reply: string, item: ReadbackItem, offered: ReadbackItem[] = [ite
   const others = new Set<string>()
   for (const o of offered) if (o.id !== item.id) for (const w of contentWords(o.text)) others.add(w)
   const own = want.filter((w) => !others.has(w))
-  return own.length ? own.some((w) => have.has(w)) : want.every((w) => have.has(w))
+  if (own.length) return own.some((w) => have.has(w))
+  if (!want.every((w) => have.has(w))) return false
+  // Every word is shared: a longer offered item ("delete the backup copy" for "delete the backup") is the one named
+  // when the reply says its extra word.
+  const wantSet = new Set(want)
+  return !offered.some((o) => {
+    if (o.id === item.id) return false
+    const ow = contentWords(o.text)
+    return want.every((w) => ow.has(w)) && [...ow].some((w) => !wantSet.has(w) && have.has(w))
+  })
 }
 const MAX_NAMED_WORDS = 8
 const LEAD_YES = /^(?:(?:yes|yeah|yep|yup|sure|ok(?:ay)?|alright|please|go ahead|do it)\b[\s,.!?-]*)+/i
