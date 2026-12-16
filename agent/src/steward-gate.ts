@@ -267,7 +267,14 @@ function scanInner(cmd: string, cwd: string | null, hits: Hit[]): { hits: Hit[];
     if (SHELLS.has(name)) {
       let i = 1
       if (name === 'busybox') { if (!SHELLS.has(w[1] ?? '')) return; i = 2 }
+      let stdinText: string | null = null  // `bash < f.sh`, `bash <<< 'git push'`
       for (; i < w.length; i++) {
+        const rd = w[i].match(/^\d*<(<<)?(?![&(<])(.*)$/s)
+        if (rd) {
+          const operand = rd[2] !== '' ? rd[2] : w[++i]
+          if (operand !== undefined) stdinText = rd[1] ? operand : cmdDir === null ? null : readText(resolve(cmdDir, operand))
+          continue
+        }
         if (SHELL_ARG_OPTS.has(w[i])) { i++; continue }
         if (/^-[a-zA-Z]*c[a-zA-Z]*$/.test(w[i])) {
           const arg = w[i + 1] === '--' ? w[i + 2] : w[i + 1]
@@ -281,7 +288,8 @@ function scanInner(cmd: string, cwd: string | null, hits: Hit[]): { hits: Hit[];
           return
         }
       }
-      if (piped) hits.push(...scan(piped.slice(1).join(' '), cmdDir).hits)  // `echo 'git push' | bash`
+      if (stdinText !== null) hits.push(...scan(stdinText, cmdDir).hits)
+      else if (piped) hits.push(...scan(piped.slice(1).join(' '), cmdDir).hits)  // `echo 'git push' | bash`
       return
     }
     if (name === 'gh') {
