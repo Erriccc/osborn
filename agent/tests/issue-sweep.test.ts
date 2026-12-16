@@ -474,7 +474,7 @@ assert.deepEqual(continueDecision({ ...base, trigger: 'merge-main', moved: false
   assert.equal(live({}), false)
   // #1103: bounded by run state, bad timestamps ignored, shared titles not matched.
   const ask = (min: number) => [{ user: { login: 'Erriccc' }, body: '/agent go', created_at: new Date(now - min * 60e3).toISOString() }]
-  assert.equal(live({ comments: ask(200) }), true, 'runs not read: the 150-minute window holds')
+  assert.equal(live({ comments: ask(200) }), false, 'runs not read: the 150-minute window holds')
   assert.equal(live({ comments: ask(130) }), true)
   assert.equal(live({ runsRead: true, liveTitles: ['Other thing'], comments: ask(200) }), true, 'queued behind another run past 150 minutes')
   assert.equal(live({ runsRead: true, comments: ask(30) }), false, 'no run unfinished and no run created: only a short grace counts')
