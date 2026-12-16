@@ -106,7 +106,7 @@ async function main() {
   let failed = 0
   for (const [i, url] of links.slice(0, MAX_IMAGES).entries()) {
     const r = await fetchImage(url, token)
-    if (r.ok) { const f = `${out}/${i + 1}.${r.ext}`; writeFileSync(f, r.bytes); lines.push(`- ${f}`) } else { failed++; lines.push(`- NOT READ ${redactUrl(url)}: ${r.reason}`) }
+    if (r.ok) { const f = `${out}/${i + 1}.${r.ext}`; writeFileSync(f, r.bytes); lines.push(`- ${f}`) } else { failed++; lines.push(`- NOT READ ${redactUrl(url)}: ${(r as { reason: string }).reason}`) }
   }
   const manifest = [`images: ${links.length}`, `not read: ${failed}`, `over cap, not fetched: ${Math.max(0, links.length - MAX_IMAGES)}`, ...lines, ''].join('\n')
   writeFileSync(`${out}/manifest.md`, manifest)

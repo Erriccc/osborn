@@ -30,7 +30,8 @@ import React, { createContext, useCallback, useContext, useEffect, useLayoutEffe
 import { useRouter, useSearchParams } from 'next/navigation'
 import { connectWorkingDirectory as pickConnectCwd, liveSessionKey, sessionParamsFromSearch, takeoverSessionUrl } from '@/lib/chat-url'
 import { LiveKitRoom, RoomAudioRenderer, useDataChannel, useRoomContext, useVoiceAssistant } from '@livekit/components-react'
-import { DisconnectReason, type Room, type RoomConnectOptions } from 'livekit-client'
+import { DisconnectReason, RoomEvent, Track, type Room, type RoomConnectOptions } from 'livekit-client'
+import { micRecovery } from '@/lib/mic-interruption'
 import '@livekit/components-styles'
 import { MIC_DENIED_EVENT, isMicDenied, reconcileMicDenied, type MicPermissionState } from '@/lib/mic-permission'
 import { TAB_LOCK_NAME, TAB_LOCK_RETRY_MS, controlsEnabled, lockOutcomeAfterRestore, shouldConnectOnTransition, shouldRetryLockProbe, tabGuardCopy, tabGuardReducer, type TabRole } from '@/lib/tab-guard'
@@ -172,6 +173,69 @@ function CallRoomTracker({ roomRef, held, reportActivity, onActivity }: {
     roomRef.current = room
     return () => { if (roomRef.current === room) roomRef.current = null }
   }, [room, roomRef])
+  // #1125: another app's media takes the iOS audio session. The mic track mutes or ends while
+  // the room stays up; recover when the OS gives it back instead of leaving a silent call.
+  useEffect(() => {
+    let interrupted = false
+    let bound: MediaStreamTrack | null = null
+    let busy = false
+    const micTrack = () => room.localParticipant.getTrackPublication(Track.Source.Microphone)?.track
+    const recover = async () => {
+      if (busy || !interrupted) return
+      const mst = micTrack()?.mediaStreamTrack
+      const action = micRecovery({
+        readyState: mst ? mst.readyState : null,
+        osMuted: !!mst?.muted,
+        visible: document.visibilityState === 'visible',
+        userMuted: false,
+      })
+      if (action === 'none' || action === 'wait') return
+      busy = true
+      try {
+        await room.startAudio().catch(() => {})
+        if (action === 'reacquire') {
+          await room.localParticipant.setMicrophoneEnabled(false)
+          await room.localParticipant.setMicrophoneEnabled(true)
+        } else {
+          await (micTrack() as { restartTrack?: () => Promise<void> } | undefined)?.restartTrack?.()
+        }
+        interrupted = false
+        console.log(`🎙️ [mic-interruption] recovered (${action})`)
+      } catch (err) {
+        console.warn('[mic-interruption] recovery failed', err)
+      } finally {
+        busy = false
+      }
+    }
+    const onMute = () => { interrupted = true }
+    const onEnded = () => { interrupted = true; void recover() }
+    const bind = () => {
+      const mst = micTrack()?.mediaStreamTrack ?? null
+      if (mst === bound) return
+      bound?.removeEventListener('mute', onMute)
+      bound?.removeEventListener('unmute', onUnmute)
+      bound?.removeEventListener('ended', onEnded)
+      bound = mst
+      bound?.addEventListener('mute', onMute)
+      bound?.addEventListener('unmute', onUnmute)
+      bound?.addEventListener('ended', onEnded)
+    }
+    function onUnmute() { void recover() }
+    const onShow = () => { bind(); void recover() }
+    const onPublished = () => bind()
+    bind()
+    room.on(RoomEvent.LocalTrackPublished, onPublished)
+    document.addEventListener('visibilitychange', onShow)
+    window.addEventListener('pageshow', onShow)
+    return () => {
+      room.off(RoomEvent.LocalTrackPublished, onPublished)
+      document.removeEventListener('visibilitychange', onShow)
+      window.removeEventListener('pageshow', onShow)
+      bound?.removeEventListener('mute', onMute)
+      bound?.removeEventListener('unmute', onUnmute)
+      bound?.removeEventListener('ended', onEnded)
+    }
+  }, [room])
   useEffect(() => {
     if (reportActivity && (state === 'listening' || state === 'thinking' || state === 'speaking')) onActivity()
   }, [state, reportActivity, onActivity])

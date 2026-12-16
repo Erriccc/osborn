@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const SCRIPT = join(ROOT, 'scripts', 'agent-review.py')
-const WORKFLOW = join(ROOT, '.github', 'workflow-proposals', 'agent-review.yml')
+const WORKFLOW = join(ROOT, '.github', 'workflows', 'agent-review.yml')
 const OWNER = 'Erriccc'
 const BOT = 'github-actions[bot]'
 const TRUSTED = String(readFileSync(SCRIPT, 'utf8')).match(/^TRUSTED_BOTS = \((.+)\)$/m)![1].match(/"([^"]+)"/g)!.map((x) => x.slice(1, -1))

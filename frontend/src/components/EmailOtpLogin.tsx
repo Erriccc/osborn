@@ -67,7 +67,9 @@ export default function EmailOtpLogin({ supabase, onOAuthStart }: { supabase: Su
 
   const errorTone = error === CODE_LIMIT_MESSAGE ? 'text-[var(--text-secondary)]' : 'text-red-400' // only the limit notice is muted
 
-  const googleButton = codesUsedUp && <OAuthSignInButton primary supabase={supabase} provider="google" onStart={() => { setError(null); onOAuthStart?.() }} />
+  const limitHit = error === CODE_LIMIT_MESSAGE
+  // Google is appended after the form's own controls, so the tab order only gains a stop at the end when the limit is hit.
+  const googleButton = codesUsedUp && <OAuthSignInButton primary describedBy="email-error" supabase={supabase} provider="google" onStart={() => { setError(null); onOAuthStart?.() }} />
 
   async function verify(value: string) {
     if (value.length < 6 || verifying) return
@@ -81,8 +83,6 @@ export default function EmailOtpLogin({ supabase, onOAuthStart }: { supabase: Su
   if (step === 'email') {
     return (
       <form onSubmit={send} noValidate className="flex flex-col gap-2">
-        {googleButton}
-        {codesUsedUp && <p className="text-[var(--text-muted)] text-[12px] text-center">Signed up with Google before? Use that account to reach your workspace.</p>}
         <input
           type="email"
           aria-label="Email address"
@@ -98,19 +98,20 @@ export default function EmailOtpLogin({ supabase, onOAuthStart }: { supabase: Su
         <button
           type="submit"
           disabled={busy === 'send'}
-          className={'w-full h-11 rounded-lg font-semibold text-[15px] transition-all active:scale-[0.98] disabled:opacity-50 ' + (codesUsedUp ? 'border border-[var(--border)] text-[var(--text-muted)]' : '')}
+          className={'w-full h-11 rounded-lg font-semibold text-[15px] transition-all active:scale-[0.98] disabled:opacity-50 ' + (codesUsedUp ? 'border border-[var(--border)] text-[var(--text-primary)] hover:border-[var(--accent)]' : '')}
           style={codesUsedUp ? undefined : SIGN_IN_BUTTON_STYLE}
         >
           {busy === 'send' ? 'Sending…' : 'Email me a code'}
         </button>
-        <p id="email-error" role="alert" className={'text-[13px] text-center empty:sr-only ' + errorTone}>{error}</p>
+        <p id="email-error" role={limitHit ? 'status' : 'alert'} className={'text-[13px] text-center empty:sr-only ' + errorTone}>{error}</p>
+        {googleButton}
+        {codesUsedUp && <p className="text-[var(--text-muted)] text-[12px] text-center">Signed up with Google before? Use that account to reach your workspace.</p>}
       </form>
     )
   }
 
   return (
     <form onSubmit={(e) => { e.preventDefault(); verify(code) }} className="flex flex-col gap-2">
-      {googleButton}
       <p className="text-[var(--text-muted)] text-[13px] text-center">
         Enter the 6-digit code sent to <span className="text-[var(--text-primary)] font-medium">{email}</span>
       </p>
@@ -146,7 +147,8 @@ export default function EmailOtpLogin({ supabase, onOAuthStart }: { supabase: Su
         Use a different email
       </button>
       <p role="status" className="text-[var(--text-muted)] text-[13px] text-center empty:sr-only">{notice}</p>
-      <p role="alert" className={'text-[13px] text-center empty:sr-only ' + errorTone}>{error}</p>
+      <p id="email-error" role={limitHit ? 'status' : 'alert'} className={'text-[13px] text-center empty:sr-only ' + errorTone}>{error}</p>
+      {googleButton}
     </form>
   )
 }

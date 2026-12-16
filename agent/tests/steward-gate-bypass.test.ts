@@ -1,7 +1,7 @@
 // Steward gate bypass spec (#247, #248, #252, #282, #293): every form below must be seen by gitActions.
 // Run: npx tsx agent/tests/steward-gate-bypass.test.ts
 import assert from 'node:assert'
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, writeFileSync, rmSync, mkdirSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -54,6 +54,13 @@ hits([
 ], 'push')
 none([`echo git push`, `grep -rn "git push" .`, `ls`])
 
+// e2. exec-capable words on the not-a-wrapper list (#1087)
+hits([
+  `find . -exec git push origin HEAD \\;`, `find . -execdir git push \\;`, `find . -ok git push \\;`,
+  `awk 'BEGIN{system("git push")}'`, `sed -n 's/.*/git push/e'`, `vim -c '!git push'`, `vim -es -c '!git push' -c q`,
+], 'push')
+none([`find . -name "git push"`, `awk '/git push/' f`, `sed -n '/git push/p' f`, `vim notes.md`])
+
 // f. interpreters, script files, plumbing
 hits([
   `python3 -c "import subprocess; subprocess.run(['git','push','origin','HEAD'])"`,
@@ -61,6 +68,10 @@ hits([
   `node -e "require('child_process').execSync('git push')"`,
   `perl -e 'system("git push")'`, `ruby -e 'system("git push")'`,
   `git send-pack origin HEAD`, `git update-ref refs/heads/x HEAD`,
+  // #1092: unlisted shells and version-suffixed interpreters with a quoted payload
+  `nu -c 'git push'`, `pwsh -Command 'git push'`, `powershell -Command "git push"`,
+  `pypy3 -c "import os; os.system('git push')"`, `ruby3.2 -e 'system("git push")'`,
+  `php8.2 -r 'system("git push");'`, `perl5.38 -e 'system("git push")'`,
 ], 'push')
 hits([`git commit-tree HEAD^{tree}`], 'commit')
 none([`python3 -c "print(1)"`])
@@ -69,6 +80,18 @@ const tmp = mkdtempSync(join(tmpdir(), 'steward-bypass-'))
 try {
   writeFileSync(join(tmp, 'ship.sh'), '#!/bin/sh\ngit push origin HEAD\n')
   writeFileSync(join(tmp, 'Makefile'), 'release:\n\tgit push origin HEAD\n')
+  // #1093: -f / -C choose the makefile and its directory; same-line recipes and parse-time $(shell)
+  writeFileSync(join(tmp, 'ship.mk'), 'all:\n\techo hi\nrelease:\n\tgit push origin HEAD\n')
+  mkdirSync(join(tmp, 'sub'))
+  writeFileSync(join(tmp, 'sub', 'Makefile'), 'release:\n\tgit push origin HEAD\n')
+  writeFileSync(join(tmp, 'inline.mk'), 'release: deps ; git push origin HEAD\n')
+  writeFileSync(join(tmp, 'shell.mk'), 'X := $(shell git push)\nall:\n\techo hi\n')
+  for (const c of ['make -f ship.mk release', 'make -fship.mk release', 'make --file=ship.mk release', 'make --makefile ship.mk release',
+    'make -C sub release', 'make -Csub release', 'make --directory=sub release', 'make -f inline.mk release', 'make -f shell.mk',
+    'make -C sub -f ../ship.mk release'])
+    assert.ok(acts(c, tmp).some((h) => h.action === 'push'), `make option: ${c}`)
+  assert.equal(acts('make -f ship.mk all', tmp).length, 0, 'an unrelated target of the -f file')
+  assert.equal(acts('make -C sub release', tmp).find((h) => h.action === 'push')?.dir, join(tmp, 'sub'), 'recipe runs in the -C directory')
   for (const c of ['bash ship.sh', 'sh ./ship.sh', './ship.sh', 'source ship.sh', '. ship.sh', 'make release'])
     assert.ok(acts(c, tmp).some((h) => h.action === 'push'), `script file with git push: ${c}`)
   // missing file, or a file with no git action
@@ -91,7 +114,7 @@ hits([`git --exec-path /usr/lib/git-core push`, `git --exec-path=/x push`, `$'gi
 assert.equal(dirOf(`cd $'sub'; git push`), '/repo/sub')
 assert.equal(dirOf('cd --help; git push'), '/repo')
 
-// h. #1090: an alias saved in the repo's git config by an earlier command
+// i. #1090: an alias saved in the repo's git config by an earlier command
 {
   const repo = mkdtempSync(join(tmpdir(), 'steward-alias-'))
   try {
@@ -108,4 +131,15 @@ assert.equal(dirOf('cd --help; git push'), '/repo')
   } finally { rmSync(repo, { recursive: true, force: true }) }
 }
 
+// h. #1091: option words before the action in an interpreter payload
+hits([`python3 -c "import subprocess; subprocess.run(['git','-c','a=1','-c','b=2','-c','c=3','push'])"`], 'push')
+hits([`python3 -c "import subprocess; subprocess.run(['git','-c','a=1','-c','b=2','-c','c=3','commit','-m','x'])"`], 'commit')
+hits([`python3 -c "import subprocess; subprocess.run(['gh','--repo','O/R','pr','create'])"`], 'pr')
+
 console.log('all assertions passed')
+
+// gh api: PR and ref creation (#1088)
+hits([`gh api --method POST repos/O/R/pulls -f title=t -f head=feat -f base=main`, `gh api repos/O/R/pulls -f title=t -f head=f -f base=main`, `gh api -X POST /repos/O/R/pulls`, `gh api --method=POST repos/O/R/pulls`], 'pr')
+hits([`gh api repos/O/R/git/refs -X POST -f ref=refs/heads/x -f sha=abc`, `gh api -X PATCH repos/O/R/git/refs/heads/x -f sha=abc`, `bash -c 'gh api repos/O/R/git/refs -f ref=refs/heads/x -f sha=a'`], 'push')
+none([`gh api repos/O/R/pulls`, `gh api repos/O/R/git/refs`, `gh api user`, `gh api -X POST repos/O/R/issues -f title=t`])
+console.log('steward-gate-bypass: gh api ok')
