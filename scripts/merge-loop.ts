@@ -32,8 +32,8 @@ export const planReady = (prs: ReadyFacts[], mainRef = 'main') =>
     .sort((a, b) => a.number - b.number).map((p) => ({ pr: p.number, sha: p.headSha }))
 
 // ---- Merge main into a conflicting agent PR: one dispatch per PR head, one PR at a time, in merge order. ----
-/** `sent` and `renumbered`: the PR head each PR was last dispatched at, or left to a person at (a human-touched PR is recorded too, so it is not re-read every pass); a new head may be sent again. `retried`: the head whose dispatch started no run and was sent once more (never a third time). */
-export type MergeMainMarker = { sent: Record<string, string>; renumbered: Record<string, string>; retried: Record<string, string>; at?: Record<string, number> }
+/** `frozen`: the PR head each conflicting PR was left to a person at, kept while it still conflicts at that head so the ledger keeps explaining it. `sent` and `renumbered`: the PR head each PR was last dispatched at, or left to a person at (a human-touched PR is recorded too, so it is not re-read every pass); a new head may be sent again. `retried`: the head whose dispatch started no run and was sent once more (never a third time). */
+export type MergeMainMarker = { sent: Record<string, string>; renumbered: Record<string, string>; retried: Record<string, string>; frozen: Record<string, string>; at?: Record<string, number> }
 /** A sent PR whose run is still live this long after the dispatch no longer holds the queue (a run is killed at 90 minutes). */
 export const MERGE_MAIN_HOLD_MS = 2 * 3600_000
 export const readMergeMainMarker = (body: unknown): MergeMainMarker => {
@@ -42,7 +42,7 @@ export const readMergeMainMarker = (body: unknown): MergeMainMarker => {
     .map(([k, v]) => [k, String(v).toLowerCase()]).filter(([k, v]) => /^\d+$/.test(k) && /^[0-9a-f]{40}$/.test(v)))
   // An older marker kept main's shas under sent (it has a main key): they are not PR heads, so drop them.
   const at = Object.fromEntries(Object.entries(o?.at && typeof o.at === 'object' ? o.at : {}).filter(([k, v]) => /^\d+$/.test(k) && Number.isFinite(v))) as Record<string, number>
-  return { sent: (o && 'main' in o ? {} : clean(o?.sent)) as Record<string, string>, renumbered: clean(o?.renumbered) as Record<string, string>, retried: clean(o?.retried) as Record<string, string>, ...(Object.keys(at).length ? { at } : {}) }
+  return { sent: (o && 'main' in o ? {} : clean(o?.sent)) as Record<string, string>, renumbered: clean(o?.renumbered) as Record<string, string>, retried: clean(o?.retried) as Record<string, string>, frozen: clean(o?.frozen) as Record<string, string>, ...(Object.keys(at).length ? { at } : {}) }
 }
 export const mergeMainMarker = (m: MergeMainMarker) => jsonMarker('merge-main', m)
 
@@ -60,13 +60,14 @@ export const dispatchLost = (p: { number: number; headSha: string; live: boolean
  * with a live run or one in `skip` (another action this pass) is left. act=false keeps the marker. A sent PR whose run is
  * still live MERGE_MAIN_HOLD_MS after its dispatch (after it was first seen live, for a marker with no time) stops holding
  * the queue and is returned in `stuck`, which the ledger lists.
+ * `frozen`: the conflicting PRs left to a person at their current head (human-touched, no live run), for the ledger to explain.
  */
 export function planMergeMain({ prs, order, marker, skip = new Set<number>(), act = true, now = Date.now() }: { prs: ConflictFacts[]; order: number[]; marker: MergeMainMarker; skip?: Set<number>; act?: boolean; now?: number }) {
   const none = [] as { action: 'merge-main'; pr: number; sha: string; attempt: number }[]
-  if (!act) return { actions: none, marker, stuck: [] as number[] }
+  if (!act) return { actions: none, marker, frozen: [] as number[], stuck: [] as number[] }
   const open = new Set(prs.map((p) => String(p.number)))
   const keep = <T,>(m: Record<string, T>) => Object.fromEntries(Object.entries(m ?? {}).filter(([k]) => open.has(k))) as Record<string, T>
-  const next: MergeMainMarker = { sent: keep(marker.sent), renumbered: keep(marker.renumbered), retried: keep(marker.retried ?? {}) }
+  const next: MergeMainMarker = { sent: keep(marker.sent), renumbered: keep(marker.renumbered), retried: keep(marker.retried ?? {}), frozen: {} }
   const at: Record<string, number> = keep(marker.at ?? {})
   const r = rank(order)
   const conflicting = prs.filter((p) => p.agent && p.conflict === true).sort((a, b) => r(a.number) - r(b.number))
@@ -74,7 +75,11 @@ export function planMergeMain({ prs, order, marker, skip = new Set<number>(), ac
   for (const p of sentLive) at[p.number] ??= now
   const stuck = sentLive.filter((p) => now - at[p.number] > MERGE_MAIN_HOLD_MS).map((p) => p.number)
   const held = sentLive.some((p) => !stuck.includes(p.number))
-  for (const p of conflicting) if (p.human && !p.live && p.headSha && !p.unread) next.sent[p.number] = p.headSha
+  for (const p of conflicting) {
+    if (p.human && !p.live && p.headSha && !p.unread) { next.sent[p.number] = p.headSha; next.frozen[p.number] = p.headSha }
+    else if (!p.live && marker.frozen?.[p.number] === p.headSha) next.frozen[p.number] = p.headSha
+  }
+  const left = Object.keys(next.frozen).map(Number)
   const target = held ? undefined : conflicting.find((p) => !p.live && !p.human && !p.unread && !skip.has(p.number) && (next.sent[p.number] !== p.headSha || dispatchLost(p, next.sent, marker)))
   if (target) {
     if (next.sent[target.number] === target.headSha) next.retried[target.number] = target.headSha
@@ -82,8 +87,10 @@ export function planMergeMain({ prs, order, marker, skip = new Set<number>(), ac
     at[target.number] = now
   }
   if (Object.keys(at).length) next.at = at
-  return { actions: target ? [{ action: 'merge-main' as const, pr: target.number, sha: target.headSha, attempt: 1 }] : none, marker: next, stuck }
+  return { actions: target ? [{ action: 'merge-main' as const, pr: target.number, sha: target.headSha, attempt: 1 }] : none, marker: next, frozen: left, stuck }
 }
+/** Ledger note for a conflicting PR the loop leaves to a person (`frozen` of planMergeMain), so it is not a silent "conflicts with main". */
+export const FROZEN_NOTE = 'conflicts with main; a person pushed or started a run on it, so the merge loop leaves it alone: merge main into it yourself, or comment `/agent` on it to have the run do it'
 
 // ---- Migration numbers ----
 export const MIGRATION_DIR = 'frontend/supabase/migrations/'

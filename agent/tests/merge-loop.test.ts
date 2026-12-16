@@ -11,9 +11,9 @@ const empty = readMergeMainMarker('')
 {
   const upper = 'ABCDEF0123456789ABCDEF0123456789ABCDEF01'
   assert.deepEqual(readMergeMainMarker(mergeMainMarker({ sent: { '5': upper }, renumbered: { '6': upper } })),
-    { sent: { '5': upper.toLowerCase() }, renumbered: { '6': upper.toLowerCase() }, retried: {} }, 'an uppercase head sha is kept, lowercased')
+    { sent: { '5': upper.toLowerCase() }, renumbered: { '6': upper.toLowerCase() }, retried: {}, frozen: {} }, 'an uppercase head sha is kept, lowercased')
 }
-assert.deepEqual(empty, { sent: {}, renumbered: {}, retried: {} })
+assert.deepEqual(empty, { sent: {}, renumbered: {}, retried: {}, frozen: {} })
 const p1 = planMergeMain({ prs: [c(5), c(3), c(4, { conflict: false })], order: [3, 5, 4], marker: empty })
 assert.deepEqual(p1.actions, [{ action: 'merge-main', pr: 3, sha: sha('b'), attempt: 1 }], 'the first conflicting PR in merge order only')
 assert.deepEqual(p1.marker.sent, { 3: sha('b') }, 'the head it was sent at is recorded')
@@ -43,13 +43,18 @@ assert.deepEqual(planMergeMain({ prs: [c(5), c(3, { human: true })], order: [3, 
 const ht = planMergeMain({ prs: [c(3, { human: true })], order: [3], marker: empty })
 assert.deepEqual(ht.actions, [], 'a human-touched PR is not sent')
 assert.equal(ht.marker.sent[3], sha('b'), 'a human-touched head is recorded, so the PR is not re-read every pass')
+assert.deepEqual(ht.frozen, [3], 'a human-touched conflicting PR is listed as frozen')
+assert.deepEqual(planMergeMain({ prs: [c(3, { human: true, unread: true })], order: [3], marker: ht.marker }).frozen, [3], 'it stays listed on a pass that did not read it')
+assert.deepEqual(planMergeMain({ prs: [c(3, { human: true, headSha: sha('c'), unread: true })], order: [3], marker: ht.marker }).frozen, [], 'a new head drops it until read')
+assert.deepEqual(planMergeMain({ prs: [c(3, { conflict: false })], order: [3], marker: ht.marker }).frozen, [], 'resolved: no longer listed')
+assert.deepEqual(planMergeMain({ prs: [c(3)], order: [3], marker: empty }).frozen, [], 'a PR the loop sends is not frozen')
 assert.equal(planMergeMain({ prs: [c(3, { human: true, headSha: sha('c') })], order: [3], marker: ht.marker }).marker.sent[3], sha('c'), 'a new head is recorded again')
 assert.equal(planMergeMain({ prs: [c(3, { human: true, live: true })], order: [3], marker: empty }).marker.sent[3], undefined, 'a PR with a live run is not recorded')
 assert.deepEqual(planMergeMain({ prs: [c(3, { human: true }), c(4)], order: [3, 4], marker: planMergeMain({ prs: [c(3)], order: [3], marker: empty }).marker }).actions.map((a) => a.pr), [4], 'a sent, human-touched PR with no live run holds nobody')
 assert.deepEqual(planMergeMain({ prs: [c(3)], order: [3], marker: empty, skip: new Set([3]) }).actions, [], 'the stale pass already acts on it')
 assert.deepEqual(planMergeMain({ prs: [c(3, { agent: false })], order: [3], marker: empty }).actions, [], 'agent PRs only')
 const off = planMergeMain({ prs: [c(3)], order: [3], marker: p1.marker, act: false })
-assert.deepEqual(off, { actions: [], marker: p1.marker, stuck: [] }, 'act=false plans nothing and keeps the marker')
+assert.deepEqual(off, { actions: [], marker: p1.marker, frozen: [], stuck: [] }, 'act=false plans nothing and keeps the marker')
 // A sent PR whose run stays live past the time-box stops holding the queue and is reported as stuck (#1104).
 {
   const t0 = 1_000_000_000_000
@@ -62,7 +67,7 @@ assert.deepEqual(off, { actions: [], marker: p1.marker, stuck: [] }, 'act=false 
   assert.deepEqual(late.actions.map((a) => a.pr), [5], 'past the time-box the next PR goes')
   assert.deepEqual(late.stuck, [3], 'the stuck PR is reported')
   // A marker with no time starts its clock when the run is first seen live.
-  const old = planMergeMain({ prs, order: [3, 5], marker: { sent: { 3: sha('b') }, renumbered: {} }, now: t0 })
+  const old = planMergeMain({ prs, order: [3, 5], marker: { sent: { 3: sha('b') }, renumbered: {}, retried: {}, frozen: {} }, now: t0 })
   assert.deepEqual([old.actions, old.stuck, old.marker.at], [[], [], { 3: t0 }], 'an old marker holds, and is stamped')
   assert.deepEqual(readMergeMainMarker(mergeMainMarker(late.marker)), late.marker, 'times round-trip through the ledger body')
   assert.match(renderLedger({ waiting: [], leftovers: [], mergeStuck: [3] }, [], 'https://x'), /Merge-main stuck.*#3/, 'the ledger lists it')
