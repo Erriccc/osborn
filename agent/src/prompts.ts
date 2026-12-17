@@ -1841,7 +1841,7 @@ export function getFilesRestoredNote(names: string): string {
 /** The next turn after buffered unspoken reply text expired: the user never heard it. */
 export function getDroppedUnspokenNote(chars: number): string {
   return `<system-reminder>
-[CONTEXT] A reply of about ${chars} characters that you wrote aged out before it was spoken. The user did not hear it. If it still matters to what they say now, say it again briefly; otherwise ignore this.
+[CONTEXT] A reply of about ${chars} characters that you wrote was dropped before the user heard it, and it will not be replayed. Answer what they say now fresh; do not repeat that reply unless they ask for it.
 </system-reminder>`
 }
 
