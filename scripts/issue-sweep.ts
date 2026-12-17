@@ -10,7 +10,7 @@ import { FOLLOW_THROUGH_LABEL, REPO } from '../frontend/src/lib/github-issue-mir
 import { APP_BOT, BOTS, isBot, isLocalMarker, openQuestion as openQuestionFor, isNotice, decidedByDocs, answeredElsewhere, questionLine, newest } from '../frontend/src/lib/owner-questions.js'
 import { planReads, readSeen, seenMarker, recordSeen, countCall, callsSpent, overCap, batchLine } from './batch-window.js'
 import { fromNode, readPrFacts, etagGet, fileStore, ghExec, jsonMarker, readJsonMarker, restFiles, type PrFile } from './gh-batch.js'
-import { planReady, planMergeMain, readMergeMainMarker, mergeMainMarker, migrationClashes, planRenumber, orderAfter, sharedFiles, addedMigrations, MIGRATION_DIR } from './merge-loop.js'
+import { planReady, planMergeMain, FROZEN_NOTE, readMergeMainMarker, mergeMainMarker, migrationClashes, planRenumber, orderAfter, sharedFiles, addedMigrations, MIGRATION_DIR } from './merge-loop.js'
 import { RateLimitError, isLimitError, isRateLimited, withBackoff, readBudget, budgetLine, lowBudget, floorBudget, MAX_STALE_DISPATCH } from './gh-limit.js'
 
 /** True when the checked-out issue-agent.yml accepts `-f mode=merge-main`. */
@@ -130,14 +130,21 @@ const agentWorked = (branch: unknown, ownerAsked: boolean) => String(branch ?? '
 /** `Refs #N` and `Closes on proof: #N` targets in a PR body (not Fixes/Closes/Resolves): merging leaves the issue open. */
 export const refsOnly = (body: string): number[] => targets(body, 'refs|closes on proof(?=:)')
 
-/** Unticked `- [ ]` lines after the first "Not done" in a comment, up to its "Verify after deploy" list or an owner question (either may be bold or a heading) or the next `## ` heading. */
+/** A "Not done" section header line: the words alone on their line (heading or bold markup, a trailing colon, a "(carried from ...)" note or "nothing" allowed); a prose mention is not one. */
+const NOT_DONE_HEADER = /^[ \t]*(?:#+[ \t]*|[>*_]+[ \t]*)?Not done(?:[ \t]*\([^)\n]*\))?[*_]*[ \t]*:?[*_]*[ \t]*(?:nothing\b.*)?$/i
+/** Unticked `- [ ]` lines under the first "Not done" header line of a comment or body, up to its "Verify after deploy" list (bold or heading) or the next `## ` heading, or an owner question once items were read (a question line before the first item is skipped, not an end). */
 export const notDone = (body: string): string[] => {
-  const s = String(body ?? '')
-  const at = s.indexOf('Not done')
+  const lines = String(body ?? '').split('\n')
+  const at = lines.findIndex((l) => NOT_DONE_HEADER.test(l))
   if (at < 0) return []
-  const lines = s.slice(at).split('\n')
-  const end = lines.findIndex((l, i) => i > 0 && /^\s*(?:[#*_]+\s*)?(?:Verify after deploy|Question for owner)|^## /.test(l))
-  return lines.slice(0, end < 0 ? undefined : end).map((l) => /^\s*[-*] \[ \]\s+(.+)$/.exec(l)?.[1]).filter(Boolean) as string[]
+  const items: string[] = []
+  for (const l of lines.slice(at + 1)) {
+    if (/^\s*(?:[#*_]+\s*)?Verify after deploy|^## /.test(l)) break
+    if (/^\s*(?:[#*_]+\s*)?Question for owner/.test(l)) { if (items.length) break; continue }
+    const m = /^\s*[-*] \[ \]\s+(.+)$/.exec(l)
+    if (m) items.push(m[1])
+  }
+  return items
 }
 
 /** #710's rule (shared with the live call, lib/owner-questions.ts): the newest bot "Question for owner:" comment with no later owner comment, else null. */
@@ -165,7 +172,7 @@ export const mergeItems = (...lists: string[][]): string[] => {
 /** What a merged PR left undone: unticked Not done items in its body and in its newest hand-off comment (botNotDone). */
 export const prLeftovers = (p: { number: number; body?: string }, comments: Record<number, any[]> = {}): string[] => {
   const h = newestNotDone(comments[p.number])
-  return mergeItems(notDone(stripComments(p.body ?? '')), h ? notDone(h.body) : [])
+  return mergeItems(notDone(stripComments(p.body ?? '')), h ? notDone(stripComments(h.body)) : [])
 }
 
 // ---- Merge order (#783): derived each run from PR links, CI and sign-off, never stored. ----
@@ -625,9 +632,9 @@ const wrapupTitle = (pr: number | string, sha: string) => `Wrap-up pr-${pr} ${sh
  * started (titled by GitHub with the issue's or PR's title); targetTitles: the PR's and its issue's titles.
  */
 export function wrapupDecision({ branch, pr, issue, sha, prComments = [] as any[], issueComments = [] as any[], checkRuns = [] as any[], statuses = [] as any[],
-  dispatchedTitles = [] as string[], liveTitles = [] as string[], liveEventTitles = [] as string[], targetTitles = [] as string[], now = Date.now(), owner = OWNER }: {
+  dispatchedTitles = [] as string[], liveTitles = [] as string[], liveEventTitles = [] as string[], targetTitles = [] as string[], otherTitles = [] as string[], runsRead = false, now = Date.now(), owner = OWNER }: {
   branch: string; pr: number; issue?: number | null; sha: string; prComments?: any[]; issueComments?: any[]; checkRuns?: any[]; statuses?: any[];
-  dispatchedTitles?: string[]; liveTitles?: string[]; liveEventTitles?: string[]; targetTitles?: string[]; now?: number; owner?: string }): { action: 'wrapup' } | { action: 'skip'; reason: string } {
+  dispatchedTitles?: string[]; liveTitles?: string[]; liveEventTitles?: string[]; targetTitles?: string[]; otherTitles?: string[]; runsRead?: boolean; now?: number; owner?: string }): { action: 'wrapup' } | { action: 'skip'; reason: string } {
   if (!agentWorked(branch, ownerAgents(prComments, owner).length > 0)) return { action: 'skip', reason: 'not an auto/* branch and no owner /agent comment on the PR' }
   if (!reviewedGreen(checkRuns, statuses)) {
     const st = checkStates(checkRuns, statuses)
@@ -638,7 +645,7 @@ export function wrapupDecision({ branch, pr, issue, sha, prComments = [] as any[
   }
   if (dispatchedTitles.includes(wrapupTitle(pr, sha))) return { action: 'skip', reason: `a wrap-up run already started for ${sha.slice(0, 7)}` }
   // Queued or waiting runs count too, so a wrap-up never takes an owner's queued /agent's place in the shared concurrency group.
-  if (agentRunLive({ pr, issue, liveTitles, liveEventTitles, targetTitles, comments: [...prComments, ...issueComments], now, owner }))
+  if (agentRunLive({ pr, issue, liveTitles, liveEventTitles, targetTitles, otherTitles, runsRead, comments: [...prComments, ...issueComments], now, owner }))
     return { action: 'skip', reason: 'an issue-agent run for this PR is live; its continue job starts the wrap-up' }
   return { action: 'wrapup' }
 }
@@ -646,17 +653,23 @@ export function wrapupDecision({ branch, pr, issue, sha, prComments = [] as any[
 /**
  * An issue-agent run for PR `pr` is queued or running: a dispatch titled for it (any kind), its issue's fan-out start, an
  * issue or comment run titled with the PR's or issue's title (`targetTitles`), or an owner /agent in `comments` (the PR's
- * and its issue's) newer than the newest run result (an issue_comment run's title does not name the PR; 150 minutes: the
- * agent job's 90-minute limit plus time queued behind another run). liveTitles: titles of the unfinished issue-agent runs;
- * liveEventTitles: those of them an issue or comment event started.
+ * and its issue's) newer than the newest run result (an issue_comment run's title does not name the PR). liveTitles: titles
+ * of the unfinished issue-agent runs; liveEventTitles: those of them an issue or comment event started. A title that
+ * another open issue or PR also carries (`otherTitles`) names no run for certain and is ignored. The /agent leg is bounded
+ * by run state once `runsRead` says liveTitles is the full unfinished list: with none unfinished the comment's run would
+ * already be listed, so only a short grace (the run is not created yet) counts; with some, the comment's run may sit
+ * queued behind them, so the window is 6 hours (the agent job's 90-minute limit, several runs deep). Unread: 150 minutes.
+ * A comment whose time does not parse is ignored.
  */
-export function agentRunLive({ pr, issue, liveTitles = [] as string[], liveEventTitles = [] as string[], targetTitles = [] as string[], comments = [] as any[], now = Date.now(), owner = OWNER }: {
-  pr: number; issue?: number | null; liveTitles?: string[]; liveEventTitles?: string[]; targetTitles?: string[]; comments?: any[]; now?: number; owner?: string }): boolean {
-  const asked = Math.max(0, ...ownerAgents(comments, owner).map((c) => Date.parse(c.created_at)))
-  const result = Math.max(0, ...comments.filter((c) => isBot(c.user?.login) && /^Issue agent (result|run ended)/.test(String(c.body ?? ''))).map((c) => Date.parse(c.created_at)))
-  const targets = targetTitles.filter(Boolean)
+export function agentRunLive({ pr, issue, liveTitles = [] as string[], liveEventTitles = [] as string[], targetTitles = [] as string[], otherTitles = [] as string[], runsRead = false, comments = [] as any[], now = Date.now(), owner = OWNER }: {
+  pr: number; issue?: number | null; liveTitles?: string[]; liveEventTitles?: string[]; targetTitles?: string[]; otherTitles?: string[]; runsRead?: boolean; comments?: any[]; now?: number; owner?: string }): boolean {
+  const times = (cs: any[]) => cs.map((c) => Date.parse(c.created_at)).filter(Number.isFinite)
+  const asked = Math.max(0, ...times(ownerAgents(comments, owner)))
+  const result = Math.max(0, ...times(comments.filter((c) => isBot(c.user?.login) && /^Issue agent (result|run ended)/.test(String(c.body ?? '')))))
+  const targets = targetTitles.filter((t) => t && !otherTitles.includes(t))
+  const windowMs = !runsRead ? 150 * 60e3 : liveTitles.length ? 6 * 60 * 60e3 : 15 * 60e3
   return liveTitles.some((t) => runFor(t, pr, [...RUN_KINDS, 'Wrap-up']) || (!!issue && t === `Start issue-${issue}`))
-    || liveEventTitles.some((t) => targets.includes(t)) || (asked > result && now - asked < 150 * 60e3)
+    || liveEventTitles.some((t) => targets.includes(t)) || (asked > result && now - asked < windowMs)
 }
 
 const cliArg = (argv: string[], k: string) => { const i = argv.indexOf(k); return i >= 0 ? String(argv[i + 1] ?? '') : '' }
@@ -696,7 +709,8 @@ function wrapupCli(argv: string[]) {
     prComments: gh(`repos/${REPO}/issues/${pr}/comments?per_page=100`), issueComments: issue ? gh(`repos/${REPO}/issues/${issue}/comments?per_page=100`) : [],
     dispatchedTitles: dispatchedRuns().map((r) => r.display_title), liveTitles: live.map((r) => r.display_title),
     liveEventTitles: live.filter((r) => r.event !== 'workflow_dispatch' && !(r.event === 'issues' && r.conclusion === 'skipped')).map((r) => r.display_title),
-    targetTitles: [pr, issue].filter(Boolean).map((n) => ghOne(`repos/${REPO}/issues/${n}`).title) })
+    targetTitles: [pr, issue].filter(Boolean).map((n) => ghOne(`repos/${REPO}/issues/${n}`).title), runsRead: true,
+    otherTitles: tryGh(() => gh(`repos/${REPO}/issues?state=open&per_page=100`).flat(), []).filter((i) => String(i.number) !== pr && String(i.number) !== issue).map((i) => i.title ?? '') })
   return d.action === 'wrapup' ? 'wrapup' : `skip ${d.reason}`
 }
 
@@ -766,10 +780,12 @@ type CiAction = { action: 'retry' | 'rerun' | 'wrapup'; pr: number; sha: string;
  * Every open same-repo PR the issue agent works on with a red head: one retry (or the stop question, or a rerun of rate-limited jobs).
  * A green head gets its one wrap-up (wrapupDecision; live and titleOf are read only once the cheap checks pass). Comment bodies in posts are written before the dispatch lines.
  */
-export function planCi({ openPrs, checks, comments, dispatched, failedOn, live = () => [], titleOf = () => '', limited = rateLimited, owner = OWNER, wrapUp = process.env.OSBORN_SWEEP_WRAPUP === 'on', dispatchedAll = dispatched }: {
+export function planCi({ openPrs, checks, comments, dispatched, failedOn, live = () => [], titleOf = () => '', limited = rateLimited, owner = OWNER, wrapUp = process.env.OSBORN_SWEEP_WRAPUP === 'on', dispatchedAll = dispatched, openTitles = () => [] }: {
   openPrs: any[]; checks: Record<string, { checkRuns: any[]; statuses: any[] } | null>; comments: Record<number, any[]>;
   /** wrapUp: the sweep owns the wrap-up only once the ledger workflow handles `wrapup` lines and agent-ci-retry.yml's wrap-up job is retired (the proposals set OSBORN_SWEEP_WRAPUP=on); until then that job keeps it. dispatchedAll: every dispatch, so a long-green head's wrap-up title is found past the newest page. */
   wrapUp?: boolean; dispatchedAll?: () => any[]
+  /** Every open issue and PR (number, title): a run title shared with one that is not this PR or its issue names no run of this PR. */
+  openTitles?: () => { number: number; title?: string }[]
   dispatched: () => any[]; failedOn: (sha: string, pr: number) => ReturnType<typeof failedChecksOn>; live?: () => any[]; titleOf?: (n: number) => string; limited?: (id: number) => boolean; owner?: string
 }) {
   const actions: CiAction[] = [], posts: { pr: number; body: string }[] = [], log: string[] = []
@@ -788,7 +804,8 @@ export function planCi({ openPrs, checks, comments, dispatched, failedOn, live =
       if (first.action === 'skip') { if (/wrap-up|run for this PR/.test(first.reason)) log.push(`PR #${p.number}: ${first.reason}`); continue }
       const l = live()
       const d = wrap({ dispatchedTitles: dispatchedAll().map((r) => r.display_title), liveTitles: l.map((r) => r.display_title),
-        liveEventTitles: l.filter((r) => r.event !== 'workflow_dispatch').map((r) => r.display_title), targetTitles: [p.number, issueNum].filter((n): n is number => !!n).map(titleOf) })
+        liveEventTitles: l.filter((r) => r.event !== 'workflow_dispatch').map((r) => r.display_title), targetTitles: [p.number, issueNum].filter((n): n is number => !!n).map(titleOf), runsRead: true,
+        otherTitles: openTitles().filter((i) => i.number !== p.number && i.number !== issueNum).map((i) => i.title ?? '') })
       if (d.action === 'wrapup') actions.push({ action: 'wrapup', pr: p.number, sha, attempt: 1 })
       else log.push(`PR #${p.number}: ${d.reason}`)
       continue
@@ -1248,7 +1265,7 @@ else if (isMain) try {
         const eligible = openPrs.filter((p) => !taken.has(p.number) && sameRepo(p) && agentWorked(p.head?.ref, ownerAgents(comments[p.number] ?? [], OWNER).length > 0))
         return planCi({ openPrs: eligible, comments, owner: OWNER,
           checks: Object.fromEntries(eligible.map((p) => [p.head?.sha, rawChecks[p.head?.sha]])),
-          dispatched: lazy(dispatchedPage), dispatchedAll: lazy(dispatchedRuns), failedOn: failedChecksOn, live: lazy(liveAgentRuns), titleOf: (n) => ghOne(`repos/${REPO}/issues/${n}`).title })
+          dispatched: lazy(dispatchedPage), dispatchedAll: lazy(dispatchedRuns), failedOn: failedChecksOn, live: lazy(liveAgentRuns), titleOf: (n) => ghOne(`repos/${REPO}/issues/${n}`).title, openTitles: () => [...items, ...openPrs] })
       } catch (e) { console.log(`CI retry pass skipped: ${String((e as Error)?.message).split('\n')[0].slice(0, 160)}`); return null }
     }
     // The marker comments go first: a dispatch is never unrecorded, and a refused comment dispatches nothing for that PR.
@@ -1298,7 +1315,8 @@ else if (isMain) try {
     const liveRun = (p) => {
       const issue = linkedIssue(p)
       return agentRunLive({ pr: p.number, issue, liveTitles: live.map((x) => x.display_title), liveEventTitles: live.filter((x) => x.event !== 'workflow_dispatch').map((x) => x.display_title),
-        targetTitles: [p.title, issue ? titleOf.get(issue) ?? '' : ''], comments: threadComments({ ...p, headRef: p.head?.ref }, comments) })
+        targetTitles: [p.title, issue ? titleOf.get(issue) ?? '' : ''], runsRead: agentRuns.length > 0,
+        otherTitles: [...items, ...openPrs].filter((i) => i.number !== p.number && i.number !== issue).map((i) => i.title ?? ''), comments: threadComments({ ...p, headRef: p.head?.ref }, comments) })
     }
     // Every open PR's added migrations decide the taken numbers; main's own are read only when some PR adds one.
     const loopAct = act && mergeMode
@@ -1309,7 +1327,10 @@ else if (isMain) try {
     const clash = new Set(clashes.map((c) => c.pr))
     // A PR whose issue-agent run is live is left out: the loop sends it nothing, so reading it would repeat every pass.
     // A PR that adds a migration is read too: a clash is renumbered on a PR that does not conflict, and its runs decide the human-touch check.
-    const loopRead = loopAct ? agentPrs.filter((p) => (conflicts.has(p.number) && mmMarker.sent[p.number] !== p.head?.sha || clash.has(p.number) && mmMarker.renumbered[p.number] !== p.head?.sha) && !liveRun(p)).map((p) => p.number) : []
+    // A dispatch recorded at this head whose run never started (no non-cancelled "Merge main pr-<n> <sha>" run in the last 3 days) is read again so the loop can send it once more (dispatchLost).
+    const started = (p) => agentRuns.some((x) => x.display_title === `Merge main pr-${p.number} ${p.head?.sha}` && x.conclusion !== 'cancelled')
+    const lost = (p, m: Record<string, string>) => m[p.number] === p.head?.sha && !started(p) && mmMarker.retried[p.number] !== p.head?.sha
+    const loopRead = loopAct ? agentPrs.filter((p) => (conflicts.has(p.number) && (mmMarker.sent[p.number] !== p.head?.sha || lost(p, mmMarker.sent)) || clash.has(p.number) && (mmMarker.renumbered[p.number] !== p.head?.sha || lost(p, mmMarker.renumbered))) && !liveRun(p)).map((p) => p.number) : []
     const sf = paused ? [] : staleFacts(openPrs, checks, new Set([...plan.read, ...loopRead]), readDone, facts, { agentRuns })
     const s = paused
       ? { actions: [], acted: [], deferred: [], waiting: [], marker: readStaleMarker(self?.body) }
@@ -1325,11 +1346,14 @@ else if (isMain) try {
     // An unread PR (past the read cap) has commits but no runs, so a person's change would not show: it counts as touched.
     // Its real head still counts for the hold on a live run; nothing is recorded or targeted for it (`unread`), so the next pass tries it again.
     const unreadPr = (p) => !byPr.has(p.number) || !!byPr.get(p.number)?.unread
-    const loopPrs = agentPrs.map((p) => ({ number: p.number, agent: true, headSha: p.head?.sha, unread: unreadPr(p), live: loopAct && liveRun(p), human: loopAct && (unreadPr(p) || !!humanTouch({ commits: byPr.get(p.number)?.commits, runs: byPr.get(p.number)?.runs })),
+    const loopPrs = agentPrs.map((p) => ({ number: p.number, agent: true, headSha: p.head?.sha, unread: unreadPr(p), live: loopAct && liveRun(p), started: loopAct ? started(p) : undefined, human: loopAct && (unreadPr(p) || !!humanTouch({ commits: byPr.get(p.number)?.commits, runs: byPr.get(p.number)?.runs })),
       conflict: conflicts.has(p.number) ? true : typeof facts?.get(p.number)?.mergeable === 'boolean' ? false : byPr.get(p.number)?.conflict ?? null }))
     const taken = new Set<number>(s.actions.map((a) => a.pr))
     const mergeMain = planMergeMain({ prs: loopPrs, order, marker: mmMarker, skip: taken, act: loopAct })
     for (const a of mergeMain.actions) taken.add(a.pr)
+    // A conflicting PR left to a person gets a ledger row with the reason, as a stale stop does, unless already listed.
+    const listed = new Set<number>([...l.waiting, ...l.notices, ...s.waiting].map((w) => w.number))
+    for (const n of mergeMain.frozen) if (!listed.has(n)) { const p = agentPrs.find((x) => x.number === n); s.waiting.push({ number: n, title: p?.title ?? '', pr: true, since: p?.updated_at ?? new Date().toISOString(), question: null, needsFounder: false, note: FROZEN_NOTE }) }
     const renumber = planRenumber({ clashes, prs: loopPrs, marker: mergeMain.marker, skip: taken })
     l.mergeMainMarker = mergeMainMarker(renumber.marker)
     l.mergeStuck = mergeMain.stuck

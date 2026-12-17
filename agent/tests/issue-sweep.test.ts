@@ -112,6 +112,13 @@ assert.deepEqual(notDone('Not done\n- [ ] a\n### Verify after deploy\n- [ ] v'),
 assert.deepEqual(notDone('Not done\n- [ ] Verify after deploy fails on iPad'), ['Verify after deploy fails on iPad'], 'an item that mentions it is still an item')
 assert.deepEqual(notDone('Not done\n- [ ] a\nQuestion for owner: which?\n- [ ] q'), ['a'])
 assert.deepEqual(notDone('## Not done\n- [ ] a\n## Tested\n- [ ] t'), ['a'], 'a heading line that holds Not done itself does not end it')
+// #1105: anchored on a header line, not the first text occurrence.
+assert.deepEqual(notDone('Open findings stay in Not done until fixed.\n- [ ] unrelated\n\nNot done:\n- [ ] real'), ['real'], 'a prose mention is not the header')
+assert.deepEqual(notDone('Question for owner: which?\nNot done:\n- [ ] a'), ['a'], 'a question before the header does not truncate')
+assert.deepEqual(notDone('Not done:\nQuestion for owner: which?\n- [ ] a\n- [ ] b'), ['a', 'b'], 'a question right after the header is skipped')
+assert.deepEqual(notDone('Not done (carried from merged PR #5)\n- [ ] c'), ['c'], 'a carried header counts')
+assert.deepEqual(notDone('Tested the Not done parser\n- [ ] no'), [], 'a line that only starts with the words is not a header')
+assert.deepEqual(prLeftovers({ number: 9, body: '' }, { 9: [c('github-actions[bot]', 'Not done:\n- [ ] shown\n<!-- - [ ] hidden -->', 1)] }), ['shown'], 'hidden comments in a hand-off leak nothing')
 assert.deepEqual(refsOnly('Closes on proof: #8\nRefs #9\nFixes #10'), [8, 9])
 const md = renderLedger(l, [[1, 2]], 'https://github.com/o/r', new Date(now))
 assert.ok(md.startsWith(LEDGER_MARKER))
@@ -472,6 +479,15 @@ assert.deepEqual(continueDecision({ ...base, trigger: 'merge-main', moved: false
   assert.equal(live({ liveEventTitles: ['The issue'], targetTitles: ['The PR', 'The issue'] }), true)
   assert.equal(live({ comments: [{ user: { login: 'Erriccc' }, body: '/agent go', created_at: new Date(now - 10 * 60e3).toISOString() }] }), true)
   assert.equal(live({}), false)
+  // #1103: bounded by run state, bad timestamps ignored, shared titles not matched.
+  const ask = (min: number) => [{ user: { login: 'Erriccc' }, body: '/agent go', created_at: new Date(now - min * 60e3).toISOString() }]
+  assert.equal(live({ comments: ask(200) }), false, 'runs not read: the 150-minute window holds')
+  assert.equal(live({ comments: ask(130) }), true)
+  assert.equal(live({ runsRead: true, liveTitles: ['Other thing'], comments: ask(200) }), true, 'queued behind another run past 150 minutes')
+  assert.equal(live({ runsRead: true, comments: ask(30) }), false, 'no run unfinished and no run created: only a short grace counts')
+  assert.equal(live({ runsRead: true, comments: ask(5) }), true, 'a run not yet created')
+  assert.equal(live({ comments: [...ask(10), { user: { login: 'Erriccc' }, body: '/agent x', created_at: 'garbage' }] }), true, 'a bad timestamp does not disable the /agent leg')
+  assert.equal(live({ liveEventTitles: ['Same'], targetTitles: ['Same'], otherTitles: ['Same'] }), false, 'a title another open item carries names no run')
 }
 // Related (#783): issues, epic, sibling PRs on the epic, open PRs changing the same files; derived, nothing stored.
 {

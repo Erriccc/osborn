@@ -114,7 +114,7 @@ hits([`git --exec-path /usr/lib/git-core push`, `git --exec-path=/x push`, `$'gi
 assert.equal(dirOf(`cd $'sub'; git push`), '/repo/sub')
 assert.equal(dirOf('cd --help; git push'), '/repo')
 
-// i. #1090: an alias saved in the repo's git config by an earlier command
+// j. #1090: an alias saved in the repo's git config by an earlier command
 {
   const repo = mkdtempSync(join(tmpdir(), 'steward-alias-'))
   try {
@@ -131,6 +131,22 @@ assert.equal(dirOf('cd --help; git push'), '/repo')
   } finally { rmSync(repo, { recursive: true, force: true }) }
 }
 
+// i. a shell fed by redirection or herestring (#1089)
+hits([
+  `bash <<< 'git push'`, `sh -s <<< 'git push'`, `bash <<<'git push'`, `bash <<< "git push"`, `zsh -s <<<'git push'`,
+], 'push')
+{
+  const d = mkdtempSync(join(tmpdir(), 'gate-redir-'))
+  try {
+    writeFileSync(join(d, 'ship.sh'), 'git push\n')
+    for (const c of [`bash < ship.sh`, `bash <ship.sh`, `sh -s < ship.sh`, `bash -e < ship.sh`, `bash 0< ship.sh`]) {
+      assert.ok(acts(c, d).some((h) => h.action === 'push'), `expected push hit: ${c}`)
+    }
+    assert.equal(acts(`bash < missing.sh`, d).length, 0)
+  } finally { rmSync(d, { recursive: true, force: true }) }
+}
+none([`bash <<< 'echo hi'`, `bash < /nonexistent/file.sh`])
+
 // h. #1091: option words before the action in an interpreter payload
 hits([`python3 -c "import subprocess; subprocess.run(['git','-c','a=1','-c','b=2','-c','c=3','push'])"`], 'push')
 hits([`python3 -c "import subprocess; subprocess.run(['git','-c','a=1','-c','b=2','-c','c=3','commit','-m','x'])"`], 'commit')
@@ -141,5 +157,7 @@ console.log('all assertions passed')
 // gh api: PR and ref creation (#1088)
 hits([`gh api --method POST repos/O/R/pulls -f title=t -f head=feat -f base=main`, `gh api repos/O/R/pulls -f title=t -f head=f -f base=main`, `gh api -X POST /repos/O/R/pulls`, `gh api --method=POST repos/O/R/pulls`], 'pr')
 hits([`gh api repos/O/R/git/refs -X POST -f ref=refs/heads/x -f sha=abc`, `gh api -X PATCH repos/O/R/git/refs/heads/x -f sha=abc`, `bash -c 'gh api repos/O/R/git/refs -f ref=refs/heads/x -f sha=a'`], 'push')
-none([`gh api repos/O/R/pulls`, `gh api repos/O/R/git/refs`, `gh api user`, `gh api -X POST repos/O/R/issues -f title=t`])
+hits([`gh api graphql -f query='mutation { createPullRequest(input: {repositoryId: "x", baseRefName: "main", headRefName: "h", title: "t"}) { pullRequest { number } } }'`], 'pr')
+hits([`gh api repos/O/R/git/refs/heads/main -X DELETE`, `gh api graphql -f query='mutation { deleteRef(input: {refId: "x"}) { clientMutationId } }'`], 'push')
+none([`gh api repos/O/R/pulls`, `gh api repos/O/R/git/refs`, `gh api user`, `gh api -X POST repos/O/R/issues -f title=t`, `gh api graphql -f query='{ viewer { login } }'`])
 console.log('steward-gate-bypass: gh api ok')
