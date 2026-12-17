@@ -4,7 +4,7 @@
 // does not exist yet when the steward runs (it runs before the commit).
 // Scope: the Osborn agent's own sessions. This repo's dev tooling has its own
 // pre-PR gate (.claude/hooks/pre-pr-gate.py); the two do not share a marker.
-import { execFile } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
@@ -135,6 +135,21 @@ function ghApiHits(args: string[], dir: string | null): Hit[] {
   return out
 }
 
+/** An alias saved in the repo's (or the user's) git config by an earlier command (#1090). */
+function configAlias(dir: string | null, name: string, cache?: Map<string, string | undefined>): string | undefined {
+  if (!name || name.startsWith('-')) return undefined
+  const key = `${dir}\0${name}`
+  if (cache?.has(key)) return cache.get(key)
+  let out: string | undefined
+  try {
+    // An unresolvable directory is looked up from the process's own directory (user config included), never skipped.
+    const v = execFileSync('git', ['config', '--get', `alias.${name}`], { cwd: dir ?? undefined, encoding: 'utf8', timeout: 2000, stdio: ['ignore', 'pipe', 'ignore'] }).replace(/\n$/, '')
+    out = v || undefined
+  } catch { out = undefined }
+  cache?.set(key, out)
+  return out
+}
+
 function readText(path: string): string | null {
   try {
     if (!existsSync(path) || !statSync(path).isFile() || statSync(path).size > MAX_FILE) return null
@@ -195,6 +210,7 @@ function scan(cmd: string, cwd: string | null): { hits: Hit[]; dir: string | nul
 
 function scanInner(cmd: string, cwd: string | null, hits: Hit[]): { hits: Hit[]; dir: string | null } {
   const home = process.env.HOME || '~'
+  const aliasCache = new Map<string, string | undefined>()
   const resolveDir = (base: string | null, raw?: string) => {
     if (raw === undefined) return home  // bare `cd`
     if (raw === '') return base          // `cd ""` leaves the shell where it is
@@ -363,10 +379,13 @@ function scanInner(cmd: string, cwd: string | null, hits: Hit[]): { hits: Hit[];
     }
     let sub = w[i]
     let rest = w.slice(i + 1)
-    for (let n = 0; sub !== undefined && aliases[sub] !== undefined && n < 3; n++) {
-      const val = aliases[sub]
+    // Git's own command names cannot be aliased; any other name may be an alias an earlier command saved.
+    const BUILTIN = ['commit', 'commit-tree', 'push', 'send-pack', 'update-ref']
+    const aliasOf = (name: string) => aliases[name] ?? (BUILTIN.includes(name) ? undefined : configAlias(gdir, name, aliasCache))
+    for (let n = 0, val: string | undefined; n < 3 && sub !== undefined && (val = aliasOf(sub)) !== undefined; n++) {
       if (val.startsWith('!')) { hits.push(...scan([val.slice(1), ...rest].join(' '), gdir).hits); return }
-      const parts = val.split(/\s+/).filter(Boolean)
+      // git reads the value as shell-style words: drop quotes and backslashes.
+      const parts = val.split(/\s+/).map((x) => x.replace(/["'\\]/g, '')).filter(Boolean)
       sub = parts[0]; rest = [...parts.slice(1), ...rest]
     }
     if (sub === 'commit' || sub === 'commit-tree') hits.push({ action: 'commit', dir: gdir })

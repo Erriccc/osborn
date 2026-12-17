@@ -2,6 +2,7 @@
 // Run: npx tsx agent/tests/steward-gate-bypass.test.ts
 import assert from 'node:assert'
 import { mkdtempSync, writeFileSync, rmSync, mkdirSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gitActions } from '../src/steward-gate.js'
@@ -112,6 +113,23 @@ hits([`git --exec-path /usr/lib/git-core push`, `git --exec-path=/x push`, `$'gi
   `git \\\n push`, `sudo --user bob git push`, `pkexec git push`], 'push')
 assert.equal(dirOf(`cd $'sub'; git push`), '/repo/sub')
 assert.equal(dirOf('cd --help; git push'), '/repo')
+
+// j. #1090: an alias saved in the repo's git config by an earlier command
+{
+  const repo = mkdtempSync(join(tmpdir(), 'steward-alias-'))
+  try {
+    const g = (...a: string[]) => execFileSync('git', a, { cwd: repo, stdio: 'ignore' })
+    g('init', '-q')
+    g('config', 'alias.ship', 'p' + 'ush origin main')
+    g('config', 'alias.save', 'commit -am')
+    g('config', 'alias.go', '!git p' + 'ush')
+    g('config', 'alias.s', 'ship')
+    g('config', 'alias.st', 'status')
+    for (const [c, a] of [['git ship', 'push'], ['git save x', 'commit'], ['git go', 'push'], ['git s', 'push']])
+      assert.ok(acts(c, repo).some((h) => h.action === a), `configured alias: ${c}`)
+    for (const c of ['git st', 'git status', 'git nope']) assert.equal(acts(c, repo).length, 0, `no hit: ${c}`)
+  } finally { rmSync(repo, { recursive: true, force: true }) }
+}
 
 // i. a shell fed by redirection or herestring (#1089)
 hits([
