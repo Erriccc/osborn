@@ -590,7 +590,11 @@ jobs:
             if matches "$wf"; then
               n=$(gh api "repos/$GH_REPO/actions/workflows/${wf##*/}/runs?head_sha=$sha&event=pull_request&per_page=20" --jq '[.workflow_runs[] | select(.status != "action_required" and .conclusion != "action_required")] | length' 2>/dev/null) || n=0
               if [ "${n:-0}" -gt 0 ] 2>/dev/null; then echo "Skipped ${wf##*/}: pull_request run exists for $sha"; continue; fi
-              gh workflow run "${wf##*/}" --ref "$branch" || failed=1
+              # agent-review requires pr and sha inputs and reviews only from the default branch's copy, so it is dispatched
+              # from there (no --ref); the rest run from the agent's branch.
+              args=(--ref "$branch")
+              [ "$(yq '.on.workflow_dispatch.inputs // {} | has("pr")' "$wf")" != true ] || args=(-f pr="$number" -f sha="$sha")
+              gh workflow run "${wf##*/}" "${args[@]}" || failed=1
             else
               echo "Skipped ${wf##*/}: no changed file matches its paths."
             fi
