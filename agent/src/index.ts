@@ -12,7 +12,7 @@ import { SayPacer } from './say-pacer.js'
 import { runTextTurn } from './text-turn.js'
 import { SpeechLead, formatSpeechLead, type LeadSummary } from './speech-lead.js'
 import { speechRecord, appendSpeechRecord, type SpeechOutcome, type SpeechParts } from './speech-record.js'
-import { staleIdOnConsume, isStaleBlock, heardSlice, playedSeconds, expiredChars, isExpired, isHeardExpired, SUPPRESSED_MAX_AGE_MS, HEARD_MAX_AGE_MS, ReplayScheduler, takePending, putBack, settleAfterSay, expireDecision, foldsIntoCut, appendBlock, partitionForReplay, liveBlocks, joinBlocks, totalChars, UnheardGap, type SuppressedBlock } from './stale-turn.js'
+import { staleIdOnConsume, isStaleBlock, heardSlice, playedSeconds, expiredChars, isExpired, isHeardExpired, SUPPRESSED_MAX_AGE_MS, HEARD_MAX_AGE_MS, ReplayScheduler, takePending, settleAfterSay, expireDecision, foldsIntoCut, appendBlock, partitionForReplay, liveBlocks, joinBlocks, totalChars, UnheardGap, type SuppressedBlock } from './stale-turn.js'
 import {
   Room, RoomEvent, RemoteParticipant, LocalParticipant, DisconnectReason, ParticipantKind,
 } from '@livekit/rtc-node'
@@ -5006,9 +5006,10 @@ async function main() {
           if (sh?.interrupted) {
             flushQueuedSpeech()  // a newer block queued behind it must not start over the user
             // Cut off before it was heard (the user's own turn committed): back into the buffer so the next prompt carries it, as when it was first suppressed.
-            for (const b of speak) recordSpeech('cut', { messageId: b.turnId, unheard: b.text })
-            lastInterruption = putBack(lastInterruption, speak, Date.now())
-            console.log(`🤐 [suppressed] REPLAY CUT OFF, ${text.length} chars back in the buffer`)
+            // A replay is spoken once (#1136): the cut text is dropped for good and the next turn only learns the user did not hear it, so the model answers fresh instead of regenerating it.
+            for (const b of speak) recordSpeech('stale', { messageId: b.turnId, unheard: b.text })
+            droppedUnspokenChars += text.length
+            console.log(`🤐 [suppressed] REPLAY CUT OFF, ${text.length} chars dropped, never replayed again`)
           } else { for (const b of speak) recordSpeech('heard', { messageId: b.turnId, heard: b.text }); pumpSay() }  // a chunk queued behind the replay goes now
           replayTimer.arm()
         })
