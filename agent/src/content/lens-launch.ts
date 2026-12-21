@@ -17,7 +17,6 @@ import { randomBytes } from 'node:crypto'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { hasContentModelKey } from './content-llm.js'
 import { LOCK_FILE, LOCK_TTL_MS, LOG_FILE, acquireLock, claudeDir, findTranscriptBySessionId, libraryHomeDir, readLastSession, readSweepStatus, releaseLock, resolveProjectDir, slugDir, sweepCoolingDown, writeLiveSessions, writeSweepStatus, type SweepError } from './lens-paths.js'
-import { finishRecording } from '../session-recorder.js'
 
 export interface LensLaunchPayload {
   sessionId: string
@@ -384,8 +383,14 @@ export async function flushLastSessionThenExit(reason: string, code: number, del
   return exitAfterFlush({
     flush: async () => {
       // The encoder holds the tail of the current take; without this a machine that stops
-      // (idle-exit, Fly stop, memory recycle) keeps only what ffmpeg happened to have flushed.
-      await finishRecording(reason)
+      // (idle-exit, Fly stop, memory recycle) keeps only what ffmpeg happened to have
+      // flushed. Imported here, not at module scope: loops-flush-worker and
+      // lens-library-sweep import this file and would otherwise load the LiveKit SDK at
+      // boot. Bounded too — exitAfterFlush only guarantees the exit when given boxMs, and
+      // three of its four callers pass none, so a wedged encoder would strand the flush.
+      const { finishRecording } = await import('../session-recorder.js')
+      const { settleWithin } = await import('../lib/settle-within.js')
+      if (!(await settleWithin(finishRecording(reason), 5000))) console.warn('⚠️ recording close timed out on exit')
       const last = readLastSession()
       if (last) await launchLoopsFlush({ sessionId: last.id, cwd: last.cwd }, reason)
     },

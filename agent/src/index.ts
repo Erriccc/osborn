@@ -129,7 +129,7 @@ import { closeSessionBounded, settleWithin } from './lib/settle-within.js'
 import { markTranscript, markReplay, markUserState, markSay, markAudio } from './turn-timing.js'
 import { rambleDelayMs, speechTimeline, speechTimelineHold } from './speech-timeline.js'
 import { attention, parseAttention, ATTENTION_TTL_MS } from './attention.js'
-import { startSession, finishRecording } from './session-recorder.js'
+import { startSession, finishRecording, noteRecordingSession } from './session-recorder.js'
 
 // ============================================================
 // PIPELINE MODE: STT (Deepgram) → Claude Agent SDK → TTS
@@ -5971,6 +5971,8 @@ async function main() {
 
     // For new sessions, create workspace when SDK assigns real session ID
     directLLM.events.once('session_id', ({ sessionId }: { sessionId: string }) => {
+      // Names this take <sessionId>.ogg, which is what lens-audio.ts looks up.
+      noteRecordingSession(sessionId)
       const workspace = ensureSessionWorkspace(workingDir, sessionId)
       console.log(`📁 Session workspace created: ${workspace}`)
       invalidateSessionListCache()  // new session now on disk — bust stale cache

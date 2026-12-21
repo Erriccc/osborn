@@ -1,26 +1,32 @@
 /**
  * session-recorder.ts — real session audio, without the worker framework.
  *
- * The SDK records a voice session only inside a job entrypoint: voice/agent_session.ts
- * puts the entire RecorderIO path behind `getJobContext(false)`, and osborn connects
- * its own Room instead of taking a dispatched job — the same gap turn-detector-shim.ts
- * works around. So we hand the SDK the JobContext it looks for and start the session
- * inside it. RecorderIO then mixes the two sides (user left, agent right), pipes them
- * through ffmpeg and writes Ogg/Opus to the volume.
+ * Two gaps meet here. The SDK records a voice session only inside a job entrypoint:
+ * voice/agent_session.ts puts the entire RecorderIO path behind `getJobContext(false)`,
+ * and osborn connects its own Room rather than taking a dispatched job — the same gap
+ * turn-detector-shim.ts works around. Meanwhile lens-audio.ts has been looking for
+ * session recordings since October and finding none, because nothing in the stack wrote
+ * one ("LiveKit egress is not enabled today", lens-audio.ts:4).
  *
- * `fakeJob: true` is the SDK's own flag for a locally-synthesized job: it turns the
- * room-bound operations and the LiveKit Cloud upload into no-ops, which is what we
- * want — the file stays ours, so retention is ours to set and nothing lands in a
- * project whose observability setting we don't control.
+ * So: hand the SDK the JobContext it looks for, and land the file exactly where
+ * lens-audio already looks — `$OSBORN_RECORDINGS_DIR/<sessionId>.ogg` beside a
+ * `<sessionId>.json` sidecar carrying `startedAt`. That sidecar is what lets
+ * alignRecording() give a period map exact clip offsets instead of approximate ones.
+ *
+ * The job is marked `fakeJob`, the SDK's own flag for a locally-synthesized job, which
+ * makes the room-bound calls and the LiveKit Cloud upload no-ops — the audio stays on
+ * the volume, so retention is ours and nothing lands in a LiveKit project whose
+ * observability setting we don't control.
+ *
+ * ffmpeg comes from @livekit/av, a direct dependency of @livekit/agents that ships a
+ * per-platform binary; the SDK points fluent-ffmpeg at it and falls back to PATH.
  *
  * OFF unless OSBORN_RECORD_AUDIO=on. Recording a conversation is a legal act — in a
  * two-party-consent state every participant has to be told — so it is a deliberate
  * per-machine switch and never a default.
  */
-import { execFile } from 'node:child_process'
-import { mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { promisify } from 'node:util'
 import type { Room } from '@livekit/rtc-node'
 import {
   JobContext,
@@ -30,63 +36,51 @@ import {
   type AgentSession,
   type RunningJobInfo,
 } from '@livekit/agents'
+import { envFlagOn, envWholeNumber } from './env-keys.js'
+import { settleWithin } from './lib/settle-within.js'
 
-const execFileAsync = promisify(execFile)
+/** The directory lens-audio.ts reads (lens-audio.ts:78). One name for one place. */
+const RECORD_DIR = process.env.OSBORN_RECORDINGS_DIR || '/workspace/recordings'
+/** Recordings share the volume with the checkouts, which has already run to 80% full
+ *  (#429), so the directory is capped and pruned oldest-first after every session. */
+const CAP_BYTES = (envWholeNumber(process.env.OSBORN_RECORD_CAP_MB) || 512) * 1024 * 1024
+/** Closing the encoder means waiting on an ffmpeg child; every call is bounded. */
+const CLOSE_MS = 5000
 
-const RECORD_DIR = process.env.OSBORN_RECORD_DIR || '/workspace/recordings'
-/** The recordings share the volume with the checkouts, which has already run to 80%
- *  full (#429), so the directory is capped and pruned oldest-first after every session. */
-const CAP_BYTES = Math.max(1, Number(process.env.OSBORN_RECORD_CAP_MB) || 512) * 1024 * 1024
+export const audioRecordingOn = (): boolean => envFlagOn(process.env.OSBORN_RECORD_AUDIO)
 
-export const audioRecordingOn = (): boolean =>
-  (process.env.OSBORN_RECORD_AUDIO || '').trim().toLowerCase() === 'on'
+type Active = { takeDir: string; file: string; room: string; session: AgentSession; startedAt: number }
+let active: Active | null = null
+let takeSessionId: string | null = null
 
-/** RecorderIO drives ffmpeg through fluent-ffmpeg, which shells out to the binary and
- *  reports a missing one as a stream error mid-session. Checked once up front instead:
- *  a machine without ffmpeg records nothing rather than failing audibly later. */
-let ffmpegOk: boolean | null = null
-const haveFfmpeg = async (): Promise<boolean> => {
-  if (ffmpegOk === null) {
-    try {
-      await execFileAsync('ffmpeg', ['-version'])
-      ffmpegOk = true
-    } catch {
-      ffmpegOk = false
-      console.warn('⚠️ OSBORN_RECORD_AUDIO=on but ffmpeg is not on PATH — not recording')
-    }
-  }
-  return ffmpegOk
+/** Name the finished file after the Claude session, which the SDK only assigns once the
+ *  session is under way — called from index.ts's `session_id` handler. */
+export function noteRecordingSession(sessionId: string): void {
+  takeSessionId = sessionId
 }
 
-type Active = { dir: string; file: string; room: string; session: AgentSession; startedAt: number }
-let active: Active | null = null
-
-/** A JobContext for a session we own and connected ourselves. */
 const contexts = new WeakMap<Room, JobContext>()
 
 const localJobContext = (room: Room, roomName: string, dir: string): JobContext => {
-  // One context per Room. The constructor subscribes to ParticipantConnected/Disconnected and
-  // nothing unsubscribes, and auto-recovery starts a new session on the SAME Room — a context
-  // per start would stack listeners until node warns. Reused instead, with the two fields a
-  // fresh session needs reset below.
+  // One context per Room. The constructor subscribes to ParticipantConnected/Disconnected
+  // and nothing unsubscribes, and auto-recovery starts a new session on the SAME Room — a
+  // context per start would stack listeners until node warns. Reused instead, with the two
+  // fields a fresh session needs reset here.
   const existing = contexts.get(room)
   if (existing) {
     existing._sessionDirectory = dir
-    // agent_session.ts throws when a second session starts under a context that already has a
-    // primary and `record` is given explicitly; the previous session is over, so clear it.
+    // agent_session.ts throws when a second session starts under a context that already
+    // has a primary and `record` is given explicitly; the previous session is over.
     existing._primaryAgentSession = undefined
     return existing
   }
-  // JobContext builds a pino child in its constructor, so the SDK logger has to exist
-  // first — index.ts:24 calls initializeLogger() at module load, well before any session.
-  const id = path.basename(dir)
-  // The SDK types `job` as the Job protobuf and `inferenceExecutor` as a live executor.
-  // A locally-synthesized job has neither; it reads only the fields set here, and the
-  // executor is unreachable because this session's turn detection goes through
-  // turn-detector-shim.ts rather than the job's inference channel.
+  // The SDK types `job` as the Job protobuf and `inferenceExecutor` as a live executor. A
+  // locally-synthesized job has neither; it reads only the fields set here, and the executor
+  // is unreachable because this session's turn detection goes through turn-detector-shim.ts
+  // rather than the job's inference channel.
   const info = {
     acceptArguments: { name: 'osborn', identity: room.localParticipant?.identity ?? 'osborn-agent', metadata: '' },
-    job: { id, room: { name: roomName, sid: '' }, agentName: 'osborn', enableRecording: true, enableRedaction: false, attributes: {} },
+    job: { id: path.basename(dir), room: { name: roomName, sid: '' }, agentName: 'osborn', enableRedaction: false, attributes: {} },
     url: process.env.LIVEKIT_URL || '',
     token: '',
     workerId: 'local',
@@ -97,6 +91,8 @@ const localJobContext = (room: Room, roomName: string, dir: string): JobContext 
       throw new Error('no inference executor in a locally-synthesized job')
     },
   }
+  // JobContext builds a pino child in its constructor, so the SDK logger has to exist
+  // first — index.ts:24 calls initializeLogger() at module load, well before any session.
   const ctx = new JobContext(
     new JobProcess(),
     info,
@@ -122,20 +118,24 @@ export async function startSession(
   opts: { agent: Agent; room: Room },
   roomName: string,
 ): Promise<void> {
-  // Any take still open belongs to the session being replaced — close it here rather than at
-  // the call sites, three of which close a session through closeSessionBounded and never reach
-  // destroyRoomSession.
-  await finishRecording('session-replaced')
-  if (!audioRecordingOn() || !(await haveFfmpeg())) {
+  // Any take still open belongs to the session being replaced. Closed here rather than at
+  // the call sites, three of which close a session through closeSessionBounded and never
+  // reach destroyRoomSession. Bounded: a wedged encoder must not hold up a restart.
+  if (active && !(await settleWithin(finishRecording('session-replaced'), CLOSE_MS))) {
+    console.warn('⚠️ previous recording did not close in time — continuing')
+  }
+  if (!audioRecordingOn()) {
     await session.start(opts)
     return
   }
   let ctx: JobContext | null = null
-  let dir = ''
+  let takeDir = ''
   try {
-    dir = path.join(RECORD_DIR, `${roomName}-${new Date().toISOString().replace(/[:.]/g, '-')}`)
-    await mkdir(dir, { recursive: true })
-    ctx = localJobContext(opts.room, roomName, dir)
+    // RecorderIO writes a fixed `audio.ogg` into the session directory, so each take gets
+    // its own; it is renamed into the flat <sessionId>.ogg shape when the take closes.
+    takeDir = path.join(RECORD_DIR, `.take-${new Date().toISOString().replace(/[:.]/g, '-')}`)
+    await mkdir(takeDir, { recursive: true })
+    ctx = localJobContext(opts.room, roomName, takeDir)
   } catch (err) {
     console.error('⚠️ could not set up audio recording — starting the session without it:', err)
     ctx = null
@@ -148,66 +148,81 @@ export async function startSession(
   // Cloud. Audio alone keeps the recorder local.
   const record = { audio: true, transcript: false, traces: false, logs: false }
   await runWithJobContextAsync(ctx, () => session.start({ ...opts, record }))
-  active = { dir, file: path.join(dir, 'audio.ogg'), room: roomName, session, startedAt: Date.now() }
-  console.log(`🎙️ recording this session to ${active.file}`)
+  active = { takeDir, file: path.join(takeDir, 'audio.ogg'), room: roomName, session, startedAt: Date.now() }
+  takeSessionId = null
 }
 
-/** Close the encoder and write the sidecar. Safe to call on every teardown path. */
+/**
+ * Close the encoder and publish the take under the name lens-audio looks for. Safe to
+ * call on any teardown path, and a no-op when nothing is recording.
+ */
 export async function finishRecording(reason: string): Promise<void> {
   const rec = active
   if (!rec) return
   active = null
+  const sessionId = takeSessionId
+  takeSessionId = null
   try {
+    // The SDK closes _recorderIO when the session closes, but destroyRoomSession drops the
+    // socket without closing the session — flushing here is what puts the last seconds of
+    // audio in the file rather than in a dead pipe.
     const io = (rec.session as unknown as { _recorderIO?: { recording: boolean; close(): Promise<void> } })._recorderIO
     if (io?.recording) await io.close()
-    await writeFile(
-      path.join(rec.dir, 'meta.json'),
-      JSON.stringify(
-        {
-          room: rec.room,
-          machine: process.env.FLY_APP_NAME || null,
-          startedAt: new Date(rec.startedAt).toISOString(),
-          endedAt: new Date().toISOString(),
-          seconds: Math.round((Date.now() - rec.startedAt) / 1000),
-          endedBy: reason,
-        },
-        null,
-        2,
-      ),
-    )
     const size = await stat(rec.file).then((s) => s.size).catch(() => 0)
-    console.log(`🎙️ recording closed (${reason}): ${rec.file} — ${(size / 1024 / 1024).toFixed(1)} MB`)
+    if (size > 0) {
+      // lens-audio.ts:71-81 wants <id>.<ext> plus an optional <id>.json holding startedAt.
+      // Without a session id the take is still kept, just not alignable to a transcript.
+      const base = sessionId || `${rec.room}-${new Date(rec.startedAt).toISOString().replace(/[:.]/g, '-')}`
+      await rename(rec.file, path.join(RECORD_DIR, `${base}.ogg`))
+      await writeFile(
+        path.join(RECORD_DIR, `${base}.json`),
+        JSON.stringify(
+          {
+            startedAt: new Date(rec.startedAt).toISOString(),
+            room: rec.room,
+            machine: process.env.FLY_APP_NAME || null,
+            seconds: Math.round((Date.now() - rec.startedAt) / 1000),
+            endedBy: reason,
+          },
+          null,
+          2,
+        ),
+      )
+      console.log(`🎙️ recording saved (${reason}): ${base}.ogg — ${(size / 1024 / 1024).toFixed(1)} MB`)
+    }
+    // Always, including the nothing-was-written case: an abandoned take directory is
+    // invisible to prune and would sit on the volume forever.
+    await rm(rec.takeDir, { recursive: true, force: true })
   } catch (err) {
     console.error('⚠️ failed to close the recording:', err)
   }
   // Detached: this runs on the teardown path, ahead of a disconnect that is deliberately
-  // time-boxed, and an rm of a full directory is not something to make a hang-up wait for.
-  void prune().catch((err) => console.error('⚠️ recording prune failed:', err))
+  // time-boxed, and an rm is not something a hang-up should wait for.
+  void prune()
 }
-
-type RecordingEntry = { name: string; bytes: number; modified: string }
 
 /** Newest first. */
-async function listRecordings(): Promise<RecordingEntry[]> {
-  const out: RecordingEntry[] = []
+async function listRecordings(): Promise<{ base: string; bytes: number; modified: number }[]> {
+  const out: { base: string; bytes: number; modified: number }[] = []
   for (const name of await readdir(RECORD_DIR).catch(() => [] as string[])) {
-    const file = path.join(RECORD_DIR, name, 'audio.ogg')
-    const s = await stat(file).catch(() => null)
-    if (s) out.push({ name, bytes: s.size, modified: s.mtime.toISOString() })
+    if (!name.endsWith('.ogg')) continue
+    const s = await stat(path.join(RECORD_DIR, name)).catch(() => null)
+    if (s) out.push({ base: name.slice(0, -4), bytes: s.size, modified: s.mtimeMs })
   }
-  return out.sort((a, b) => b.modified.localeCompare(a.modified))
+  return out.sort((a, b) => b.modified - a.modified)
 }
 
-/** Delete oldest recordings until the directory fits under the cap. */
+/** Delete oldest recordings, and their sidecars, until the directory fits under the cap. */
 async function prune(): Promise<void> {
   try {
     const entries = await listRecordings()
     let total = entries.reduce((n, e) => n + e.bytes, 0)
     for (const e of [...entries].reverse()) {
       if (total <= CAP_BYTES) break
-      await rm(path.join(RECORD_DIR, e.name), { recursive: true, force: true })
+      await rm(path.join(RECORD_DIR, `${e.base}.ogg`), { force: true })
+      await rm(path.join(RECORD_DIR, `${e.base}.json`), { force: true })
       total -= e.bytes
-      console.log(`🧹 pruned recording ${e.name} (over the ${CAP_BYTES / 1024 / 1024} MB cap)`)
+      console.log(`🧹 pruned recording ${e.base} (over the ${CAP_BYTES / 1024 / 1024} MB cap)`)
     }
   } catch (err) {
     console.error('⚠️ recording prune failed:', err)
