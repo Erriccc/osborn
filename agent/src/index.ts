@@ -125,7 +125,7 @@ import { isFilingQuestion, sayFiling, matchVoiceAction, phoneMayChangeMode, prom
 import { readVolumeSyncStatus } from './volume-sync-status.js'
 import { llm } from '@livekit/agents'
 import { z } from 'zod'
-import { closeSessionBounded, settleWithin } from './lib/settle-within.js'
+import { closeSessionBounded } from './lib/settle-within.js'
 import { markTranscript, markReplay, markUserState, markSay, markAudio } from './turn-timing.js'
 import { rambleDelayMs, speechTimeline, speechTimelineHold } from './speech-timeline.js'
 import { attention, parseAttention, ATTENTION_TTL_MS } from './attention.js'

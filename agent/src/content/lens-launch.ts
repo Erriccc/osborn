@@ -388,10 +388,10 @@ export async function flushLastSessionThenExit(reason: string, code: number, del
       // lens-library-sweep import this file and would otherwise load the LiveKit SDK at
       // boot. finishRecording bounds its own wait, which matters here: exitAfterFlush only
       // guarantees the exit when given boxMs and three of its four callers pass none.
-      const { finishRecording } = await import('../session-recorder.js')
-      await finishRecording(reason)
       const last = readLastSession()
       if (last) await launchLoopsFlush({ sessionId: last.id, cwd: last.cwd }, reason)
+      const { finishRecording } = await import('../session-recorder.js')
+      await finishRecording(reason)
     },
     exit: (c) => process.exit(c), code, delayMs, boxMs,
   })

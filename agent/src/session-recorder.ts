@@ -45,9 +45,10 @@ import { settleWithin } from './lib/settle-within.js'
 const RECORD_DIR = process.env.OSBORN_RECORDINGS_DIR || ''
 /** Recordings share the volume with the checkouts, which has already run to 80% full
  *  (#429), so the directory is capped and pruned oldest-first after every session. */
-const CAP_BYTES = (envWholeNumber(process.env.OSBORN_RECORD_CAP_MB) || 512) * 1024 * 1024
+// 0 means no cap; unset means 512 MB.
+const CAP_BYTES = (envWholeNumber(process.env.OSBORN_RECORD_CAP_MB) ?? 512) * 1024 * 1024
 /** Closing the encoder means waiting on an ffmpeg child, so the wait is bounded. */
-const CLOSE_MS = 5000
+const CLOSE_MS = 3000
 /** How often the recorded-event array is emptied while a take runs. */
 const DRAIN_MS = 30_000
 
@@ -60,13 +61,18 @@ type Active = {
   session: AgentSession
   startedAt: number
   sessionId: () => string | null
+  /** Last id seen while THIS take was the live one. currentLLM is reassigned before the
+   *  next startSession runs, so reading the getter at close time would name the take after
+   *  the session that replaced it — and on crash recovery rename it over its own successor. */
+  seenId: string | null
   drain: ReturnType<typeof setInterval>
 }
 let active: Active | null = null
 
 const contexts = new WeakMap<Room, JobContext>()
 
-const localJobContext = (room: Room, roomName: string, dir: string): JobContext => {
+const localJobContext = (room: Room, dir: string): JobContext => {
+  const roomName = room.name || 'room'
   // One context per Room. The constructor subscribes to ParticipantConnected/Disconnected
   // and nothing unsubscribes, and auto-recovery starts a new session on the SAME Room — a
   // context per start would stack listeners until node warns. Reused instead, with the two
@@ -121,6 +127,12 @@ const drainEvents = (session: AgentSession): void => {
   if (s._recordedEvents?.length) s._recordedEvents = []
 }
 
+/** Empty the event array and re-read the session id, both while this take is still live. */
+const tick = (rec: Active): void => {
+  drainEvents(rec.session)
+  rec.seenId = rec.sessionId() ?? rec.seenId
+}
+
 /**
  * Start a voice session, recording it when recording is on.
  *
@@ -152,7 +164,7 @@ export async function startSession(
     // its own; it is renamed into the flat <sessionId>.ogg shape when the take closes.
     takeDir = path.join(RECORD_DIR, `.take-${new Date().toISOString().replace(/[:.]/g, '-')}`)
     await mkdir(takeDir, { recursive: true })
-    ctx = localJobContext(opts.room, roomName, takeDir)
+    ctx = localJobContext(opts.room, takeDir)
   } catch (err) {
     console.error('⚠️ could not set up audio recording — starting the session without it:', err)
     ctx = null
@@ -165,9 +177,19 @@ export async function startSession(
   // Cloud. Audio alone keeps the recorder local.
   const record = { audio: true, transcript: false, traces: false, logs: false }
   await runWithJobContextAsync(ctx, () => session.start({ ...opts, record }))
-  const drain = setInterval(() => drainEvents(session), DRAIN_MS)
-  drain.unref()
-  active = { takeDir, file: path.join(takeDir, 'audio.ogg'), room: roomName, session, startedAt: Date.now(), sessionId, drain }
+  const rec: Active = {
+    takeDir,
+    file: path.join(takeDir, 'audio.ogg'),
+    room: roomName,
+    session,
+    startedAt: Date.now(),
+    sessionId,
+    // A resumed session already knows its id here; a fresh one gets it on the first tick.
+    seenId: sessionId(),
+    drain: setInterval(() => tick(rec), DRAIN_MS),
+  }
+  rec.drain.unref()
+  active = rec
 }
 
 /**
@@ -189,13 +211,13 @@ export async function finishRecording(reason: string): Promise<void> {
     if (io?.recording && !(await settleWithin(io.close(), CLOSE_MS))) {
       console.warn('⚠️ recording close timed out — keeping what ffmpeg wrote')
     }
-    drainEvents(rec.session)
+    tick(rec)
     const size = await stat(rec.file).then((s) => s.size).catch(() => 0)
     if (size > 0) {
       // lens-audio.ts:71-81 wants <id>.<ext> plus an optional <id>.json holding startedAt.
       // Read now, not at start: ClaudeLLM announces session_id only when it had none, so a
       // resumed or auto-recovered session would otherwise land under an unfindable name.
-      const base = rec.sessionId() || `${rec.room}-${new Date(rec.startedAt).toISOString().replace(/[:.]/g, '-')}`
+      const base = rec.seenId || `${rec.room}-${new Date(rec.startedAt).toISOString().replace(/[:.]/g, '-')}`
       await rename(rec.file, path.join(RECORD_DIR, `${base}.ogg`))
       await writeFile(
         path.join(RECORD_DIR, `${base}.json`),
@@ -242,8 +264,10 @@ async function prune(): Promise<void> {
       const s = await stat(path.join(RECORD_DIR, name)).catch(() => null)
       if (s) takes.push({ base: name.slice(0, -4), bytes: s.size, modified: s.mtimeMs })
     }
+    if (!CAP_BYTES) return
     let total = takes.reduce((n, t) => n + t.bytes, 0)
-    for (const t of takes.sort((a, b) => a.modified - b.modified)) {
+    const oldestFirst = takes.sort((a, b) => a.modified - b.modified).slice(0, -1)
+    for (const t of oldestFirst) {
       if (total <= CAP_BYTES) break
       await rm(path.join(RECORD_DIR, `${t.base}.ogg`), { force: true })
       await rm(path.join(RECORD_DIR, `${t.base}.json`), { force: true })
