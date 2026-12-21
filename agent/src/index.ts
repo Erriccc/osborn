@@ -129,6 +129,7 @@ import { closeSessionBounded } from './lib/settle-within.js'
 import { markTranscript, markReplay, markUserState, markSay, markAudio } from './turn-timing.js'
 import { rambleDelayMs, speechTimeline, speechTimelineHold } from './speech-timeline.js'
 import { attention, parseAttention, ATTENTION_TTL_MS } from './attention.js'
+import { startSession, finishRecording, listRecordings, recordingPath, audioRecordingOn } from './session-recorder.js'
 
 // ============================================================
 // PIPELINE MODE: STT (Deepgram) → Claude Agent SDK → TTS
@@ -1218,6 +1219,32 @@ function startApiServer(workingDir: string, port: number): void {
       // like the other store routes (the chat and Settings go through /api/agent).
       if (unauthorized() || storeRefused(true)) return
       return reply(200, { agents: describeAgents(NAMED_AGENTS, null, {}, true), ...describeRoles() })
+    }
+
+    // Session audio, when OSBORN_RECORD_AUDIO=on. Same fail-closed Bearer gate as the
+    // other ops routes — a recording is the most sensitive thing on this machine, so it
+    // never leaves it without the sync token the owner's dashboard holds.
+    if (req.method === 'GET' && url.pathname === '/recordings') {
+      if (unauthorized()) return
+      return reply(200, { on: audioRecordingOn(), recordings: await listRecordings() })
+    }
+
+    if (req.method === 'GET' && url.pathname === '/recordings/file') {
+      if (unauthorized()) return
+      const name = url.searchParams.get('name') || ''
+      const file = name ? recordingPath(name) : null
+      if (!file) return reply(400, { error: 'bad name' })
+      const { createReadStream } = await import('node:fs')
+      const { stat: statFile } = await import('node:fs/promises')
+      const info = await statFile(file).catch(() => null)
+      if (!info) return reply(404, { error: 'not found' })
+      res.writeHead(200, {
+        'Content-Type': 'audio/ogg',
+        'Content-Length': String(info.size),
+        'Content-Disposition': `attachment; filename="${name}.ogg"`,
+      })
+      createReadStream(file).pipe(res)
+      return
     }
 
     if (req.method === 'GET' && url.pathname === '/health') {
@@ -7544,7 +7571,10 @@ async function main() {
             // Re-wire event listeners on the new session
             wireSessionEvents(newSession, newAgent)
 
-            await newSession.start({ agent: newAgent, room: activeRoom! })
+            // The replacement session gets its own recording; the old one's encoder is
+            // closed first so the interrupted take is a complete file rather than a stub.
+            await finishRecording('session-recreated')
+            await startSession(newSession, { agent: newAgent, room: activeRoom! }, activeRoomName ?? 'room')
             currentDuck = installDuck(newSession)
 
             // Sync state
@@ -7588,7 +7618,7 @@ async function main() {
     console.log('🎬 Starting voice session...')
 
     try {
-      await session.start({ agent, room: activeRoom! })
+      await startSession(session, { agent, room: activeRoom! }, activeRoomName ?? 'room')
       currentDuck = installDuck(session)
       console.log('✅ Voice session started!')
       console.log('🎤 Ready - speak to begin!\n')
@@ -9538,6 +9568,9 @@ async function main() {
     meetingCanvasInRoom = false
     cancelFastLeaveTimer()
     intentionalLeave = true  // suppress the Disconnected handler's auto-rejoin
+    // Close the encoder before the socket: RecorderIO reads the session's audio io,
+    // and a disconnect mid-write truncates the last seconds of the file.
+    await finishRecording(reason)
     console.log(`🚪 Destroying room session (${reason}) — disconnecting + discarding Room instance`)
     try {
       const timeout = new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), 10_000))

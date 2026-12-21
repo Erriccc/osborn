@@ -38,6 +38,7 @@ RUN apt-get update -qq && \
     python-is-python3 \
     ca-certificates \
     curl \
+    ffmpeg \
     git && \
     rm -rf /var/lib/apt/lists/*
 
