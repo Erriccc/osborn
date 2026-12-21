@@ -129,7 +129,7 @@ import { closeSessionBounded, settleWithin } from './lib/settle-within.js'
 import { markTranscript, markReplay, markUserState, markSay, markAudio } from './turn-timing.js'
 import { rambleDelayMs, speechTimeline, speechTimelineHold } from './speech-timeline.js'
 import { attention, parseAttention, ATTENTION_TTL_MS } from './attention.js'
-import { startSession, finishRecording, noteRecordingSession } from './session-recorder.js'
+import { startSession, finishRecording } from './session-recorder.js'
 
 // ============================================================
 // PIPELINE MODE: STT (Deepgram) → Claude Agent SDK → TTS
@@ -5971,8 +5971,6 @@ async function main() {
 
     // For new sessions, create workspace when SDK assigns real session ID
     directLLM.events.once('session_id', ({ sessionId }: { sessionId: string }) => {
-      // Names this take <sessionId>.ogg, which is what lens-audio.ts looks up.
-      noteRecordingSession(sessionId)
       const workspace = ensureSessionWorkspace(workingDir, sessionId)
       console.log(`📁 Session workspace created: ${workspace}`)
       invalidateSessionListCache()  // new session now on disk — bust stale cache
@@ -7547,7 +7545,7 @@ async function main() {
             // Re-wire event listeners on the new session
             wireSessionEvents(newSession, newAgent)
 
-            await startSession(newSession, { agent: newAgent, room: activeRoom! }, activeRoomName ?? 'room')
+            await startSession(newSession, { agent: newAgent, room: activeRoom! }, () => currentLLM?.sessionId ?? null)
             currentDuck = installDuck(newSession)
 
             // Sync state
@@ -7591,7 +7589,7 @@ async function main() {
     console.log('🎬 Starting voice session...')
 
     try {
-      await startSession(session, { agent, room: activeRoom! }, activeRoomName ?? 'room')
+      await startSession(session, { agent, room: activeRoom! }, () => currentLLM?.sessionId ?? null)
       currentDuck = installDuck(session)
       console.log('✅ Voice session started!')
       console.log('🎤 Ready - speak to begin!\n')
@@ -9542,9 +9540,9 @@ async function main() {
     cancelFastLeaveTimer()
     intentionalLeave = true  // suppress the Disconnected handler's auto-rejoin
     // Close the encoder before the socket: RecorderIO reads the session's audio io, and a
-    // disconnect mid-write truncates the last seconds of the file. Bounded like the
-    // disconnect below it — a stuck ffmpeg must not hold up the billing backstop.
-    if (!(await settleWithin(finishRecording(reason), 5000))) console.warn('⚠️ recording close timed out — continuing')
+    // disconnect mid-write truncates the last seconds of the file. finishRecording bounds
+    // its own wait on ffmpeg, so this cannot hold up the billing backstop.
+    await finishRecording(reason)
     console.log(`🚪 Destroying room session (${reason}) — disconnecting + discarding Room instance`)
     try {
       const timeout = new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), 10_000))

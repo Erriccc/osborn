@@ -16,7 +16,8 @@
  * The job is marked `fakeJob`, the SDK's own flag for a locally-synthesized job, which
  * makes the room-bound calls and the LiveKit Cloud upload no-ops — the audio stays on
  * the volume, so retention is ours and nothing lands in a LiveKit project whose
- * observability setting we don't control.
+ * observability setting we don't control. The price of entering a framework path whose
+ * lifecycle never runs is that we own its housekeeping: see the event drain below.
  *
  * ffmpeg comes from @livekit/av, a direct dependency of @livekit/agents that ships a
  * per-platform binary; the SDK points fluent-ffmpeg at it and falls back to PATH.
@@ -39,25 +40,29 @@ import {
 import { envFlagOn, envWholeNumber } from './env-keys.js'
 import { settleWithin } from './lib/settle-within.js'
 
-/** The directory lens-audio.ts reads (lens-audio.ts:78). One name for one place. */
-const RECORD_DIR = process.env.OSBORN_RECORDINGS_DIR || '/workspace/recordings'
+/** The one directory lens-audio.ts reads (lens-audio.ts:78). No fallback: it looks only
+ *  here or under a project dir, so a default of our own would write where nothing reads. */
+const RECORD_DIR = process.env.OSBORN_RECORDINGS_DIR || ''
 /** Recordings share the volume with the checkouts, which has already run to 80% full
  *  (#429), so the directory is capped and pruned oldest-first after every session. */
 const CAP_BYTES = (envWholeNumber(process.env.OSBORN_RECORD_CAP_MB) || 512) * 1024 * 1024
-/** Closing the encoder means waiting on an ffmpeg child; every call is bounded. */
+/** Closing the encoder means waiting on an ffmpeg child, so the wait is bounded. */
 const CLOSE_MS = 5000
+/** How often the recorded-event array is emptied while a take runs. */
+const DRAIN_MS = 30_000
 
-export const audioRecordingOn = (): boolean => envFlagOn(process.env.OSBORN_RECORD_AUDIO)
+const recordingOn = (): boolean => envFlagOn(process.env.OSBORN_RECORD_AUDIO)
 
-type Active = { takeDir: string; file: string; room: string; session: AgentSession; startedAt: number }
-let active: Active | null = null
-let takeSessionId: string | null = null
-
-/** Name the finished file after the Claude session, which the SDK only assigns once the
- *  session is under way — called from index.ts's `session_id` handler. */
-export function noteRecordingSession(sessionId: string): void {
-  takeSessionId = sessionId
+type Active = {
+  takeDir: string
+  file: string
+  room: string
+  session: AgentSession
+  startedAt: number
+  sessionId: () => string | null
+  drain: ReturnType<typeof setInterval>
 }
+let active: Active | null = null
 
 const contexts = new WeakMap<Room, JobContext>()
 
@@ -106,31 +111,43 @@ const localJobContext = (room: Room, roomName: string, dir: string): JobContext 
   return ctx
 }
 
+/** AgentSession.emit() appends EVERY event to _recordedEvents while recording is on
+ *  (agent_session.js:350-353), and the only drain is the job lifecycle (job.js:370), which
+ *  a locally-synthesized job never reaches. Unbounded growth on a process that already
+ *  hard-recycles on heap, so the take empties it as it goes — nothing reads the array,
+ *  because the session report it feeds is never built. */
+const drainEvents = (session: AgentSession): void => {
+  const s = session as unknown as { _recordedEvents?: unknown[] }
+  if (s._recordedEvents?.length) s._recordedEvents = []
+}
+
 /**
  * Start a voice session, recording it when recording is on.
  *
  * Always calls `session.start` exactly once. Anything that goes wrong setting the
  * recording up falls back to the plain start — a recorder must never cost the user
- * their session.
+ * their session. `sessionId` is read at the END of the take, not here: the SDK assigns
+ * it after the session is under way, and on a resume it is known up front but never
+ * re-announced.
  */
 export async function startSession(
   session: AgentSession,
   opts: { agent: Agent; room: Room },
-  roomName: string,
+  sessionId: () => string | null,
 ): Promise<void> {
   // Any take still open belongs to the session being replaced. Closed here rather than at
   // the call sites, three of which close a session through closeSessionBounded and never
-  // reach destroyRoomSession. Bounded: a wedged encoder must not hold up a restart.
-  if (active && !(await settleWithin(finishRecording('session-replaced'), CLOSE_MS))) {
-    console.warn('⚠️ previous recording did not close in time — continuing')
-  }
-  if (!audioRecordingOn()) {
+  // reach destroyRoomSession.
+  await finishRecording('session-replaced')
+  if (!recordingOn()) {
     await session.start(opts)
     return
   }
+  const roomName = opts.room.name || 'room'
   let ctx: JobContext | null = null
   let takeDir = ''
   try {
+    if (!RECORD_DIR) throw new Error('OSBORN_RECORD_AUDIO=on but OSBORN_RECORDINGS_DIR is unset')
     // RecorderIO writes a fixed `audio.ogg` into the session directory, so each take gets
     // its own; it is renamed into the flat <sessionId>.ogg shape when the take closes.
     takeDir = path.join(RECORD_DIR, `.take-${new Date().toISOString().replace(/[:.]/g, '-')}`)
@@ -148,31 +165,37 @@ export async function startSession(
   // Cloud. Audio alone keeps the recorder local.
   const record = { audio: true, transcript: false, traces: false, logs: false }
   await runWithJobContextAsync(ctx, () => session.start({ ...opts, record }))
-  active = { takeDir, file: path.join(takeDir, 'audio.ogg'), room: roomName, session, startedAt: Date.now() }
-  takeSessionId = null
+  const drain = setInterval(() => drainEvents(session), DRAIN_MS)
+  drain.unref()
+  active = { takeDir, file: path.join(takeDir, 'audio.ogg'), room: roomName, session, startedAt: Date.now(), sessionId, drain }
 }
 
 /**
  * Close the encoder and publish the take under the name lens-audio looks for. Safe to
- * call on any teardown path, and a no-op when nothing is recording.
+ * call on any teardown path, and a no-op when nothing is recording. Never throws and
+ * never waits on the encoder longer than CLOSE_MS, because every caller is either a
+ * teardown path that is itself time-boxed or an exit path that must not be stranded.
  */
 export async function finishRecording(reason: string): Promise<void> {
   const rec = active
   if (!rec) return
   active = null
-  const sessionId = takeSessionId
-  takeSessionId = null
+  clearInterval(rec.drain)
   try {
     // The SDK closes _recorderIO when the session closes, but destroyRoomSession drops the
     // socket without closing the session — flushing here is what puts the last seconds of
     // audio in the file rather than in a dead pipe.
     const io = (rec.session as unknown as { _recorderIO?: { recording: boolean; close(): Promise<void> } })._recorderIO
-    if (io?.recording) await io.close()
+    if (io?.recording && !(await settleWithin(io.close(), CLOSE_MS))) {
+      console.warn('⚠️ recording close timed out — keeping what ffmpeg wrote')
+    }
+    drainEvents(rec.session)
     const size = await stat(rec.file).then((s) => s.size).catch(() => 0)
     if (size > 0) {
       // lens-audio.ts:71-81 wants <id>.<ext> plus an optional <id>.json holding startedAt.
-      // Without a session id the take is still kept, just not alignable to a transcript.
-      const base = sessionId || `${rec.room}-${new Date(rec.startedAt).toISOString().replace(/[:.]/g, '-')}`
+      // Read now, not at start: ClaudeLLM announces session_id only when it had none, so a
+      // resumed or auto-recovered session would otherwise land under an unfindable name.
+      const base = rec.sessionId() || `${rec.room}-${new Date(rec.startedAt).toISOString().replace(/[:.]/g, '-')}`
       await rename(rec.file, path.join(RECORD_DIR, `${base}.ogg`))
       await writeFile(
         path.join(RECORD_DIR, `${base}.json`),
@@ -190,8 +213,8 @@ export async function finishRecording(reason: string): Promise<void> {
       )
       console.log(`🎙️ recording saved (${reason}): ${base}.ogg — ${(size / 1024 / 1024).toFixed(1)} MB`)
     }
-    // Always, including the nothing-was-written case: an abandoned take directory is
-    // invisible to prune and would sit on the volume forever.
+    // Always, including the nothing-was-written and timed-out cases: an abandoned take
+    // directory is bytes on the volume that the cap below can never account for.
     await rm(rec.takeDir, { recursive: true, force: true })
   } catch (err) {
     console.error('⚠️ failed to close the recording:', err)
@@ -201,28 +224,31 @@ export async function finishRecording(reason: string): Promise<void> {
   void prune()
 }
 
-/** Newest first. */
-async function listRecordings(): Promise<{ base: string; bytes: number; modified: number }[]> {
-  const out: { base: string; bytes: number; modified: number }[] = []
-  for (const name of await readdir(RECORD_DIR).catch(() => [] as string[])) {
-    if (!name.endsWith('.ogg')) continue
-    const s = await stat(path.join(RECORD_DIR, name)).catch(() => null)
-    if (s) out.push({ base: name.slice(0, -4), bytes: s.size, modified: s.mtimeMs })
-  }
-  return out.sort((a, b) => b.modified - a.modified)
-}
-
-/** Delete oldest recordings, and their sidecars, until the directory fits under the cap. */
+/** Keep the directory under the cap, oldest first, and sweep take dirs a crashed start
+ *  left behind (their bytes are invisible to the cap while they sit there). */
 async function prune(): Promise<void> {
+  if (!RECORD_DIR) return
   try {
-    const entries = await listRecordings()
-    let total = entries.reduce((n, e) => n + e.bytes, 0)
-    for (const e of [...entries].reverse()) {
+    const takes: { base: string; bytes: number; modified: number }[] = []
+    for (const name of await readdir(RECORD_DIR).catch(() => [] as string[])) {
+      if (name.startsWith('.take-')) {
+        // Never the take that is recording right now: prune runs detached, so a session
+        // can have started since it was scheduled.
+        const dir = path.join(RECORD_DIR, name)
+        if (dir !== active?.takeDir) await rm(dir, { recursive: true, force: true })
+        continue
+      }
+      if (!name.endsWith('.ogg')) continue
+      const s = await stat(path.join(RECORD_DIR, name)).catch(() => null)
+      if (s) takes.push({ base: name.slice(0, -4), bytes: s.size, modified: s.mtimeMs })
+    }
+    let total = takes.reduce((n, t) => n + t.bytes, 0)
+    for (const t of takes.sort((a, b) => a.modified - b.modified)) {
       if (total <= CAP_BYTES) break
-      await rm(path.join(RECORD_DIR, `${e.base}.ogg`), { force: true })
-      await rm(path.join(RECORD_DIR, `${e.base}.json`), { force: true })
-      total -= e.bytes
-      console.log(`🧹 pruned recording ${e.base} (over the ${CAP_BYTES / 1024 / 1024} MB cap)`)
+      await rm(path.join(RECORD_DIR, `${t.base}.ogg`), { force: true })
+      await rm(path.join(RECORD_DIR, `${t.base}.json`), { force: true })
+      total -= t.bytes
+      console.log(`🧹 pruned recording ${t.base} (over the ${CAP_BYTES / 1024 / 1024} MB cap)`)
     }
   } catch (err) {
     console.error('⚠️ recording prune failed:', err)
