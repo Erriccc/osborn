@@ -17,6 +17,7 @@ import { randomBytes } from 'node:crypto'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { hasContentModelKey } from './content-llm.js'
 import { LOCK_FILE, LOCK_TTL_MS, LOG_FILE, acquireLock, claudeDir, findTranscriptBySessionId, libraryHomeDir, readLastSession, readSweepStatus, releaseLock, resolveProjectDir, slugDir, sweepCoolingDown, writeLiveSessions, writeSweepStatus, type SweepError } from './lens-paths.js'
+import { finishRecording } from '../session-recorder.js'
 
 export interface LensLaunchPayload {
   sessionId: string
@@ -382,6 +383,9 @@ export function launchLoopsFlush(target: LoopsFlushTarget, reason: string, timeo
 export async function flushLastSessionThenExit(reason: string, code: number, delayMs: number, boxMs?: number): Promise<void> {
   return exitAfterFlush({
     flush: async () => {
+      // The encoder holds the tail of the current take; without this a machine that stops
+      // (idle-exit, Fly stop, memory recycle) keeps only what ffmpeg happened to have flushed.
+      await finishRecording(reason)
       const last = readLastSession()
       if (last) await launchLoopsFlush({ sessionId: last.id, cwd: last.cwd }, reason)
     },

@@ -36,7 +36,7 @@ const execFileAsync = promisify(execFile)
 const RECORD_DIR = process.env.OSBORN_RECORD_DIR || '/workspace/recordings'
 /** The recordings share the volume with the checkouts, which has already run to 80%
  *  full (#429), so the directory is capped and pruned oldest-first after every session. */
-const CAP_BYTES = Math.max(1, Number(process.env.OSBORN_RECORD_CAP_MB) || 2048) * 1024 * 1024
+const CAP_BYTES = Math.max(1, Number(process.env.OSBORN_RECORD_CAP_MB) || 512) * 1024 * 1024
 
 export const audioRecordingOn = (): boolean =>
   (process.env.OSBORN_RECORD_AUDIO || '').trim().toLowerCase() === 'on'
@@ -61,11 +61,22 @@ const haveFfmpeg = async (): Promise<boolean> => {
 type Active = { dir: string; file: string; room: string; session: AgentSession; startedAt: number }
 let active: Active | null = null
 
-/** The file the current session is being written to, or null when not recording. */
-export const activeRecording = (): string | null => active?.file ?? null
-
 /** A JobContext for a session we own and connected ourselves. */
+const contexts = new WeakMap<Room, JobContext>()
+
 const localJobContext = (room: Room, roomName: string, dir: string): JobContext => {
+  // One context per Room. The constructor subscribes to ParticipantConnected/Disconnected and
+  // nothing unsubscribes, and auto-recovery starts a new session on the SAME Room — a context
+  // per start would stack listeners until node warns. Reused instead, with the two fields a
+  // fresh session needs reset below.
+  const existing = contexts.get(room)
+  if (existing) {
+    existing._sessionDirectory = dir
+    // agent_session.ts throws when a second session starts under a context that already has a
+    // primary and `record` is given explicitly; the previous session is over, so clear it.
+    existing._primaryAgentSession = undefined
+    return existing
+  }
   // JobContext builds a pino child in its constructor, so the SDK logger has to exist
   // first — index.ts:24 calls initializeLogger() at module load, well before any session.
   const id = path.basename(dir)
@@ -95,6 +106,7 @@ const localJobContext = (room: Room, roomName: string, dir: string): JobContext 
     noInference as unknown as ConstructorParameters<typeof JobContext>[5],
   )
   ctx._sessionDirectory = dir
+  contexts.set(room, ctx)
   return ctx
 }
 
@@ -110,6 +122,10 @@ export async function startSession(
   opts: { agent: Agent; room: Room },
   roomName: string,
 ): Promise<void> {
+  // Any take still open belongs to the session being replaced — close it here rather than at
+  // the call sites, three of which close a session through closeSessionBounded and never reach
+  // destroyRoomSession.
+  await finishRecording('session-replaced')
   if (!audioRecordingOn() || !(await haveFfmpeg())) {
     await session.start(opts)
     return
@@ -164,13 +180,15 @@ export async function finishRecording(reason: string): Promise<void> {
   } catch (err) {
     console.error('⚠️ failed to close the recording:', err)
   }
-  await prune()
+  // Detached: this runs on the teardown path, ahead of a disconnect that is deliberately
+  // time-boxed, and an rm of a full directory is not something to make a hang-up wait for.
+  void prune().catch((err) => console.error('⚠️ recording prune failed:', err))
 }
 
-export type RecordingEntry = { name: string; bytes: number; modified: string }
+type RecordingEntry = { name: string; bytes: number; modified: string }
 
-/** Newest first. The names are what /recordings/<name>/audio.ogg serves. */
-export async function listRecordings(): Promise<RecordingEntry[]> {
+/** Newest first. */
+async function listRecordings(): Promise<RecordingEntry[]> {
   const out: RecordingEntry[] = []
   for (const name of await readdir(RECORD_DIR).catch(() => [] as string[])) {
     const file = path.join(RECORD_DIR, name, 'audio.ogg')
@@ -178,13 +196,6 @@ export async function listRecordings(): Promise<RecordingEntry[]> {
     if (s) out.push({ name, bytes: s.size, modified: s.mtime.toISOString() })
   }
   return out.sort((a, b) => b.modified.localeCompare(a.modified))
-}
-
-/** Resolve a recording name to its file, refusing anything that escapes the directory. */
-export function recordingPath(name: string): string | null {
-  const dir = path.resolve(RECORD_DIR, name)
-  if (dir !== path.join(path.resolve(RECORD_DIR), path.basename(name))) return null
-  return path.join(dir, 'audio.ogg')
 }
 
 /** Delete oldest recordings until the directory fits under the cap. */
