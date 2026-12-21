@@ -1,0 +1,1865 @@
+{
+  "date": "2026-12-21",
+  "windows": {
+    "24h": 1,
+    "30d": 30,
+    "90d": 90
+  },
+  "repos": [
+    {
+      "repo": "huggingface/speech-to-speech",
+      "tags": [
+        "serves-same-audience",
+        "build-on"
+      ],
+      "issue": 606,
+      "url": "https://github.com/huggingface/speech-to-speech",
+      "counts": {
+        "24h": {
+          "commits": 0,
+          "prsOpened": 1,
+          "prsMerged": 0,
+          "releases": 0,
+          "issuesOpened": 1
+        },
+        "30d": {
+          "commits": 100,
+          "prsOpened": 98,
+          "prsMerged": 50,
+          "releases": 0,
+          "issuesOpened": 23
+        },
+        "90d": {
+          "commits": 100,
+          "prsOpened": 98,
+          "prsMerged": 50,
+          "releases": 1,
+          "issuesOpened": 23
+        }
+      },
+      "contributors": [
+        {
+          "login": "andimarafioti",
+          "url": "https://github.com/andimarafioti",
+          "counts": {
+            "24h": {
+              "commits": 0,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "30d": {
+              "commits": 88,
+              "prsOpened": 28,
+              "prsMerged": 25
+            },
+            "90d": {
+              "commits": 88,
+              "prsOpened": 28,
+              "prsMerged": 25
+            }
+          }
+        },
+        {
+          "login": "divya0795",
+          "url": "https://github.com/divya0795",
+          "counts": {
+            "24h": {
+              "commits": 0,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "30d": {
+              "commits": 2,
+              "prsOpened": 4,
+              "prsMerged": 2
+            },
+            "90d": {
+              "commits": 2,
+              "prsOpened": 4,
+              "prsMerged": 2
+            }
+          }
+        },
+        {
+          "login": "dsnegiii",
+          "url": "https://github.com/dsnegiii",
+          "counts": {
+            "24h": {
+              "commits": 0,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "30d": {
+              "commits": 2,
+              "prsOpened": 1,
+              "prsMerged": 1
+            },
+            "90d": {
+              "commits": 2,
+              "prsOpened": 1,
+              "prsMerged": 1
+            }
+          }
+        }
+      ],
+      "mover": "up",
+      "capped": true
+    },
+    {
+      "repo": "TEN-framework/ten-framework",
+      "tags": [
+        "serves-same-audience",
+        "direct-similar"
+      ],
+      "issue": 606,
+      "url": "https://github.com/TEN-framework/ten-framework",
+      "counts": {
+        "24h": {
+          "commits": 0,
+          "prsOpened": 0,
+          "prsMerged": 0,
+          "releases": 0,
+          "issuesOpened": 0
+        },
+        "30d": {
+          "commits": 23,
+          "prsOpened": 44,
+          "prsMerged": 22,
+          "releases": 2,
+          "issuesOpened": 1
+        },
+        "90d": {
+          "commits": 62,
+          "prsOpened": 100,
+          "prsMerged": 47,
+          "releases": 5,
+          "issuesOpened": 4
+        }
+      },
+      "contributors": [
+        {
+          "login": "YiminW",
+          "url": "https://github.com/YiminW",
+          "counts": {
+            "24h": {
+              "commits": 0,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "30d": {
+              "commits": 2,
+              "prsOpened": 4,
+              "prsMerged": 2
+            },
+            "90d": {
+              "commits": 18,
+              "prsOpened": 19,
+              "prsMerged": 14
+            }
+          }
+        },
+        {
+          "login": "diyuyi-agora",
+          "url": "https://github.com/diyuyi-agora",
+          "counts": {
+            "24h": {
+              "commits": 0,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "30d": {
+              "commits": 10,
+              "prsOpened": 10,
+              "prsMerged": 10
+            },
+            "90d": {
+              "commits": 15,
+              "prsOpened": 18,
+              "prsMerged": 12
+            }
+          }
+        },
+        {
+          "login": "halajohn",
+          "url": "https://github.com/halajohn",
+          "counts": {
+            "24h": {
+              "commits": 0,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "30d": {
+              "commits": 2,
+              "prsOpened": 2,
+              "prsMerged": 2
+            },
+            "90d": {
+              "commits": 5,
+              "prsOpened": 4,
+              "prsMerged": 4
+            }
+          }
+        }
+      ],
+      "mover": null,
+      "capped": true
+    },
+    {
+      "repo": "GetStream/Agents",
+      "tags": [
+        "serves-same-audience",
+        "direct-similar"
+      ],
+      "issue": 606,
+      "url": "https://github.com/GetStream/Agents",
+      "counts": {
+        "24h": {
+          "commits": 8,
+          "prsOpened": 8,
+          "prsMerged": 8,
+          "releases": 0,
+          "issuesOpened": 0
+        },
+        "30d": {
+          "commits": 100,
+          "prsOpened": 100,
+          "prsMerged": 91,
+          "releases": 11,
+          "issuesOpened": 0
+        },
+        "90d": {
+          "commits": 100,
+          "prsOpened": 100,
+          "prsMerged": 91,
+          "releases": 13,
+          "issuesOpened": 0
+        }
+      },
+      "contributors": [
+        {
+          "login": "kanat",
+          "url": "https://github.com/kanat",
+          "counts": {
+            "24h": {
+              "commits": 8,
+              "prsOpened": 8,
+              "prsMerged": 8
+            },
+            "30d": {
+              "commits": 61,
+              "prsOpened": 66,
+              "prsMerged": 66
+            },
+            "90d": {
+              "commits": 61,
+              "prsOpened": 66,
+              "prsMerged": 66
+            }
+          }
+        },
+        {
+          "login": "dangusev",
+          "url": "https://github.com/dangusev",
+          "counts": {
+            "24h": {
+              "commits": 0,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "30d": {
+              "commits": 10,
+              "prsOpened": 8,
+              "prsMerged": 8
+            },
+            "90d": {
+              "commits": 10,
+              "prsOpened": 8,
+              "prsMerged": 8
+            }
+          }
+        },
+        {
+          "login": "adityaalifn",
+          "url": "https://github.com/adityaalifn",
+          "counts": {
+            "24h": {
+              "commits": 0,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "30d": {
+              "commits": 8,
+              "prsOpened": 8,
+              "prsMerged": 7
+            },
+            "90d": {
+              "commits": 8,
+              "prsOpened": 8,
+              "prsMerged": 7
+            }
+          }
+        }
+      ],
+      "mover": "up",
+      "capped": true
+    },
+    {
+      "repo": "QwenAudio/qwen-audio-agent",
+      "tags": [
+        "serves-same-audience"
+      ],
+      "issue": 720,
+      "url": "https://github.com/QwenAudio/qwen-audio-agent",
+      "counts": {
+        "24h": {
+          "commits": 0,
+          "prsOpened": 0,
+          "prsMerged": 0,
+          "releases": 0,
+          "issuesOpened": 0
+        },
+        "30d": {
+          "commits": 25,
+          "prsOpened": 25,
+          "prsMerged": 25,
+          "releases": 1,
+          "issuesOpened": 4
+        },
+        "90d": {
+          "commits": 100,
+          "prsOpened": 98,
+          "prsMerged": 90,
+          "releases": 4,
+          "issuesOpened": 17
+        }
+      },
+      "contributors": [
+        {
+          "login": "x-lixu",
+          "url": "https://github.com/x-lixu",
+          "counts": {
+            "24h": {
+              "commits": 0,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "30d": {
+              "commits": 7,
+              "prsOpened": 8,
+              "prsMerged": 7
+            },
+            "90d": {
+              "commits": 26,
+              "prsOpened": 26,
+              "prsMerged": 25
+            }
+          }
+        },
+        {
+          "login": "xicheng-liang",
+          "url": "https://github.com/xicheng-liang",
+          "counts": {
+            "24h": {
+              "commits": 0,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "30d": {
+              "commits": 2,
+              "prsOpened": 0,
+              "prsMerged": 2
+            },
+            "90d": {
+              "commits": 8,
+              "prsOpened": 8,
+              "prsMerged": 8
+            }
+          }
+        },
+        {
+          "login": "yimi528",
+          "url": "https://github.com/yimi528",
+          "counts": {
+            "24h": {
+              "commits": 0,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "30d": {
+              "commits": 0,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "90d": {
+              "commits": 8,
+              "prsOpened": 8,
+              "prsMerged": 8
+            }
+          }
+        }
+      ],
+      "mover": null,
+      "capped": true
+    },
+    {
+      "repo": "xzf-thu/VoiceMem",
+      "tags": [
+        "serves-same-audience"
+      ],
+      "issue": 606,
+      "url": "https://github.com/xzf-thu/VoiceMem",
+      "counts": {
+        "24h": {
+          "commits": 0,
+          "prsOpened": 0,
+          "prsMerged": 0,
+          "releases": 0,
+          "issuesOpened": 0
+        },
+        "30d": {
+          "commits": 0,
+          "prsOpened": 0,
+          "prsMerged": 0,
+          "releases": 0,
+          "issuesOpened": 1
+        },
+        "90d": {
+          "commits": 0,
+          "prsOpened": 0,
+          "prsMerged": 0,
+          "releases": 0,
+          "issuesOpened": 2
+        }
+      },
+      "contributors": [],
+      "mover": null,
+      "capped": false
+    },
+    {
+      "repo": "Lynpoint/CyberVerse",
+      "tags": [
+        "serves-same-audience"
+      ],
+      "issue": 603,
+      "url": "https://github.com/Lynpoint/CyberVerse",
+      "counts": {
+        "24h": {
+          "commits": 0,
+          "prsOpened": 0,
+          "prsMerged": 0,
+          "releases": 0,
+          "issuesOpened": 1
+        },
+        "30d": {
+          "commits": 23,
+          "prsOpened": 8,
+          "prsMerged": 9,
+          "releases": 0,
+          "issuesOpened": 5
+        },
+        "90d": {
+          "commits": 49,
+          "prsOpened": 22,
+          "prsMerged": 20,
+          "releases": 0,
+          "issuesOpened": 6
+        }
+      },
+      "contributors": [
+        {
+          "login": "dsd2077",
+          "url": "https://github.com/dsd2077",
+          "counts": {
+            "24h": {
+              "commits": 0,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "30d": {
+              "commits": 13,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "90d": {
+              "commits": 26,
+              "prsOpened": 0,
+              "prsMerged": 0
+            }
+          }
+        },
+        {
+          "login": "CJstate",
+          "url": "https://github.com/CJstate",
+          "counts": {
+            "24h": {
+              "commits": 0,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "30d": {
+              "commits": 0,
+              "prsOpened": 0,
+              "prsMerged": 2
+            },
+            "90d": {
+              "commits": 7,
+              "prsOpened": 7,
+              "prsMerged": 7
+            }
+          }
+        },
+        {
+          "login": "Thibaultjaigu",
+          "url": "https://github.com/Thibaultjaigu",
+          "counts": {
+            "24h": {
+              "commits": 0,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "30d": {
+              "commits": 3,
+              "prsOpened": 1,
+              "prsMerged": 1
+            },
+            "90d": {
+              "commits": 3,
+              "prsOpened": 1,
+              "prsMerged": 1
+            }
+          }
+        }
+      ],
+      "mover": null,
+      "capped": false
+    },
+    {
+      "repo": "PatterAI/Patter",
+      "tags": [
+        "serves-same-audience",
+        "direct-similar"
+      ],
+      "issue": 606,
+      "url": "https://github.com/PatterAI/Patter",
+      "counts": {
+        "24h": {
+          "commits": 0,
+          "prsOpened": 0,
+          "prsMerged": 0,
+          "releases": 0,
+          "issuesOpened": 0
+        },
+        "30d": {
+          "commits": 0,
+          "prsOpened": 2,
+          "prsMerged": 0,
+          "releases": 0,
+          "issuesOpened": 2
+        },
+        "90d": {
+          "commits": 0,
+          "prsOpened": 4,
+          "prsMerged": 0,
+          "releases": 0,
+          "issuesOpened": 3
+        }
+      },
+      "contributors": [],
+      "mover": null,
+      "capped": false
+    },
+    {
+      "repo": "klarluft/pitupitu",
+      "tags": [
+        "direct-similar"
+      ],
+      "issue": 606,
+      "url": "https://github.com/klarluft/pitupitu",
+      "counts": {
+        "24h": {
+          "commits": 0,
+          "prsOpened": 0,
+          "prsMerged": 0,
+          "releases": 0,
+          "issuesOpened": 0
+        },
+        "30d": {
+          "commits": 22,
+          "prsOpened": 8,
+          "prsMerged": 8,
+          "releases": 3,
+          "issuesOpened": 0
+        },
+        "90d": {
+          "commits": 100,
+          "prsOpened": 80,
+          "prsMerged": 78,
+          "releases": 27,
+          "issuesOpened": 0
+        }
+      },
+      "contributors": [
+        {
+          "login": "michal-wrzosek",
+          "url": "https://github.com/michal-wrzosek",
+          "counts": {
+            "24h": {
+              "commits": 0,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "30d": {
+              "commits": 22,
+              "prsOpened": 8,
+              "prsMerged": 8
+            },
+            "90d": {
+              "commits": 97,
+              "prsOpened": 80,
+              "prsMerged": 78
+            }
+          }
+        },
+        {
+          "login": "dependabot[bot]",
+          "url": "https://github.com/dependabot[bot]",
+          "counts": {
+            "24h": {
+              "commits": 0,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "30d": {
+              "commits": 0,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "90d": {
+              "commits": 3,
+              "prsOpened": 0,
+              "prsMerged": 0
+            }
+          }
+        }
+      ],
+      "mover": null,
+      "capped": true
+    },
+    {
+      "repo": "jaredrhod/backtalk",
+      "tags": [
+        "direct-similar",
+        "serves-same-audience"
+      ],
+      "issue": 581,
+      "url": "https://github.com/jaredrhod/backtalk",
+      "counts": {
+        "24h": {
+          "commits": 0,
+          "prsOpened": 0,
+          "prsMerged": 0,
+          "releases": 0,
+          "issuesOpened": 0
+        },
+        "30d": {
+          "commits": 0,
+          "prsOpened": 3,
+          "prsMerged": 0,
+          "releases": 0,
+          "issuesOpened": 1
+        },
+        "90d": {
+          "commits": 0,
+          "prsOpened": 7,
+          "prsMerged": 0,
+          "releases": 0,
+          "issuesOpened": 8
+        }
+      },
+      "contributors": [],
+      "mover": null,
+      "capped": false
+    },
+    {
+      "repo": "AgoraIO/skills",
+      "tags": [
+        "build-on"
+      ],
+      "issue": 606,
+      "url": "https://github.com/AgoraIO/skills",
+      "counts": {
+        "24h": {
+          "commits": 0,
+          "prsOpened": 0,
+          "prsMerged": 0,
+          "releases": 0,
+          "issuesOpened": 0
+        },
+        "30d": {
+          "commits": 39,
+          "prsOpened": 7,
+          "prsMerged": 11,
+          "releases": 1,
+          "issuesOpened": 0
+        },
+        "90d": {
+          "commits": 48,
+          "prsOpened": 12,
+          "prsMerged": 11,
+          "releases": 1,
+          "issuesOpened": 0
+        }
+      },
+      "contributors": [
+        {
+          "login": "digitallysavvy",
+          "url": "https://github.com/digitallysavvy",
+          "counts": {
+            "24h": {
+              "commits": 0,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "30d": {
+              "commits": 28,
+              "prsOpened": 4,
+              "prsMerged": 5
+            },
+            "90d": {
+              "commits": 35,
+              "prsOpened": 7,
+              "prsMerged": 5
+            }
+          }
+        },
+        {
+          "login": "littleDogWang",
+          "url": "https://github.com/littleDogWang",
+          "counts": {
+            "24h": {
+              "commits": 0,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "30d": {
+              "commits": 11,
+              "prsOpened": 3,
+              "prsMerged": 3
+            },
+            "90d": {
+              "commits": 11,
+              "prsOpened": 3,
+              "prsMerged": 3
+            }
+          }
+        },
+        {
+          "login": "jwcastillo",
+          "url": "https://github.com/jwcastillo",
+          "counts": {
+            "24h": {
+              "commits": 0,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "30d": {
+              "commits": 0,
+              "prsOpened": 0,
+              "prsMerged": 1
+            },
+            "90d": {
+              "commits": 1,
+              "prsOpened": 1,
+              "prsMerged": 1
+            }
+          }
+        }
+      ],
+      "mover": "up",
+      "capped": false
+    },
+    {
+      "repo": "livekit/agent-skills",
+      "tags": [
+        "depends-on",
+        "build-on"
+      ],
+      "issue": 606,
+      "url": "https://github.com/livekit/agent-skills",
+      "counts": {
+        "24h": {
+          "commits": 0,
+          "prsOpened": 0,
+          "prsMerged": 0,
+          "releases": 0,
+          "issuesOpened": 0
+        },
+        "30d": {
+          "commits": 7,
+          "prsOpened": 9,
+          "prsMerged": 8,
+          "releases": 0,
+          "issuesOpened": 1
+        },
+        "90d": {
+          "commits": 20,
+          "prsOpened": 30,
+          "prsMerged": 23,
+          "releases": 0,
+          "issuesOpened": 1
+        }
+      },
+      "contributors": [
+        {
+          "login": "bcherry",
+          "url": "https://github.com/bcherry",
+          "counts": {
+            "24h": {
+              "commits": 0,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "30d": {
+              "commits": 0,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "90d": {
+              "commits": 5,
+              "prsOpened": 5,
+              "prsMerged": 5
+            }
+          }
+        },
+        {
+          "login": "JackNDwyer",
+          "url": "https://github.com/JackNDwyer",
+          "counts": {
+            "24h": {
+              "commits": 0,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "30d": {
+              "commits": 0,
+              "prsOpened": 1,
+              "prsMerged": 0
+            },
+            "90d": {
+              "commits": 4,
+              "prsOpened": 8,
+              "prsMerged": 6
+            }
+          }
+        },
+        {
+          "login": "ShayneP",
+          "url": "https://github.com/ShayneP",
+          "counts": {
+            "24h": {
+              "commits": 0,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "30d": {
+              "commits": 1,
+              "prsOpened": 2,
+              "prsMerged": 2
+            },
+            "90d": {
+              "commits": 3,
+              "prsOpened": 4,
+              "prsMerged": 4
+            }
+          }
+        }
+      ],
+      "mover": null,
+      "capped": false
+    },
+    {
+      "repo": "Zackriya-Solutions/meetily",
+      "tags": [
+        "serves-same-audience"
+      ],
+      "issue": 606,
+      "url": "https://github.com/Zackriya-Solutions/meetily",
+      "counts": {
+        "24h": {
+          "commits": 0,
+          "prsOpened": 0,
+          "prsMerged": 0,
+          "releases": 0,
+          "issuesOpened": 0
+        },
+        "30d": {
+          "commits": 2,
+          "prsOpened": 42,
+          "prsMerged": 1,
+          "releases": 1,
+          "issuesOpened": 22
+        },
+        "90d": {
+          "commits": 72,
+          "prsOpened": 100,
+          "prsMerged": 11,
+          "releases": 2,
+          "issuesOpened": 36
+        }
+      },
+      "contributors": [
+        {
+          "login": "safvanatzack",
+          "url": "https://github.com/safvanatzack",
+          "counts": {
+            "24h": {
+              "commits": 0,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "30d": {
+              "commits": 1,
+              "prsOpened": 2,
+              "prsMerged": 1
+            },
+            "90d": {
+              "commits": 52,
+              "prsOpened": 10,
+              "prsMerged": 8
+            }
+          }
+        },
+        {
+          "login": "loicfavory",
+          "url": "https://github.com/loicfavory",
+          "counts": {
+            "24h": {
+              "commits": 0,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "30d": {
+              "commits": 0,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "90d": {
+              "commits": 10,
+              "prsOpened": 1,
+              "prsMerged": 1
+            }
+          }
+        },
+        {
+          "login": "sujithatzackriya",
+          "url": "https://github.com/sujithatzackriya",
+          "counts": {
+            "24h": {
+              "commits": 0,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "30d": {
+              "commits": 1,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "90d": {
+              "commits": 9,
+              "prsOpened": 2,
+              "prsMerged": 2
+            }
+          }
+        }
+      ],
+      "mover": "down",
+      "capped": true
+    },
+    {
+      "repo": "cjpais/Handy",
+      "tags": [
+        "serves-same-audience"
+      ],
+      "issue": 606,
+      "url": "https://github.com/cjpais/Handy",
+      "counts": {
+        "24h": {
+          "commits": 0,
+          "prsOpened": 2,
+          "prsMerged": 0,
+          "releases": 0,
+          "issuesOpened": 3
+        },
+        "30d": {
+          "commits": 23,
+          "prsOpened": 73,
+          "prsMerged": 20,
+          "releases": 2,
+          "issuesOpened": 46
+        },
+        "90d": {
+          "commits": 100,
+          "prsOpened": 100,
+          "prsMerged": 32,
+          "releases": 5,
+          "issuesOpened": 46
+        }
+      },
+      "contributors": [
+        {
+          "login": "cjpais",
+          "url": "https://github.com/cjpais",
+          "counts": {
+            "24h": {
+              "commits": 0,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "30d": {
+              "commits": 14,
+              "prsOpened": 17,
+              "prsMerged": 12
+            },
+            "90d": {
+              "commits": 53,
+              "prsOpened": 29,
+              "prsMerged": 22
+            }
+          }
+        },
+        {
+          "login": "johnjheejin",
+          "url": "https://github.com/johnjheejin",
+          "counts": {
+            "24h": {
+              "commits": 0,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "30d": {
+              "commits": 1,
+              "prsOpened": 1,
+              "prsMerged": 1
+            },
+            "90d": {
+              "commits": 13,
+              "prsOpened": 1,
+              "prsMerged": 1
+            }
+          }
+        },
+        {
+          "login": "alanshurafa",
+          "url": "https://github.com/alanshurafa",
+          "counts": {
+            "24h": {
+              "commits": 0,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "30d": {
+              "commits": 0,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "90d": {
+              "commits": 8,
+              "prsOpened": 1,
+              "prsMerged": 0
+            }
+          }
+        }
+      ],
+      "mover": null,
+      "capped": true
+    },
+    {
+      "repo": "modelscope/FunASR",
+      "tags": [
+        "build-on"
+      ],
+      "issue": 606,
+      "url": "https://github.com/modelscope/FunASR",
+      "counts": {
+        "24h": {
+          "commits": 92,
+          "prsOpened": 27,
+          "prsMerged": 44,
+          "releases": 1,
+          "issuesOpened": 2
+        },
+        "30d": {
+          "commits": 100,
+          "prsOpened": 100,
+          "prsMerged": 98,
+          "releases": 4,
+          "issuesOpened": 9
+        },
+        "90d": {
+          "commits": 100,
+          "prsOpened": 100,
+          "prsMerged": 98,
+          "releases": 27,
+          "issuesOpened": 9
+        }
+      },
+      "contributors": [
+        {
+          "login": "LauraGPT",
+          "url": "https://github.com/LauraGPT",
+          "counts": {
+            "24h": {
+              "commits": 91,
+              "prsOpened": 25,
+              "prsMerged": 25
+            },
+            "30d": {
+              "commits": 91,
+              "prsOpened": 66,
+              "prsMerged": 66
+            },
+            "90d": {
+              "commits": 91,
+              "prsOpened": 66,
+              "prsMerged": 66
+            }
+          }
+        },
+        {
+          "login": "DavinciDevil505",
+          "url": "https://github.com/DavinciDevil505",
+          "counts": {
+            "24h": {
+              "commits": 0,
+              "prsOpened": 0,
+              "prsMerged": 2
+            },
+            "30d": {
+              "commits": 2,
+              "prsOpened": 2,
+              "prsMerged": 2
+            },
+            "90d": {
+              "commits": 2,
+              "prsOpened": 2,
+              "prsMerged": 2
+            }
+          }
+        },
+        {
+          "login": "indra622",
+          "url": "https://github.com/indra622",
+          "counts": {
+            "24h": {
+              "commits": 1,
+              "prsOpened": 2,
+              "prsMerged": 3
+            },
+            "30d": {
+              "commits": 2,
+              "prsOpened": 8,
+              "prsMerged": 7
+            },
+            "90d": {
+              "commits": 2,
+              "prsOpened": 8,
+              "prsMerged": 7
+            }
+          }
+        }
+      ],
+      "mover": "up",
+      "capped": true
+    },
+    {
+      "repo": "k2-fsa/sherpa-onnx",
+      "tags": [
+        "build-on"
+      ],
+      "issue": 606,
+      "url": "https://github.com/k2-fsa/sherpa-onnx",
+      "counts": {
+        "24h": {
+          "commits": 1,
+          "prsOpened": 2,
+          "prsMerged": 1,
+          "releases": 0,
+          "issuesOpened": 0
+        },
+        "30d": {
+          "commits": 100,
+          "prsOpened": 100,
+          "prsMerged": 69,
+          "releases": 3,
+          "issuesOpened": 22
+        },
+        "90d": {
+          "commits": 100,
+          "prsOpened": 100,
+          "prsMerged": 69,
+          "releases": 9,
+          "issuesOpened": 22
+        }
+      },
+      "contributors": [
+        {
+          "login": "csukuangfj",
+          "url": "https://github.com/csukuangfj",
+          "counts": {
+            "24h": {
+              "commits": 1,
+              "prsOpened": 2,
+              "prsMerged": 1
+            },
+            "30d": {
+              "commits": 44,
+              "prsOpened": 42,
+              "prsMerged": 40
+            },
+            "90d": {
+              "commits": 44,
+              "prsOpened": 42,
+              "prsMerged": 40
+            }
+          }
+        },
+        {
+          "login": "spiritcoder666",
+          "url": "https://github.com/spiritcoder666",
+          "counts": {
+            "24h": {
+              "commits": 0,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "30d": {
+              "commits": 12,
+              "prsOpened": 12,
+              "prsMerged": 12
+            },
+            "90d": {
+              "commits": 12,
+              "prsOpened": 12,
+              "prsMerged": 12
+            }
+          }
+        },
+        {
+          "login": "TranHoaiPhu",
+          "url": "https://github.com/TranHoaiPhu",
+          "counts": {
+            "24h": {
+              "commits": 0,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "30d": {
+              "commits": 12,
+              "prsOpened": 2,
+              "prsMerged": 0
+            },
+            "90d": {
+              "commits": 12,
+              "prsOpened": 2,
+              "prsMerged": 0
+            }
+          }
+        }
+      ],
+      "mover": "up",
+      "capped": true
+    },
+    {
+      "repo": "OpenWhispr/openwhispr",
+      "tags": [
+        "serves-same-audience"
+      ],
+      "issue": 606,
+      "url": "https://github.com/OpenWhispr/openwhispr",
+      "counts": {
+        "24h": {
+          "commits": 0,
+          "prsOpened": 4,
+          "prsMerged": 0,
+          "releases": 0,
+          "issuesOpened": 5
+        },
+        "30d": {
+          "commits": 100,
+          "prsOpened": 84,
+          "prsMerged": 60,
+          "releases": 9,
+          "issuesOpened": 27
+        },
+        "90d": {
+          "commits": 100,
+          "prsOpened": 84,
+          "prsMerged": 60,
+          "releases": 15,
+          "issuesOpened": 27
+        }
+      },
+      "contributors": [
+        {
+          "login": "Chadpiha",
+          "url": "https://github.com/Chadpiha",
+          "counts": {
+            "24h": {
+              "commits": 0,
+              "prsOpened": 1,
+              "prsMerged": 0
+            },
+            "30d": {
+              "commits": 35,
+              "prsOpened": 35,
+              "prsMerged": 34
+            },
+            "90d": {
+              "commits": 35,
+              "prsOpened": 35,
+              "prsMerged": 34
+            }
+          }
+        },
+        {
+          "login": "gabrielste1n",
+          "url": "https://github.com/gabrielste1n",
+          "counts": {
+            "24h": {
+              "commits": 0,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "30d": {
+              "commits": 16,
+              "prsOpened": 5,
+              "prsMerged": 5
+            },
+            "90d": {
+              "commits": 16,
+              "prsOpened": 5,
+              "prsMerged": 5
+            }
+          }
+        },
+        {
+          "login": "dependabot[bot]",
+          "url": "https://github.com/dependabot[bot]",
+          "counts": {
+            "24h": {
+              "commits": 0,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "30d": {
+              "commits": 13,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "90d": {
+              "commits": 13,
+              "prsOpened": 0,
+              "prsMerged": 0
+            }
+          }
+        }
+      ],
+      "mover": "up",
+      "capped": true
+    },
+    {
+      "repo": "QuentinFuxa/WhisperLiveKit",
+      "tags": [
+        "build-on"
+      ],
+      "issue": 606,
+      "url": "https://github.com/QuentinFuxa/WhisperLiveKit",
+      "counts": {
+        "24h": {
+          "commits": 5,
+          "prsOpened": 2,
+          "prsMerged": 10,
+          "releases": 0,
+          "issuesOpened": 0
+        },
+        "30d": {
+          "commits": 100,
+          "prsOpened": 48,
+          "prsMerged": 49,
+          "releases": 1,
+          "issuesOpened": 2
+        },
+        "90d": {
+          "commits": 100,
+          "prsOpened": 62,
+          "prsMerged": 61,
+          "releases": 2,
+          "issuesOpened": 7
+        }
+      },
+      "contributors": [
+        {
+          "login": "QuentinFuxa",
+          "url": "https://github.com/QuentinFuxa",
+          "counts": {
+            "24h": {
+              "commits": 5,
+              "prsOpened": 2,
+              "prsMerged": 3
+            },
+            "30d": {
+              "commits": 71,
+              "prsOpened": 30,
+              "prsMerged": 30
+            },
+            "90d": {
+              "commits": 71,
+              "prsOpened": 38,
+              "prsMerged": 39
+            }
+          }
+        },
+        {
+          "login": "clkao",
+          "url": "https://github.com/clkao",
+          "counts": {
+            "24h": {
+              "commits": 0,
+              "prsOpened": 0,
+              "prsMerged": 3
+            },
+            "30d": {
+              "commits": 11,
+              "prsOpened": 6,
+              "prsMerged": 7
+            },
+            "90d": {
+              "commits": 11,
+              "prsOpened": 6,
+              "prsMerged": 9
+            }
+          }
+        },
+        {
+          "login": "Chorispora",
+          "url": "https://github.com/Chorispora",
+          "counts": {
+            "24h": {
+              "commits": 0,
+              "prsOpened": 0,
+              "prsMerged": 1
+            },
+            "30d": {
+              "commits": 4,
+              "prsOpened": 4,
+              "prsMerged": 4
+            },
+            "90d": {
+              "commits": 4,
+              "prsOpened": 4,
+              "prsMerged": 4
+            }
+          }
+        }
+      ],
+      "mover": "up",
+      "capped": true
+    },
+    {
+      "repo": "mbailey/voicemode",
+      "tags": [
+        "direct-similar",
+        "serves-same-audience"
+      ],
+      "issue": 606,
+      "url": "https://github.com/mbailey/voicemode",
+      "counts": {
+        "24h": {
+          "commits": 43,
+          "prsOpened": 0,
+          "prsMerged": 6,
+          "releases": 1,
+          "issuesOpened": 1
+        },
+        "30d": {
+          "commits": 100,
+          "prsOpened": 13,
+          "prsMerged": 13,
+          "releases": 5,
+          "issuesOpened": 10
+        },
+        "90d": {
+          "commits": 100,
+          "prsOpened": 24,
+          "prsMerged": 19,
+          "releases": 8,
+          "issuesOpened": 31
+        }
+      },
+      "contributors": [
+        {
+          "login": "ai-cora",
+          "url": "https://github.com/ai-cora",
+          "counts": {
+            "24h": {
+              "commits": 27,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "30d": {
+              "commits": 31,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "90d": {
+              "commits": 31,
+              "prsOpened": 0,
+              "prsMerged": 0
+            }
+          }
+        },
+        {
+          "login": "mbailey",
+          "url": "https://github.com/mbailey",
+          "counts": {
+            "24h": {
+              "commits": 8,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "30d": {
+              "commits": 24,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "90d": {
+              "commits": 24,
+              "prsOpened": 0,
+              "prsMerged": 0
+            }
+          }
+        },
+        {
+          "login": "dependabot[bot]",
+          "url": "https://github.com/dependabot[bot]",
+          "counts": {
+            "24h": {
+              "commits": 0,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "30d": {
+              "commits": 7,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "90d": {
+              "commits": 7,
+              "prsOpened": 0,
+              "prsMerged": 0
+            }
+          }
+        }
+      ],
+      "mover": "up",
+      "capped": true
+    },
+    {
+      "repo": "silverstein/minutes",
+      "tags": [
+        "serves-same-audience",
+        "build-on"
+      ],
+      "issue": 606,
+      "url": "https://github.com/silverstein/minutes",
+      "counts": {
+        "24h": {
+          "commits": 7,
+          "prsOpened": 5,
+          "prsMerged": 6,
+          "releases": 1,
+          "issuesOpened": 0
+        },
+        "30d": {
+          "commits": 100,
+          "prsOpened": 89,
+          "prsMerged": 87,
+          "releases": 24,
+          "issuesOpened": 12
+        },
+        "90d": {
+          "commits": 100,
+          "prsOpened": 89,
+          "prsMerged": 87,
+          "releases": 30,
+          "issuesOpened": 12
+        }
+      },
+      "contributors": [
+        {
+          "login": "silverstein",
+          "url": "https://github.com/silverstein",
+          "counts": {
+            "24h": {
+              "commits": 7,
+              "prsOpened": 5,
+              "prsMerged": 6
+            },
+            "30d": {
+              "commits": 78,
+              "prsOpened": 67,
+              "prsMerged": 67
+            },
+            "90d": {
+              "commits": 78,
+              "prsOpened": 67,
+              "prsMerged": 67
+            }
+          }
+        },
+        {
+          "login": "Seyamalam",
+          "url": "https://github.com/Seyamalam",
+          "counts": {
+            "24h": {
+              "commits": 0,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "30d": {
+              "commits": 12,
+              "prsOpened": 15,
+              "prsMerged": 14
+            },
+            "90d": {
+              "commits": 12,
+              "prsOpened": 15,
+              "prsMerged": 14
+            }
+          }
+        },
+        {
+          "login": "dependabot[bot]",
+          "url": "https://github.com/dependabot[bot]",
+          "counts": {
+            "24h": {
+              "commits": 0,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "30d": {
+              "commits": 5,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "90d": {
+              "commits": 5,
+              "prsOpened": 0,
+              "prsMerged": 0
+            }
+          }
+        }
+      ],
+      "mover": "up",
+      "capped": true
+    },
+    {
+      "repo": "mutonby/agentring",
+      "tags": [
+        "direct-similar"
+      ],
+      "issue": 606,
+      "url": "https://github.com/mutonby/agentring",
+      "counts": {
+        "24h": {
+          "commits": 0,
+          "prsOpened": 0,
+          "prsMerged": 0,
+          "releases": 0,
+          "issuesOpened": 0
+        },
+        "30d": {
+          "commits": 23,
+          "prsOpened": 4,
+          "prsMerged": 0,
+          "releases": 1,
+          "issuesOpened": 2
+        },
+        "90d": {
+          "commits": 100,
+          "prsOpened": 23,
+          "prsMerged": 17,
+          "releases": 2,
+          "issuesOpened": 12
+        }
+      },
+      "contributors": [
+        {
+          "login": "mutonby",
+          "url": "https://github.com/mutonby",
+          "counts": {
+            "24h": {
+              "commits": 0,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "30d": {
+              "commits": 0,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "90d": {
+              "commits": 12,
+              "prsOpened": 0,
+              "prsMerged": 0
+            }
+          }
+        },
+        {
+          "login": "ESJavadex",
+          "url": "https://github.com/ESJavadex",
+          "counts": {
+            "24h": {
+              "commits": 0,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "30d": {
+              "commits": 0,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "90d": {
+              "commits": 8,
+              "prsOpened": 7,
+              "prsMerged": 6
+            }
+          }
+        },
+        {
+          "login": "dependabot[bot]",
+          "url": "https://github.com/dependabot[bot]",
+          "counts": {
+            "24h": {
+              "commits": 0,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "30d": {
+              "commits": 0,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "90d": {
+              "commits": 4,
+              "prsOpened": 0,
+              "prsMerged": 0
+            }
+          }
+        }
+      ],
+      "mover": null,
+      "capped": true
+    },
+    {
+      "repo": "streamcoreai/streamcore-server",
+      "tags": [
+        "direct-similar",
+        "build-on"
+      ],
+      "issue": 720,
+      "url": "https://github.com/streamcoreai/streamcore-server",
+      "counts": {
+        "24h": {
+          "commits": 0,
+          "prsOpened": 0,
+          "prsMerged": 0,
+          "releases": 0,
+          "issuesOpened": 0
+        },
+        "30d": {
+          "commits": 41,
+          "prsOpened": 17,
+          "prsMerged": 14,
+          "releases": 5,
+          "issuesOpened": 0
+        },
+        "90d": {
+          "commits": 49,
+          "prsOpened": 20,
+          "prsMerged": 18,
+          "releases": 5,
+          "issuesOpened": 3
+        }
+      },
+      "contributors": [
+        {
+          "login": "jason-shen",
+          "url": "https://github.com/jason-shen",
+          "counts": {
+            "24h": {
+              "commits": 0,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "30d": {
+              "commits": 29,
+              "prsOpened": 6,
+              "prsMerged": 6
+            },
+            "90d": {
+              "commits": 35,
+              "prsOpened": 7,
+              "prsMerged": 7
+            }
+          }
+        },
+        {
+          "login": "sanketpatel32",
+          "url": "https://github.com/sanketpatel32",
+          "counts": {
+            "24h": {
+              "commits": 0,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "30d": {
+              "commits": 8,
+              "prsOpened": 7,
+              "prsMerged": 4
+            },
+            "90d": {
+              "commits": 8,
+              "prsOpened": 7,
+              "prsMerged": 4
+            }
+          }
+        },
+        {
+          "login": "vsolano9",
+          "url": "https://github.com/vsolano9",
+          "counts": {
+            "24h": {
+              "commits": 0,
+              "prsOpened": 0,
+              "prsMerged": 0
+            },
+            "30d": {
+              "commits": 3,
+              "prsOpened": 3,
+              "prsMerged": 3
+            },
+            "90d": {
+              "commits": 5,
+              "prsOpened": 5,
+              "prsMerged": 5
+            }
+          }
+        }
+      ],
+      "mover": "up",
+      "capped": false
+    }
+  ],
+  "skipped": []
+}
