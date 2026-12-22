@@ -62,8 +62,12 @@ fly deploy -a osborn-relay-k --config fly.toml --remote-only --ha=false
 - Publishing requires a token this app signed (`/api/live/auth`). Without that
   hook, anyone who learned a path name could publish into a creator's broadcast
   and their camera would go out to that creator's TikTok.
-- Stream keys are never stored. They live in the relay's in-memory path config
-  for the broadcast and vanish when the path is deleted. They do appear in the
+- Stream keys are never persisted to disk or to our database. They live in the
+  relay's in-memory path config for the broadcast and go when the path is
+  deleted — which `/live` does on End, on tab close and on navigating away.
+  An unclean exit (crash, killed tab) leaves the path in memory until the next
+  Go Live replaces it; the publish token that could reuse it expires in 4h.
+  There is no reaper, which is the honest limit of this claim. They do appear in the
   ffmpeg process arguments on the relay host for the duration — acceptable only
   because nothing else runs on that host. Do not co-locate other workloads.
 - MediaMTX runs hooks with `shellquote.Split` + `exec`, not a shell, so the

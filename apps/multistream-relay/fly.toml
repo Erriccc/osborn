@@ -11,6 +11,10 @@ primary_region = "iad"
   OSBORN_RELAY_ORIGIN = "https://www.voice-native.com"
 
 # Signalling + control. Fly terminates TLS here.
+# EXACTLY ONE MACHINE. A broadcast lives on the instance that holds its path:
+# /api/live creates the path on whichever machine Fly picks, and the browser's
+# WHIP must land on that same one. A second machine makes broadcasts connect
+# and fan out nothing, silently. Deploy with --ha=false.
 [[services]]
   internal_port = 8080
   protocol = "tcp"

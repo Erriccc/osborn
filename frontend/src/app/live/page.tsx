@@ -3,6 +3,7 @@
 import Link from 'next/link'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createSupabaseBrowser, getBrowserUser } from '@/lib/supabase-browser'
+import { micErrorKind, micHelp } from '@/lib/mic-permission'
 
 /**
  * /live — send this device's camera to the creator's own platforms at once.
@@ -24,23 +25,24 @@ const PLATFORMS = ['TikTok', 'BIGO LIVE']
 const newRows = (): Row[] =>
   PLATFORMS.map((label, i) => ({ id: `${i}`, label, server: '', key: '' }))
 
-/** Pin H.264 on the video sender so the relay can copy rather than re-encode. */
-function preferH264(pc: RTCPeerConnection): boolean {
+/**
+ * Ask for H.264 on the video sender. Whether we got it is decided by the
+ * answer, not by this call — `setCodecPreferences` not throwing proves
+ * nothing — so the caller checks the answered SDP instead.
+ */
+function preferH264(pc: RTCPeerConnection): void {
   const caps = RTCRtpSender.getCapabilities?.('video')
-  if (!caps?.codecs) return false
+  if (!caps?.codecs) return
   const h264 = caps.codecs.filter((c) => /h264/i.test(c.mimeType))
-  if (h264.length === 0) return false
-  let pinned = false
+  if (h264.length === 0) return
   for (const t of pc.getTransceivers()) {
     if (t.sender.track?.kind !== 'video' || !t.setCodecPreferences) continue
     try {
       t.setCodecPreferences([...h264, ...caps.codecs.filter((c) => !/h264/i.test(c.mimeType))])
-      pinned = true
     } catch {
-      /* browser refused the ordering; the relay re-encodes instead */
+      /* the answer check below is what actually decides this */
     }
   }
-  return pinned
 }
 
 export default function LivePage() {
@@ -123,7 +125,7 @@ export default function LivePage() {
       stream.getTracks().forEach((t) => pc.addTransceiver(t, { direction: 'sendonly', streams: [stream] }))
       // The relay copies video through untouched, so H.264 is required, not
       // merely preferred. Say so rather than promising a fallback we do not have.
-      if (!preferH264(pc)) setNote('This browser would not publish H.264, which the platforms require. Try Safari or Chrome, or the broadcast may not reach them.')
+      preferH264(pc)
 
       await pc.setLocalDescription(await pc.createOffer())
       await new Promise<void>((resolve) => {
@@ -144,7 +146,13 @@ export default function LivePage() {
         body: pc.localDescription?.sdp || '',
       })
       if (!whip.ok) throw new Error(`The relay refused the connection (${whip.status}).`)
-      await pc.setRemoteDescription({ type: 'answer', sdp: await whip.text() })
+      const answer = await whip.text()
+      // The answered SDP is the only evidence of what we are really sending.
+      // The relay copies video through, so a non-H.264 answer cannot be muxed.
+      if (!/h264/i.test(answer)) {
+        setNote('This browser did not agree to send H.264, which the platforms require. Try Safari or Chrome — the broadcast may not reach them.')
+      }
+      await pc.setRemoteDescription({ type: 'answer', sdp: answer })
       liveRef.current = true
       setPhase('live')
 
@@ -164,7 +172,13 @@ export default function LivePage() {
       pcRef.current?.close()
       pcRef.current = null
       await fetch('/api/live', { method: 'DELETE' }).catch(() => undefined)
-      setError(e instanceof Error ? e.message : 'Could not start the broadcast.')
+      const kind = e instanceof Error ? micErrorKind(e.name) : null
+      if (kind) {
+        const help = micHelp(kind, { ua: navigator.userAgent, maxTouchPoints: navigator.maxTouchPoints })
+        setError(`${help.title} ${help.body}`)
+      } else {
+        setError(e instanceof Error ? e.message : 'Could not start the broadcast.')
+      }
       setPhase('idle')
     }
   }, [rows, startCamera])

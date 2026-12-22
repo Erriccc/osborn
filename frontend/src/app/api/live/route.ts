@@ -37,19 +37,20 @@ function relayConfig() {
 const relayFetch = (cfg: { base: string; control: string }, path: string, init: RequestInit = {}) =>
   agentFetch(cfg.base, cfg.control, { ...init, path: `/control/v3${path}` })
 
-/** The same gate all three handlers need. */
-async function me() {
+/** The same gate all three handlers need: signed in, and a relay to talk to. */
+async function guard() {
   const supabase = await createSupabaseServer()
   const { data } = await supabase.auth.getUser()
-  return data.user
+  if (!data.user) return { error: NextResponse.json({ error: 'sign in' }, { status: 401 }) }
+  const cfg = relayConfig()
+  if (!cfg) return { error: NextResponse.json({ error: 'Live streaming is not configured on this deployment.' }, { status: 503 }) }
+  return { cfg, user: data.user }
 }
 
 export async function POST(req: NextRequest) {
-  const cfg = relayConfig()
-  if (!cfg) return NextResponse.json({ error: 'Live streaming is not configured on this deployment.' }, { status: 503 })
-
-  const user = await me()
-  if (!user) return NextResponse.json({ error: 'sign in' }, { status: 401 })
+  const gate = await guard()
+  if ('error' in gate) return gate.error
+  const { cfg, user } = gate
 
   let body: { destinations?: Dest[] }
   try {
@@ -108,11 +109,9 @@ export async function POST(req: NextRequest) {
  * attached, which is the closest honest signal we can give the creator.
  */
 export async function GET() {
-  const cfg = relayConfig()
-  if (!cfg) return NextResponse.json({ error: 'not configured' }, { status: 503 })
-
-  const user = await me()
-  if (!user) return NextResponse.json({ error: 'sign in' }, { status: 401 })
+  const gate = await guard()
+  if ('error' in gate) return gate.error
+  const { cfg, user } = gate
 
   const res = await relayFetch(cfg, `/paths/get/${relayPath(user.id)}`)
   const body = res.body as { ready?: boolean; readers?: unknown[] } | null
@@ -123,11 +122,9 @@ export async function GET() {
 }
 
 export async function DELETE() {
-  const user = await me()
-  if (!user) return NextResponse.json({ error: 'sign in' }, { status: 401 })
-
-  const cfg = relayConfig()
-  if (!cfg) return NextResponse.json({ ok: true })
+  const gate = await guard()
+  if ('error' in gate) return gate.error
+  const { cfg, user } = gate
 
   await relayFetch(cfg, `/config/paths/delete/${relayPath(user.id)}`, { method: 'DELETE' })
   return NextResponse.json({ ok: true })
