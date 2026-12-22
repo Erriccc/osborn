@@ -10,7 +10,8 @@ const { parseCapMb, recordingBase, prune } = await import('../src/session-record
 // 1. cap parsing: 0 and malformed are never "uncapped"
 assert.deepEqual(parseCapMb(undefined), { mb: 512, warning: null })
 assert.deepEqual(parseCapMb('64'), { mb: 64, warning: null })
-for (const bad of ['0', '512MB', '-1', '1.5']) {
+assert.deepEqual(parseCapMb('1048576'), { mb: 1048576, warning: null })
+for (const bad of ['0', '512MB', '-1', '1.5', '1048577', '9'.repeat(20), '9'.repeat(400)]) {
   const r = parseCapMb(bad)
   assert.equal(r.mb, 512, bad)
   assert.ok(r.warning, `${bad} warns`)

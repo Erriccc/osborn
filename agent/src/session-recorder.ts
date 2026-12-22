@@ -47,14 +47,16 @@ const recordDir = (): string => process.env.OSBORN_RECORDINGS_DIR || ''
 /** Recordings share the volume with the checkouts, which has already run to 80% full
  *  (#429), so the directory is capped and pruned oldest-first after every session. */
 const DEFAULT_CAP_MB = 512
+/** Above this (1 TB) a value is not a plausible cap: it falls back like a malformed one. */
+const MAX_CAP_MB = 1024 * 1024
 /** OSBORN_RECORD_CAP_MB: a whole number of MB, 1 or more. Unset is the default; 0 and
  *  anything malformed ("512MB", "-1", "1.5") also fall back to the default, never to
  *  "uncapped" (a cap of 0 reads as "keep nothing", so it must not mean unlimited). */
 export function parseCapMb(value: string | undefined): { mb: number; warning: string | null } {
   if (value === undefined || value.trim() === '') return { mb: DEFAULT_CAP_MB, warning: null }
   const n = envWholeNumber(value)
-  if (n !== undefined && n >= 1) return { mb: n, warning: null }
-  return { mb: DEFAULT_CAP_MB, warning: `OSBORN_RECORD_CAP_MB=${JSON.stringify(value)} is not a whole number of MB (1 or more); using ${DEFAULT_CAP_MB}` }
+  if (n !== undefined && Number.isFinite(n) && n >= 1 && n <= MAX_CAP_MB) return { mb: n, warning: null }
+  return { mb: DEFAULT_CAP_MB, warning: `OSBORN_RECORD_CAP_MB=${JSON.stringify(value)} is not a whole number of MB (1 to ${MAX_CAP_MB}); using ${DEFAULT_CAP_MB}` }
 }
 let loggedCap: string | undefined | null = null
 const capBytes = (): number => {
