@@ -41,12 +41,13 @@ import { envFlagOn, envWholeNumber } from './env-keys.js'
 import { settleWithin } from './lib/settle-within.js'
 
 /** The one directory lens-audio.ts reads (lens-audio.ts:78). No fallback: it looks only
- *  here or under a project dir, so a default of our own would write where nothing reads. */
-const RECORD_DIR = process.env.OSBORN_RECORDINGS_DIR || ''
+ *  here or under a project dir, so a default of our own would write where nothing reads.
+ *  Read per call, like the flag below — a key can arrive after import through /secrets. */
+const recordDir = (): string => process.env.OSBORN_RECORDINGS_DIR || ''
 /** Recordings share the volume with the checkouts, which has already run to 80% full
- *  (#429), so the directory is capped and pruned oldest-first after every session. */
-// 0 means no cap; unset means 512 MB.
-const CAP_BYTES = (envWholeNumber(process.env.OSBORN_RECORD_CAP_MB) ?? 512) * 1024 * 1024
+ *  (#429), so the directory is capped and pruned oldest-first after every session.
+ *  0 means uncapped; unset means 512 MB. */
+const capBytes = (): number => (envWholeNumber(process.env.OSBORN_RECORD_CAP_MB) ?? 512) * 1024 * 1024
 /** Closing the encoder means waiting on an ffmpeg child, so the wait is bounded. */
 const CLOSE_MS = 3000
 /** How often the recorded-event array is emptied while a take runs. */
@@ -155,14 +156,14 @@ export async function startSession(
     await session.start(opts)
     return
   }
-  const roomName = opts.room.name || 'room'
   let ctx: JobContext | null = null
   let takeDir = ''
   try {
-    if (!RECORD_DIR) throw new Error('OSBORN_RECORD_AUDIO=on but OSBORN_RECORDINGS_DIR is unset')
+    const dir = recordDir()
+    if (!dir) throw new Error('OSBORN_RECORD_AUDIO=on but OSBORN_RECORDINGS_DIR is unset')
     // RecorderIO writes a fixed `audio.ogg` into the session directory, so each take gets
     // its own; it is renamed into the flat <sessionId>.ogg shape when the take closes.
-    takeDir = path.join(RECORD_DIR, `.take-${new Date().toISOString().replace(/[:.]/g, '-')}`)
+    takeDir = path.join(dir, `.take-${new Date().toISOString().replace(/[:.]/g, '-')}`)
     await mkdir(takeDir, { recursive: true })
     ctx = localJobContext(opts.room, takeDir)
   } catch (err) {
@@ -176,11 +177,22 @@ export async function startSession(
   // transcript/traces/logs stay off: those are the categories that upload to LiveKit
   // Cloud. Audio alone keeps the recorder local.
   const record = { audio: true, transcript: false, traces: false, logs: false }
-  await runWithJobContextAsync(ctx, () => session.start({ ...opts, record }))
+  try {
+    await runWithJobContextAsync(ctx, () => session.start({ ...opts, record }))
+  } catch (err) {
+    // The reused context's primary-session reset (above) is the only thing keeping
+    // agent_session.ts from throwing here, and this throw is outside the setup try —
+    // it would cost the user the session, not just the recording. start() returns early
+    // if it did begin, so retrying plainly is safe either way.
+    console.error('⚠️ recorded start failed — starting the session without recording:', err)
+    await rm(takeDir, { recursive: true, force: true }).catch(() => {})
+    await session.start(opts)
+    return
+  }
   const rec: Active = {
     takeDir,
     file: path.join(takeDir, 'audio.ogg'),
-    room: roomName,
+    room: opts.room.name || 'room',
     session,
     startedAt: Date.now(),
     sessionId,
@@ -207,23 +219,31 @@ export async function finishRecording(reason: string): Promise<void> {
     // The SDK closes _recorderIO when the session closes, but destroyRoomSession drops the
     // socket without closing the session — flushing here is what puts the last seconds of
     // audio in the file rather than in a dead pipe.
-    const io = (rec.session as unknown as { _recorderIO?: { recording: boolean; close(): Promise<void> } })._recorderIO
-    if (io?.recording && !(await settleWithin(io.close(), CLOSE_MS))) {
-      console.warn('⚠️ recording close timed out — keeping what ffmpeg wrote')
-    }
+    const io = (rec.session as unknown as { _recorderIO?: { recording: boolean; recordingStartedAt?: number; close(): Promise<void> } })._recorderIO
+    const closed = !io?.recording || (await settleWithin(io.close(), CLOSE_MS))
     tick(rec)
+    if (!closed) {
+      // ffmpeg still holds the file. Renaming it now would move a file mid-write, so the
+      // take is left where prune's recovery pass can publish it on the next pass.
+      console.warn(`🎙️ recording close timed out (${reason}) — left in ${path.basename(rec.takeDir)} for recovery`)
+      void prune()
+      return
+    }
     const size = await stat(rec.file).then((s) => s.size).catch(() => 0)
     if (size > 0) {
       // lens-audio.ts:71-81 wants <id>.<ext> plus an optional <id>.json holding startedAt.
       // Read now, not at start: ClaudeLLM announces session_id only when it had none, so a
       // resumed or auto-recovered session would otherwise land under an unfindable name.
+      // The encoder's own t=0, which is what the offsets are measured from; the moment
+      // start() resolved is systematically later (recorder_io.js:157).
+      const startedAt = io?.recordingStartedAt ?? rec.startedAt
       const base = rec.seenId || `${rec.room}-${new Date(rec.startedAt).toISOString().replace(/[:.]/g, '-')}`
-      await rename(rec.file, path.join(RECORD_DIR, `${base}.ogg`))
+      await rename(rec.file, path.join(recordDir(), `${base}.ogg`))
       await writeFile(
-        path.join(RECORD_DIR, `${base}.json`),
+        path.join(recordDir(), `${base}.json`),
         JSON.stringify(
           {
-            startedAt: new Date(rec.startedAt).toISOString(),
+            startedAt: new Date(startedAt).toISOString(),
             room: rec.room,
             machine: process.env.FLY_APP_NAME || null,
             seconds: Math.round((Date.now() - rec.startedAt) / 1000),
@@ -246,33 +266,47 @@ export async function finishRecording(reason: string): Promise<void> {
   void prune()
 }
 
-/** Keep the directory under the cap, oldest first, and sweep take dirs a crashed start
- *  left behind (their bytes are invisible to the cap while they sit there). */
+/** Publish takes a crash or a timed-out close left behind, then keep the directory under
+ *  the cap, oldest first. Recovery comes first on purpose: a SIGKILL, an OOM or a Fly stop
+ *  that misses the signal handler is exactly the case where the audio is wanted most, and
+ *  deleting those bytes to satisfy a size cap would throw away the only copy. */
 async function prune(): Promise<void> {
-  if (!RECORD_DIR) return
+  const dir = recordDir()
+  if (!dir) return
+  const cap = capBytes()
   try {
     const takes: { base: string; bytes: number; modified: number }[] = []
-    for (const name of await readdir(RECORD_DIR).catch(() => [] as string[])) {
+    for (const name of await readdir(dir).catch(() => [] as string[])) {
       if (name.startsWith('.take-')) {
-        // Never the take that is recording right now: prune runs detached, so a session
-        // can have started since it was scheduled.
-        const dir = path.join(RECORD_DIR, name)
-        if (dir !== active?.takeDir) await rm(dir, { recursive: true, force: true })
+        // Never the take recording right now: prune runs detached, so a session can have
+        // started since it was scheduled.
+        const orphan = path.join(dir, name)
+        if (orphan === active?.takeDir) continue
+        const s = await stat(path.join(orphan, 'audio.ogg')).catch(() => null)
+        if (s?.size) {
+          // No session id survives a crash, so it lands under the take's own timestamp —
+          // not alignable to a transcript, but playable and kept.
+          const base = `recovered-${name.slice('.take-'.length)}`
+          await rename(path.join(orphan, 'audio.ogg'), path.join(dir, `${base}.ogg`))
+          await writeFile(path.join(dir, `${base}.json`), JSON.stringify({ startedAt: new Date(s.mtimeMs).toISOString(), endedBy: 'recovered-after-crash' }, null, 2))
+          console.log(`🎙️ recovered an interrupted recording: ${base}.ogg`)
+        }
+        await rm(orphan, { recursive: true, force: true })
         continue
       }
       if (!name.endsWith('.ogg')) continue
-      const s = await stat(path.join(RECORD_DIR, name)).catch(() => null)
+      const s = await stat(path.join(dir, name)).catch(() => null)
       if (s) takes.push({ base: name.slice(0, -4), bytes: s.size, modified: s.mtimeMs })
     }
-    if (!CAP_BYTES) return
+    if (!cap) return
     let total = takes.reduce((n, t) => n + t.bytes, 0)
     const oldestFirst = takes.sort((a, b) => a.modified - b.modified).slice(0, -1)
     for (const t of oldestFirst) {
-      if (total <= CAP_BYTES) break
-      await rm(path.join(RECORD_DIR, `${t.base}.ogg`), { force: true })
-      await rm(path.join(RECORD_DIR, `${t.base}.json`), { force: true })
+      if (total <= cap) break
+      await rm(path.join(dir, `${t.base}.ogg`), { force: true })
+      await rm(path.join(dir, `${t.base}.json`), { force: true })
       total -= t.bytes
-      console.log(`🧹 pruned recording ${t.base} (over the ${CAP_BYTES / 1024 / 1024} MB cap)`)
+      console.log(`🧹 pruned recording ${t.base} (over the ${cap / 1024 / 1024} MB cap)`)
     }
   } catch (err) {
     console.error('⚠️ recording prune failed:', err)
