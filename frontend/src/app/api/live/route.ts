@@ -8,7 +8,7 @@ import {
 /**
  * POST/DELETE /api/live — start or stop a creator's multistream broadcast.
  *
- * POST  {destinations: [{server, key}, ...]} -> {whipUrl, expiresAt}
+ * POST  {destinations: [{server, key}, ...]} -> {whipUrl}
  * DELETE                                     -> tears the relay path down
  *
  * Stream keys are never persisted. They live in the relay's in-memory path
@@ -96,10 +96,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'The relay did not accept the broadcast. Try again in a moment.' }, { status: 502 })
   }
 
-  return NextResponse.json({
-    whipUrl: `${cfg.base}/${path}/whip?token=${signPublishToken(cfg.secret, path, expiresAt)}`,
-    expiresAt,
-  })
+  return NextResponse.json({ whipUrl: `${cfg.base}/${path}/whip?token=${signPublishToken(cfg.secret, path, expiresAt)}` })
 }
 
 /**
@@ -114,11 +111,8 @@ export async function GET() {
   const { cfg, user } = gate
 
   const res = await relayFetch(cfg, `/paths/get/${relayPath(user.id)}`)
-  const body = res.body as { ready?: boolean; readers?: unknown[] } | null
-  return NextResponse.json({
-    ready: Boolean(body?.ready),
-    fanningOut: Array.isArray(body?.readers) && body.readers.length > 0,
-  })
+  const body = res.body as { readers?: unknown[] } | null
+  return NextResponse.json({ fanningOut: Array.isArray(body?.readers) && body.readers.length > 0 })
 }
 
 export async function DELETE() {

@@ -3,7 +3,6 @@
 import Link from 'next/link'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createSupabaseBrowser, getBrowserUser } from '@/lib/supabase-browser'
-import { micErrorKind, micHelp } from '@/lib/mic-permission'
 
 /**
  * /live — send this device's camera to the creator's own platforms at once.
@@ -55,6 +54,7 @@ export default function LivePage() {
   const pcRef = useRef<RTCPeerConnection | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const liveRef = useRef(false)
+  const probeRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const stopCamera = useCallback(() => {
     streamRef.current?.getTracks().forEach((t) => t.stop())
@@ -77,6 +77,7 @@ export default function LivePage() {
   // Either way the relay path — and the stream keys inside it — must go.
   useEffect(() => {
     const drop = () => {
+      if (probeRef.current) { clearTimeout(probeRef.current); probeRef.current = null }
       pcRef.current?.close()
       pcRef.current = null
       stopCamera()
@@ -158,13 +159,14 @@ export default function LivePage() {
 
       // The WHIP 2xx only means the relay took our camera. Confirm the fan-out
       // attached, so a wrong stream key does not masquerade as a live stream.
-      setTimeout(() => {
+      probeRef.current = setTimeout(() => {
         fetch('/api/live')
           .then((r) => r.json())
           .then((s) => {
-            if (!s?.fanningOut) {
-              setNote('Connected here, but nothing is reaching your platforms yet. Check the server URL and stream key — most platforms issue a new key for every broadcast.')
-            }
+            // Say nothing if the creator already stopped, or if the H.264
+            // warning is up — that one names the likelier cause.
+            if (!liveRef.current || !s || s.fanningOut) return
+            setNote((prev) => prev ?? 'Connected here, but nothing is reaching your platforms yet. Check the server URL and stream key — most platforms issue a new key for every broadcast.')
           })
           .catch(() => undefined)
       }, 6000)
@@ -172,13 +174,7 @@ export default function LivePage() {
       pcRef.current?.close()
       pcRef.current = null
       await fetch('/api/live', { method: 'DELETE' }).catch(() => undefined)
-      const kind = e instanceof Error ? micErrorKind(e.name) : null
-      if (kind) {
-        const help = micHelp(kind, { ua: navigator.userAgent, maxTouchPoints: navigator.maxTouchPoints })
-        setError(`${help.title} ${help.body}`)
-      } else {
-        setError(e instanceof Error ? e.message : 'Could not start the broadcast.')
-      }
+      setError(e instanceof Error ? e.message : 'Could not start the broadcast.')
       setPhase('idle')
     }
   }, [rows, startCamera])
@@ -186,6 +182,7 @@ export default function LivePage() {
   const endLive = useCallback(async () => {
     setPhase('ending')
     liveRef.current = false
+    if (probeRef.current) { clearTimeout(probeRef.current); probeRef.current = null }
     pcRef.current?.close()
     pcRef.current = null
     await fetch('/api/live', { method: 'DELETE' }).catch(() => undefined)
