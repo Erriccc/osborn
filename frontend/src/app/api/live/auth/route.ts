@@ -1,0 +1,44 @@
+import { NextRequest, NextResponse } from 'next/server'
+import { verifyPublishToken } from '@/lib/live-relay'
+
+/**
+ * POST /api/live/auth — the relay's authentication hook.
+ *
+ * MediaMTX calls this before it lets anyone publish or read, and allows the
+ * action only on a 2xx. Without it the relay's paths would be open to anyone
+ * who learned a path name, and a stranger could publish into a creator's
+ * broadcast — their camera would go out to that creator's TikTok.
+ *
+ * We allow exactly one thing: publishing to the path named inside a publish
+ * token we signed ourselves, before it expires. Reading is always refused —
+ * the relay is a send-only path to the platforms, not a viewing surface.
+ */
+
+type AuthRequest = { action?: string; path?: string; query?: string; token?: string }
+
+export async function POST(req: NextRequest) {
+  const secret = process.env.OSBORN_RELAY_SECRET
+  if (!secret) return new NextResponse('not configured', { status: 403 })
+
+  let body: AuthRequest
+  try {
+    body = await req.json()
+  } catch {
+    return new NextResponse('bad request', { status: 400 })
+  }
+
+  if (body.action !== 'publish') return new NextResponse('forbidden', { status: 403 })
+
+  // The token rides in the WHIP URL's query string; newer MediaMTX also lifts
+  // it into `token`. Accept either, prefer the explicit field.
+  let token = typeof body.token === 'string' ? body.token : ''
+  if (!token && typeof body.query === 'string') {
+    token = new URLSearchParams(body.query).get('token') || ''
+  }
+  if (!token) return new NextResponse('forbidden', { status: 403 })
+
+  const path = verifyPublishToken(secret, token)
+  if (!path || path !== body.path) return new NextResponse('forbidden', { status: 403 })
+
+  return new NextResponse('ok', { status: 200 })
+}

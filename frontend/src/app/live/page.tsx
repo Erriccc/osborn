@@ -1,0 +1,213 @@
+'use client'
+
+import Link from 'next/link'
+import { useCallback, useEffect, useRef, useState } from 'react'
+
+/**
+ * /live — send this device's camera to the creator's own platforms at once.
+ *
+ * The browser publishes once, over WHIP, to our relay; the relay copies that
+ * video to every destination. Publishing H.264 is what makes it cheap: the
+ * relay can then copy the video through untouched and only re-encode audio.
+ * If we let the browser pick VP8, every destination would cost a full CPU core
+ * of transcoding instead of a few percent, so we pin the codec below.
+ *
+ * Three controls, per the mobile rule: the destinations, the camera, Go Live.
+ */
+
+type Phase = 'idle' | 'starting' | 'live' | 'ending'
+type Row = { id: string; label: string; server: string; key: string }
+
+const PRESETS: Record<string, string> = {
+  TikTok: '',
+  'BIGO LIVE': '',
+}
+
+const newRows = (): Row[] =>
+  Object.keys(PRESETS).map((label, i) => ({ id: `${i}`, label, server: '', key: '' }))
+
+/** Pin H.264 on the video sender so the relay can copy rather than re-encode. */
+function preferH264(pc: RTCPeerConnection): boolean {
+  const caps = RTCRtpSender.getCapabilities?.('video')
+  if (!caps?.codecs) return false
+  const h264 = caps.codecs.filter((c) => /h264/i.test(c.mimeType))
+  if (h264.length === 0) return false
+  let pinned = false
+  for (const t of pc.getTransceivers()) {
+    if (t.sender.track?.kind !== 'video' || !t.setCodecPreferences) continue
+    try {
+      t.setCodecPreferences([...h264, ...caps.codecs.filter((c) => !/h264/i.test(c.mimeType))])
+      pinned = true
+    } catch {
+      /* browser refused the ordering; the relay re-encodes instead */
+    }
+  }
+  return pinned
+}
+
+export default function LivePage() {
+  const [rows, setRows] = useState<Row[]>(newRows)
+  const [phase, setPhase] = useState<Phase>('idle')
+  const [error, setError] = useState<string | null>(null)
+  const [note, setNote] = useState<string | null>(null)
+  const videoRef = useRef<HTMLVideoElement | null>(null)
+  const pcRef = useRef<RTCPeerConnection | null>(null)
+  const streamRef = useRef<MediaStream | null>(null)
+  const resourceRef = useRef<string | null>(null)
+
+  const stopCamera = useCallback(() => {
+    streamRef.current?.getTracks().forEach((t) => t.stop())
+    streamRef.current = null
+    if (videoRef.current) videoRef.current.srcObject = null
+  }, [])
+
+  useEffect(() => () => {
+    pcRef.current?.close()
+    stopCamera()
+  }, [stopCamera])
+
+  const startCamera = useCallback(async (): Promise<MediaStream> => {
+    if (streamRef.current) return streamRef.current
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { width: { ideal: 1080 }, height: { ideal: 1920 }, frameRate: { ideal: 30 }, facingMode: 'user' },
+      audio: { echoCancellation: true, noiseSuppression: true },
+    })
+    streamRef.current = stream
+    if (videoRef.current) {
+      videoRef.current.srcObject = stream
+      videoRef.current.play().catch(() => undefined)
+    }
+    return stream
+  }, [])
+
+  const goLive = useCallback(async () => {
+    setError(null)
+    setNote(null)
+    const filled = rows.filter((r) => r.server.trim() && r.key.trim())
+    if (filled.length === 0) {
+      setError('Add the server URL and stream key for at least one platform.')
+      return
+    }
+    setPhase('starting')
+    try {
+      const stream = await startCamera()
+
+      const res = await fetch('/api/live', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ destinations: filled.map((r) => ({ server: r.server, key: r.key })) }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data?.error || 'Could not start the broadcast.')
+
+      const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] })
+      pcRef.current = pc
+      stream.getTracks().forEach((t) => pc.addTransceiver(t, { direction: 'sendonly', streams: [stream] }))
+      if (!preferH264(pc)) setNote('This browser would not publish H.264, so the relay re-encodes. It still works.')
+
+      await pc.setLocalDescription(await pc.createOffer())
+      await new Promise<void>((resolve) => {
+        if (pc.iceGatheringState === 'complete') return resolve()
+        const check = () => {
+          if (pc.iceGatheringState === 'complete') {
+            pc.removeEventListener('icegatheringstatechange', check)
+            resolve()
+          }
+        }
+        pc.addEventListener('icegatheringstatechange', check)
+        setTimeout(resolve, 3000) // publish with what we have rather than hang
+      })
+
+      const whip = await fetch(data.whipUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/sdp' },
+        body: pc.localDescription?.sdp || '',
+      })
+      if (!whip.ok) throw new Error(`The relay refused the connection (${whip.status}).`)
+      resourceRef.current = whip.headers.get('location')
+      await pc.setRemoteDescription({ type: 'answer', sdp: await whip.text() })
+      setPhase('live')
+    } catch (e) {
+      pcRef.current?.close()
+      pcRef.current = null
+      await fetch('/api/live', { method: 'DELETE' }).catch(() => undefined)
+      setError(e instanceof Error ? e.message : 'Could not start the broadcast.')
+      setPhase('idle')
+    }
+  }, [rows, startCamera])
+
+  const endLive = useCallback(async () => {
+    setPhase('ending')
+    const resource = resourceRef.current
+    pcRef.current?.close()
+    pcRef.current = null
+    resourceRef.current = null
+    if (resource) await fetch(resource, { method: 'DELETE' }).catch(() => undefined)
+    await fetch('/api/live', { method: 'DELETE' }).catch(() => undefined)
+    stopCamera()
+    setPhase('idle')
+  }, [stopCamera])
+
+  const busy = phase === 'starting' || phase === 'ending'
+  const live = phase === 'live'
+
+  return (
+    <main className="min-h-[100dvh] bg-[var(--background)] text-[var(--text-primary)] px-4 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
+      <div className="mx-auto w-full max-w-md py-6">
+        <header className="flex items-center justify-between mb-5">
+          <Link href="/dashboard" className="text-sm text-[var(--text-secondary)] hover:text-[var(--text-primary)]">← Back</Link>
+          {live ? (
+            <span className="flex items-center gap-2 text-sm text-red-400">
+              <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" aria-hidden />Live
+            </span>
+          ) : null}
+        </header>
+
+        <h1 className="text-xl mb-1">Go live</h1>
+        <p className="text-sm text-[var(--text-secondary)] mb-5">
+          Send this camera to every platform at once. Paste the server URL and stream key each
+          platform gives you — most issue a fresh key per broadcast, so we never store them.
+        </p>
+
+        <div className="rounded-xl overflow-hidden bg-black aspect-[9/16] mb-5">
+          <video ref={videoRef} playsInline muted autoPlay className="w-full h-full object-cover" />
+        </div>
+
+        <div className="space-y-4 mb-5">
+          {rows.map((row) => (
+            <fieldset key={row.id} disabled={live || busy} className="space-y-2 disabled:opacity-60">
+              <legend className="text-sm mb-1">{row.label}</legend>
+              <input
+                value={row.server}
+                onChange={(e) => setRows((rs) => rs.map((r) => (r.id === row.id ? { ...r, server: e.target.value } : r)))}
+                placeholder="rtmp://server-url"
+                inputMode="url" autoCapitalize="off" autoCorrect="off" spellCheck={false}
+                className="w-full min-h-11 rounded-lg bg-[var(--surface-2)] border border-[var(--border-subtle)] px-3 text-base sm:text-sm"
+              />
+              <input
+                value={row.key}
+                onChange={(e) => setRows((rs) => rs.map((r) => (r.id === row.id ? { ...r, key: e.target.value } : r)))}
+                placeholder="Stream key" type="password"
+                autoCapitalize="off" autoCorrect="off" spellCheck={false}
+                className="w-full min-h-11 rounded-lg bg-[var(--surface-2)] border border-[var(--border-subtle)] px-3 text-base sm:text-sm"
+              />
+            </fieldset>
+          ))}
+        </div>
+
+        {error ? <p role="alert" className="text-sm text-red-400 mb-3">{error}</p> : null}
+        {note ? <p className="text-sm text-amber-400 mb-3">{note}</p> : null}
+
+        <button
+          onClick={live ? endLive : goLive}
+          disabled={busy}
+          className={`w-full min-h-12 rounded-xl text-sm font-medium transition-colors disabled:opacity-60 ${
+            live ? 'bg-red-500/15 text-red-300 hover:bg-red-500/25' : 'bg-[var(--accent)] text-black hover:opacity-90'
+          }`}
+        >
+          {phase === 'starting' ? 'Starting…' : phase === 'ending' ? 'Ending…' : live ? 'End broadcast' : 'Go live'}
+        </button>
+      </div>
+    </main>
+  )
+}

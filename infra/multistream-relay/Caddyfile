@@ -1,0 +1,26 @@
+# Fly terminates TLS and forwards to :8080.
+:8080 {
+	# Control plane — the app only. The bearer token never reaches a browser.
+	handle /control/* {
+		@unauthorised not header Authorization "Bearer {$OSBORN_RELAY_CONTROL_TOKEN}"
+		respond @unauthorised 403
+		uri strip_prefix /control
+		reverse_proxy 127.0.0.1:9997
+	}
+
+	# WHIP ingest. CORS so the app's origin can POST its SDP offer.
+	handle /*/whip* {
+		header {
+			Access-Control-Allow-Origin "{$OSBORN_RELAY_ORIGIN}"
+			Access-Control-Allow-Headers "content-type, authorization"
+			Access-Control-Allow-Methods "POST, PATCH, DELETE, OPTIONS"
+			Access-Control-Expose-Headers "location, link"
+		}
+		@preflight method OPTIONS
+		respond @preflight 204
+		reverse_proxy 127.0.0.1:8889
+	}
+
+	handle /healthz { respond "ok" 200 }
+	handle { respond 404 }
+}
