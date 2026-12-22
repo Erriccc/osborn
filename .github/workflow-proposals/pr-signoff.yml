@@ -24,12 +24,9 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-      # write, not read: the sign-off comment goes to /issues/{n}/comments, and on a PR that
-      # endpoint is governed by the pull-requests permission — `issues: write` alone returns
-      # 403 "Resource not accessible by integration", which is why every run since 2026-12-17
-      # has failed at the comment while the statuses below went through.
+      # write: a comment on a PR is governed by this even though the endpoint is
+      # /issues/{n}/comments (agent-review.yml's post job posts there with exactly this set).
       pull-requests: write
-      issues: write
       statuses: write
     steps:
       - uses: actions/checkout@v7
