@@ -74,7 +74,10 @@ jobs:
     permissions:
       issues: write
       contents: read
-      pull-requests: read
+      # write, not read: the ledger's merge-order and CI-retry notes go to PR comments
+      # (issue-sweep.ts:319, 1274, 1379), which the pull-requests permission governs. Both
+      # call sites swallow the 403, so the job stayed green while the comments never appeared.
+      pull-requests: write
       actions: write
       checks: read
       statuses: read

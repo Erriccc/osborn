@@ -26,7 +26,7 @@
  * two-party-consent state every participant has to be told — so it is a deliberate
  * per-machine switch and never a default.
  */
-import { mkdir, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { access, mkdir, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { Room } from '@livekit/rtc-node'
 import {
@@ -102,6 +102,20 @@ type Active = {
   drain: ReturnType<typeof setInterval>
 }
 let active: Active | null = null
+/** Take dirs whose encoder close is still in flight. `active` is already null by then, so
+ *  prune's own guard cannot see them; without this a timed-out close is "recovered" while
+ *  ffmpeg is still writing. */
+const closing = new Set<string>()
+
+/** A name in `dir` that no earlier take took: two takes can share a seenId (an auto-recovery
+ *  split of one session), and a bare rename would overwrite the first. */
+const freeBase = async (dir: string, base: string): Promise<string> => {
+  for (let i = 0; ; i++) {
+    const b = i ? `${base}-${i + 1}` : base
+    const taken = await Promise.all([`${b}.ogg`, `${b}.json`].map((f) => access(path.join(dir, f)).then(() => true, () => false)))
+    if (!taken.some(Boolean)) return b
+  }
+}
 
 const contexts = new WeakMap<Room, JobContext>()
 
@@ -161,7 +175,8 @@ const drainEvents = (session: AgentSession): void => {
   if (s._recordedEvents?.length) s._recordedEvents = []
 }
 
-/** Empty the event array and re-read the session id, both while this take is still live. */
+/** Empty the event array and re-read the session id, both while this take is still live.
+ *  Never called once the take is closing: the getter may already name the replacement. */
 const tick = (rec: Active): void => {
   drainEvents(rec.session)
   rec.seenId = rec.sessionId() ?? rec.seenId
@@ -254,15 +269,25 @@ export async function finishRecording(reason: string): Promise<void> {
     // socket without closing the session — flushing here is what puts the last seconds of
     // audio in the file rather than in a dead pipe.
     const io = (rec.session as unknown as { _recorderIO?: { recording: boolean; recordingStartedAt?: number; close(): Promise<void> } })._recorderIO
-    const closed = !io?.recording || (await settleWithin(io.close(), CLOSE_MS))
-    tick(rec)
+    let closeError: unknown = null
+    let closed = true
+    if (io?.recording) {
+      closing.add(rec.takeDir)
+      // settleWithin maps a rejection to "settled", so the error is kept on the side.
+      const pending = io.close().catch((err) => { closeError = err })
+      closed = await settleWithin(pending, CLOSE_MS)
+      if (!closed) void pending.finally(() => { closing.delete(rec.takeDir); void prune() })
+      else closing.delete(rec.takeDir)
+    }
+    drainEvents(rec.session)
     if (!closed) {
       // ffmpeg still holds the file. Renaming it now would move a file mid-write, so the
-      // take is left where prune's recovery pass can publish it on the next pass.
+      // take stays in `closing`, out of prune's reach, until the close settles; prune then
+      // publishes it as a recovery.
       console.warn(`🎙️ recording close timed out (${reason}) — left in ${path.basename(rec.takeDir)} for recovery`)
-      void prune()
       return
     }
+    if (closeError) console.error(`⚠️ recording encoder close failed (${reason}) — the file may be truncated:`, closeError)
     const size = await stat(rec.file).then((s) => s.size).catch(() => 0)
     if (size > 0) {
       // lens-audio.ts:71-81 wants <id>.<ext> plus an optional <id>.json holding startedAt.
@@ -272,9 +297,10 @@ export async function finishRecording(reason: string): Promise<void> {
       // start() resolved is systematically later (recorder_io.js:157).
       const startedAt = io?.recordingStartedAt ?? rec.startedAt
       const base = recordingBase(rec.seenId, rec.room, rec.startedAt)
-      await rename(rec.file, path.join(rec.dir, `${base}.ogg`))
+      const name = await freeBase(rec.dir, base)
+      await rename(rec.file, path.join(rec.dir, `${name}.ogg`))
       await writeFile(
-        path.join(rec.dir, `${base}.json`),
+        path.join(rec.dir, `${name}.json`),
         JSON.stringify(
           {
             startedAt: new Date(startedAt).toISOString(),
@@ -282,12 +308,13 @@ export async function finishRecording(reason: string): Promise<void> {
             machine: process.env.FLY_APP_NAME || null,
             seconds: Math.round((Date.now() - rec.startedAt) / 1000),
             endedBy: reason,
+            ...(closeError ? { closeFailed: true } : {}),
           },
           null,
           2,
         ),
       )
-      console.log(`🎙️ recording saved (${reason}): ${base}.ogg — ${(size / 1024 / 1024).toFixed(1)} MB`)
+      console.log(`🎙️ recording saved (${reason}): ${name}.ogg — ${(size / 1024 / 1024).toFixed(1)} MB`)
     }
     // Always, including the nothing-was-written and timed-out cases: an abandoned take
     // directory is bytes on the volume that the cap below can never account for.
@@ -323,15 +350,17 @@ async function pruneOnce(): Promise<void> {
       // Never the take recording right now: prune runs detached, so a session can have
       // started since it was scheduled.
       const orphan = path.join(dir, name)
-      if (orphan === active?.takeDir) continue
+      if (orphan === active?.takeDir || closing.has(orphan)) continue
       try {
         const s = await stat(path.join(orphan, 'audio.ogg')).catch(() => null)
         if (s?.size) {
           // No session id survives a crash, so it lands under the take's own timestamp —
           // not alignable to a transcript, but playable and kept.
-          const base = `recovered-${name.slice('.take-'.length)}`
+          const base = await freeBase(dir, `recovered-${name.slice('.take-'.length)}`)
           await rename(path.join(orphan, 'audio.ogg'), path.join(dir, `${base}.ogg`))
-          await writeFile(path.join(dir, `${base}.json`), JSON.stringify({ startedAt: new Date(s.mtimeMs).toISOString(), endedBy: 'recovered-after-crash' }, null, 2))
+          // mtime is when writing STOPPED, so it is recorded as `endedAt` and no `startedAt`
+          // is claimed: alignRecording treats any sidecar startedAt as exact.
+          await writeFile(path.join(dir, `${base}.json`), JSON.stringify({ endedAt: new Date(s.mtimeMs).toISOString(), endedBy: 'recovered-after-crash' }, null, 2))
           console.log(`🎙️ recovered an interrupted recording: ${base}.ogg`)
           // Counted against the cap in this same pass.
           takes.push({ base, bytes: s.size, modified: s.mtimeMs })
