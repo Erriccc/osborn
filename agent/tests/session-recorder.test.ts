@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readdirSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readdirSync, utimesSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 
@@ -31,6 +31,9 @@ const mb = 1024 * 1024
 writeFileSync(join(dir, 'old.ogg'), Buffer.alloc(mb * 0.6)); writeFileSync(join(dir, 'old.json'), '{}')
 mkdirSync(join(dir, '.take-2026-01-01T00-00-00-000Z'))
 writeFileSync(join(dir, '.take-2026-01-01T00-00-00-000Z', 'audio.ogg'), Buffer.alloc(mb * 0.6))
+// Pin the order: equal mtimes (a fast filesystem) would make the pruned take arbitrary.
+utimesSync(join(dir, 'old.ogg'), 1_000_000_000, 1_000_000_000)
+utimesSync(join(dir, '.take-2026-01-01T00-00-00-000Z', 'audio.ogg'), 1_100_000_000, 1_100_000_000)
 await Promise.all([prune(), prune()]) // concurrent passes must not throw or double-recover
 const left = readdirSync(dir).filter((n) => n.endsWith('.ogg'))
 assert.equal(left.length, 1, `one take fits: ${left}`)
