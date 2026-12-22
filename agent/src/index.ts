@@ -129,6 +129,7 @@ import { closeSessionBounded } from './lib/settle-within.js'
 import { markTranscript, markReplay, markUserState, markSay, markAudio } from './turn-timing.js'
 import { rambleDelayMs, speechTimeline, speechTimelineHold } from './speech-timeline.js'
 import { attention, parseAttention, ATTENTION_TTL_MS } from './attention.js'
+import { startSession, finishRecording } from './session-recorder.js'
 
 // ============================================================
 // PIPELINE MODE: STT (Deepgram) → Claude Agent SDK → TTS
@@ -7544,7 +7545,7 @@ async function main() {
             // Re-wire event listeners on the new session
             wireSessionEvents(newSession, newAgent)
 
-            await newSession.start({ agent: newAgent, room: activeRoom! })
+            await startSession(newSession, { agent: newAgent, room: activeRoom! }, () => currentLLM?.sessionId ?? null)
             currentDuck = installDuck(newSession)
 
             // Sync state
@@ -7588,7 +7589,7 @@ async function main() {
     console.log('🎬 Starting voice session...')
 
     try {
-      await session.start({ agent, room: activeRoom! })
+      await startSession(session, { agent, room: activeRoom! }, () => currentLLM?.sessionId ?? null)
       currentDuck = installDuck(session)
       console.log('✅ Voice session started!')
       console.log('🎤 Ready - speak to begin!\n')
@@ -9538,6 +9539,10 @@ async function main() {
     meetingCanvasInRoom = false
     cancelFastLeaveTimer()
     intentionalLeave = true  // suppress the Disconnected handler's auto-rejoin
+    // Close the encoder before the socket: RecorderIO reads the session's audio io, and a
+    // disconnect mid-write truncates the last seconds of the file. finishRecording bounds
+    // its own wait on ffmpeg, so this cannot hold up the billing backstop.
+    await finishRecording(reason)
     console.log(`🚪 Destroying room session (${reason}) — disconnecting + discarding Room instance`)
     try {
       const timeout = new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), 10_000))

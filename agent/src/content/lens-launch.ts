@@ -382,8 +382,16 @@ export function launchLoopsFlush(target: LoopsFlushTarget, reason: string, timeo
 export async function flushLastSessionThenExit(reason: string, code: number, delayMs: number, boxMs?: number): Promise<void> {
   return exitAfterFlush({
     flush: async () => {
+      // The encoder holds the tail of the current take; without this a machine that stops
+      // (idle-exit, Fly stop, memory recycle) keeps only what ffmpeg happened to have
+      // flushed. Imported here, not at module scope: loops-flush-worker and
+      // lens-library-sweep import this file and would otherwise load the LiveKit SDK at
+      // boot. finishRecording bounds its own wait, which matters here: exitAfterFlush only
+      // guarantees the exit when given boxMs and three of its four callers pass none.
       const last = readLastSession()
       if (last) await launchLoopsFlush({ sessionId: last.id, cwd: last.cwd }, reason)
+      const { finishRecording } = await import('../session-recorder.js')
+      await finishRecording(reason)
     },
     exit: (c) => process.exit(c), code, delayMs, boxMs,
   })

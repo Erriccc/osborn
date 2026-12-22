@@ -62,6 +62,9 @@ export const AGENT_ENV_KEYS: AgentEnvKey[] = [
   { key: 'OSBORN_FRONTEND_URL', required: false, explicit: true, description: 'Frontend base URL for artifact upload.' },
   { key: 'OSBORN_HOUSEKEEPING_DRYRUN', required: false, explicit: true, description: 'Set "0" to enable live housekeeping deletion; any other value / unset = dry-run (log only).' },
   { key: 'OSBORN_DISK_CLEANUP', required: false, explicit: true, description: 'Set "on" to let the disk cleanup (disk-cleanup.ts, Fly only, runs with housekeeping every 6 h) delete idle checkouts under /workspace/wt and /workspace/lanes; unset = dry-run (log only). Independent of OSBORN_HOUSEKEEPING_DRYRUN.' },
+  { key: 'OSBORN_RECORD_AUDIO', required: false, explicit: true, description: 'Set "on" to record session audio to $OSBORN_RECORDINGS_DIR as <sessionId>.ogg + a <sessionId>.json sidecar (session-recorder.ts), which is what lens-audio.ts reads for exact clip offsets. Admin switch set on the MACHINE config only — deliberately absent from PLATFORM_ENV_SPEC, whose host-env entries are all auto-forwarded and would overwrite a per-machine setting on the next image roll (same reason as admin-secrets.ts ROUTING_KEYS). Recording a conversation needs every participant told.' },
+  { key: 'OSBORN_RECORDINGS_DIR', required: false, explicit: true, description: 'Where session recordings are written and read (lens-audio.ts, session-recorder.ts). Unset = no recording, even with OSBORN_RECORD_AUDIO=on.' },
+  { key: 'OSBORN_RECORD_CAP_MB', required: false, explicit: true, description: 'Size cap for the recordings directory in MB (default 512); oldest takes are pruned after each session. Shares the volume with the checkouts (#429).' },
   { key: 'DEV_DOMAIN', required: false, explicit: true, description: 'Wildcard dev-routing domain.' },
 ]
 
