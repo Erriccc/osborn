@@ -36,7 +36,7 @@ export const INTENT_PROMPT = `You read one user turn in a conversation with Osbo
 Reply with JSON only: {"items":[{"text":"...","kind":"ask|agreement|correction|idea","confirmedBy":"..."}]}.
 Rules:
 - text is quoted verbatim from the turns, never reworded. For an agreement it is the single proposal quoted from the agent turn, and confirmedBy is the user's yes, quoted.
-- A short yes ("go ahead", "yeah do it") after exactly ONE concrete proposal agrees to that proposal (kind agreement).
+- A short yes ("go ahead", "yeah do it") after exactly ONE concrete proposal agrees to that proposal (kind agreement). A question the agent asks about its own next step ("should I do it now?", "want me to run the tests?") is not a proposal to file: the agent acts on a yes now, so list nothing for it.
 - After two or more options, a question that is not yes/no, or talk with someone else in the room, a yes is NOT an agreement: list nothing for it.
 - "we should ..." inside brainstorming is an idea (kind idea), not an ask, unless it is addressed to Osborn, concrete, repeated or urgent.
 - "no, do X instead" lists X (kind correction), not the rejected proposal.
@@ -79,6 +79,15 @@ export function offersChoice(agent: string): boolean {
   return /\bor\b/i.test(q)
 }
 
+/**
+ * True when the agent asks leave to take a step of its own session right now ("should I <git step>?", "want me to run
+ * the tests?"): a yes lets it act at once, so nothing is left to file. A proposed piece of work ("want me to add a
+ * retry to the upload route?") is not matched and still reads back.
+ */
+export function asksOwnAction(agent: string): boolean {
+  return /\b(?:(?:should|shall|can|could|may) i|(?:want|like) me to|(?:okay|ok) if i)\b[^?.!]*\b(?:push|open (?:the |a )?pr|pull request|commit|merge|rebase|run (?:the )?(?:tests?|build|checks?)|deploy|ship|continue|proceed)\b/i.test(agent)
+}
+
 /** Validate a raw model reply into items; anything malformed, oversized or not quoted from the turns gives []. */
 export function parseIntentReply(raw: unknown, user: string, agent: string | undefined, s: Partial<IntentSettings> = {}): IntentItem[] {
   const c = { ...INTENT_DEFAULTS, ...s }
@@ -91,7 +100,7 @@ export function parseIntentReply(raw: unknown, user: string, agent: string | und
   if (!obj || !Array.isArray(obj.items)) return []
   const nu = norm(user)
   const na = norm(agent ?? '')
-  const agreementOk = isBareYes(user, c.maxYesWords) && !!agent && !offersChoice(agent)
+  const agreementOk = isBareYes(user, c.maxYesWords) && !!agent && !offersChoice(agent) && !asksOwnAction(agent)
   const out: IntentItem[] = []
   for (const it of obj.items) {
     if (!it || typeof it.text !== 'string' || !KINDS.has(it.kind)) continue

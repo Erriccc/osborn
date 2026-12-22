@@ -1,6 +1,6 @@
 // Intent pass (#853): stub-model checks. Run with `cd agent && npx tsx tests/intent-pass.test.ts`.
 import assert from 'node:assert'
-import { runIntentPass, parseIntentReply, offersChoice, isBareYes, buildIntentPrompt, INTENT_DEFAULTS } from '../src/intent-pass.js'
+import { runIntentPass, parseIntentReply, offersChoice, isBareYes, buildIntentPrompt, asksOwnAction, INTENT_DEFAULTS } from '../src/intent-pass.js'
 
 const stub = (reply: unknown) => async () => reply as string
 const items = (o: unknown) => JSON.stringify({ items: o })
@@ -20,6 +20,12 @@ async function main() {
   assert.deepEqual(r.items, [])
   assert.ok(offersChoice('1. Fix the bug\n2. Rewrite the module'))
   assert.ok(!offersChoice(prop))
+
+  // The agent asking leave for its own next step is not an item (#1149); a proposed piece of work still is.
+  const own = 'The change is ready. Should I do the git step and open the PR?'
+  assert.ok(asksOwnAction(own) && !asksOwnAction(prop))
+  r = await runIntentPass({ user: 'sure', agent: own }, stub(items([{ text: 'do the git step and open the PR', kind: 'agreement', confirmedBy: 'sure' }])))
+  assert.deepEqual(r.items, [])
 
   // "no, do X instead" files X.
   r = await runIntentPass({ user: 'no, do the migration first instead', agent: prop }, stub(items([{ text: 'do the migration first', kind: 'correction' }])))
