@@ -11,6 +11,24 @@ once over WHIP; the relay re-publishes to each destination over RTMP.
 The reasoning for each choice lives with the code it governs:
 `frontend/src/lib/live-relay.ts`, `fanout.sh` and `frontend/src/app/live/page.tsx`.
 
+## Why not LiveKit Egress
+
+LiveKit is already in this stack and runs every voice session, and its
+`EgressClient` fans one room out to several RTMP URLs with no relay, no WHIP,
+no publish token and no UDP of our own. It was rejected on two counts:
+
+- **It always re-encodes.** Passthrough cannot be combined with stream outputs,
+  so every broadcast costs a full CPU core. Measured here on a 2017 dual-core
+  i7: 1.02 cores re-encoding against 0.17 on the copy path this relay uses.
+- **Cloud egress bills per minute**, and self-hosted egress cannot attach to
+  LiveKit Cloud (the worker shares Redis with a self-hosted LiveKit server).
+  This account exhausted its LiveKit connection minutes on 2026-12-22 and had
+  to be migrated to another project; adding a per-minute meter to the same
+  account was the wrong direction.
+
+If those change — a paid LiveKit plan, or passthrough reaching stream outputs —
+deleting this whole app is the right move.
+
 ## Deploy
 
 Set the frontend vars **first**: the relay authorises every action against

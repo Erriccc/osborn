@@ -1,4 +1,4 @@
-import { createHmac } from 'crypto'
+import { createHmac } from 'node:crypto'
 import { sameBytes } from '@/lib/standard-webhook'
 
 /**
@@ -10,12 +10,7 @@ import { sameBytes } from '@/lib/standard-webhook'
  * browser already emits H.264) and Opus audio is re-encoded to AAC, which is all
  * RTMP ingests accept. Measured cost is ~0.17 cores per live streamer.
  *
- * Destination URLs become arguments of the relay's `runOnAvailable` command, so
- * `isSafeRtmpUrl` is a security control, not a convenience. MediaMTX runs hooks
- * with shellquote.Split + exec, never a shell, so the risk is not shell
- * injection but *argument* injection: a "stream key" containing a quote and a
- * space could close its own argument and append extra ffmpeg flags. Rejecting
- * quotes and whitespace is what closes that.
+ * `isSafeRtmpUrl` is a security control, not a convenience — see the README.
  */
 
 /**
@@ -29,11 +24,9 @@ export const PUBLISH_TTL_SECONDS = 4 * 60 * 60
 /**
  * RTMP/RTMPS destinations we are willing to hand to a shell.
  *
- * Deliberately strict: scheme, then only characters that legitimately appear in
- * an ingest URL and a stream key. No whitespace, quotes, backticks, `$`, `;`,
- * `&`, `|`, `<`, `>`, `\` or newlines — the entire shell metacharacter set.
- * TikTok and BIGO keys are alphanumeric with `-`, `_` and `=`, so nothing real
- * is rejected by this.
+ * Strict by design: a quote or a space would let a pasted "stream key" close
+ * its own argument and append extra ffmpeg flags. Real TikTok and BIGO keys
+ * are alphanumeric with `-`, `_` and `=`, so none are rejected.
  */
 const RTMP_URL = /^rtmps?:\/\/[A-Za-z0-9._~\-]+(:\d{1,5})?\/[A-Za-z0-9._~\-/=?&%+:@]*$/
 

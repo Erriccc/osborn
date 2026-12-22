@@ -52,6 +52,7 @@ export default function LivePage() {
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const pcRef = useRef<RTCPeerConnection | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
+  const liveRef = useRef(false)
 
   const stopCamera = useCallback(() => {
     streamRef.current?.getTracks().forEach((t) => t.stop())
@@ -69,9 +70,18 @@ export default function LivePage() {
     return () => { alive = false }
   }, [])
 
-  useEffect(() => () => {
-    pcRef.current?.close()
-    stopCamera()
+  // One teardown for every way out of this page. pagehide covers closing the
+  // tab; the unmount cleanup covers tapping Back, which pagehide never sees.
+  // Either way the relay path — and the stream keys inside it — must go.
+  useEffect(() => {
+    const drop = () => {
+      pcRef.current?.close()
+      pcRef.current = null
+      stopCamera()
+      if (liveRef.current) fetch('/api/live', { method: 'DELETE', keepalive: true }).catch(() => undefined)
+    }
+    window.addEventListener('pagehide', drop)
+    return () => { window.removeEventListener('pagehide', drop); drop() }
   }, [stopCamera])
 
   const startCamera = useCallback(async (): Promise<MediaStream> => {
@@ -135,6 +145,7 @@ export default function LivePage() {
       })
       if (!whip.ok) throw new Error(`The relay refused the connection (${whip.status}).`)
       await pc.setRemoteDescription({ type: 'answer', sdp: await whip.text() })
+      liveRef.current = true
       setPhase('live')
 
       // The WHIP 2xx only means the relay took our camera. Confirm the fan-out
@@ -160,21 +171,13 @@ export default function LivePage() {
 
   const endLive = useCallback(async () => {
     setPhase('ending')
+    liveRef.current = false
     pcRef.current?.close()
     pcRef.current = null
     await fetch('/api/live', { method: 'DELETE' }).catch(() => undefined)
     stopCamera()
     setPhase('idle')
   }, [stopCamera])
-
-  // Closing the tab otherwise leaves the relay path, and the stream keys in
-  // it, alive until some later Go Live replaces them. Nothing else expires it.
-  useEffect(() => {
-    if (phase !== 'live') return
-    const drop = () => { fetch('/api/live', { method: 'DELETE', keepalive: true }).catch(() => undefined) }
-    window.addEventListener('pagehide', drop)
-    return () => window.removeEventListener('pagehide', drop)
-  }, [phase])
 
   const busy = phase === 'starting' || phase === 'ending'
   const live = phase === 'live'

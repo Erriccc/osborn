@@ -5,7 +5,9 @@ primary_region = "iad"
   dockerfile = "Dockerfile"
 
 [env]
-  OSBORN_RELAY_HOST = "osborn-relay-k.fly.dev"
+  # The dedicated IPv4, not the hostname: an ICE candidate must be an
+  # address. Update if `fly ips list` ever changes.
+  OSBORN_RELAY_HOST = "66.51.125.183"
   OSBORN_RELAY_ORIGIN = "https://www.voice-native.com"
 
 # Signalling + control. Fly terminates TLS here.

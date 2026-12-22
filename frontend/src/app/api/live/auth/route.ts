@@ -14,7 +14,7 @@ import { verifyPublishToken } from '@/lib/live-relay'
  * the relay is a send-only path to the platforms, not a viewing surface.
  */
 
-type AuthRequest = { action?: string; path?: string; query?: string; token?: string; ip?: string }
+type AuthRequest = { action?: string; path?: string; query?: string; ip?: string }
 
 /** Loopback, i.e. the relay's own Caddy, which already demanded the control token. */
 const isLoopback = (ip: unknown): boolean => ip === '127.0.0.1' || ip === '::1'
@@ -47,12 +47,9 @@ export async function POST(req: NextRequest) {
 
   if (body.action !== 'publish') return new NextResponse('forbidden', { status: 403 })
 
-  // The token rides in the WHIP URL's query string; newer MediaMTX also lifts
-  // it into `token`. Accept either, prefer the explicit field.
-  let token = typeof body.token === 'string' ? body.token : ''
-  if (!token && typeof body.query === 'string') {
-    token = new URLSearchParams(body.query).get('token') || ''
-  }
+  // The token rides in the WHIP URL's query string, which is what this app
+  // mints and what the v1.23.0 run exercised.
+  const token = typeof body.query === 'string' ? new URLSearchParams(body.query).get('token') : null
   if (!token) return new NextResponse('forbidden', { status: 403 })
 
   const path = verifyPublishToken(secret, token)

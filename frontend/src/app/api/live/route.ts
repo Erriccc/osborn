@@ -123,11 +123,11 @@ export async function GET() {
 }
 
 export async function DELETE() {
-  const cfg = relayConfig()
-  if (!cfg) return NextResponse.json({ ok: true })
-
   const user = await me()
   if (!user) return NextResponse.json({ error: 'sign in' }, { status: 401 })
+
+  const cfg = relayConfig()
+  if (!cfg) return NextResponse.json({ ok: true })
 
   await relayFetch(cfg, `/config/paths/delete/${relayPath(user.id)}`, { method: 'DELETE' })
   return NextResponse.json({ ok: true })
