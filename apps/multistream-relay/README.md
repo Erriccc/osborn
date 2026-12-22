@@ -8,18 +8,8 @@ once over WHIP; the relay re-publishes to each destination over RTMP.
                                           --ffmpeg #2-->  BIGO LIVE
 ```
 
-## Why this shape
-
-- **MediaMTX** (MIT) terminates WebRTC and hands the stream to ffmpeg. It never
-  transcodes by itself, which is the point: video is copied through.
-- **Audio is always re-encoded.** Browsers emit Opus; every RTMP ingest wants
-  AAC. There is no design that avoids this.
-- **Video is copied when the browser publishes H.264**, which `/live` pins with
-  `setCodecPreferences`. Measured on a 2017 dual-core i7: **0.17 cores** per
-  live streamer on the copy path, versus **1.02 cores** if video is re-encoded.
-  That 6x is the whole reason for pinning the codec.
-- **One ffmpeg per destination.** With a single `tee` output, one platform
-  dropping the connection tears down the other leg too.
+The reasoning for each choice lives with the code it governs:
+`frontend/src/lib/live-relay.ts`, `fanout.sh` and `frontend/src/app/live/page.tsx`.
 
 ## Deploy
 

@@ -2,6 +2,7 @@
 
 import Link from 'next/link'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { createSupabaseBrowser, getBrowserUser } from '@/lib/supabase-browser'
 
 /**
  * /live — send this device's camera to the creator's own platforms at once.
@@ -18,13 +19,10 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 type Phase = 'idle' | 'starting' | 'live' | 'ending'
 type Row = { id: string; label: string; server: string; key: string }
 
-const PRESETS: Record<string, string> = {
-  TikTok: '',
-  'BIGO LIVE': '',
-}
+const PLATFORMS = ['TikTok', 'BIGO LIVE']
 
 const newRows = (): Row[] =>
-  Object.keys(PRESETS).map((label, i) => ({ id: `${i}`, label, server: '', key: '' }))
+  PLATFORMS.map((label, i) => ({ id: `${i}`, label, server: '', key: '' }))
 
 /** Pin H.264 on the video sender so the relay can copy rather than re-encode. */
 function preferH264(pc: RTCPeerConnection): boolean {
@@ -50,15 +48,25 @@ export default function LivePage() {
   const [phase, setPhase] = useState<Phase>('idle')
   const [error, setError] = useState<string | null>(null)
   const [note, setNote] = useState<string | null>(null)
+  const [signedIn, setSignedIn] = useState<boolean | null>(null)
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const pcRef = useRef<RTCPeerConnection | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
-  const resourceRef = useRef<string | null>(null)
 
   const stopCamera = useCallback(() => {
     streamRef.current?.getTracks().forEach((t) => t.stop())
     streamRef.current = null
     if (videoRef.current) videoRef.current.srcObject = null
+  }, [])
+
+  // Decide this before the camera is ever requested: a signed-out visitor
+  // should not grant camera access and type a stream key only to meet a 401.
+  useEffect(() => {
+    let alive = true
+    getBrowserUser(createSupabaseBrowser())
+      .then((u) => { if (alive) setSignedIn(Boolean(u)) })
+      .catch(() => { if (alive) setSignedIn(false) })
+    return () => { alive = false }
   }, [])
 
   useEffect(() => () => {
@@ -124,7 +132,6 @@ export default function LivePage() {
         body: pc.localDescription?.sdp || '',
       })
       if (!whip.ok) throw new Error(`The relay refused the connection (${whip.status}).`)
-      resourceRef.current = whip.headers.get('location')
       await pc.setRemoteDescription({ type: 'answer', sdp: await whip.text() })
       setPhase('live')
     } catch (e) {
@@ -138,15 +145,21 @@ export default function LivePage() {
 
   const endLive = useCallback(async () => {
     setPhase('ending')
-    const resource = resourceRef.current
     pcRef.current?.close()
     pcRef.current = null
-    resourceRef.current = null
-    if (resource) await fetch(resource, { method: 'DELETE' }).catch(() => undefined)
     await fetch('/api/live', { method: 'DELETE' }).catch(() => undefined)
     stopCamera()
     setPhase('idle')
   }, [stopCamera])
+
+  // Closing the tab otherwise leaves the relay path, and the stream keys in
+  // it, alive until some later Go Live replaces them. Nothing else expires it.
+  useEffect(() => {
+    if (phase !== 'live') return
+    const drop = () => { fetch('/api/live', { method: 'DELETE', keepalive: true }).catch(() => undefined) }
+    window.addEventListener('pagehide', drop)
+    return () => window.removeEventListener('pagehide', drop)
+  }, [phase])
 
   const busy = phase === 'starting' || phase === 'ending'
   const live = phase === 'live'
@@ -195,12 +208,17 @@ export default function LivePage() {
           ))}
         </div>
 
+        {signedIn === false ? (
+          <p role="alert" className="text-sm text-amber-400 mb-3">
+            <Link href="/login?next=/live" className="underline">Sign in</Link> to go live.
+          </p>
+        ) : null}
         {error ? <p role="alert" className="text-sm text-red-400 mb-3">{error}</p> : null}
         {note ? <p className="text-sm text-amber-400 mb-3">{note}</p> : null}
 
         <button
           onClick={live ? endLive : goLive}
-          disabled={busy}
+          disabled={busy || signedIn === false}
           className={`w-full min-h-12 rounded-xl text-sm font-medium transition-colors disabled:opacity-60 ${
             live ? 'bg-red-500/15 text-red-300 hover:bg-red-500/25' : 'bg-[var(--accent)] text-black hover:opacity-90'
           }`}

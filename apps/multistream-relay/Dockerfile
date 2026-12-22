@@ -1,6 +1,8 @@
 # Relay image: MediaMTX (MIT) + ffmpeg for the audio transcode + Caddy as the
 # only thing listening publicly.
-FROM bluenviron/mediamtx:latest-ffmpeg AS relay
+# Pinned: an unpinned tag silently changes config-key and auth-hook behaviour
+# on the next deploy. Plain variant — only /mediamtx is copied out.
+FROM bluenviron/mediamtx:v1.23.0 AS relay
 
 FROM caddy:2-alpine
 RUN apk add --no-cache ffmpeg

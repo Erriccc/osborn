@@ -1,4 +1,5 @@
-import { createHmac, timingSafeEqual } from 'crypto'
+import { createHmac } from 'crypto'
+import { sameBytes } from '@/lib/standard-webhook'
 
 /**
  * Multistream relay — pure helpers shared by the /live page and its API routes.
@@ -17,8 +18,13 @@ import { createHmac, timingSafeEqual } from 'crypto'
  * quotes and whitespace is what closes that.
  */
 
-/** Longest a broadcast may run before the publish token expires (seconds). */
-export const PUBLISH_TTL_SECONDS = 12 * 60 * 60
+/**
+ * Longest a broadcast may run before the publish token expires.
+ * The token travels in the WHIP URL's query string, so anyone who captures
+ * that URL can publish into the creator's path — and therefore to their
+ * platforms — until it expires. Kept to one sitting rather than a whole day.
+ */
+export const PUBLISH_TTL_SECONDS = 4 * 60 * 60
 
 /**
  * RTMP/RTMPS destinations we are willing to hand to a shell.
@@ -76,10 +82,7 @@ export function verifyPublishToken(secret: string, token: string, now = Date.now
   const [path, expRaw, sig] = parts
   const exp = Number(expRaw)
   if (!Number.isFinite(exp) || exp * 1000 < now) return null
-  const expected = mac(secret, `${path}.${expRaw}`)
-  const a = Buffer.from(sig)
-  const b = Buffer.from(expected)
-  if (a.length !== b.length || !timingSafeEqual(a, b)) return null
+  if (!sameBytes(Buffer.from(sig), Buffer.from(mac(secret, `${path}.${expRaw}`)))) return null
   return path
 }
 

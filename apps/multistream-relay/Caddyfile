@@ -21,10 +21,6 @@
 		reverse_proxy 127.0.0.1:8889
 	}
 
-	handle /healthz {
-		respond "ok" 200
-	}
-
 	handle {
 		respond 404
 	}

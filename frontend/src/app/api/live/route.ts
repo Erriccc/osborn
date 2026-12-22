@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createSupabaseServer } from '@/lib/supabase-server'
+import { agentFetch } from '@/lib/agent-fetch'
 import {
   PUBLISH_TTL_SECONDS, fanoutCommand, isSafeRtmpUrl, joinIngest, relayPath, signPublishToken,
 } from '@/lib/live-relay'
@@ -31,12 +32,10 @@ function relayConfig() {
   return { base: base.replace(/\/+$/, ''), control, secret }
 }
 
-const relayFetch = (cfg: { base: string; control: string }, path: string, init?: RequestInit) =>
-  fetch(`${cfg.base}/control/v3${path}`, {
-    ...init,
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.control}`, ...(init?.headers || {}) },
-    cache: 'no-store',
-  })
+/** agentFetch already is Bearer + JSON + no-store, and carries the hard timeout
+ *  this needs: an unreachable relay must not hang the request. */
+const relayFetch = (cfg: { base: string; control: string }, path: string, init: RequestInit = {}) =>
+  agentFetch(cfg.base, cfg.control, { ...init, path: `/control/v3${path}` })
 
 export async function POST(req: NextRequest) {
   const cfg = relayConfig()
@@ -78,13 +77,13 @@ export async function POST(req: NextRequest) {
 
   // Replace any earlier path for this user, so a second Go Live cannot leave a
   // previous broadcast's destinations attached.
-  await relayFetch(cfg, `/config/paths/delete/${path}`, { method: 'DELETE' }).catch(() => undefined)
+  await relayFetch(cfg, `/config/paths/delete/${path}`, { method: 'DELETE' })
   const res = await relayFetch(cfg, `/config/paths/add/${path}`, {
     method: 'POST',
     body: JSON.stringify({ runOnAvailable: fanoutCommand(FANOUT, destinations), runOnAvailableRestart: true }),
-  }).catch(() => null)
+  })
 
-  if (!res || !res.ok) {
+  if (!res.ok) {
     return NextResponse.json({ error: 'The relay did not accept the broadcast. Try again in a moment.' }, { status: 502 })
   }
 
@@ -102,6 +101,6 @@ export async function DELETE() {
   const { data: u } = await supabase.auth.getUser()
   if (!u.user) return NextResponse.json({ error: 'sign in' }, { status: 401 })
 
-  await relayFetch(cfg, `/config/paths/delete/${relayPath(u.user.id)}`, { method: 'DELETE' }).catch(() => undefined)
+  await relayFetch(cfg, `/config/paths/delete/${relayPath(u.user.id)}`, { method: 'DELETE' })
   return NextResponse.json({ ok: true })
 }
