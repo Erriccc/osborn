@@ -23,13 +23,13 @@ primary_region = "iad"
     handlers = ["http"]
     force_https = true
 
-# ICE over TCP. Fly's shared IPv4 carries no UDP, so media rides this port.
+# ICE/UDP. Requires the dedicated IPv4 (`fly ips allocate-v4`): on a shared
+# address Fly serves non-80/443 only through the TLS handler, which ICE cannot
+# speak — see tests/voice-e2e/fly.toml:58, which must use handlers for exactly
+# that reason.
 [[services]]
   internal_port = 8189
-  protocol = "tcp"
-  auto_stop_machines = false
-  auto_start_machines = true
-  min_machines_running = 1
+  protocol = "udp"
   [[services.ports]]
     port = 8189
 

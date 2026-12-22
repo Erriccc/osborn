@@ -13,8 +13,7 @@ authHTTPAddress: ${OSBORN_RELAY_AUTH_URL}
 # WHIP/WebRTC. Signalling is plain HTTP behind Caddy; Fly terminates TLS.
 webrtc: yes
 webrtcAddress: 127.0.0.1:8889
-webrtcLocalUDPAddress: ''          # Fly's shared IPv4 does not carry UDP
-webrtcLocalTCPAddress: :8189       # ICE over TCP instead
+webrtcLocalUDPAddress: :8189
 webrtcAdditionalHosts: [ '${OSBORN_RELAY_HOST}' ]
 webrtcIPsFromInterfaces: no
 webrtcHandshakeTimeout: 15s
@@ -31,5 +30,5 @@ metrics: no
 pprof: no
 moq: no
 
-# Paths are created per broadcast by POST /control/v3/config/paths/add/<name>.
+# Paths are created per broadcast by POST /control/v3/config/paths/replace/<name>.
 paths: {}

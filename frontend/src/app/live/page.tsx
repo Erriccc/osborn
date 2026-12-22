@@ -9,9 +9,9 @@ import { createSupabaseBrowser, getBrowserUser } from '@/lib/supabase-browser'
  *
  * The browser publishes once, over WHIP, to our relay; the relay copies that
  * video to every destination. Publishing H.264 is what makes it cheap: the
- * relay can then copy the video through untouched and only re-encode audio.
- * If we let the browser pick VP8, every destination would cost a full CPU core
- * of transcoding instead of a few percent, so we pin the codec below.
+ * relay copies the video through untouched and only re-encodes audio, so
+ * H.264 is a requirement rather than an optimisation: fanout.sh is `-c:v copy`
+ * unconditionally, and a VP8 publish would fail to mux into FLV.
  *
  * Three controls, per the mobile rule: the destinations, the camera, Go Live.
  */
@@ -111,7 +111,9 @@ export default function LivePage() {
       const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] })
       pcRef.current = pc
       stream.getTracks().forEach((t) => pc.addTransceiver(t, { direction: 'sendonly', streams: [stream] }))
-      if (!preferH264(pc)) setNote('This browser would not publish H.264, so the relay re-encodes. It still works.')
+      // The relay copies video through untouched, so H.264 is required, not
+      // merely preferred. Say so rather than promising a fallback we do not have.
+      if (!preferH264(pc)) setNote('This browser would not publish H.264, which the platforms require. Try Safari or Chrome, or the broadcast may not reach them.')
 
       await pc.setLocalDescription(await pc.createOffer())
       await new Promise<void>((resolve) => {

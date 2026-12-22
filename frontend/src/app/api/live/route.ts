@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createSupabaseServer } from '@/lib/supabase-server'
 import { agentFetch } from '@/lib/agent-fetch'
 import {
-  PUBLISH_TTL_SECONDS, fanoutCommand, isSafeRtmpUrl, joinIngest, relayPath, signPublishToken,
+  PUBLISH_TTL_SECONDS, isSafeRtmpUrl, joinIngest, relayPath, signPublishToken,
 } from '@/lib/live-relay'
 
 /**
@@ -37,13 +37,19 @@ function relayConfig() {
 const relayFetch = (cfg: { base: string; control: string }, path: string, init: RequestInit = {}) =>
   agentFetch(cfg.base, cfg.control, { ...init, path: `/control/v3${path}` })
 
+/** The same gate all three handlers need. */
+async function me() {
+  const supabase = await createSupabaseServer()
+  const { data } = await supabase.auth.getUser()
+  return data.user
+}
+
 export async function POST(req: NextRequest) {
   const cfg = relayConfig()
   if (!cfg) return NextResponse.json({ error: 'Live streaming is not configured on this deployment.' }, { status: 503 })
 
-  const supabase = await createSupabaseServer()
-  const { data: u } = await supabase.auth.getUser()
-  if (!u.user) return NextResponse.json({ error: 'sign in' }, { status: 401 })
+  const user = await me()
+  if (!user) return NextResponse.json({ error: 'sign in' }, { status: 401 })
 
   let body: { destinations?: Dest[] }
   try {
@@ -72,14 +78,17 @@ export async function POST(req: NextRequest) {
     destinations.push(url)
   }
 
-  const path = relayPath(u.user.id)
+  const path = relayPath(user.id)
   const expiresAt = Math.floor(Date.now() / 1000) + PUBLISH_TTL_SECONDS
 
   // replace upserts, so this also clears any earlier path for this user: a
   // second Go Live must not leave the previous broadcast's destinations on.
   const res = await relayFetch(cfg, `/config/paths/replace/${path}`, {
     method: 'POST',
-    body: JSON.stringify({ runOnAvailable: fanoutCommand(FANOUT, destinations), runOnAvailableRestart: true }),
+    body: JSON.stringify({
+      runOnAvailable: [FANOUT, ...destinations.map((d) => `'${d}'`)].join(' '),
+      runOnAvailableRestart: true,
+    }),
   })
 
   if (!res.ok) {
@@ -102,11 +111,10 @@ export async function GET() {
   const cfg = relayConfig()
   if (!cfg) return NextResponse.json({ error: 'not configured' }, { status: 503 })
 
-  const supabase = await createSupabaseServer()
-  const { data: u } = await supabase.auth.getUser()
-  if (!u.user) return NextResponse.json({ error: 'sign in' }, { status: 401 })
+  const user = await me()
+  if (!user) return NextResponse.json({ error: 'sign in' }, { status: 401 })
 
-  const res = await relayFetch(cfg, `/paths/get/${relayPath(u.user.id)}`)
+  const res = await relayFetch(cfg, `/paths/get/${relayPath(user.id)}`)
   const body = res.body as { ready?: boolean; readers?: unknown[] } | null
   return NextResponse.json({
     ready: Boolean(body?.ready),
@@ -118,10 +126,9 @@ export async function DELETE() {
   const cfg = relayConfig()
   if (!cfg) return NextResponse.json({ ok: true })
 
-  const supabase = await createSupabaseServer()
-  const { data: u } = await supabase.auth.getUser()
-  if (!u.user) return NextResponse.json({ error: 'sign in' }, { status: 401 })
+  const user = await me()
+  if (!user) return NextResponse.json({ error: 'sign in' }, { status: 401 })
 
-  await relayFetch(cfg, `/config/paths/delete/${relayPath(u.user.id)}`, { method: 'DELETE' })
+  await relayFetch(cfg, `/config/paths/delete/${relayPath(user.id)}`, { method: 'DELETE' })
   return NextResponse.json({ ok: true })
 }

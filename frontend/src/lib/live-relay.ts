@@ -85,12 +85,3 @@ export function verifyPublishToken(secret: string, token: string, now = Date.now
   if (!sameBytes(Buffer.from(sig), Buffer.from(mac(secret, `${path}.${expRaw}`)))) return null
   return path
 }
-
-/**
- * The relay-side command that fans one incoming stream out to every
- * destination. One ffmpeg per destination on purpose: with a single `tee`,
- * one platform dropping the connection tears down the other leg too.
- */
-export function fanoutCommand(script: string, destinations: string[]): string {
-  return [script, ...destinations.map((d) => `'${d}'`)].join(' ')
-}

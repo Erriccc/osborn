@@ -13,23 +13,29 @@ The reasoning for each choice lives with the code it governs:
 
 ## Deploy
 
-```sh
-fly apps create osborn-relay-k
-fly secrets set -a osborn-relay-k \
-  OSBORN_RELAY_CONTROL_TOKEN="$(openssl rand -hex 32)" \
-  OSBORN_RELAY_AUTH_URL="https://www.voice-native.com/api/live/auth"
-fly deploy -a osborn-relay-k --config fly.toml
-```
-
-Then set on the frontend (Railway) — **not** in `platform-env.ts`, because every
-`host-env` entry there is auto-forwarded to all agent machines and these belong
-only to the web app:
+Set the frontend vars **first**: the relay authorises every action against
+`/api/live/auth`, which refuses everything until `OSBORN_RELAY_SECRET` exists.
+These belong on Railway only — **not** in `platform-env.ts`, where every
+`host-env` entry is auto-forwarded to all agent machines.
 
 | var | value |
 |---|---|
 | `OSBORN_RELAY_URL` | `https://osborn-relay-k.fly.dev` |
-| `OSBORN_RELAY_CONTROL_TOKEN` | the same random string as above |
+| `OSBORN_RELAY_CONTROL_TOKEN` | a random string, also set below |
 | `OSBORN_RELAY_SECRET` | a second random string; signs publish tokens |
+
+Then the relay. The dedicated IPv4 is required, not optional: on a shared
+address Fly serves non-80/443 only through the TLS handler, which ICE cannot
+speak, so media would never connect.
+
+```sh
+fly apps create osborn-relay-k
+fly ips allocate-v4 -a osborn-relay-k          # dedicated: ICE needs real UDP
+fly secrets set -a osborn-relay-k \
+  OSBORN_RELAY_CONTROL_TOKEN="<same as above>" \
+  OSBORN_RELAY_AUTH_URL="https://www.voice-native.com/api/live/auth"
+fly deploy -a osborn-relay-k --config fly.toml --remote-only --ha=false
+```
 
 ## Security
 
@@ -48,18 +54,28 @@ only to the web app:
 
 ## Known-unverified
 
-**No browser has published to this yet.** The chain was proven end to end
-locally by injecting an H.264+Opus stream over RTSP and confirming both
-destinations received H.264 (untouched) plus AAC. What that did *not* cover:
+**No browser has published to this yet.** The chain was proven locally by
+injecting an H.264+Opus stream over RTSP and confirming both destinations
+received H.264 (untouched) plus AAC, and the auth hook's action set was
+confirmed against v1.23.0 (`publish` once, `read` twice). What that did not
+cover:
 
-1. **ICE over TCP.** Fly's shared IPv4 carries no UDP, so `webrtcLocalUDPAddress`
-   is empty and media rides `:8189/tcp`. Documented, not proven. If it fails,
-   the fix is a dedicated Fly IPv4 with UDP, or moving the relay to a plain VPS.
-2. **iPhone Safari H.264 negotiation.** If Safari refuses the pinned codec,
-   `/live` says so and the relay re-encodes at ~6x the CPU.
-3. **Long broadcasts.** A 30s local run logged `[aac] Queue input is backward in
-   time`, a timestamp-jitter warning on the RTSP hop. Harmless over 30s; it is
-   the classic cause of A/V drift over hours. Soak-test before trusting it live.
+1. **ICE from a real client.** The UDP service needs the dedicated IPv4; if
+   media still fails, check `fly ips list` shows v4 as dedicated.
+2. **iPhone Safari H.264 negotiation.** The relay copies video, so H.264 is
+   required rather than preferred: `/live` warns when it cannot pin it.
+3. **Long broadcasts.** A 30s local run logged `[aac] Queue input is backward
+   in time`, a timestamp-jitter warning on the RTSP hop. Harmless over 30s; it
+   is the classic cause of A/V drift over hours. Soak-test first.
+
+## Follow-ups
+
+- The publish-token sign/verify pair is a third implementation of the same
+  HMAC scheme (`api/watch/ack/[qid]/route.ts`, `lib/standard-webhook.ts`).
+  Lift one parameterised pair into `standard-webhook.ts` and have all three
+  call it. Out of scope here: this change touches neither file.
+- No `[checks]` block, unlike `apps/dev-router`. A dead MediaMTX is caught
+  only by `entrypoint.sh` exiting, which restarts the machine.
 
 ## Eligibility, before anyone builds on this
 
