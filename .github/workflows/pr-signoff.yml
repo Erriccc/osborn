@@ -24,8 +24,9 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-      pull-requests: read
-      issues: write
+      # write: a comment on a PR is governed by this even though the endpoint is
+      # /issues/{n}/comments (agent-review.yml's post job posts there with exactly this set).
+      pull-requests: write
       statuses: write
     steps:
       - uses: actions/checkout@v7
