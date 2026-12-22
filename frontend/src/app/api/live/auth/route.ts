@@ -14,7 +14,10 @@ import { verifyPublishToken } from '@/lib/live-relay'
  * the relay is a send-only path to the platforms, not a viewing surface.
  */
 
-type AuthRequest = { action?: string; path?: string; query?: string; token?: string }
+type AuthRequest = { action?: string; path?: string; query?: string; token?: string; ip?: string }
+
+/** Loopback, i.e. the relay's own Caddy, which already demanded the control token. */
+const isLoopback = (ip: unknown): boolean => ip === '127.0.0.1' || ip === '::1'
 
 export async function POST(req: NextRequest) {
   const secret = process.env.OSBORN_RELAY_SECRET
@@ -26,6 +29,12 @@ export async function POST(req: NextRequest) {
   } catch {
     return new NextResponse('bad request', { status: 400 })
   }
+
+  // MediaMTX routes *every* action here once authMethod is http, including its
+  // own control API. Caddy only forwards /control after checking the control
+  // token, and it proxies from loopback, so an api action arriving from
+  // loopback has already been authenticated at the edge.
+  if (body.action === 'api' && isLoopback(body.ip)) return new NextResponse('ok', { status: 200 })
 
   if (body.action !== 'publish') return new NextResponse('forbidden', { status: 403 })
 

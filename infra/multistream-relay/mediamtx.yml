@@ -9,7 +9,6 @@ apiAddress: 127.0.0.1:9997
 # Every publish is authorised by the app, against a token the app signed.
 authMethod: http
 authHTTPAddress: ${OSBORN_RELAY_AUTH_URL}
-authHTTPExclude: []
 
 # WHIP/WebRTC. Signalling is plain HTTP behind Caddy; Fly terminates TLS.
 webrtc: yes
@@ -30,6 +29,7 @@ srt: no
 playback: no
 metrics: no
 pprof: no
+moq: no
 
 # Paths are created per broadcast by POST /control/v3/config/paths/add/<name>.
 paths: {}
