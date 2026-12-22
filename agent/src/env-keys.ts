@@ -130,10 +130,12 @@ export const envFlagOn = (value: string | undefined): boolean => /^(on|1|true)$/
 /** An on-by-default feature flag: off only for off, 0, false or no (any case). */
 export const envFlagUnlessOff = (value: string | undefined): boolean => !/^(off|0|false|no)$/i.test(String(value ?? '').trim())
 
-/** A whole-number setting (digits only, surrounding spaces ignored), else undefined. */
+/** A finite whole-number setting (digits only, surrounding spaces ignored), else undefined (a ~400-digit string overflows to Infinity). */
 export function envWholeNumber(value: string | undefined): number | undefined {
   const v = String(value ?? '').trim()
-  return /^\d+$/.test(v) ? Number(v) : undefined
+  if (!/^\d+$/.test(v)) return undefined
+  const n = Number(v)
+  return Number.isFinite(n) ? n : undefined
 }
 
 /** Largest accepted AEC warm-up override in ms; anything above is treated as invalid. */

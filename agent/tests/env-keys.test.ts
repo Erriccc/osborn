@@ -3,7 +3,7 @@
 // frontend's machine-injection spec and the setup wizard's agent/.env agree.
 // Run: npx tsx agent/tests/env-keys.test.ts
 import assert from 'node:assert/strict'
-import { AGENT_ENV_KEYS, missingRequiredEnv } from '../src/env-keys.js'
+import { AGENT_ENV_KEYS, missingRequiredEnv, envWholeNumber } from '../src/env-keys.js'
 import { getDirectConfig } from '../src/config.js'
 import { PLATFORM_ENV_SPEC } from '../../frontend/src/lib/platform-env.js'
 import { defaultEnvConfig, generateAgentEnv } from '../../frontend/src/lib/setup.js'
@@ -50,6 +50,15 @@ t('setup wizard writes SONIOX_API_KEY into agent/.env, not DEEPGRAM_API_KEY', ()
   const env = generateAgentEnv({ ...defaultEnvConfig, sonioxApiKey: 'sx-test' })
   assert.match(env, /^SONIOX_API_KEY=sx-test$/m)
   assert.doesNotMatch(env, /DEEPGRAM_API_KEY/)
+})
+
+t('envWholeNumber: digits only, and never Infinity (#1151)', () => {
+  assert.equal(envWholeNumber(' 1200 '), 1200)
+  assert.equal(envWholeNumber('0'), 0)
+  assert.equal(envWholeNumber('-1'), undefined)
+  assert.equal(envWholeNumber('1.5'), undefined)
+  assert.equal(envWholeNumber(undefined), undefined)
+  assert.equal(envWholeNumber('9'.repeat(400)), undefined)
 })
 
 console.log(`\n${passed} passed`)
