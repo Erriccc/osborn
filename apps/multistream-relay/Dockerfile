@@ -2,7 +2,7 @@
 # only thing listening publicly.
 # Pinned: an unpinned tag silently changes config-key and auth-hook behaviour
 # on the next deploy. Plain variant — only /mediamtx is copied out.
-FROM bluenviron/mediamtx:v1.23.0 AS relay
+FROM bluenviron/mediamtx:1.23.0 AS relay
 
 FROM caddy:2-alpine
 RUN apk add --no-cache ffmpeg
