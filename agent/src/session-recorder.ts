@@ -45,9 +45,39 @@ import { settleWithin } from './lib/settle-within.js'
  *  Read per call, like the flag below — a key can arrive after import through /secrets. */
 const recordDir = (): string => process.env.OSBORN_RECORDINGS_DIR || ''
 /** Recordings share the volume with the checkouts, which has already run to 80% full
- *  (#429), so the directory is capped and pruned oldest-first after every session.
- *  0 means uncapped; unset means 512 MB. */
-const capBytes = (): number => (envWholeNumber(process.env.OSBORN_RECORD_CAP_MB) ?? 512) * 1024 * 1024
+ *  (#429), so the directory is capped and pruned oldest-first after every session. */
+const DEFAULT_CAP_MB = 512
+/** OSBORN_RECORD_CAP_MB: a whole number of MB, 1 or more. Unset is the default; 0 and
+ *  anything malformed ("512MB", "-1", "1.5") also fall back to the default, never to
+ *  "uncapped" (a cap of 0 reads as "keep nothing", so it must not mean unlimited). */
+export function parseCapMb(value: string | undefined): { mb: number; warning: string | null } {
+  if (value === undefined || value.trim() === '') return { mb: DEFAULT_CAP_MB, warning: null }
+  const n = envWholeNumber(value)
+  if (n !== undefined && n >= 1) return { mb: n, warning: null }
+  return { mb: DEFAULT_CAP_MB, warning: `OSBORN_RECORD_CAP_MB=${JSON.stringify(value)} is not a whole number of MB (1 or more); using ${DEFAULT_CAP_MB}` }
+}
+let loggedCap: string | undefined | null = null
+const capBytes = (): number => {
+  const raw = process.env.OSBORN_RECORD_CAP_MB
+  const { mb, warning } = parseCapMb(raw)
+  if (loggedCap !== raw) {
+    loggedCap = raw
+    if (warning) console.warn(`⚠️ ${warning}`)
+    else console.log(`🎙️ recording cap: ${mb} MB`)
+  }
+  return mb * 1024 * 1024
+}
+/** lens-audio.ts:78 only looks up ids matching this, so the writer holds itself to it. */
+const SAFE_NAME = /^[A-Za-z0-9._-]{1,128}$/
+/** A file base lens-audio can find and that cannot leave the directory: the session id when
+ *  it passes the reader's rule (and is not a dot name), else the room-timestamp name with
+ *  unsafe characters replaced. */
+export function recordingBase(seenId: string | null, room: string, startedAt: number): string {
+  if (seenId && SAFE_NAME.test(seenId) && !/^[.]+$/.test(seenId)) return seenId
+  const stamp = new Date(startedAt).toISOString().replace(/[:.]/g, '-')
+  const roomPart = room.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 80) || 'room'
+  return `${roomPart}-${stamp}`
+}
 /** Closing the encoder means waiting on an ffmpeg child, so the wait is bounded. */
 const CLOSE_MS = 3000
 /** How often the recorded-event array is emptied while a take runs. */
@@ -56,6 +86,9 @@ const DRAIN_MS = 30_000
 const recordingOn = (): boolean => envFlagOn(process.env.OSBORN_RECORD_AUDIO)
 
 type Active = {
+  /** The recordings directory when this take started: the file is published there, never
+   *  into a re-read of the env var. */
+  dir: string
   takeDir: string
   file: string
   room: string
@@ -190,6 +223,7 @@ export async function startSession(
     return
   }
   const rec: Active = {
+    dir: path.dirname(takeDir),
     takeDir,
     file: path.join(takeDir, 'audio.ogg'),
     room: opts.room.name || 'room',
@@ -237,10 +271,10 @@ export async function finishRecording(reason: string): Promise<void> {
       // The encoder's own t=0, which is what the offsets are measured from; the moment
       // start() resolved is systematically later (recorder_io.js:157).
       const startedAt = io?.recordingStartedAt ?? rec.startedAt
-      const base = rec.seenId || `${rec.room}-${new Date(rec.startedAt).toISOString().replace(/[:.]/g, '-')}`
-      await rename(rec.file, path.join(recordDir(), `${base}.ogg`))
+      const base = recordingBase(rec.seenId, rec.room, rec.startedAt)
+      await rename(rec.file, path.join(rec.dir, `${base}.ogg`))
       await writeFile(
-        path.join(recordDir(), `${base}.json`),
+        path.join(rec.dir, `${base}.json`),
         JSON.stringify(
           {
             startedAt: new Date(startedAt).toISOString(),
@@ -270,18 +304,27 @@ export async function finishRecording(reason: string): Promise<void> {
  *  the cap, oldest first. Recovery comes first on purpose: a SIGKILL, an OOM or a Fly stop
  *  that misses the signal handler is exactly the case where the audio is wanted most, and
  *  deleting those bytes to satisfy a size cap would throw away the only copy. */
-async function prune(): Promise<void> {
+export async function prune(): Promise<void> {
+  // One pass at a time: every finish fires a detached prune, and two passes racing on the
+  // same orphan would make the loser's rename throw.
+  const run = pruneChain.then(pruneOnce, pruneOnce)
+  pruneChain = run.catch(() => {})
+  return run
+}
+let pruneChain: Promise<void> = Promise.resolve()
+
+async function pruneOnce(): Promise<void> {
   const dir = recordDir()
   if (!dir) return
   const cap = capBytes()
-  try {
-    const takes: { base: string; bytes: number; modified: number }[] = []
-    for (const name of await readdir(dir).catch(() => [] as string[])) {
-      if (name.startsWith('.take-')) {
-        // Never the take recording right now: prune runs detached, so a session can have
-        // started since it was scheduled.
-        const orphan = path.join(dir, name)
-        if (orphan === active?.takeDir) continue
+  const takes: { base: string; bytes: number; modified: number }[] = []
+  for (const name of await readdir(dir).catch(() => [] as string[])) {
+    if (name.startsWith('.take-')) {
+      // Never the take recording right now: prune runs detached, so a session can have
+      // started since it was scheduled.
+      const orphan = path.join(dir, name)
+      if (orphan === active?.takeDir) continue
+      try {
         const s = await stat(path.join(orphan, 'audio.ogg')).catch(() => null)
         if (s?.size) {
           // No session id survives a crash, so it lands under the take's own timestamp —
@@ -290,18 +333,23 @@ async function prune(): Promise<void> {
           await rename(path.join(orphan, 'audio.ogg'), path.join(dir, `${base}.ogg`))
           await writeFile(path.join(dir, `${base}.json`), JSON.stringify({ startedAt: new Date(s.mtimeMs).toISOString(), endedBy: 'recovered-after-crash' }, null, 2))
           console.log(`🎙️ recovered an interrupted recording: ${base}.ogg`)
+          // Counted against the cap in this same pass.
+          takes.push({ base, bytes: s.size, modified: s.mtimeMs })
         }
         await rm(orphan, { recursive: true, force: true })
-        continue
+      } catch (err) {
+        console.error(`⚠️ could not recover ${name}:`, err)
       }
-      if (!name.endsWith('.ogg')) continue
-      const s = await stat(path.join(dir, name)).catch(() => null)
-      if (s) takes.push({ base: name.slice(0, -4), bytes: s.size, modified: s.mtimeMs })
+      continue
     }
-    if (!cap) return
+    if (!name.endsWith('.ogg')) continue
+    const s = await stat(path.join(dir, name)).catch(() => null)
+    if (s) takes.push({ base: name.slice(0, -4), bytes: s.size, modified: s.mtimeMs })
+  }
+  try {
     let total = takes.reduce((n, t) => n + t.bytes, 0)
-    const oldestFirst = takes.sort((a, b) => a.modified - b.modified).slice(0, -1)
-    for (const t of oldestFirst) {
+    // Every take counts, the newest included: a cap that spares one file is not a bound.
+    for (const t of takes.sort((a, b) => a.modified - b.modified)) {
       if (total <= cap) break
       await rm(path.join(dir, `${t.base}.ogg`), { force: true })
       await rm(path.join(dir, `${t.base}.json`), { force: true })
