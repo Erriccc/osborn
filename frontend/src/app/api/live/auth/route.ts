@@ -30,11 +30,20 @@ export async function POST(req: NextRequest) {
     return new NextResponse('bad request', { status: 400 })
   }
 
-  // MediaMTX routes *every* action here once authMethod is http, including its
-  // own control API. Caddy only forwards /control after checking the control
-  // token, and it proxies from loopback, so an api action arriving from
-  // loopback has already been authenticated at the edge.
-  if (body.action === 'api' && isLoopback(body.ip)) return new NextResponse('ok', { status: 200 })
+  // MediaMTX routes *every* action here once authMethod is http — verified
+  // against v1.23.0, which asks for 'publish' then 'read' on one broadcast.
+  //
+  //   'read'  is fanout.sh pulling rtsp://127.0.0.1:8554/<path> to feed the
+  //           platforms. Refusing it makes every broadcast connect and then
+  //           send nothing at all.
+  //   'api'   is Caddy proxying /control, which it only forwards after
+  //           checking the control token.
+  //
+  // Both are loopback-only: the RTSP server binds 127.0.0.1 and Caddy never
+  // exposes it, so this cannot authorise a stranger pulling someone's camera.
+  if ((body.action === 'api' || body.action === 'read') && isLoopback(body.ip)) {
+    return new NextResponse('ok', { status: 200 })
+  }
 
   if (body.action !== 'publish') return new NextResponse('forbidden', { status: 403 })
 

@@ -10,7 +10,7 @@ COPY --from=relay /mediamtx /usr/local/bin/mediamtx
 COPY mediamtx.yml /etc/relay/mediamtx.yml
 COPY fanout.sh    /usr/local/bin/fanout.sh
 COPY Caddyfile    /etc/caddy/Caddyfile
-RUN chmod +x /usr/local/bin/fanout.sh /usr/local/bin/mediamtx
+RUN chmod +x /usr/local/bin/fanout.sh
 
 # MediaMTX expands ${VAR} in its own config, so the env vars reach it directly.
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh

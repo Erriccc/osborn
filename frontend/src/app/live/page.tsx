@@ -134,6 +134,19 @@ export default function LivePage() {
       if (!whip.ok) throw new Error(`The relay refused the connection (${whip.status}).`)
       await pc.setRemoteDescription({ type: 'answer', sdp: await whip.text() })
       setPhase('live')
+
+      // The WHIP 2xx only means the relay took our camera. Confirm the fan-out
+      // attached, so a wrong stream key does not masquerade as a live stream.
+      setTimeout(() => {
+        fetch('/api/live')
+          .then((r) => r.json())
+          .then((s) => {
+            if (!s?.fanningOut) {
+              setNote('Connected here, but nothing is reaching your platforms yet. Check the server URL and stream key — most platforms issue a new key for every broadcast.')
+            }
+          })
+          .catch(() => undefined)
+      }, 6000)
     } catch (e) {
       pcRef.current?.close()
       pcRef.current = null

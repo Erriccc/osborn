@@ -75,10 +75,9 @@ export async function POST(req: NextRequest) {
   const path = relayPath(u.user.id)
   const expiresAt = Math.floor(Date.now() / 1000) + PUBLISH_TTL_SECONDS
 
-  // Replace any earlier path for this user, so a second Go Live cannot leave a
-  // previous broadcast's destinations attached.
-  await relayFetch(cfg, `/config/paths/delete/${path}`, { method: 'DELETE' })
-  const res = await relayFetch(cfg, `/config/paths/add/${path}`, {
+  // replace upserts, so this also clears any earlier path for this user: a
+  // second Go Live must not leave the previous broadcast's destinations on.
+  const res = await relayFetch(cfg, `/config/paths/replace/${path}`, {
     method: 'POST',
     body: JSON.stringify({ runOnAvailable: fanoutCommand(FANOUT, destinations), runOnAvailableRestart: true }),
   })
@@ -90,6 +89,28 @@ export async function POST(req: NextRequest) {
   return NextResponse.json({
     whipUrl: `${cfg.base}/${path}/whip?token=${signPublishToken(cfg.secret, path, expiresAt)}`,
     expiresAt,
+  })
+}
+
+/**
+ * GET — is the fan-out actually pulling? A WHIP 2xx only proves the browser
+ * reached the relay; it says nothing about whether ffmpeg started or the
+ * platforms accepted the keys. A reader on the path means the fan-out
+ * attached, which is the closest honest signal we can give the creator.
+ */
+export async function GET() {
+  const cfg = relayConfig()
+  if (!cfg) return NextResponse.json({ error: 'not configured' }, { status: 503 })
+
+  const supabase = await createSupabaseServer()
+  const { data: u } = await supabase.auth.getUser()
+  if (!u.user) return NextResponse.json({ error: 'sign in' }, { status: 401 })
+
+  const res = await relayFetch(cfg, `/paths/get/${relayPath(u.user.id)}`)
+  const body = res.body as { ready?: boolean; readers?: unknown[] } | null
+  return NextResponse.json({
+    ready: Boolean(body?.ready),
+    fanningOut: Array.isArray(body?.readers) && body.readers.length > 0,
   })
 }
 

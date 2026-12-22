@@ -25,7 +25,7 @@ i=0
 while [ "$i" -lt 30 ]; do
   # Any HTTP status proves it is listening. The API requires auth under
   # authMethod: http, so a 401 here is still "ready" — do not demand 200.
-  if wget -q -S -O /dev/null "http://127.0.0.1:9997/v3/paths/list" 2>&1 | grep -q "HTTP/"; then
+  if wget -S -O /dev/null "http://127.0.0.1:9997/v3/paths/list" 2>&1 | grep -q "HTTP/"; then
     echo "relay: mediamtx ready"
     break
   fi
