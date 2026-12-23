@@ -268,16 +268,20 @@ export function isSilencePlaceholder(text: string): boolean {
  * tried to pronounce them. That is the stray noise heard when the agent is
  * trying to stay quiet.
  *
- * Refused: text with no letter or digit at all, a silence placeholder, and one
- * character repeated three or more times ("hhhh", "..."). Three, not two, so
- * that a one-character answer ("5") and a doubled word ("oo") still speak —
- * muting a real answer is far worse than an occasional noise.
+ * Refused: text with no letter or digit at all ("...", "**", "---"), and a
+ * silence placeholder the model wrote instead of staying quiet.
+ *
+ * A rule muting repeated characters was tried and removed. It kept catching
+ * real answers — first any single character ("5", "a"), then digit runs
+ * ("000", "111") and words like "www" — and its only gain was a run of
+ * letters like "hhhh", which nobody has confirmed the voice model
+ * mispronounces. Muting a real answer is far worse than a stray noise, so
+ * that case waits for evidence from a real transcript.
  */
 export function isSpeakable(text: string | null | undefined): boolean {
   const t = (text ?? '').trim()
   if (!t) return false
   if (!/[\p{L}\p{N}]/u.test(t)) return false
   if (isSilencePlaceholder(t)) return false
-  if (/^(.)\1{2,}$/u.test(t.replace(/\s+/g, ''))) return false
   return true
 }

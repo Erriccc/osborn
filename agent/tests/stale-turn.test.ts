@@ -251,7 +251,6 @@ assert.equal(heardSlice('one\ntwo three', 9), 'one\ntwo', 'cut at the last white
   for (const quiet of [
     '', '   ', '\n',
     '...', '\u2026', '.', '!!!', '**', '---', '\u2014', '~~', '-', '\u00b7',
-    'hhhh', 'HHH', 'mmmm', 'zzz',
     '(quiet)', '[silence]', '(no response)', '(stays quiet)',
   ]) assert.equal(isSpeakable(quiet), false, `should stay silent for ${JSON.stringify(quiet)}`)
 
@@ -263,6 +262,9 @@ assert.equal(heardSlice('one\ntwo three', 9), 'one\ntwo', 'cut at the last white
     // One character is a real answer to "how many?" — muting it would be
     // worse than any stray noise. A doubled character is a word, not a run.
     '5', 'a', 'I', '\u4f60', '\u0663', 'oo', '\u3042\u3042',
+    // Repeated characters are left speakable on purpose: a rule muting them
+    // caught these real answers, and its only gain was unverified noise.
+    '000', '111', 'www', 'aaa', 'hmm', 'mmm',
   ]) assert.equal(isSpeakable(speech), true, `should speak ${JSON.stringify(speech)}`)
 
   assert.equal(isSpeakable(null), false, 'null is silence')
