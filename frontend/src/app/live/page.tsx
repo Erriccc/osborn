@@ -19,10 +19,30 @@ import { createSupabaseBrowser, getBrowserUser } from '@/lib/supabase-browser'
 type Phase = 'idle' | 'starting' | 'live' | 'ending'
 type Row = { id: string; label: string; server: string; key: string }
 
-const PLATFORMS = ['TikTok', 'BIGO LIVE']
+/**
+ * Where each platform hands out its server URL and stream key. Both fields
+ * are meaningless to someone who has not been told where to look, so each
+ * one carries the official page and a short walkthrough.
+ */
+const PLATFORMS = [
+  {
+    label: 'TikTok',
+    where: 'https://livecenter.tiktok.com/producer',
+    whereText: 'Open LIVE Center on a laptop',
+    video: 'https://www.youtube.com/shorts/Calnav_vrm8',
+    note: 'Needs 1,000+ followers. TikTok issues a new key for every broadcast, so copy a fresh one each time.',
+  },
+  {
+    label: 'BIGO LIVE',
+    where: 'https://www.bigo.tv/bigo-streamer/obs/',
+    whereText: 'Personal Centre \u2192 Settings \u2192 turn the switch on',
+    video: 'https://www.youtube.com/watch?v=LBrU_EeAGSs',
+    note: 'No follower requirement. If the switch is not there, BIGO has not enabled it for the account.',
+  },
+] as const
 
 const newRows = (): Row[] =>
-  PLATFORMS.map((label, i) => ({ id: `${i}`, label, server: '', key: '' }))
+  PLATFORMS.map((p, i) => ({ id: `${i}`, label: p.label, server: '', key: '' }))
 
 /**
  * Ask for H.264 on the video sender. Whether we got it is decided by the
@@ -221,9 +241,17 @@ export default function LivePage() {
         </div>
 
         <div className="space-y-4 mb-5">
-          {rows.map((row) => (
+          {rows.map((row, i) => (
             <fieldset key={row.id} disabled={live || busy} className="space-y-2 disabled:opacity-60">
               <legend className="text-sm mb-1">{row.label}</legend>
+              <p className="text-xs text-[var(--text-secondary)] -mt-1 mb-2">
+                <a href={PLATFORMS[i].where} target="_blank" rel="noopener noreferrer"
+                  className="underline min-h-11 inline-flex items-center">{PLATFORMS[i].whereText}</a>
+                <span aria-hidden> · </span>
+                <a href={PLATFORMS[i].video} target="_blank" rel="noopener noreferrer"
+                  className="underline min-h-11 inline-flex items-center">watch how</a>
+                <br />{PLATFORMS[i].note}
+              </p>
               <input
                 value={row.server}
                 onChange={(e) => setRows((rs) => rs.map((r) => (r.id === row.id ? { ...r, server: e.target.value } : r)))}
