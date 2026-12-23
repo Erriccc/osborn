@@ -2744,6 +2744,9 @@ async function main() {
   // createRoomSession(), and discard it via destroyRoomSession(). activeRoom is
   // null while the agent is idle (between sessions).
   let activeRoom: Room | null = null
+  // The live AgentSession, so the room handlers can detach its audio input
+  // while every microphone is muted. Null while the agent is idle.
+  let activeSession: voice.AgentSession | null = null
   let activeRoomName: string | null = null  // the temporary room name currently joined
   // The caller's room the last authorised phone connect asked for. A phone call
   // is live only while the agent is in that room AND a SIP participant is in it
@@ -6375,7 +6378,7 @@ async function main() {
     const endpointMinDelayMs = envWholeNumber(process.env.OSBORN_ENDPOINT_MIN_DELAY_MS)
     endpointBaseMs = endpointMinDelayMs !== undefined && endpointMinDelayMs <= 2000 ? endpointMinDelayMs : 500
     const interruptionMode = parseInterruptionMode(process.env.OSBORN_INTERRUPTION_MODE)
-    const session = new voice.AgentSession({
+    const session: voice.AgentSession = new voice.AgentSession({
       turnDetection,
       ...(aecWarmupOverrideMs !== undefined ? { aecWarmupDuration: aecWarmupOverrideMs } : {}),
       preemptiveGeneration: false,  // Only fire LLM on final committed transcript, not partial preemptives
@@ -6642,15 +6645,44 @@ async function main() {
         console.log(`📶 [ROOM-QUALITY] participant=${participant?.identity} quality=${quality} t=${new Date().toISOString()}`)
       } catch {}
     })
+    // Muting should stop the meter. Nothing detached the audio input before
+    // this, so STT kept transcribing an empty room: a machine sat idle for
+    // minutes logging stt_metrics every second, each one billable audio.
+    //
+    // Recomputed from the whole room rather than the one event, because in a
+    // meeting one person muting must not deafen the agent to everyone else.
+    const anyMicLive = (): boolean => {
+      for (const p of room.remoteParticipants.values()) {
+        for (const pub of p.trackPublications.values()) {
+          if (trackLabel(pub.kind, pub.source) === 'audio/microphone' && pub.muted === false) return true
+        }
+      }
+      return false
+    }
+    const syncAudioInput = (why: string): void => {
+      const s = activeSession
+      if (!s) return
+      try {
+        const live = anyMicLive()
+        if (s.input.audioEnabled === live) return
+        s.input.setAudioEnabled(live)
+        console.log(`🎚️ [STT-INPUT] ${live ? 'attached' : 'detached'} after ${why}`)
+      } catch (err) {
+        console.log(`🎚️ [STT-INPUT] could not sync after ${why}: ${(err as Error).message}`)
+      }
+    }
+
     room.on(RoomEvent.TrackMuted, (publication: any, participant: any) => {
       try {
         console.log(`🔇 [ROOM-TRACK-MUTED] participant=${participant?.identity} track=${trackLabel(publication?.kind, publication?.source)} kind=${publication?.kind} source=${publication?.source} sid=${publication?.sid} t=${new Date().toISOString()}`)
       } catch {}
+      syncAudioInput('mute')
     })
     room.on(RoomEvent.TrackUnmuted, (publication: any, participant: any) => {
       try {
         console.log(`🔊 [ROOM-TRACK-UNMUTED] participant=${participant?.identity} track=${trackLabel(publication?.kind, publication?.source)} kind=${publication?.kind} source=${publication?.source} sid=${publication?.sid} t=${new Date().toISOString()}`)
       } catch {}
+      syncAudioInput('unmute')
     })
     room.on(RoomEvent.TrackSubscribed, (track: any, publication: any, participant: any) => {
       try {
@@ -7545,6 +7577,7 @@ async function main() {
             // Re-wire event listeners on the new session
             wireSessionEvents(newSession, newAgent)
 
+            activeSession = newSession
             await startSession(newSession, { agent: newAgent, room: activeRoom! }, () => currentLLM?.sessionId ?? null)
             currentDuck = installDuck(newSession)
 
@@ -7589,6 +7622,7 @@ async function main() {
     console.log('🎬 Starting voice session...')
 
     try {
+      activeSession = session
       await startSession(session, { agent, room: activeRoom! }, () => currentLLM?.sessionId ?? null)
       currentDuck = installDuck(session)
       console.log('✅ Voice session started!')
@@ -9519,6 +9553,7 @@ async function main() {
   let destroyingRoomSession = false
   const destroyRoomSession = async (reason: string): Promise<void> => {
     if (destroyingRoomSession) return
+    activeSession = null  // the room handlers must not touch a torn-down session
     cancelPendingSwitch('room_destroyed', false)
     if (!activeRoom) {
       // Already idle — still ensure billing backstop is armed.

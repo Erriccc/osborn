@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { wasCut, foldsIntoCut, staleIdOnConsume, isStaleBlock, currentIdOnPush, ReplayScheduler, takePending, putBack, settleAfterSay, isExpired, expireDecision, appendBlock, partitionForReplay, liveBlocks, joinBlocks, expiredChars, heardSlice, playedSeconds, SUPPRESSED_MAX_AGE_MS as MAX, HEARD_MAX_AGE_MS as HEARD, isHeardExpired } from '../src/stale-turn.js'
+import { isSpeakable, wasCut, foldsIntoCut, staleIdOnConsume, isStaleBlock, currentIdOnPush, ReplayScheduler, takePending, putBack, settleAfterSay, isExpired, expireDecision, appendBlock, partitionForReplay, liveBlocks, joinBlocks, expiredChars, heardSlice, playedSeconds, SUPPRESSED_MAX_AGE_MS as MAX, HEARD_MAX_AGE_MS as HEARD, isHeardExpired } from '../src/stale-turn.js'
 import { noiseGate } from '../src/noise-gate.js'
 
 let stale: string | null = null
@@ -244,4 +244,31 @@ assert.equal(heardSlice('one\ntwo three', 9), 'one\ntwo', 'cut at the last white
   assert.equal(playedSeconds(0.2, 4000, 5000), 0.2, 'a smaller SDK position is kept')
   assert.equal(playedSeconds(0, 4000, 5000), 1, 'no SDK position: wall clock')
 }
+// isSpeakable — the gate that stops the voice model being handed non-words.
+// Everything in the first list used to pass, because `.trim()` was the only
+// check, and the model then tried to pronounce it out loud.
+{
+  for (const quiet of [
+    '', '   ', '\n',
+    '...', '\u2026', '.', '!!!', '**', '---', '\u2014', '~~', '-', '\u00b7',
+    '(quiet)', '[silence]', '(no response)', '(stays quiet)',
+  ]) assert.equal(isSpeakable(quiet), false, `should stay silent for ${JSON.stringify(quiet)}`)
+
+  for (const speech of [
+    'Hello.', 'Done.', 'Sorry, I encountered an error.',
+    'OK', 'hm', 'Yes.', '42', 'CI is green',
+    'shhh',                       // two distinct letters: a real word, spoken
+    'The file is at /tmp/a.txt.',
+    // One character is a real answer to "how many?" — muting it would be
+    // worse than any stray noise. A doubled character is a word, not a run.
+    '5', 'a', 'I', '\u4f60', '\u0663', 'oo', '\u3042\u3042',
+    // Repeated characters are left speakable on purpose: a rule muting them
+    // caught these real answers, and its only gain was unverified noise.
+    '000', '111', 'www', 'aaa', 'hmm', 'mmm',
+  ]) assert.equal(isSpeakable(speech), true, `should speak ${JSON.stringify(speech)}`)
+
+  assert.equal(isSpeakable(null), false, 'null is silence')
+  assert.equal(isSpeakable(undefined), false, 'undefined is silence')
+}
+
 console.log('stale-turn: ok')
