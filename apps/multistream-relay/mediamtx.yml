@@ -1,0 +1,36 @@
+# Multistream relay. Browser --WHIP--> here --ffmpeg--> the creator's platforms.
+logLevel: info
+
+# Control API. Never exposed directly: Caddy publishes it under /control/ and
+# requires the bearer token, so only the Next.js route can reach it.
+api: yes
+apiAddress: 127.0.0.1:9997
+
+# Every publish is authorised by the app, against a token the app signed.
+authMethod: http
+authHTTPAddress: ${OSBORN_RELAY_AUTH_URL}
+
+# WHIP/WebRTC. Signalling is plain HTTP behind Caddy; Fly terminates TLS.
+webrtc: yes
+webrtcAddress: 127.0.0.1:8889
+# Fly delivers UDP only to a socket bound to fly-global-services; a
+# 0.0.0.0 bind receives nothing, however the proxy is mapped.
+webrtcLocalUDPAddress: fly-global-services:8189
+webrtcAdditionalHosts: [ '${OSBORN_RELAY_HOST}' ]
+webrtcIPsFromInterfaces: no
+webrtcHandshakeTimeout: 15s
+
+# The relay only sends outward. No playback surface, no recording on disk.
+rtsp: yes
+rtspAddress: 127.0.0.1:8554
+rtspTransports: [tcp]
+rtmp: no
+hls: no
+srt: no
+playback: no
+metrics: no
+pprof: no
+moq: no
+
+# Paths are created per broadcast by POST /control/v3/config/paths/replace/<name>.
+paths: {}

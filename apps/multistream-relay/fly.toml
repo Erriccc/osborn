@@ -1,0 +1,44 @@
+app = "osborn-relay-k"
+primary_region = "iad"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  # The dedicated IPv4, not the hostname: an ICE candidate must be an
+  # address. Update if `fly ips list` ever changes.
+  OSBORN_RELAY_HOST = "66.51.125.183"
+  OSBORN_RELAY_ORIGIN = "https://www.voice-native.com"
+
+# Signalling + control. Fly terminates TLS here.
+# EXACTLY ONE MACHINE. A broadcast lives on the instance that holds its path:
+# /api/live creates the path on whichever machine Fly picks, and the browser's
+# WHIP must land on that same one. A second machine makes broadcasts connect
+# and fan out nothing, silently. Deploy with --ha=false.
+[[services]]
+  internal_port = 8080
+  protocol = "tcp"
+  auto_stop_machines = false   # a relay that sleeps drops live broadcasts
+  auto_start_machines = true
+  min_machines_running = 1
+  [[services.ports]]
+    port = 443
+    handlers = ["tls", "http"]
+  [[services.ports]]
+    port = 80
+    handlers = ["http"]
+    force_https = true
+
+# ICE/UDP. Requires the dedicated IPv4 (`fly ips allocate-v4`): on a shared
+# address Fly serves non-80/443 only through the TLS handler, which ICE cannot
+# speak — see tests/voice-e2e/fly.toml:58, which must use handlers for exactly
+# that reason.
+[[services]]
+  internal_port = 8189
+  protocol = "udp"
+  [[services.ports]]
+    port = 8189
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"
