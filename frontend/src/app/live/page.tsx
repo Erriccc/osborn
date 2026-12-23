@@ -22,11 +22,8 @@ type Row = { id: string; label: string; server: string; key: string }
 /**
  * Where each platform hands out its server URL and stream key. Both fields
  * are meaningless to someone who has not been told where to look.
- *
- * Steps are transcribed from each platform's own documentation, and the link
- * goes to that page. No third-party video tutorials: the ones that rank for
- * these searches are mostly clickbait that never shows the key, and sending
- * a creator to one is worse than sending them nowhere.
+ * Steps are transcribed from each platform's own documentation, which the
+ * link points at. No third-party video tutorials — see the PR for why.
  */
 const PLATFORMS = [
   {
@@ -50,9 +47,6 @@ const PLATFORMS = [
     note: 'No follower requirement \u00b7 the switch is not on every account',
   },
 ] as const
-
-const CAMERA_PATH =
-  'M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z'
 
 /** Tap target first: 44px tall, so a thumb can hit it on a phone. */
 const CHIP =
@@ -213,13 +207,16 @@ export default function LivePage() {
           .catch(() => undefined)
       }, 6000)
     } catch (e) {
+      liveRef.current = false
+      if (probeRef.current) { clearTimeout(probeRef.current); probeRef.current = null }
       pcRef.current?.close()
       pcRef.current = null
+      stopCamera()
       await fetch('/api/live', { method: 'DELETE' }).catch(() => undefined)
       setError(e instanceof Error ? e.message : 'Could not start the broadcast.')
       setPhase('idle')
     }
-  }, [rows, startCamera])
+  }, [rows, startCamera, stopCamera])
 
   const endLive = useCallback(async () => {
     setPhase('ending')
@@ -257,7 +254,7 @@ export default function LivePage() {
           <video ref={videoRef} playsInline muted autoPlay className="w-full h-full object-cover" />
           {phase !== 'idle' ? null : (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-[var(--text-secondary)] pointer-events-none">
-              <svg className="w-8 h-8 opacity-40" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}><path strokeLinecap="round" strokeLinejoin="round" d={CAMERA_PATH} /></svg>
+              <svg className="w-8 h-8 opacity-40" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}><path strokeLinecap="round" strokeLinejoin="round" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" /></svg>
               <p className="text-xs px-6 text-center">Your camera turns on when you go live.</p>
             </div>
           )}
