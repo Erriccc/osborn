@@ -120,6 +120,9 @@ export default function LivePage() {
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data?.error || 'Could not start the broadcast.')
+      // The path — and the stream keys inside it — exist from here. Teardown
+      // is gated on this flag, so leaving during the handshake must clean up.
+      liveRef.current = true
 
       const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] })
       pcRef.current = pc
@@ -154,7 +157,6 @@ export default function LivePage() {
         setNote('This browser did not agree to send H.264, which the platforms require. Try Safari or Chrome — the broadcast may not reach them.')
       }
       await pc.setRemoteDescription({ type: 'answer', sdp: answer })
-      liveRef.current = true
       setPhase('live')
 
       // The WHIP 2xx only means the relay took our camera. Confirm the fan-out
