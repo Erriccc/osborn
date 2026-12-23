@@ -85,7 +85,7 @@ export function offersChoice(agent: string): boolean {
  * retry to the upload route?") is not matched and still reads back.
  */
 export function asksOwnAction(agent: string): boolean {
-  return /\b(?:(?:should|shall|can|could|may) i|(?:want|like) me to|(?:okay|ok) if i)(?:\s*(?:\.{2,}|…))?\s+(?:(?:just|now|also|go ahead and|\w+ly)\s+)*(?:(?:push|do (?:the )?git step|open (?:the |a )?pr\b|pull request|commit|merge|rebase|run|deploy|ship)(?:\s+(?!(?:a|an|new|another|for|of|that|which|template|file|script|tool|button|page|flow|dashboard|docs?|documentation|feature)\b|\w+ing\b)[\w'-]+){0,5}\s*(?:[?.,!]|and\b|then\b|$)|(?:continue|proceed)(?:\s+with(?:\s+(?!(?:a|an|new|another|for|of|that|which|template|file|script|tool|button|page|flow|dashboard|docs?|documentation|feature)\b|\w+ing\b)[\w'-]+){1,3})?\s*(?:[?.,!]|$))/i.test(agent)
+  return /\b(?:(?:should|shall|can|could|may)\s+i|(?:want|like)\s+me\s+to|(?:okay|ok)\s+if\s+i)(?:\s*(?:\.{2,}|…))?\s+(?:(?:just|now|also|go ahead and|\w+ly)\s+)*(?:(?:push|do (?:the )?git step|open (?:the |a )?(?:pr|pull request)\b|pull request|commit|merge|rebase|run|deploy|ship)(?:\s+(?!(?:a|an|new|another|for|of|that|which|template|file|script|tool|button|page|flow|dashboard|docs?|documentation|feature)\b|\w+ing\b)[\w'’À-ɏ-]+){0,5}\s*(?:[?.,!]|and\b|then\b|$)|(?:continue|proceed)(?:\s+with(?:\s+(?!(?:a|an|new|another|for|of|that|which|template|file|script|tool|button|page|flow|dashboard|docs?|documentation|feature)\b|\w+ing\b)[\w'-]+){1,3})?\s*(?:[?.,!]|$))/i.test(agent)
 }
 
 /** Validate a raw model reply into items; anything malformed, oversized or not quoted from the turns gives []. */
