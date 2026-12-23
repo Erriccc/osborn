@@ -251,7 +251,7 @@ assert.equal(heardSlice('one\ntwo three', 9), 'one\ntwo', 'cut at the last white
   for (const quiet of [
     '', '   ', '\n',
     '...', '\u2026', '.', '!!!', '**', '---', '\u2014', '~~', '-', '\u00b7',
-    'hhhh', 'HHH', 'mmmm',
+    'hhhh', 'HHH', 'mmmm', 'zzz',
     '(quiet)', '[silence]', '(no response)', '(stays quiet)',
   ]) assert.equal(isSpeakable(quiet), false, `should stay silent for ${JSON.stringify(quiet)}`)
 
@@ -260,6 +260,9 @@ assert.equal(heardSlice('one\ntwo three', 9), 'one\ntwo', 'cut at the last white
     'OK', 'hm', 'Yes.', '42', 'CI is green',
     'shhh',                       // two distinct letters: a real word, spoken
     'The file is at /tmp/a.txt.',
+    // One character is a real answer to "how many?" — muting it would be
+    // worse than any stray noise. A doubled character is a word, not a run.
+    '5', 'a', 'I', '\u4f60', '\u0663', 'oo', '\u3042\u3042',
   ]) assert.equal(isSpeakable(speech), true, `should speak ${JSON.stringify(speech)}`)
 
   assert.equal(isSpeakable(null), false, 'null is silence')
