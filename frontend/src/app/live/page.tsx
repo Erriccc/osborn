@@ -173,13 +173,16 @@ export default function LivePage() {
           .catch(() => undefined)
       }, 6000)
     } catch (e) {
+      liveRef.current = false
+      if (probeRef.current) { clearTimeout(probeRef.current); probeRef.current = null }
       pcRef.current?.close()
       pcRef.current = null
+      stopCamera()
       await fetch('/api/live', { method: 'DELETE' }).catch(() => undefined)
       setError(e instanceof Error ? e.message : 'Could not start the broadcast.')
       setPhase('idle')
     }
-  }, [rows, startCamera])
+  }, [rows, startCamera, stopCamera])
 
   const endLive = useCallback(async () => {
     setPhase('ending')
