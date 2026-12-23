@@ -21,25 +21,45 @@ type Row = { id: string; label: string; server: string; key: string }
 
 /**
  * Where each platform hands out its server URL and stream key. Both fields
- * are meaningless to someone who has not been told where to look, so each
- * one carries the official page and a short walkthrough.
+ * are meaningless to someone who has not been told where to look.
+ *
+ * Steps are transcribed from each platform's own documentation, and the link
+ * goes to that page. No third-party video tutorials: the ones that rank for
+ * these searches are mostly clickbait that never shows the key, and sending
+ * a creator to one is worse than sending them nowhere.
  */
 const PLATFORMS = [
   {
     label: 'TikTok',
     where: 'https://livecenter.tiktok.com/producer',
-    whereText: 'Open LIVE Center on a laptop',
-    video: 'https://www.youtube.com/shorts/Calnav_vrm8',
-    note: 'Needs 1,000+ followers. TikTok issues a new key for every broadcast, so copy a fresh one each time.',
+    steps: [
+      'On a laptop, sign in to TikTok LIVE Center and open Producer.',
+      'Enter a title and pick a category.',
+      'Press Go LIVE \u2014 the Server URL and Stream Key appear there.',
+    ],
+    note: 'New key every broadcast \u00b7 needs 1,000+ followers',
   },
   {
     label: 'BIGO LIVE',
     where: 'https://www.bigo.tv/bigo-streamer/obs/',
-    whereText: 'Personal Centre \u2192 Settings \u2192 turn the switch on',
-    video: 'https://www.youtube.com/watch?v=LBrU_EeAGSs',
-    note: 'No follower requirement. If the switch is not there, BIGO has not enabled it for the account.',
+    steps: [
+      'Sign in at bigo.tv and click your avatar to open Personal Centre.',
+      'Open Settings and turn the OBS streaming switch on.',
+      'Copy the server URL and stream key shown there.',
+    ],
+    note: 'No follower requirement \u00b7 the switch is not on every account',
   },
 ] as const
+
+const CAMERA_PATH =
+  'M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z'
+
+/** Tap target first: 44px tall, so a thumb can hit it on a phone. */
+const CHIP =
+  'inline-flex items-center gap-1.5 min-h-11 px-3.5 rounded-full text-xs ' +
+  'bg-[var(--surface-2)] border border-[var(--border-subtle)] ' +
+  'text-[var(--text-secondary)] hover:text-[var(--text-primary)] ' +
+  'hover:border-[var(--accent)] transition-colors no-underline'
 
 const newRows = (): Row[] =>
   PLATFORMS.map((p, i) => ({ id: `${i}`, label: p.label, server: '', key: '' }))
@@ -193,16 +213,13 @@ export default function LivePage() {
           .catch(() => undefined)
       }, 6000)
     } catch (e) {
-      liveRef.current = false
-      if (probeRef.current) { clearTimeout(probeRef.current); probeRef.current = null }
       pcRef.current?.close()
       pcRef.current = null
-      stopCamera()
       await fetch('/api/live', { method: 'DELETE' }).catch(() => undefined)
       setError(e instanceof Error ? e.message : 'Could not start the broadcast.')
       setPhase('idle')
     }
-  }, [rows, startCamera, stopCamera])
+  }, [rows, startCamera])
 
   const endLive = useCallback(async () => {
     setPhase('ending')
@@ -236,22 +253,34 @@ export default function LivePage() {
           platform gives you — most issue a fresh key per broadcast, so we never store them.
         </p>
 
-        <div className="rounded-xl overflow-hidden bg-black aspect-[9/16] mb-5">
+        <div className="relative rounded-xl overflow-hidden bg-black aspect-[9/16] mb-5">
           <video ref={videoRef} playsInline muted autoPlay className="w-full h-full object-cover" />
+          {phase !== 'idle' ? null : (
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-[var(--text-secondary)] pointer-events-none">
+              <svg className="w-8 h-8 opacity-40" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}><path strokeLinecap="round" strokeLinejoin="round" d={CAMERA_PATH} /></svg>
+              <p className="text-xs px-6 text-center">Your camera turns on when you go live.</p>
+            </div>
+          )}
         </div>
 
         <div className="space-y-4 mb-5">
           {rows.map((row, i) => (
             <fieldset key={row.id} disabled={live || busy} className="space-y-2 disabled:opacity-60">
               <legend className="text-sm mb-1">{row.label}</legend>
-              <p className="text-xs text-[var(--text-secondary)] -mt-1 mb-2">
-                <a href={PLATFORMS[i].where} target="_blank" rel="noopener noreferrer"
-                  className="underline min-h-11 inline-flex items-center">{PLATFORMS[i].whereText}</a>
-                <span aria-hidden> · </span>
-                <a href={PLATFORMS[i].video} target="_blank" rel="noopener noreferrer"
-                  className="underline min-h-11 inline-flex items-center">watch how</a>
-                <br />{PLATFORMS[i].note}
-              </p>
+              <a href={PLATFORMS[i].where} target="_blank" rel="noopener noreferrer" className={`${CHIP} -mt-1 mb-1`}>
+                <svg className="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M13.5 6H5a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-8.5M21 3h-6m6 0v6m0-6L10 14" /></svg>
+                Get my key
+              </a>
+              <details className="mb-1 group">
+                <summary className={`${CHIP} cursor-pointer list-none`}>
+                  <svg className="w-3.5 h-3.5 shrink-0 transition-transform group-open:rotate-90" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" /></svg>
+                  Show me the steps
+                </summary>
+                <ol className="mt-2 ml-1 space-y-1.5 text-xs text-[var(--text-secondary)] list-decimal list-inside">
+                  {PLATFORMS[i].steps.map((step) => <li key={step}>{step}</li>)}
+                </ol>
+              </details>
+              <p className="text-xs text-[var(--text-secondary)] mb-2">{PLATFORMS[i].note}</p>
               <input
                 value={row.server}
                 onChange={(e) => setRows((rs) => rs.map((r) => (r.id === row.id ? { ...r, server: e.target.value } : r)))}
