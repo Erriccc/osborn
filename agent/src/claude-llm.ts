@@ -51,7 +51,7 @@ import { writeLastSession } from './content/lens-paths.js'
 import { parseStewardVerdict, appendStewardRecord, agentResultRecord, githubIssueBase, type StewardRecord } from './steward-verdict.js'
 import { ROLES, EDIT_TOOLS, roleModelsFromEnv, roleOf, coreRole, installsSkillsSilently, parseFrontMatter, pluginKeyed, bareAgentName, OSBORN_PLUGINS, PLUGIN_DIR, type Role, type WriteRule } from './agent-store.js'
 import { isOwnApiCurl } from './canvas-key.js'
-import { currentIdOnPush, isSilencePlaceholder } from './stale-turn.js'
+import { currentIdOnPush, isSilencePlaceholder, isSpeakable } from './stale-turn.js'
 import { markPush, markHookDone } from './turn-timing.js'
 import { envWholeNumber } from './env-keys.js'
 import { noteCorrections, stripCorrectionsForSkill } from './corrections.js'
@@ -2391,7 +2391,7 @@ export class ClaudeLLM extends llm.LLM {
               if (speed !== undefined) this.#currentTurnSpeed = speed
               callbacks.eventEmitter.emit('assistant_text', { text: cleanText, messageId: turnMessageId, chunkIndex })
               const ttsChunk = stripMarkdownForTTS(cleanText)
-              if (ttsChunk.trim()) {
+              if (isSpeakable(ttsChunk)) {
                 if (!this.#currentTurnChunks.length) this.#turnTextAt = Date.now()
                 this.#currentTurnChunks.push(ttsChunk)
                 this.#currentTurnChunkIndex++
@@ -3689,7 +3689,7 @@ class ClaudeLLMStream extends llm.LLMStream {
 
               // Strip markdown for clean speech
               const ttsChunk = stripMarkdownForTTS(rawText)
-              if (ttsChunk.trim()) {
+              if (isSpeakable(ttsChunk)) {
                 streamTurnChunks.push(ttsChunk)
                 streamTurnChunkIndex++
                 if (this.#opts.skipTTSQueue) {
@@ -3729,8 +3729,8 @@ class ClaudeLLMStream extends llm.LLMStream {
 
           if (!hasOutput) {
             hasOutput = true
-            const ttsText = isSilencePlaceholder(rawResult) ? '' : stripMarkdownForTTS(rawResult)
-            if (ttsText.trim()) {
+            const ttsText = stripMarkdownForTTS(rawResult)
+            if (isSpeakable(ttsText)) {
               if (this.#opts.skipTTSQueue) {
                 console.log(`🔊 TTS say result (${ttsText.length} chars): "${ttsText}"`)
                 this.#eventEmitter.emit('tts_say', { text: ttsText })

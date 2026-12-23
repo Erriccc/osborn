@@ -255,6 +255,31 @@ export class UnheardGap {
 }
 
 /** A reply that is only a stage direction for "nothing to say" ("(Quiet.)", "(silence)", "[no response]"), which a model writes instead of an empty reply (#778). Never spoken or streamed live (the JSONL keeps it). */
+/**
+ * Is there anything here worth saying out loud?
+ *
+ * `.trim()` was the only gate before this, and it passes anything that is not
+ * whitespace — so "...", "**", "!!!" and a run of h's all reached the voice
+ * model, which then tried to pronounce them. That is the stray noise you hear
+ * when the agent is trying to stay quiet.
+ *
+ * Three things are refused, each a case where there is no word to speak:
+ *   - nothing but punctuation, symbols or whitespace
+ *   - a silence placeholder the model wrote instead of staying quiet
+ *   - one character repeated, like "..." or "hhhh"
+ *
+ * Anything containing a real word passes, including short acronyms, so this
+ * cannot silence legitimate speech.
+ */
+export function isSpeakable(text: string | null | undefined): boolean {
+  const t = (text ?? '').trim()
+  if (!t) return false
+  if (!/[\p{L}\p{N}]/u.test(t)) return false
+  if (isSilencePlaceholder(t)) return false
+  if (/^(.)\1*$/u.test(t.replace(/\s+/g, ''))) return false
+  return true
+}
+
 export function isSilencePlaceholder(text: string): boolean {
   const m = /^\s*[(\[]\s*([a-z' -]{2,30}?)\s*[.!]?\s*[)\]]\s*$/i.exec(text ?? '')
   return !!m && /^(quiet|silence|silent|no (?:response|reply|text|output)|nothing(?: to say)?|says? nothing|staying (?:quiet|silent)|stays? (?:quiet|silent)|no comment)$/i.test(m[1].trim())
