@@ -98,8 +98,8 @@ const stampPath = () => join(home(), '.claude', '.state-checkpoint-stamp')
  * The repo .env files are found one level down (`<repo>/.env*`) plus the
  * frontend/.env.local convention, never inside node_modules or deeper.
  */
-function archiveMembers(): string[] {
-  const fixed = ['.claude/projects', '.claude/skills', '.claude/session-manifest.json', '.claude/slack.env', '.config/gh', '.git-credentials', '.gitconfig']
+export function archiveMembers(): string[] {
+  const fixed = ['.claude/projects', '.claude/plans', '.claude/skills', '.claude/session-manifest.json', '.claude/slack.env', '.config/gh', '.git-credentials', '.gitconfig']
   const envFiles: string[] = []
   for (const d of readdirSync(home(), { withFileTypes: true })) {
     if (!d.isDirectory() || d.name.startsWith('.')) continue
