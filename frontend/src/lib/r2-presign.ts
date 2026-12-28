@@ -49,7 +49,7 @@ export function workspaceStateKey(userId: string): string {
  * A presigned URL for one method on one object, valid for `expiresSec`.
  * GET for hydrate, PUT for checkpoint. Nothing else is signable from here.
  */
-export function presignR2(cfg: R2PresignConfig, method: 'GET' | 'PUT', key: string, expiresSec = 900): string {
+export function presignR2(cfg: R2PresignConfig, method: 'GET' | 'PUT', key: string, expiresSec: number): string {
   const region = cfg.region || 'auto'
   const host = new URL(cfg.endpoint).host
   const now = new Date()

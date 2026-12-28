@@ -17,8 +17,14 @@
 # as PID 1 — so a Fly stop (SIGTERM to PID 1) does NOT reach it and there is
 # no final flush. Durability comes from the 5-min interval; accepted trade-off.
 #
-# Build context = REPO ROOT (needs agent/src for the R2 CLI).
-#   fly deploy -a osborn-sandbox-chi --dockerfile frontend/Dockerfile.sandbox-r2 \
+# MIGRATING A USER OFF A VOLUME: a first stateless boot with no R2 object starts
+# fresh and the first checkpoint publishes that empty workspace — so seed R2
+# first (upload the machine's GET /sessions/export tarball as the user's
+# state/<userId>/workspace.tar.gz; hydrate accepts that layout). Operator step.
+#
+# Build context = REPO ROOT (needs agent/src for the R2 CLI). Operator-built —
+# image-build-check.ts builds from frontend/ and cannot build this file.
+#   fly deploy -a osborn-sandbox-chi --dockerfile agent/Dockerfile.sandbox-r2 \
 #     --build-arg OSBORN_VERSION=0.9.334 --build-only --push
 
 # ── stage 1: compile the standalone R2 sync CLI from agent/src ────────────────
@@ -47,7 +53,7 @@ RUN npm install -g "osborn@${OSBORN_VERSION}" @anthropic-ai/claude-code
 COPY --from=r2build /r2dist/ /opt/r2/
 
 RUN mkdir -p /workspace
-RUN touch /etc/osborn-manifest-aware /etc/osborn-option-d-aware /etc/osborn-r2-stateless
+RUN touch /etc/osborn-manifest-aware /etc/osborn-option-d-aware
 
 ENV OSBORN_API_PORT=8741
 ENV NODE_ENV=production
