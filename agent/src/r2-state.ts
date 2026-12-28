@@ -17,7 +17,7 @@
 
 import { createHash, createHmac } from 'node:crypto'
 import { spawn } from 'node:child_process'
-import { existsSync, mkdtempSync, createWriteStream, rmSync, statSync, readFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, createWriteStream, createReadStream, rmSync, statSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
@@ -128,15 +128,40 @@ async function r2GetToFile(cfg: R2Config, key: string, destPath: string): Promis
   return true
 }
 
-/** Upload a local file as an object (single PUT; fine up to S3's 5 GB limit). */
-async function r2PutFile(cfg: R2Config, key: string, srcPath: string): Promise<void> {
-  const body = readFileSync(srcPath)
-  const payloadHash = sha256hex(body)
-  const res = await fetch(objectUrl(cfg, key), {
-    method: 'PUT',
-    headers: { ...signedHeaders(cfg, 'PUT', key, payloadHash), 'Content-Type': 'application/gzip' },
-    body,
+/** sha256 of a file computed by streaming — never loads it into memory. */
+function sha256File(path: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const h = createHash('sha256')
+    createReadStream(path)
+      .on('data', (chunk) => h.update(chunk))
+      .on('end', () => resolve(h.digest('hex')))
+      .on('error', reject)
   })
+}
+
+/**
+ * Upload a local file as an object (single PUT; fine up to S3's 5 GB limit).
+ * Hash and body are both STREAMED: readFileSync caps at 2 GiB
+ * (ERR_FS_FILE_TOO_LARGE) and a multi-GB Buffer would double the machine's
+ * memory pressure — a 4.5 GB workspace tars past both. SigV4 needs the full
+ * payload hash up front, so the file is read twice (hash pass, then send),
+ * which is cheap next to holding it in RAM.
+ */
+async function r2PutFile(cfg: R2Config, key: string, srcPath: string): Promise<void> {
+  const payloadHash = await sha256File(srcPath)
+  const size = statSync(srcPath).size
+  const init = {
+    method: 'PUT',
+    headers: {
+      ...signedHeaders(cfg, 'PUT', key, payloadHash),
+      'Content-Type': 'application/gzip',
+      'Content-Length': String(size),
+    },
+    body: Readable.toWeb(createReadStream(srcPath)),
+    // Node's fetch requires this for a streaming request body.
+    duplex: 'half',
+  }
+  const res = await fetch(objectUrl(cfg, key), init as any)
   if (!res.ok) throw new Error(`R2 PUT ${key} → ${res.status} ${await res.text().catch(() => '')}`)
 }
 
