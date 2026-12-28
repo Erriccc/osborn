@@ -141,9 +141,15 @@ async function r2PutFile(cfg: R2Config, key: string, srcPath: string): Promise<v
 }
 
 const claudeDir = () => join(homedir(), '.claude')
-/** Top-level dirs that travel in the archive — only those that exist (tar errors otherwise). */
+/**
+ * What travels in the archive — only members that exist (tar errors otherwise).
+ * `session-manifest.json` is the dashboard's session INDEX: without it, /sessions
+ * cold-crawls every file (30s+ on a big workspace → dashboard times out → 0
+ * sessions). Carrying it in R2 means a restarted/migrated machine hydrates the
+ * index and serves /sessions in <1s instead of rebuilding it from scratch.
+ */
 function archiveMembers(): string[] {
-  return ['projects', 'skills'].filter((d) => existsSync(join(claudeDir(), d)))
+  return ['projects', 'skills', 'session-manifest.json'].filter((m) => existsSync(join(claudeDir(), m)))
 }
 
 /**
