@@ -85,10 +85,22 @@ export function offersChoice(agent: string): boolean {
  * retry to the upload route?") is not matched and still reads back.
  */
 export function asksOwnAction(agent: string): boolean {
-  return !domainWorkTail(agent) && OWN_ACTION_RE.test(agent)
+  return !domainWorkTail(agent) && (OWN_ACTION_RE.test(agent) || SESSION_STEP_RE.test(agent))
 }
 
-const SESSION_OBJECT_RE = /^(?:(?:it|this|that|them|these|those|everything)\b|(?:(?:all|the|my|our|your|these|those)\s+)?(?:(?:failing|passing|existing|new|unit|e2e|integration|full|whole|remaining|pending)\s+)*(?:tests?|test suite|suite|specs?|build|lint|typecheck|migrations?|changes|fix(?:es)?|pr|branch(?:es)?|scripts?|checks?|ci|code|work|commits?|plan|diff|patch)\b)/i
+const SESSION_OBJECT_RE = /^(?:(?:it|this|that|them|these|those|everything)\b|(?:(?:all(?:\s+of)?|the|my|our|your|these|those)\s+){0,2}(?:(?:failing|passing|existing|new|unit|e2e|integration|full|whole|remaining|pending)\s+)*(?:tests?|test suite|suite|specs?|build|lint|typecheck|migrations?|changes|fix(?:es)?|pr|branch(?:es)?|scripts?|checks?|ci|code|work|commits?|plan|diff|patch)\b)/i
+
+/**
+ * A step whose object is a session object ("run the tests for the login module again", "commit the changes to the
+ * feature branch") stays an own action although its tail names what it is for: OWN_ACTION_RE blocks "for" and
+ * "feature" in a free tail, right for a proposed piece of work, not when the object is a session one.
+ */
+const SESSION_STEP_RE = new RegExp(
+  String.raw`\b(?:(?:should|shall|can|could|may)\s+i|(?:want|like)\s+me\s+to|(?:okay|ok)\s+if\s+i)\s+(?:(?:just|now|also|go ahead and|\w+ly)\s+)*(?:push|commit|merge|run|ship|deploy)\s+` +
+    SESSION_OBJECT_RE.source.slice(1) +
+    String.raw`(?:\s+[\w'’À-ɏ-]+){0,7}\s*(?:[?.!]|$)`,
+  'i',
+)
 
 /**
  * A long tail (6 or 7 words) after run/merge/commit/ship/deploy counts as the agent's own session step only when its
