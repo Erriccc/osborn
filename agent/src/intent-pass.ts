@@ -85,7 +85,7 @@ export function offersChoice(agent: string): boolean {
  * retry to the upload route?") is not matched and still reads back.
  */
 export function asksOwnAction(agent: string): boolean {
-  return agent.split(/(?<=[?!]|(?<!\.)\.)\s+/).some((x) => !domainWorkTail(x) && (OWN_ACTION_RE.test(x) || SESSION_STEP_RE.test(x)))
+  return agent.split(/(?<=[?!]|(?<!\.)\.)\s+/).some((x) => !domainWorkTail(x) && (OWN_ACTION_RE.test(x) || (SESSION_STEP_RE.test(x) && !EVERYDAY_TAIL_RE.test(x))))
 }
 
 const SESSION_OBJECT_RE = /^(?:(?:it|this|that|them|these|those|everything)\b|(?:(?:all(?:\s+of)?|the|my|our|your|these|those)\s+){0,2}(?:(?:failing|passing|existing|new|unit|e2e|integration|full|whole|remaining|pending)\s+)*(?:tests?|test suite|suite|specs?|build|lint|typecheck|migrations?|changes|fix(?:es)?|pr|branch(?:es)?|scripts?|checks?|ci|code|work|commits?|plan|diff|patch|app|apps|website|site|service|server|release|frontend|backend|api|package|version)\b)/i
@@ -95,6 +95,9 @@ const SESSION_OBJECT_RE = /^(?:(?:it|this|that|them|these|those|everything)\b|(?
  * feature branch") stays an own action although its tail names what it is for: OWN_ACTION_RE blocks "for" and
  * "feature" in a free tail, right for a proposed piece of work, not when the object is a session one.
  */
+/** A purpose tail naming people, an event or a date ("for the school play this weekend") is the everyday sense of the verb, not a session step. */
+const EVERYDAY_TAIL_RE = /\b(?:for|to)\b[^?.!]*\b(?:weekend|tonight|tomorrow|today|morning|evening|night|(?:next|this|last)\s+(?:week|month|year|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|monday|tuesday|wednesday|thursday|friday|saturday|sunday|party|parties|kids?|child(?:ren)?|school|family|friends?|exhibition|grant|wedding|birthday|holiday|dinner|lunch|play|concert|trip|event|club|class|neighbou?rs?)\b/i
+
 const SESSION_STEP_RE = new RegExp(
   String.raw`\b(?:(?:should|shall|can|could|may)\s+i|(?:want|like)\s+me\s+to|(?:okay|ok)\s+if\s+i)\s+(?:(?:just|now|also|go ahead and|\w+ly)\s+)*(?:push|commit|merge|run|ship|deploy)\s+` +
     SESSION_OBJECT_RE.source.slice(1) +
