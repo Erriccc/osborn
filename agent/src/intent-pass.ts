@@ -79,13 +79,17 @@ export function offersChoice(agent: string): boolean {
   return /\bor\b/i.test(q)
 }
 
+/** Drops the period of a title ("Dr."), "vs.", "e.g."/"i.e." or an initial ("J. Smith"), so it neither ends a sentence nor ends a tail. */
+const dropAbbrevPeriods = (t: string) =>
+  t.replace(/\b(Dr|Mr|Mrs|Ms|Prof|St|Jr|Sr|vs)\.(?=\s)/gi, '$1').replace(/\b(e)\.(g)\.|\b(i)\.(e)\./gi, (_m, a, b, c, d) => (a ? a + b : c + d)).replace(/\b([A-Z])\.(?=\s+[A-Z])/g, '$1')
+
 /**
  * True when the agent asks leave to take a step of its own session right now ("should I <git step>?", "want me to run
  * the tests?"): a yes lets it act at once, so nothing is left to file. A proposed piece of work ("want me to add a
  * retry to the upload route?") is not matched and still reads back.
  */
 export function asksOwnAction(agent: string): boolean {
-  return agent.split(/(?<=[?!]|(?<!\.)\.)\s+/).some((x) => !domainWorkTail(x) && (OWN_ACTION_RE.test(x) || SESSION_STEP_RE.test(x)))
+  return dropAbbrevPeriods(agent).split(/(?<=[?!]|(?<!\.)\.)\s+/).some((x) => !domainWorkTail(x) && (OWN_ACTION_RE.test(x) || SESSION_STEP_RE.test(x)))
 }
 
 const SESSION_OBJECT_RE = /^(?:(?:it|this|that|them|these|those|everything)\b|(?:(?:all(?:\s+of)?|the|my|our|your|these|those)\s+){0,2}(?:(?:failing|passing|existing|new|unit|e2e|integration|full|whole|remaining|pending)\s+)*(?:tests?|test suite|suite|specs?|build|lint|typecheck|migrations?|changes|fix(?:es)?|pr|branch(?:es)?|scripts?|checks?|ci|code|work|commits?|plan|diff|patch|app|apps|website|site|service|server|release|frontend|backend|api|package|version)\b(?!\s+(?:office|kitchen|manager|library|campus|drive|market|pilot|of\s+conduct)\b))/i
