@@ -20,7 +20,7 @@
 // GET /sessions/export layout, which seeded the first machines) is still
 // accepted on hydrate.
 
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { existsSync, mkdtempSync, createWriteStream, createReadStream, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -68,22 +68,46 @@ async function getToFile(url: string, destPath: string): Promise<boolean> {
   return true
 }
 
+const tarStream = (members: string[]) => spawn('tar', ['-czf', '-', '-C', home(), ...members], { stdio: ['ignore', 'pipe', 'inherit'] })
+const tarDone = (p: ReturnType<typeof spawn>) =>
+  new Promise<void>((resolve, reject) => p.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`tar exit ${code}`)))))
+
 /**
- * Upload a local file (streamed). Never buffers the tarball: readFileSync caps
- * at 2 GiB and a multi-GB Buffer doubles the machine's memory pressure — a
- * 4.5 GB workspace tars past both. Single PUT, fine to R2's 5 GB limit.
+ * Upload the archive straight from tar's stdout — never a temp file. The
+ * machine has no volume and an 8 GB rootfs: image + a 4 GB workspace + a 2 GB
+ * tarball on disk left ~150 MB, and a growing workspace would have made every
+ * checkpoint ENOSPC. A single PUT needs Content-Length up front, so tar runs
+ * twice: a counting pass, then the upload. gzip output is deterministic for
+ * identical input, so the sizes match unless a file changed in between — then
+ * the PUT fails on the length mismatch and the next interval retries.
  */
-async function putFile(url: string, srcPath: string): Promise<void> {
-  const size = statSync(srcPath).size
+async function putTar(cfg: SyncConfig, members: string[]): Promise<{ size: number; key: string }> {
+  const count = tarStream(members)
+  let size = 0
+  for await (const chunk of count.stdout!) size += (chunk as Buffer).length
+  await tarDone(count)
+  // Presign only now: the counting pass is a full gzip of the workspace and
+  // must not eat into the URL's TTL.
+  const { url, key } = await presign(cfg, 'PUT')
+  const upload = tarStream(members)
   const init = {
     method: 'PUT',
     headers: { 'Content-Type': 'application/gzip', 'Content-Length': String(size) },
-    body: Readable.toWeb(createReadStream(srcPath)),
+    body: Readable.toWeb(upload.stdout!),
     // Node's fetch requires this for a streaming request body.
     duplex: 'half',
   }
-  const res = await fetch(url, init as any)
-  if (!res.ok) throw new Error(`state PUT → ${res.status} ${await res.text().catch(() => '')}`)
+  try {
+    const res = await fetch(url, init as any)
+    if (!res.ok) throw new Error(`state PUT → ${res.status} ${await res.text().catch(() => '')}`)
+  } catch (e) {
+    // A rejected or reset PUT leaves tar blocked on a full pipe forever (undici
+    // does not destroy the body source); kill it or blocked tars accumulate.
+    upload.kill()
+    throw e
+  }
+  await tarDone(upload)
+  return { size, key }
 }
 
 const home = () => homedir()
@@ -98,8 +122,8 @@ const stampPath = () => join(home(), '.claude', '.state-checkpoint-stamp')
  * The repo .env files are found one level down (`<repo>/.env*`) plus the
  * frontend/.env.local convention, never inside node_modules or deeper.
  */
-function archiveMembers(): string[] {
-  const fixed = ['.claude/projects', '.claude/skills', '.claude/session-manifest.json', '.claude/slack.env', '.config/gh', '.git-credentials', '.gitconfig']
+export function archiveMembers(): string[] {
+  const fixed = ['.claude/projects', '.claude/plans', '.claude/skills', '.claude/session-manifest.json', '.claude/slack.env', '.config/gh', '.git-credentials', '.gitconfig']
   const envFiles: string[] = []
   for (const d of readdirSync(home(), { withFileTypes: true })) {
     if (!d.isDirectory() || d.name.startsWith('.')) continue
@@ -183,24 +207,19 @@ export async function checkpointWorkspace(): Promise<boolean> {
   const members = archiveMembers()
   if (members.length === 0) return false
   checkpointInFlight = true
-  const tmp = mkdtempSync(join(tmpdir(), 'r2-checkpoint-'))
-  const tarPath = join(tmp, 'workspace.tar.gz')
   try {
     if (!(await dirtySinceLastCheckpoint(members))) return false
     const startedAt = new Date()
-    await run('tar', ['-czf', tarPath, '-C', home(), ...members])
-    const { url, key } = await presign(cfg, 'PUT')
-    await putFile(url, tarPath)
+    const { size, key } = await putTar(cfg, members)
     // Stamp = when the tar STARTED, so writes that landed mid-archive count as dirty next time.
     writeFileSync(stampPath(), '')
     utimesSync(stampPath(), startedAt, startedAt)
-    console.log(`[r2-state] checkpointed workspace to ${key} (${(statSync(tarPath).size / 1e6).toFixed(1)} MB)`)
+    console.log(`[r2-state] checkpointed workspace to ${key} (${(size / 1e6).toFixed(1)} MB)`)
     return true
   } catch (e) {
     console.error('[r2-state] checkpoint failed:', (e as Error).message)
     return false
   } finally {
-    rmSync(tmp, { recursive: true, force: true })
     checkpointInFlight = false
   }
 }
