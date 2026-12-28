@@ -92,7 +92,7 @@ const SENTENCE_SPLIT_RE = /(?<=[?!])\s+|(?<=(?<!\.)\.)\s+(?![a-z0-9])/
  * retry to the upload route?") is not matched and still reads back.
  */
 export function asksOwnAction(agent: string): boolean {
-  return dropAbbrevPeriods(agent).replace(/\b(\w+)\s+vs\s+(\w+)\b|\b(\w)\/(\w)\b/gi, (_m, a, b, c, d) => (a ? `${a}_vs_${b}` : `${c}_${d}`)).split(SENTENCE_SPLIT_RE).some((x) => !domainWorkTail(x) && (OWN_ACTION_RE.test(x) || SESSION_STEP_RE.test(x)))
+  return dropAbbrevPeriods(agent).replace(/\b(\w)\.(?=\w\b)/g, '$1').replace(/(?<!\.)\.(?=\s+[a-z0-9])/g, '').replace(/\b(\w+)\s+vs\s+(\w+)\b|\b(\w)\/(\w)\b/gi, (_m, a, b, c, d) => (a ? `${a}_vs_${b}` : `${c}_${d}`)).split(SENTENCE_SPLIT_RE).some((x) => !domainWorkTail(x) && (OWN_ACTION_RE.test(x) || SESSION_STEP_RE.test(x)))
 }
 
 const TAIL_MAX = 16
