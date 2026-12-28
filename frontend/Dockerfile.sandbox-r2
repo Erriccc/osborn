@@ -3,13 +3,17 @@
 # Diverges from Dockerfile.sandbox in exactly one way: ~/.claude/{projects,skills}
 # lives in Cloudflare R2 instead of a per-user Fly volume. The machine's disk is
 # ephemeral — hydrate pulls the user's workspace from R2 before the agent starts,
-# a checkpoint loop pushes it back every 2 min and on SIGTERM. No volume →
-# scale-to-zero costs nothing and a billing lapse can never strand sessions.
+# a checkpoint loop pushes it back every 2 min. No volume → scale-to-zero costs
+# nothing and a billing lapse can never strand sessions.
 #
-# WHAT R2 CARRIES: projects/ (sessions) + skills/. AUTH is supplied by machine
-# env (CLAUDE_CODE_OAUTH_TOKEN / ANTHROPIC_API_KEY), exactly as the platform
-# already forwards it — not from disk. Default skills are still seeded from the
-# image, merging over whatever hydrate restored.
+# WHAT R2 CARRIES: projects/ (sessions) + skills/ + session-manifest.json. AUTH
+# is supplied by machine env (CLAUDE_CODE_OAUTH_TOKEN / ANTHROPIC_API_KEY),
+# exactly as the platform already forwards it — not from disk. Default skills
+# are still seeded from the image, merging over whatever hydrate restored.
+#
+# The watcher runs as a background child of this script, which `exec`s osborn
+# as PID 1 — so a Fly stop (SIGTERM to PID 1) does NOT reach it and there is
+# no final flush. Durability comes from the 2-min interval; accepted trade-off.
 #
 # Build context = REPO ROOT (needs agent/src for the R2 CLI).
 #   fly deploy -a osborn-sandbox-chi --dockerfile frontend/Dockerfile.sandbox-r2 \
@@ -77,20 +81,18 @@ exec > >(tee -a "$LOGFILE") 2>&1
 # frontend (GET /api/state/presign, authed by this machine's OSBORN_SYNC_TOKEN).
 echo "[sandbox-r2] HOME=$HOME owner=${OSBORN_OWNER_USER_ID:-unset} frontend=${OSBORN_FRONTEND_URL:-unset} sync-token=$([ -n "$OSBORN_SYNC_TOKEN" ] && echo set || echo unset)"
 
-# 1) Hydrate ~/.claude/{projects,skills} from R2 BEFORE anything reads them.
-node /opt/r2/r2-state-cli.js hydrate || echo "[sandbox-r2] hydrate skipped/failed (continuing)"
+# 1) Hydrate ~/.claude/{projects,skills} from the state store BEFORE anything
+# reads them. A non-zero exit means saved state EXISTS but could not be read:
+# the agent still starts (local disk), but checkpoints stay OFF this boot —
+# the first one would push an empty ~/.claude over the user's real workspace.
+STATE_SYNC_OK=1
+node /opt/r2/r2-state-cli.js hydrate || { STATE_SYNC_OK=0; echo "[sandbox-r2] hydrate FAILED — checkpoints disabled this boot"; }
 
 # Onboarding-suppression config (deterministic, every boot)
 ONBOARDING_JSON='{"numStartups":10,"installMethod":"npm","autoUpdates":false,"hasCompletedOnboarding":true,"hasTrustDialogAccepted":true,"hasTrustDialogHooksAccepted":true,"hasCompletedProjectOnboarding":true,"hasAcknowledgedCostThreshold":true,"effortCalloutV2Dismissed":true,"theme":"dark","projects":{"/workspace":{"hasTrustDialogAccepted":true,"hasTrustDialogHooksAccepted":true,"hasCompletedProjectOnboarding":true}}}'
 echo "$ONBOARDING_JSON" > "$HOME/.claude.json"
 echo "$ONBOARDING_JSON" > "$HOME/.claude/.config.json"
 echo "$ONBOARDING_JSON" > "$HOME/.claude/claude.json"
-
-# OAuth: env wins; fall back to a hydrated token only if env supplied none.
-if [ -z "$CLAUDE_CODE_OAUTH_TOKEN" ] && [ -f "$HOME/.claude/.oauth-token" ]; then
-  export CLAUDE_CODE_OAUTH_TOKEN="$(cat "$HOME/.claude/.oauth-token")"
-  echo "[sandbox-r2] restored CLAUDE_CODE_OAUTH_TOKEN from hydrated workspace"
-fi
 
 # Seed default skills from the image, preserving user-added/ hydrated skills and
 # refreshing image defaults on a version bump (same invariants as the prod image).
@@ -124,8 +126,10 @@ if [ -d "$HOME/.claude/projects" ]; then
   done
 fi
 
-# 2) Start the checkpoint loop (periodic push + final flush on SIGTERM).
-node /opt/r2/r2-state-cli.js watch 120000 &
+# 2) Start the checkpoint loop (periodic push) — only if hydrate did not fail.
+if [ "$STATE_SYNC_OK" = "1" ]; then
+  node /opt/r2/r2-state-cli.js watch 120000 &
+fi
 
 echo "[sandbox-r2] exec'ing osborn (stateless, HOME=$HOME)"
 # 3) Run the agent from the image. No volume npm-sync — the image copy is it.

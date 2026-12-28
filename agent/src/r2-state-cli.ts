@@ -9,8 +9,10 @@
 //   node r2-state-cli.js checkpoint  # tar + push once
 //   node r2-state-cli.js watch [ms]  # periodic checkpoints + a final flush on SIGTERM
 //
-// Exit code is always 0 for hydrate/checkpoint: a sync store that's briefly
-// unreachable must never block the machine from booting or the agent from running.
+// Exit codes: `hydrate` exits 1 ONLY when saved state exists but could not be
+// read — the entrypoint then skips the watcher, because the first checkpoint
+// would push an empty ~/.claude over the user's real workspace. Everything else
+// exits 0: a sync hiccup must never block the machine from booting.
 
 import { hydrateWorkspace, checkpointWorkspace, startWorkspaceCheckpoints, stateSyncConfig } from './r2-state.js'
 
@@ -23,7 +25,7 @@ async function main(): Promise<void> {
 
   switch (cmd) {
     case 'hydrate':
-      await hydrateWorkspace()
+      if ((await hydrateWorkspace()) === 'failed') process.exitCode = 1
       return
     case 'checkpoint':
       await checkpointWorkspace()
@@ -44,5 +46,5 @@ async function main(): Promise<void> {
 
 main().catch((e) => {
   console.error('[r2-state-cli] error:', (e as Error).message)
-  // Deliberately exit 0 on hydrate/checkpoint so boot never breaks on a sync hiccup.
+  // Deliberately exit 0 so boot never breaks on a sync hiccup.
 })

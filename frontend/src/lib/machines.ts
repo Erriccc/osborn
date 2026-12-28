@@ -104,10 +104,10 @@ function getSandboxImage(version?: string): string {
 
 /**
  * Stateless (R2-backed) provisioning: no per-user volume. On when
- * FLY_SANDBOX_STATELESS=1, or inferred when the configured image is a
- * `…:stateless-*` tag. The entrypoint hydrates ~/.claude from R2 on boot and
- * checkpoints back, so the machine needs no persistent disk. R2 creds reach the
- * machine via forwardHostEnv (R2_* in PLATFORM_ENV_SPEC) + OSBORN_OWNER_USER_ID.
+ * FLY_SANDBOX_STATELESS=1. The entrypoint hydrates ~/.claude from the state
+ * store on boot and checkpoints back, so the machine needs no persistent disk.
+ * The machine holds no storage credential — it fetches per-user presigned URLs
+ * from /api/state/presign with its own OSBORN_SYNC_TOKEN (see r2-presign.ts).
  */
 function isStatelessSandbox(): boolean {
   return process.env.FLY_SANDBOX_STATELESS === '1'
@@ -964,7 +964,9 @@ export async function repointAndStartSandbox(
     // A spare keeps the image it was created with, so a pool filled before a
     // release hands new users the OLD agent. Re-point it at the current image
     // on claim — this POST already replaces the config and restarts the machine.
-    const image = await resolveNewestSandboxImage()
+    // Stateless: configured image verbatim (same reason as createSandboxRaw —
+    // the newest-semver swap would hand the spare the volume-based image).
+    const image = isStatelessSandbox() ? getSandboxImage() : await resolveNewestSandboxImage()
     await api('POST', `/v1/apps/${appName}/machines/${machine.id}`, {
       config: { ...existingConfig, image, env: cleanedEnv },
     })

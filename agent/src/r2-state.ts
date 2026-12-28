@@ -102,16 +102,18 @@ function run(cmd: string, args: string[], tag: string): Promise<void> {
   })
 }
 
+export type HydrateResult = 'hydrated' | 'fresh' | 'failed'
 /**
  * Pull the user's workspace into ~/.claude BEFORE the agent serves.
- * No-op (false) when sync isn't configured or the user has no saved state yet
- * (fresh account). Never throws into boot — a sync store that's briefly
- * unreachable must not brick the machine; it logs and the agent starts on
- * whatever is on disk.
+ * 'fresh' when the user has no saved state yet (404) — a new account, safe to
+ * checkpoint from. 'failed' when the store exists but could not be read; the
+ * caller MUST NOT start checkpoints in that case, or the first one would push
+ * this machine's empty ~/.claude over the user's real workspace. Never throws
+ * into boot — the agent still starts on whatever is on disk.
  */
-export async function hydrateWorkspace(): Promise<boolean> {
+export async function hydrateWorkspace(): Promise<HydrateResult> {
   const cfg = stateSyncConfig()
-  if (!cfg) return false
+  if (!cfg) return 'fresh'
   const tmp = mkdtempSync(join(tmpdir(), 'r2-hydrate-'))
   const tarPath = join(tmp, 'workspace.tar.gz')
   try {
@@ -119,14 +121,14 @@ export async function hydrateWorkspace(): Promise<boolean> {
     const present = await getToFile(url, tarPath)
     if (!present) {
       console.log(`[r2-state] no saved workspace at ${key} — starting fresh`)
-      return false
+      return 'fresh'
     }
     await run('tar', ['-xzf', tarPath, '-C', claudeDir()], 'hydrate')
     console.log(`[r2-state] hydrated workspace from ${key} (${(statSync(tarPath).size / 1e6).toFixed(1)} MB)`)
-    return true
+    return 'hydrated'
   } catch (e) {
-    console.error('[r2-state] hydrate failed (continuing on local disk):', (e as Error).message)
-    return false
+    console.error('[r2-state] hydrate FAILED — checkpoints must stay off this boot:', (e as Error).message)
+    return 'failed'
   } finally {
     rmSync(tmp, { recursive: true, force: true })
   }
