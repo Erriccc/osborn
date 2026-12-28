@@ -446,6 +446,8 @@ for (const item of ['wire the API', 'tests', 'agent-review did not run', 'checks
   assert.deepEqual(mergeItems(['wire the API'], ['wire the API?.'], ['wire the API!?']), ['wire the API'], 'mixed trailing marks fold')
   assert.deepEqual(mergeItems(['confirm with owner?'], ['confirm with owner']), ['confirm with owner?'], 'a question-form leftover folds onto its plain form')
   assert.deepEqual(mergeItems(['wire the API'], ['wire the API)'], ['wire the API"'], ['wire the API”'], ['wire the API…']), ['wire the API'], 'trailing closers and a single-char ellipsis fold')
+  for (const v of ['wire the API*', 'wire the API**', 'wire the API]', 'wire the API_', '*wire the API*', '**wire the API**', '_wire the API_']) assert.deepEqual(mergeItems(['wire the API'], [v]), ['wire the API'], `markdown mark folds: ${v}`)
+  assert.equal(mergeItems(['use snake_case name'], ['use snake_case name_']).length, 1, 'inner underscores are kept, a trailing one folds')
   assert.deepEqual(mergeItems(['wire the API, checks pending on abc1234']), ['wire the API, checks pending on abc1234'], 'a real leftover that mentions pending checks is kept')
   // PR body: unticked items under its Not done heading; a template comment is not one.
   const body = 'Refs #23\n\n## Not done\n- [ ] wire the API\n- [x] shipped\n- [ ] Add `tests`\n<!-- - [ ] template -->\n\n## Tested\n- [ ] t'
