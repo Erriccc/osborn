@@ -83,13 +83,16 @@ export function offersChoice(agent: string): boolean {
 const dropAbbrevPeriods = (t: string) =>
   t.replace(/\b(Dr|Mr|Mrs|Ms|Prof|St|Jr|Sr|vs)\.(?=\s)/gi, '$1').replace(/\b(e)\.(g)\.|\b(i)\.(e)\./gi, (_m, a, b, c, d) => (a ? a + b : c + d)).replace(/\b([A-Z])\.(?=\s+[A-Z])/g, '$1')
 
+/** A period followed by a lowercase letter or digit ("approx. five", "p.m. with", "Fig. 5") continues the sentence. */
+const SENTENCE_SPLIT_RE = /(?<=[?!])\s+|(?<=(?<!\.)\.)\s+(?![a-z0-9])/
+
 /**
  * True when the agent asks leave to take a step of its own session right now ("should I <git step>?", "want me to run
  * the tests?"): a yes lets it act at once, so nothing is left to file. A proposed piece of work ("want me to add a
  * retry to the upload route?") is not matched and still reads back.
  */
 export function asksOwnAction(agent: string): boolean {
-  return dropAbbrevPeriods(agent).split(/(?<=[?!]|(?<!\.)\.)\s+/).some((x) => !domainWorkTail(x) && (OWN_ACTION_RE.test(x) || SESSION_STEP_RE.test(x)))
+  return dropAbbrevPeriods(agent).split(SENTENCE_SPLIT_RE).some((x) => !domainWorkTail(x) && (OWN_ACTION_RE.test(x) || SESSION_STEP_RE.test(x)))
 }
 
 const TAIL_MAX = 16
