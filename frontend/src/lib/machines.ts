@@ -594,7 +594,12 @@ export async function createSandboxRaw(
 
     // Step 4: Create machine
     const envVars = getPlatformEnvVars(userId, options?.syncToken)
-    const sandboxImage = await resolveNewestSandboxImage()
+    // Stateless: use the configured image verbatim. resolveNewestSandboxImage
+    // swaps the tag for the newest *semver* tag, and a `stateless-*` tag never
+    // parses as a version — so it would silently select the volume image, and
+    // a volume-less machine would boot with HOME on the ephemeral overlay and
+    // no R2 sync: every session lost on stop.
+    const sandboxImage = isStatelessSandbox() ? getSandboxImage() : await resolveNewestSandboxImage()
     console.log(`[machines] createSandbox image: ${sandboxImage}`)
     const machineConfig: Record<string, unknown> = {
       image: sandboxImage,

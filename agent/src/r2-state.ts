@@ -228,8 +228,11 @@ export async function checkpointWorkspace(): Promise<boolean> {
  */
 export function startWorkspaceCheckpoints(intervalMs = 120_000): () => void {
   if (!r2Config() || !workspaceStateKey()) return () => {}
+  // The interval MUST stay ref'd: the `watch` CLI parks on a never-resolving
+  // promise, which holds nothing, so an unref'd timer would leave the event
+  // loop empty and `beforeExit` would fire immediately — one checkpoint at
+  // boot, then exit, and no periodic checkpoints ever. Verified by repro.
   const timer = setInterval(() => { void checkpointWorkspace() }, intervalMs)
-  if (typeof timer.unref === 'function') timer.unref()
   let flushed = false
   const flush = () => {
     if (flushed) return
