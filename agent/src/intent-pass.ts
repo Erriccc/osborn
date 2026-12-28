@@ -85,7 +85,7 @@ export function offersChoice(agent: string): boolean {
  * retry to the upload route?") is not matched and still reads back.
  */
 export function asksOwnAction(agent: string): boolean {
-  return !domainWorkTail(agent) && OWN_ACTION_RE.test(agent)
+  return agent.split(/(?<=[?!]|(?<!\.)\.)\s+/).some((x) => !domainWorkTail(x) && OWN_ACTION_RE.test(x))
 }
 
 const SESSION_OBJECT_RE = /^(?:(?:it|this|that|them|these|those|everything)\b|(?:(?:all|the|my|our|your|these|those)\s+(?:of\s+(?:the|my|our|your|these|those)\s+)?)?(?:(?:failing|passing|existing|new|unit|e2e|integration|full|whole|remaining|pending)\s+)*(?:tests?|test suite|suite|specs?|build|lint|typecheck|migrations?|changes|fix(?:es)?|pr|branch(?:es)?|scripts?|checks?|ci|code|work|commits?|plan|diff|patch)\b)/i
