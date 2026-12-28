@@ -267,12 +267,25 @@ export default function LivePage() {
           {rows.map((row, i) => (
             <fieldset key={row.id} disabled={live || busy} className="space-y-2 disabled:opacity-60">
               <legend className="text-sm mb-1">{row.label}</legend>
-              <a href={PLATFORMS[i].where} target="_blank" rel="noopener noreferrer" className={`${CHIP} -mt-1 mb-1`}>
+              <a
+                href={PLATFORMS[i].where} target="_blank" rel="noopener noreferrer"
+                aria-label={`Get my ${row.label} key`}
+                aria-disabled={live || busy ? true : undefined}
+                tabIndex={live || busy ? -1 : undefined}
+                onClick={live || busy ? (e) => e.preventDefault() : undefined}
+                className={`${CHIP} -mt-1 mb-1`}
+              >
                 <svg className="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M13.5 6H5a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-8.5M21 3h-6m6 0v6m0-6L10 14" /></svg>
                 Get my key
               </a>
               <details className="mb-1 group">
-                <summary className={`${CHIP} cursor-pointer list-none`}>
+                <summary
+                  aria-label={`Show me the ${row.label} steps`}
+                  aria-disabled={live || busy ? true : undefined}
+                  tabIndex={live || busy ? -1 : undefined}
+                  onClick={live || busy ? (e) => e.preventDefault() : undefined}
+                  className={`${CHIP} cursor-pointer list-none`}
+                >
                   <svg className="w-3.5 h-3.5 shrink-0 transition-transform group-open:rotate-90" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" /></svg>
                   Show me the steps
                 </summary>
