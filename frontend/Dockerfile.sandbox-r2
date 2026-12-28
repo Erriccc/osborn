@@ -73,7 +73,9 @@ fi
 echo "[sandbox-r2] === boot at $(date -Iseconds) ===" >> "$LOGFILE"
 exec > >(tee -a "$LOGFILE") 2>&1
 
-echo "[sandbox-r2] HOME=$HOME owner=${OSBORN_OWNER_USER_ID:-unset} bucket=${R2_BUCKET:-unset}"
+# The machine holds no storage credential: state sync goes through the
+# frontend (GET /api/state/presign, authed by this machine's OSBORN_SYNC_TOKEN).
+echo "[sandbox-r2] HOME=$HOME owner=${OSBORN_OWNER_USER_ID:-unset} frontend=${OSBORN_FRONTEND_URL:-unset} sync-token=$([ -n "$OSBORN_SYNC_TOKEN" ] && echo set || echo unset)"
 
 # 1) Hydrate ~/.claude/{projects,skills} from R2 BEFORE anything reads them.
 node /opt/r2/r2-state-cli.js hydrate || echo "[sandbox-r2] hydrate skipped/failed (continuing)"
