@@ -1274,6 +1274,17 @@ async function updateOsbornImpl(
     return payload
   }
 
+  // Stateless machines run the image's osborn, not a volume copy, so an update
+  // is an image rebuild + FLY_SANDBOX_IMAGE bump by an operator. Say so instead
+  // of PATCHing the same image (a pointless restart that drops the ephemeral
+  // disk) and then failing the version check.
+  if (isStatelessSandbox()) {
+    return finish(
+      { success: false, version: null, log: 'Stateless sandbox: update by rebuilding the image and bumping FLY_SANDBOX_IMAGE' },
+      version ?? null,
+    )
+  }
+
   let targetVersion: string
   try {
     targetVersion = version ?? (await resolveOsbornLatest())

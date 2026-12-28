@@ -1,15 +1,18 @@
 # Osborn Sandbox — STATELESS (R2-backed workspace), Fly Machines, no volume.
 #
-# Diverges from Dockerfile.sandbox in exactly one way: ~/.claude/{projects,skills}
+# Diverges from Dockerfile.sandbox in exactly one way: the workspace state
 # lives in Cloudflare R2 instead of a per-user Fly volume. The machine's disk is
 # ephemeral — hydrate pulls the user's workspace from R2 before the agent starts,
-# a checkpoint loop pushes it back every 2 min. No volume → scale-to-zero costs
-# nothing and a billing lapse can never strand sessions.
+# a checkpoint loop pushes it back every 5 min when something changed. No
+# volume → scale-to-zero costs nothing and a billing lapse can never strand sessions.
 #
-# WHAT R2 CARRIES: projects/ (sessions) + skills/ + session-manifest.json. AUTH
-# is supplied by machine env (CLAUDE_CODE_OAUTH_TOKEN / ANTHROPIC_API_KEY),
-# exactly as the platform already forwards it — not from disk. Default skills
-# are still seeded from the image, merging over whatever hydrate restored.
+# WHAT R2 CARRIES (see agent/src/r2-state.ts archiveMembers): .claude/{projects,
+# skills,session-manifest.json}, the GitHub CLI login + git credentials, and each
+# repo clone's .env files. Repo clones are NOT carried (git clone is seconds; the
+# disk is 8 GB). AUTH is supplied by machine env (CLAUDE_CODE_OAUTH_TOKEN /
+# ANTHROPIC_API_KEY), exactly as the platform already forwards it — not from
+# disk. Default skills are still seeded from the image, merging over whatever
+# hydrate restored.
 #
 # The watcher runs as a background child of this script, which `exec`s osborn
 # as PID 1 — so a Fly stop (SIGTERM to PID 1) does NOT reach it and there is
@@ -126,9 +129,10 @@ if [ -d "$HOME/.claude/projects" ]; then
   done
 fi
 
-# 2) Start the checkpoint loop (periodic push) — only if hydrate did not fail.
+# 2) Start the checkpoint loop (every 5 min, only when something changed) —
+# only if hydrate did not fail.
 if [ "$STATE_SYNC_OK" = "1" ]; then
-  node /opt/r2/r2-state-cli.js watch 120000 &
+  node /opt/r2/r2-state-cli.js watch 300000 &
 fi
 
 echo "[sandbox-r2] exec'ing osborn (stateless, HOME=$HOME)"

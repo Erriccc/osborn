@@ -56,10 +56,16 @@ export async function wakeUserAgent(
   // One probe is not a verdict: a single slow reply (GC pause, the startup
   // library sweep, a proxy hiccup) used to cold-restart the machine, which on
   // a stateless machine erases everything since the last checkpoint and costs
-  // a re-hydrate longer than the connect watchdog. Confirm with two more
-  // polls (~12s) before restarting; a truly frozen agent still gets restarted.
+  // a re-hydrate longer than the connect watchdog. Re-ask the SAME probe (it
+  // is the verdict — it reads livekit.status, which a bare /health 200 hides)
+  // up to three times over ~10s; a ghost or frozen agent still gets restarted.
   const agentUrl = sb.previewUrl
-  if (restartIfUnhealthy && !(await checkOsbornHealth(agentUrl)) && !(await waitForHealth(agentUrl, 2))) {
+  let healthy = !restartIfUnhealthy
+  for (let i = 0; i < 3 && !healthy; i++) {
+    if (i) await new Promise((r) => setTimeout(r, 3000))
+    healthy = await checkOsbornHealth(agentUrl)
+  }
+  if (!healthy) {
     wake()
     console.log(`[connect-agent] osborn health check failed, restarting service...`)
     await restartService(sb.id)

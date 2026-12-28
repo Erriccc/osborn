@@ -32,15 +32,10 @@ export function r2PresignConfig(): R2PresignConfig | null {
   return { endpoint, bucket, accessKeyId, secretAccessKey, region: (process.env.R2_REGION || 'auto').trim() }
 }
 
-const UNRESERVED = /[A-Za-z0-9\-._~]/
-/** RFC 3986 encoding; `keepSlash` for a canonical URI path, false for a query value. */
+/** RFC 3986 encoding (encodeURIComponent leaves !'()* bare); `keepSlash` for a canonical URI path. */
 function enc(s: string, keepSlash: boolean): string {
-  let out = ''
-  for (const ch of s) {
-    if ((keepSlash && ch === '/') || UNRESERVED.test(ch)) out += ch
-    else for (const b of Buffer.from(ch, 'utf8')) out += '%' + b.toString(16).toUpperCase().padStart(2, '0')
-  }
-  return out
+  const e = encodeURIComponent(s).replace(/[!'()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase())
+  return keepSlash ? e.replace(/%2F/g, '/') : e
 }
 const hmac = (key: Buffer | string, data: string) => createHmac('sha256', key).update(data, 'utf8').digest()
 const sha256hex = (data: string) => createHash('sha256').update(data, 'utf8').digest('hex')
@@ -62,6 +57,7 @@ export function presignR2(cfg: R2PresignConfig, method: 'GET' | 'PUT', key: stri
   const dateStamp = amzDate.slice(0, 8)
   const scope = `${dateStamp}/${region}/s3/aws4_request`
   const canonicalUri = enc(`/${cfg.bucket}/${key}`, true)
+  // Already in byte order, as the canonical query requires.
   const query: [string, string][] = [
     ['X-Amz-Algorithm', 'AWS4-HMAC-SHA256'],
     ['X-Amz-Credential', `${cfg.accessKeyId}/${scope}`],
@@ -69,7 +65,6 @@ export function presignR2(cfg: R2PresignConfig, method: 'GET' | 'PUT', key: stri
     ['X-Amz-Expires', String(expiresSec)],
     ['X-Amz-SignedHeaders', 'host'],
   ]
-  query.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
   const canonicalQuery = query.map(([k, v]) => `${enc(k, false)}=${enc(v, false)}`).join('&')
   const canonicalRequest = [method, canonicalUri, canonicalQuery, `host:${host}\n`, 'host', 'UNSIGNED-PAYLOAD'].join('\n')
   const stringToSign = ['AWS4-HMAC-SHA256', amzDate, scope, sha256hex(canonicalRequest)].join('\n')

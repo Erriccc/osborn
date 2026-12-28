@@ -31,7 +31,7 @@ async function main(): Promise<void> {
       await checkpointWorkspace()
       return
     case 'watch': {
-      const ms = Math.max(30_000, Number(process.argv[3]) || 120_000)
+      const ms = Math.max(30_000, Number(process.argv[3]) || 300_000)
       console.log(`[r2-state-cli] watching — checkpoint every ${ms}ms`)
       startWorkspaceCheckpoints(ms)
       // Keep the process alive; the (ref'd) interval + SIGTERM flush do the work.

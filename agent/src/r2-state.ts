@@ -1,5 +1,5 @@
-// Stateless-workspace support: mirror ~/.claude/{projects,skills,session-manifest.json}
-// to object storage (Cloudflare R2) instead of a per-user Fly volume.
+// Stateless-workspace support: mirror the user's workspace state to object
+// storage (Cloudflare R2) instead of a per-user Fly volume.
 //
 // WHY: the per-user 20–60 GB volume billed 24/7 was the cost driver, and because
 // state lived only on the machine, a billing suspension stranded a month of every
@@ -16,13 +16,16 @@
 // and nothing else. Forwarding the bucket key to machines would have let any
 // user's agent read or overwrite any other user's state.
 //
-// The archive is the GET /sessions/export layout (`tar -czf - -C ~/.claude
-// projects skills`) plus session-manifest.json, so an export tarball seeds a
-// workspace unchanged; the export deliberately stays manifest-free because the
-// import path merges per session.
+// WHAT TRAVELS — a tar.gz rooted at $HOME: .claude/{projects,skills,
+// session-manifest.json} plus the small things a restart otherwise loses and
+// the user cannot recreate from memory: the GitHub CLI login, git credentials,
+// and each repo clone's .env files (the clones themselves are a `git clone`
+// away). A legacy archive rooted at ~/.claude (projects/ skills/ — the
+// GET /sessions/export layout, which seeded the first machines) is still
+// accepted on hydrate.
 
 import { spawn } from 'node:child_process'
-import { existsSync, mkdtempSync, createWriteStream, createReadStream, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdtempSync, createWriteStream, createReadStream, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
@@ -85,34 +88,46 @@ async function putFile(url: string, srcPath: string): Promise<void> {
   if (!res.ok) throw new Error(`state PUT → ${res.status} ${await res.text().catch(() => '')}`)
 }
 
-const claudeDir = () => join(homedir(), '.claude')
+const home = () => homedir()
+/** Touched after every successful checkpoint; `find -newer` it decides whether the next one has anything to do. */
+const stampPath = () => join(home(), '.claude', '.state-checkpoint-stamp')
+
 /**
- * What travels in the archive — only members that exist (tar errors otherwise).
- * `session-manifest.json` is the dashboard's session INDEX: without it, /sessions
- * cold-crawls every file (30s+ on a big workspace → dashboard times out → 0
- * sessions). Carrying it means a restarted/migrated machine hydrates the index
- * and serves /sessions in <1s instead of rebuilding it from scratch.
+ * What travels, relative to $HOME — only members that exist (tar errors
+ * otherwise). `.claude/session-manifest.json` is the dashboard's session INDEX:
+ * without it /sessions cold-crawls every file (30s+ on a big workspace → the
+ * dashboard times out → 0 sessions), so a restarted machine must hydrate it.
+ * The repo .env files are found one level down (`<repo>/.env*`) plus the
+ * frontend/.env.local convention, never inside node_modules or deeper.
  */
 function archiveMembers(): string[] {
-  return ['projects', 'skills', 'session-manifest.json'].filter((m) => existsSync(join(claudeDir(), m)))
+  const fixed = ['.claude/projects', '.claude/skills', '.claude/session-manifest.json', '.claude/slack.env', '.config/gh', '.git-credentials', '.gitconfig']
+  const envFiles: string[] = []
+  for (const d of readdirSync(home(), { withFileTypes: true })) {
+    if (!d.isDirectory() || d.name.startsWith('.')) continue
+    for (const f of ['.env', '.env.local', 'frontend/.env.local']) envFiles.push(join(d.name, f))
+  }
+  return [...fixed, ...envFiles].filter((m) => existsSync(join(home(), m)))
 }
 
-function run(cmd: string, args: string[], tag: string): Promise<void> {
+function run(cmd: string, args: string[], tag: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const p = spawn(cmd, args)
+    let out = ''
+    p.stdout.on('data', (d: Buffer) => { out += d.toString() })
     p.stderr.on('data', (d: Buffer) => console.error(`[r2-state][${tag}]`, d.toString().trim()))
-    p.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`${cmd} exit ${code}`))))
+    p.on('close', (code) => (code === 0 ? resolve(out) : reject(new Error(`${cmd} exit ${code}`))))
   })
 }
 
 export type HydrateResult = 'hydrated' | 'fresh' | 'failed'
 /**
- * Pull the user's workspace into ~/.claude BEFORE the agent serves.
+ * Pull the user's workspace into $HOME BEFORE the agent serves.
  * 'fresh' when the user has no saved state yet (404) — a new account, safe to
  * checkpoint from. 'failed' when the store exists but could not be read; the
  * caller MUST NOT start checkpoints in that case, or the first one would push
- * this machine's empty ~/.claude over the user's real workspace. Never throws
- * into boot — the agent still starts on whatever is on disk.
+ * this machine's empty workspace over the user's real one. Never throws into
+ * boot — the agent still starts on whatever is on disk.
  */
 export async function hydrateWorkspace(): Promise<HydrateResult> {
   const cfg = stateSyncConfig()
@@ -126,8 +141,12 @@ export async function hydrateWorkspace(): Promise<HydrateResult> {
       console.log(`[r2-state] no saved workspace at ${key} — starting fresh`)
       return 'fresh'
     }
-    await run('tar', ['-xzf', tarPath, '-C', claudeDir()], 'hydrate')
-    console.log(`[r2-state] hydrated workspace from ${key} (${(statSync(tarPath).size / 1e6).toFixed(1)} MB)`)
+    // Legacy archives (the /sessions/export layout) are rooted at ~/.claude.
+    const first = (await run('tar', ['-tzf', tarPath], 'hydrate')).split('\n')[0] ?? ''
+    const root = /^(projects|skills|session-manifest\.json)\b/.test(first) ? join(home(), '.claude') : home()
+    await run('tar', ['-xzf', tarPath, '-C', root], 'hydrate')
+    writeFileSync(stampPath(), '')
+    console.log(`[r2-state] hydrated workspace from ${key} (${(statSync(tarPath).size / 1e6).toFixed(1)} MB → ${root})`)
     return 'hydrated'
   } catch (e) {
     console.error('[r2-state] hydrate FAILED — checkpoints must stay off this boot:', (e as Error).message)
@@ -137,10 +156,19 @@ export async function hydrateWorkspace(): Promise<HydrateResult> {
   }
 }
 
+/** Anything in the archive set newer than the last checkpoint? (One `find`, stops at the first hit.) */
+async function dirtySinceLastCheckpoint(members: string[]): Promise<boolean> {
+  if (!existsSync(stampPath())) return true
+  const hit = await run('find', [...members.map((m) => join(home(), m)), '-newer', stampPath(), '-print', '-quit'], 'dirty')
+  return hit.trim().length > 0
+}
+
 let checkpointInFlight = false
 /**
- * Tar the workspace and push it. Skipped while one is already running and when
- * there's nothing to archive. Returns true on a successful push.
+ * Tar the workspace and push it. Skipped while one is already running, when
+ * there's nothing to archive, and when nothing changed since the last push —
+ * gzipping a multi-GB workspace on the voice box every interval regardless
+ * would be constant CPU for no new bytes. Returns true on a successful push.
  */
 export async function checkpointWorkspace(): Promise<boolean> {
   const cfg = stateSyncConfig()
@@ -152,9 +180,14 @@ export async function checkpointWorkspace(): Promise<boolean> {
   const tmp = mkdtempSync(join(tmpdir(), 'r2-checkpoint-'))
   const tarPath = join(tmp, 'workspace.tar.gz')
   try {
-    await run('tar', ['-czf', tarPath, '-C', claudeDir(), ...members], 'checkpoint')
+    if (!(await dirtySinceLastCheckpoint(members))) return false
+    const startedAt = new Date()
+    await run('tar', ['-czf', tarPath, '-C', home(), ...members], 'checkpoint')
     const { url, key } = await presign(cfg, 'PUT')
     await putFile(url, tarPath)
+    // Stamp = when the tar STARTED, so writes that landed mid-archive count as dirty next time.
+    writeFileSync(stampPath(), '')
+    utimesSync(stampPath(), startedAt, startedAt)
     console.log(`[r2-state] checkpointed workspace to ${key} (${(statSync(tarPath).size / 1e6).toFixed(1)} MB)`)
     return true
   } catch (e) {
@@ -173,7 +206,7 @@ export async function checkpointWorkspace(): Promise<boolean> {
  * empty and `beforeExit` would fire immediately — one checkpoint at boot, then
  * exit, and no periodic checkpoints ever.
  */
-export function startWorkspaceCheckpoints(intervalMs = 120_000): () => void {
+export function startWorkspaceCheckpoints(intervalMs = 300_000): () => void {
   if (!stateSyncConfig()) return () => {}
   const timer = setInterval(() => { void checkpointWorkspace() }, intervalMs)
   let flushed = false
