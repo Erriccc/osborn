@@ -260,6 +260,9 @@ export default function LivePage() {
           )}
         </div>
 
+        <form
+          onSubmit={(e) => { e.preventDefault(); void (live ? endLive() : goLive()) }}
+        >
         <div className="space-y-4 mb-5">
           {rows.map((row, i) => (
             <fieldset key={row.id} disabled={live || busy} className="space-y-2 disabled:opacity-60">
@@ -278,17 +281,21 @@ export default function LivePage() {
                 </ol>
               </details>
               <p className="text-xs text-[var(--text-secondary)] mb-2">{PLATFORMS[i].note}</p>
+              <label htmlFor={`live-${row.id}-server`} className="block text-xs text-[var(--text-secondary)]">Server URL</label>
               <input
+                id={`live-${row.id}-server`}
                 value={row.server}
                 onChange={(e) => setRows((rs) => rs.map((r) => (r.id === row.id ? { ...r, server: e.target.value } : r)))}
-                placeholder="rtmp://server-url"
+                placeholder="rtmp://server-url" autoComplete="off"
                 inputMode="url" autoCapitalize="off" autoCorrect="off" spellCheck={false}
                 className="w-full min-h-11 rounded-lg bg-[var(--surface-2)] border border-[var(--border-subtle)] px-3 text-base sm:text-sm"
               />
+              <label htmlFor={`live-${row.id}-key`} className="block text-xs text-[var(--text-secondary)]">Stream key</label>
               <input
+                id={`live-${row.id}-key`}
                 value={row.key}
                 onChange={(e) => setRows((rs) => rs.map((r) => (r.id === row.id ? { ...r, key: e.target.value } : r)))}
-                placeholder="Stream key" type="password"
+                placeholder="Stream key" type="password" autoComplete="off"
                 autoCapitalize="off" autoCorrect="off" spellCheck={false}
                 className="w-full min-h-11 rounded-lg bg-[var(--surface-2)] border border-[var(--border-subtle)] px-3 text-base sm:text-sm"
               />
@@ -305,7 +312,7 @@ export default function LivePage() {
         {note ? <p className="text-sm text-amber-400 mb-3">{note}</p> : null}
 
         <button
-          onClick={live ? endLive : goLive}
+          type="submit"
           disabled={busy || signedIn === false}
           className={`w-full min-h-12 rounded-xl text-sm font-medium transition-colors disabled:opacity-60 ${
             live ? 'bg-red-500/15 text-red-300 hover:bg-red-500/25' : 'bg-[var(--accent)] text-black hover:opacity-90'
@@ -313,6 +320,7 @@ export default function LivePage() {
         >
           {phase === 'starting' ? 'Starting…' : phase === 'ending' ? 'Ending…' : live ? 'End broadcast' : 'Go live'}
         </button>
+        </form>
       </div>
     </main>
   )
