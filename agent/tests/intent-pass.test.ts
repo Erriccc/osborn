@@ -29,6 +29,7 @@ async function main() {
   for (const q of ['Should I merge duplicate vendor records in the supplier database?', 'Should I merge the two customer accounts into one?', 'Want me to run user interviews with five customers next week?', 'Want me to ship physical kits to beta testers in Ohio?', 'Should I commit funds to the community grant programme?', 'Want me to run paid ads on social media this month?']) assert.ok(!asksOwnAction(q), q)
   for (const q of ['Should I deploy the app to staging in the cloud?', 'Should I run the app locally to check it?', 'Should I deploy the website to the staging server tonight?', 'Should I ship the release to the app store today?', 'Should I deploy the service to the production cluster now?', 'Should I run the server locally on port three thousand?']) assert.ok(asksOwnAction(q), q)
   assert.ok(asksOwnAction('Should I run the failing tests in the browser?'))
+  for (const q of ['Want me to run user interviews with Dr. Smith and five customers next week in Ohio?', 'Want me to run user interviews with e.g. Dr. Smith and five customers next week in Ohio?']) assert.ok(!asksOwnAction(q), q)
   assert.ok(asksOwnAction('Should I run the tests? I could also run user interviews with five customers next week in Ohio.'))
   assert.ok(asksOwnAction('I could run user interviews with five customers next week. Should I run the tests?'))
   assert.ok(!asksOwnAction('Want me to open a pull request template file in the repo?'))
