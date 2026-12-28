@@ -88,7 +88,7 @@ export function asksOwnAction(agent: string): boolean {
   return !domainWorkTail(agent) && OWN_ACTION_RE.test(agent)
 }
 
-const SESSION_OBJECT_RE = /^(?:(?:it|this|that|them|these|those|everything)\b|(?:(?:all|the|my|our|your|these|those)\s+)?(?:(?:failing|passing|existing|new|unit|e2e|integration|full|whole|remaining|pending)\s+)*(?:tests?|test suite|suite|specs?|build|lint|typecheck|migrations?|changes|fix(?:es)?|pr|branch(?:es)?|scripts?|checks?|ci|code|work|commits?|plan|diff|patch)\b)/i
+const SESSION_OBJECT_RE = /^(?:(?:it|this|that|them|these|those|everything)\b|(?:(?:all|the|my|our|your|these|those)\s+)?(?:(?:failing|passing|existing|new|unit|e2e|integration|full|whole|remaining|pending)\s+)*(?:tests?|test suite|suite|specs?|build|lint|typecheck|migrations?|changes|fix(?:es)?|pr|branch(?:es)?|scripts?|checks?|ci|code|work|commits?|plan|diff|patch)\b(?!\s+(?:office|kitchen|manager|library|campus|drive|market|pilot|of\s+conduct)\b))/i
 
 /**
  * A long tail (6 or 7 words) after run/merge/commit/ship/deploy counts as the agent's own session step only when its
