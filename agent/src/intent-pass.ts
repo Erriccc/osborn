@@ -91,12 +91,12 @@ export function asksOwnAction(agent: string): boolean {
 const SESSION_OBJECT_RE = /^(?:(?:it|this|that|them|these|those|everything)\b|(?:(?:all|the|my|our|your|these|those)\s+)?(?:(?:failing|passing|existing|new|unit|e2e|integration|full|whole|remaining|pending)\s+)*(?:tests?|test suite|suite|specs?|build|lint|typecheck|migrations?|changes|fix(?:es)?|pr|branch(?:es)?|scripts?|checks?|ci|code|work|commits?|plan|diff|patch)\b)/i
 
 /**
- * A long tail (6 or 7 words) after run/merge/commit/ship/deploy counts as the agent's own session step only when its
+ * A long tail (6 or 7 words) after run/merge/commit/ship/deploy/push/rebase counts as the agent's own session step only when its
  * object is one (it, the tests, the branch ...); otherwise the verb is meant in its everyday sense ("run user interviews
  * with five customers next week") and the turn is a work proposal.
  */
 function domainWorkTail(agent: string): boolean {
-  const m = agent.match(/\b(?:run|merge|commit|ship|deploy)((?:\s+[\w'’À-ɏ-]+){6,7})\s*(?:[?.,!]|and\b|then\b|$)/i)
+  const m = agent.match(/\b(?:run|merge|commit|ship|deploy|push|rebase)((?:\s+[\w'’À-ɏ-]+){6,7})\s*(?:[?.,!]|and\b|then\b|$)/i)
   return !!m && !SESSION_OBJECT_RE.test(m[1].trim())
 }
 
