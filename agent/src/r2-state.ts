@@ -81,14 +81,14 @@ const tarDone = (p: ReturnType<typeof spawn>) =>
  * identical input, so the sizes match unless a file changed in between — then
  * the PUT fails on the length mismatch and the next interval retries.
  */
-async function putTar(presignPut: () => Promise<string>, members: string[]): Promise<number> {
+async function putTar(cfg: SyncConfig, members: string[]): Promise<{ size: number; key: string }> {
   const count = tarStream(members)
   let size = 0
   for await (const chunk of count.stdout!) size += (chunk as Buffer).length
   await tarDone(count)
   // Presign only now: the counting pass is a full gzip of the workspace and
   // must not eat into the URL's TTL.
-  const url = await presignPut()
+  const { url, key } = await presign(cfg, 'PUT')
   const upload = tarStream(members)
   const init = {
     method: 'PUT',
@@ -97,15 +97,17 @@ async function putTar(presignPut: () => Promise<string>, members: string[]): Pro
     // Node's fetch requires this for a streaming request body.
     duplex: 'half',
   }
-  const res = await fetch(url, init as any)
-  if (!res.ok) {
-    // A peer that rejects without draining the body leaves tar blocked on a
-    // full pipe forever; kill it so the next interval is not skipped as in-flight.
+  try {
+    const res = await fetch(url, init as any)
+    if (!res.ok) throw new Error(`state PUT → ${res.status} ${await res.text().catch(() => '')}`)
+  } catch (e) {
+    // A rejected or reset PUT leaves tar blocked on a full pipe forever (undici
+    // does not destroy the body source); kill it or blocked tars accumulate.
     upload.kill()
-    throw new Error(`state PUT → ${res.status} ${await res.text().catch(() => '')}`)
+    throw e
   }
   await tarDone(upload)
-  return size
+  return { size, key }
 }
 
 const home = () => homedir()
@@ -208,8 +210,7 @@ export async function checkpointWorkspace(): Promise<boolean> {
   try {
     if (!(await dirtySinceLastCheckpoint(members))) return false
     const startedAt = new Date()
-    let key = ''
-    const size = await putTar(async () => { const p = await presign(cfg, 'PUT'); key = p.key; return p.url }, members)
+    const { size, key } = await putTar(cfg, members)
     // Stamp = when the tar STARTED, so writes that landed mid-archive count as dirty next time.
     writeFileSync(stampPath(), '')
     utimesSync(stampPath(), startedAt, startedAt)
