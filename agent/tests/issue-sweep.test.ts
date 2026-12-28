@@ -445,6 +445,8 @@ for (const item of ['wire the API', 'tests', 'agent-review did not run', 'checks
   assert.deepEqual(mergeItems(['wire the API'], ['wire the API?']), ['wire the API'], 'a trailing question mark folds')
   assert.deepEqual(mergeItems(['wire the API'], ['wire the API?.'], ['wire the API!?']), ['wire the API'], 'mixed trailing marks fold')
   assert.deepEqual(mergeItems(['confirm with owner?'], ['confirm with owner']), ['confirm with owner?'], 'a question-form leftover folds onto its plain form')
+  assert.deepEqual(mergeItems(["don't wire it"], ['don’t wire it']), ["don't wire it"], 'straight and curly apostrophes fold')
+  assert.deepEqual(mergeItems(['wire the API'], ['wire the API’']), ['wire the API'], 'a trailing curly apostrophe folds')
   assert.deepEqual(mergeItems(['wire the API'], ['wire the API)'], ['wire the API"'], ['wire the API”'], ['wire the API…']), ['wire the API'], 'trailing closers and a single-char ellipsis fold')
   assert.deepEqual(mergeItems(['wire the API, checks pending on abc1234']), ['wire the API, checks pending on abc1234'], 'a real leftover that mentions pending checks is kept')
   // PR body: unticked items under its Not done heading; a template comment is not one.
