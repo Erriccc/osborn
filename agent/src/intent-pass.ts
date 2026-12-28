@@ -88,6 +88,7 @@ export function asksOwnAction(agent: string): boolean {
   return agent.split(/(?<=[?!]|(?<!\.)\.)\s+/).some((x) => !domainWorkTail(x) && (OWN_ACTION_RE.test(x) || SESSION_STEP_RE.test(x)))
 }
 
+const TAIL_MAX = 16
 const SESSION_OBJECT_RE = /^(?:(?:it|this|that|them|these|those|everything)\b|(?:(?:all(?:\s+of)?|the|my|our|your|these|those)\s+){0,2}(?:(?:failing|passing|existing|new|unit|e2e|integration|full|whole|remaining|pending)\s+)*(?:tests?|test suite|suite|specs?|build|lint|typecheck|migrations?|changes|fix(?:es)?|pr|branch(?:es)?|scripts?|checks?|ci|code|work|commits?|plan|diff|patch|app|apps|website|site|service|server|release|frontend|backend|api|package|version)\b)/i
 
 /**
@@ -98,7 +99,7 @@ const SESSION_OBJECT_RE = /^(?:(?:it|this|that|them|these|those|everything)\b|(?
 const SESSION_STEP_RE = new RegExp(
   String.raw`\b(?:(?:should|shall|can|could|may)\s+i|(?:want|like)\s+me\s+to|(?:okay|ok)\s+if\s+i)\s+(?:(?:just|now|also|go ahead and|\w+ly)\s+)*(?:push|commit|merge|run|ship|deploy)\s+` +
     SESSION_OBJECT_RE.source.slice(1) +
-    String.raw`(?:\s+[\w'’À-ɏ-]+){0,7}\s*(?:[?.!]|$)`,
+    String.raw`(?:\s+[\w'’À-ɏ-]+){0,${TAIL_MAX}}\s*(?:[?.!]|$)`,
   'i',
 )
 
@@ -116,7 +117,6 @@ function domainWorkTail(agent: string): boolean {
 const BLOCKED_WORDS = String.raw`a|an|new|another|for|(?<!\b(?:all|any|some|each|both|one)\s+)of|that|which|template|file|script|tool|button|page|flow|dashboard|docs?|documentation|feature`
 /** -ing words that are adjectives or times, not new work ("the failing tests", "this morning"). */
 const ING_EXEMPT = 'failing|passing|existing|pending|staging|morning|evening|during|meeting|merging'
-const TAIL_MAX = 16
 const OWN_TAIL_WORD = String.raw`\s+(?!(?:${BLOCKED_WORDS})\b|(?!(?:${ING_EXEMPT})\b)\w+ing\b)[\w'’À-ɏ-]+`
 const OWN_ACTION_RE = new RegExp(
   String.raw`\b(?:(?:should|shall|can|could|may)\s+i|(?:want|like)\s+me\s+to|(?:okay|ok)\s+if\s+i)(?:\s*(?:\.{2,}|…)\s*|\s+)(?:(?:just|now|also|go ahead and|\w+ly)\s+)*(?:(?:push|do (?:the )?git step|open (?:the |a )?(?:pr|pull request)\b|pull request|commit|merge|rebase|run|deploy|ship)(?:${OWN_TAIL_WORD}){0,${TAIL_MAX}}\s*(?:[?.,!]|and\b|then\b|$)|(?:continue|proceed)(?:\s+with(?:${OWN_TAIL_WORD}){1,${TAIL_MAX}})?\s*(?:[?.,!]|$))`,
