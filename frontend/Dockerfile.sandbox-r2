@@ -1,0 +1,130 @@
+# Osborn Sandbox — STATELESS (R2-backed workspace), Fly Machines, no volume.
+#
+# Diverges from Dockerfile.sandbox in exactly one way: ~/.claude/{projects,skills}
+# lives in Cloudflare R2 instead of a per-user Fly volume. The machine's disk is
+# ephemeral — hydrate pulls the user's workspace from R2 before the agent starts,
+# a checkpoint loop pushes it back every 2 min and on SIGTERM. No volume →
+# scale-to-zero costs nothing and a billing lapse can never strand sessions.
+#
+# WHAT R2 CARRIES: projects/ (sessions) + skills/. AUTH is supplied by machine
+# env (CLAUDE_CODE_OAUTH_TOKEN / ANTHROPIC_API_KEY), exactly as the platform
+# already forwards it — not from disk. Default skills are still seeded from the
+# image, merging over whatever hydrate restored.
+#
+# Build context = REPO ROOT (needs agent/src for the R2 CLI).
+#   fly deploy -a osborn-sandbox-chi --dockerfile frontend/Dockerfile.sandbox-r2 \
+#     --build-arg OSBORN_VERSION=0.9.334 --build-only --push
+
+# ── stage 1: compile the standalone R2 sync CLI from agent/src ────────────────
+FROM node:24-slim AS r2build
+RUN npm install -g typescript@5.6.3
+WORKDIR /b
+COPY agent/src/r2-state.ts agent/src/r2-state-cli.ts ./src/
+RUN tsc src/r2-state.ts src/r2-state-cli.ts \
+    --module ESNext --target ES2022 --moduleResolution bundler --outDir /r2dist
+
+# ── stage 2: the sandbox runtime ─────────────────────────────────────────────
+FROM node:24-slim
+
+RUN apt-get update -qq && \
+    apt-get install --no-install-recommends -y \
+    ca-certificates curl git make g++ python-is-python3 util-linux && \
+    rm -rf /var/lib/apt/lists/*
+
+ARG OSBORN_VERSION=latest
+RUN npm install -g "osborn@${OSBORN_VERSION}" @anthropic-ai/claude-code
+
+COPY --from=r2build /r2dist/ /opt/r2/
+
+RUN mkdir -p /workspace
+RUN touch /etc/osborn-manifest-aware /etc/osborn-option-d-aware /etc/osborn-r2-stateless
+
+ENV OSBORN_API_PORT=8741
+ENV NODE_ENV=production
+ENV OSBORN_IMAGE_VERSION=${OSBORN_VERSION}
+# HOME=/workspace → ~/.claude == /workspace/.claude (same layout as the volume
+# image, so hydrate lands sessions exactly where the agent reads them).
+ENV HOME=/workspace
+ENV OSBORN_CWD=/workspace
+# Ephemeral disk: user `npm install -g` still works for the session, it just
+# doesn't persist (a follow-up can sync .npm-global to R2 too). osborn runs from
+# the image's /usr/local/bin, so PATH order doesn't matter for the agent itself.
+ENV NPM_CONFIG_PREFIX=/workspace/.npm-global
+ENV NPM_CONFIG_CACHE=/tmp/npm-cache
+ENV PATH=/workspace/.npm-global/bin:$PATH
+
+WORKDIR /workspace
+EXPOSE 8741
+
+COPY <<'ENTRYPOINT' /entrypoint.sh
+#!/bin/bash
+# Never die on a sync hiccup — a flaky R2 must not brick the machine.
+set +e
+
+mkdir -p /workspace "$HOME/.claude" "$HOME/.osborn" /workspace/.npm-global
+LOGFILE=/workspace/osborn.log
+if [ -f "$LOGFILE" ] && [ "$(stat -c%s "$LOGFILE" 2>/dev/null || echo 0)" -gt 104857600 ]; then
+  tail -c 52428800 "$LOGFILE" > "$LOGFILE.tmp" && mv "$LOGFILE.tmp" "$LOGFILE"
+fi
+echo "[sandbox-r2] === boot at $(date -Iseconds) ===" >> "$LOGFILE"
+exec > >(tee -a "$LOGFILE") 2>&1
+
+echo "[sandbox-r2] HOME=$HOME owner=${OSBORN_OWNER_USER_ID:-unset} bucket=${R2_BUCKET:-unset}"
+
+# 1) Hydrate ~/.claude/{projects,skills} from R2 BEFORE anything reads them.
+node /opt/r2/r2-state-cli.js hydrate || echo "[sandbox-r2] hydrate skipped/failed (continuing)"
+
+# Onboarding-suppression config (deterministic, every boot)
+ONBOARDING_JSON='{"numStartups":10,"installMethod":"npm","autoUpdates":false,"hasCompletedOnboarding":true,"hasTrustDialogAccepted":true,"hasTrustDialogHooksAccepted":true,"hasCompletedProjectOnboarding":true,"hasAcknowledgedCostThreshold":true,"effortCalloutV2Dismissed":true,"theme":"dark","projects":{"/workspace":{"hasTrustDialogAccepted":true,"hasTrustDialogHooksAccepted":true,"hasCompletedProjectOnboarding":true}}}'
+echo "$ONBOARDING_JSON" > "$HOME/.claude.json"
+echo "$ONBOARDING_JSON" > "$HOME/.claude/.config.json"
+echo "$ONBOARDING_JSON" > "$HOME/.claude/claude.json"
+
+# OAuth: env wins; fall back to a hydrated token only if env supplied none.
+if [ -z "$CLAUDE_CODE_OAUTH_TOKEN" ] && [ -f "$HOME/.claude/.oauth-token" ]; then
+  export CLAUDE_CODE_OAUTH_TOKEN="$(cat "$HOME/.claude/.oauth-token")"
+  echo "[sandbox-r2] restored CLAUDE_CODE_OAUTH_TOKEN from hydrated workspace"
+fi
+
+# Seed default skills from the image, preserving user-added/ hydrated skills and
+# refreshing image defaults on a version bump (same invariants as the prod image).
+HOME_SKILLS_DIR="$HOME/.claude/skills"
+PKG_SKILLS_DIR="/usr/local/lib/node_modules/osborn/.claude/skills"
+SEED_VERSION_FILE="${HOME_SKILLS_DIR}/.seed-version"
+mkdir -p "$HOME_SKILLS_DIR"
+CURRENT_SEED_VERSION=$(cat "$SEED_VERSION_FILE" 2>/dev/null | tr -d '[:space:]' || echo "")
+IMAGE_SEED_VERSION=$(grep -m1 '"version"' /usr/local/lib/node_modules/osborn/package.json 2>/dev/null | sed 's/.*"version"[^"]*"\([^"]*\)".*/\1/')
+[ -z "$IMAGE_SEED_VERSION" ] && IMAGE_SEED_VERSION="${OSBORN_IMAGE_VERSION:-latest}"
+if [ -d "$PKG_SKILLS_DIR" ]; then
+  for d in "$PKG_SKILLS_DIR"/*/; do
+    [ -d "$d" ] || continue
+    NAME=$(basename "$d")
+    if [ ! -d "$HOME_SKILLS_DIR/$NAME" ]; then
+      cp -r "$d" "$HOME_SKILLS_DIR/$NAME"; echo "[sandbox-r2] seeded default skill: $NAME"
+    elif [ "$CURRENT_SEED_VERSION" != "$IMAGE_SEED_VERSION" ]; then
+      rm -rf "$HOME_SKILLS_DIR/$NAME"; cp -r "$d" "$HOME_SKILLS_DIR/$NAME"
+      echo "[sandbox-r2] refreshed default skill: $NAME ($CURRENT_SEED_VERSION -> $IMAGE_SEED_VERSION)"
+    fi
+  done
+  [ "$CURRENT_SEED_VERSION" != "$IMAGE_SEED_VERSION" ] && echo "$IMAGE_SEED_VERSION" > "$SEED_VERSION_FILE"
+fi
+
+if [ -d "$HOME/.claude/projects" ]; then
+  echo "[sandbox-r2] session inventory:"
+  for slug_dir in "$HOME/.claude/projects"/*/; do
+    [ -d "$slug_dir" ] || continue
+    count=$(find "$slug_dir" -maxdepth 1 -name '*.jsonl' 2>/dev/null | wc -l | tr -d ' ')
+    echo "[sandbox-r2]   $(basename "$slug_dir"): ${count} jsonl files"
+  done
+fi
+
+# 2) Start the checkpoint loop (periodic push + final flush on SIGTERM).
+node /opt/r2/r2-state-cli.js watch 120000 &
+
+echo "[sandbox-r2] exec'ing osborn (stateless, HOME=$HOME)"
+# 3) Run the agent from the image. No volume npm-sync — the image copy is it.
+exec osborn
+ENTRYPOINT
+
+RUN chmod +x /entrypoint.sh
+CMD ["/entrypoint.sh"]
