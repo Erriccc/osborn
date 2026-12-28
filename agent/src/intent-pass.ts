@@ -115,7 +115,7 @@ function domainWorkTail(agent: string): boolean {
 /** Words that start work of the agent's own making, not a step of its session; shared by both verb branches below. */
 const BLOCKED_WORDS = String.raw`a|an|new|another|for|(?<!\b(?:all|any|some|each|both|one)\s+)of|that|which|template|file|script|tool|button|page|flow|dashboard|docs?|documentation|feature`
 /** -ing words that are adjectives or times, not new work ("the failing tests", "this morning"). */
-const ING_EXEMPT = 'failing|passing|existing|pending|staging|morning|evening|during|meeting|merging'
+const ING_EXEMPT = String.raw`failing|passing|existing|pending|staging|morning|evening|during|meeting|merging|\w*thing|spring|string|king|ring|wing`
 const TAIL_MAX = 16
 const OWN_TAIL_WORD = String.raw`\s+(?!(?:${BLOCKED_WORDS})\b|(?!(?:${ING_EXEMPT})\b)\w+ing\b)[\w'’À-ɏ-]+`
 const OWN_ACTION_RE = new RegExp(
