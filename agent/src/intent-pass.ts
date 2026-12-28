@@ -93,7 +93,12 @@ export function asksOwnAction(agent: string): boolean {
 }
 
 const TAIL_MAX = 16
-const SESSION_OBJECT_RE = /^(?:(?:it|this|that|them|these|those|everything)\b|(?:(?:all(?:\s+of)?|the|my|our|your|these|those)\s+){0,2}(?:(?:failing|passing|existing|new|unit|e2e|integration|full|whole|remaining|pending)\s+)*(?:tests?|test suite|suite|specs?|build|lint|typecheck|migrations?|changes|fix(?:es)?|pr|branch(?:es)?|scripts?|checks?|ci|code|work|commits?|plan|diff|patch|app|apps|website|site|service|server|release|frontend|backend|api|package|version)\b(?!\s+(?:office|kitchen|manager|library|campus|drive|market|pilot|of\s+conduct)\b))/i
+/**
+ * What may follow a session object noun: a preposition, connective or time/manner word, never a second noun. "the release
+ * party" or "the branch office" is then an everyday compound, not a session object (no deny-list of compounds to grow).
+ */
+const SESSION_OBJECT_NEXT = 'to|for|in|on|into|onto|from|with|without|at|by|via|before|after|during|against|across|within|and|or|then|so|if|when|while|once|until|because|as|that|which|again|now|today|tonight|tomorrow|too|also|first|next|last|later|soon|twice|please|right|anyway|here|there|up|out|live|only|just|still|already|yet|too|one|\\d+|all|this|these|those|my|our|your|the|it|them'
+const SESSION_OBJECT_RE = new RegExp(String.raw`^(?:(?:it|this|that|them|these|those|everything)\b|(?:(?:all(?:\s+of)?|the|my|our|your|these|those)\s+){0,2}(?:(?:failing|passing|existing|new|unit|e2e|integration|full|whole|remaining|pending)\s+)*(?:tests?|test suite|suite|specs?|build|lint|typecheck|migrations?|changes|fix(?:es)?|pr|branch(?:es)?|scripts?|checks?|ci|code|work|commits?|plan|diff|patch|app|apps|website|site|service|server|release|frontend|backend|api|package|version)\b(?=\s*(?:$|[?.,!;:])|\s+(?:${SESSION_OBJECT_NEXT})\b|\s+\w+ly\b))`, 'i')
 
 /**
  * A step whose object is a session object ("run the tests for the login module again", "commit the changes to the
