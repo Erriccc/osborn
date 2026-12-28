@@ -79,16 +79,33 @@ export function offersChoice(agent: string): boolean {
   return /\bor\b/i.test(q)
 }
 
+/** Drops the period of a title ("Dr."), "vs.", "e.g."/"i.e." or an initial ("J. Smith"), so it neither ends a sentence nor ends a tail. */
+const dropAbbrevPeriods = (t: string) =>
+  t.replace(/\b(Dr|Mr|Mrs|Ms|Prof|St|Jr|Sr|vs)\.(?=\s)/gi, '$1').replace(/\b(e)\.(g)\.|\b(i)\.(e)\./gi, (_m, a, b, c, d) => (a ? a + b : c + d)).replace(/\b([A-Z])\.(?=\s+[A-Z])/g, '$1')
+
 /**
  * True when the agent asks leave to take a step of its own session right now ("should I <git step>?", "want me to run
  * the tests?"): a yes lets it act at once, so nothing is left to file. A proposed piece of work ("want me to add a
  * retry to the upload route?") is not matched and still reads back.
  */
 export function asksOwnAction(agent: string): boolean {
-  return agent.split(/(?<=[?!]|(?<!\.)\.)\s+/).some((x) => !domainWorkTail(x) && OWN_ACTION_RE.test(x))
+  return dropAbbrevPeriods(agent).split(/(?<=[?!]|(?<!\.)\.)\s+/).some((x) => !domainWorkTail(x) && (OWN_ACTION_RE.test(x) || SESSION_STEP_RE.test(x)))
 }
 
-const SESSION_OBJECT_RE = /^(?:(?:it|this|that|them|these|those|everything)\b|(?:(?:all|the|my|our|your|these|those)\s+(?:of\s+(?:the|my|our|your|these|those)\s+)?)?(?:(?:failing|passing|existing|new|unit|e2e|integration|full|whole|remaining|pending)\s+)*(?:tests?|test suite|suite|specs?|build|lint|typecheck|migrations?|changes|fix(?:es)?|pr|branch(?:es)?|scripts?|checks?|ci|code|work|commits?|plan|diff|patch|app|apps|website|site|service|server|release|frontend|backend|api|package|version)\b)/i
+const TAIL_MAX = 16
+const SESSION_OBJECT_RE = /^(?:(?:it|this|that|them|these|those|everything)\b|(?:(?:all(?:\s+of)?|the|my|our|your|these|those)\s+){0,2}(?:(?:failing|passing|existing|new|unit|e2e|integration|full|whole|remaining|pending)\s+)*(?:tests?|test suite|suite|specs?|build|lint|typecheck|migrations?|changes|fix(?:es)?|pr|branch(?:es)?|scripts?|checks?|ci|code|work|commits?|plan|diff|patch|app|apps|website|site|service|server|release|frontend|backend|api|package|version)\b(?!\s+(?:office|kitchen|manager|library|campus|drive|market|pilot|of\s+conduct)\b))/i
+
+/**
+ * A step whose object is a session object ("run the tests for the login module again", "commit the changes to the
+ * feature branch") stays an own action although its tail names what it is for: OWN_ACTION_RE blocks "for" and
+ * "feature" in a free tail, right for a proposed piece of work, not when the object is a session one.
+ */
+const SESSION_STEP_RE = new RegExp(
+  String.raw`\b(?:(?:should|shall|can|could|may)\s+i|(?:want|like)\s+me\s+to|(?:okay|ok)\s+if\s+i)\s+(?:(?:just|now|also|go ahead and|\w+ly)\s+)*(?:push|commit|merge|run|ship|deploy)\s+` +
+    SESSION_OBJECT_RE.source.slice(1) +
+    String.raw`(?:\s+[\w'’À-ɏ-]+){0,${TAIL_MAX}}\s*(?:[?.!]|$)`,
+  'i',
+)
 
 /**
  * A long tail (6 to 16 words) after run/merge/commit/ship/deploy counts as the agent's own session step only when its
@@ -96,15 +113,16 @@ const SESSION_OBJECT_RE = /^(?:(?:it|this|that|them|these|those|everything)\b|(?
  * with five customers next week") and the turn is a work proposal.
  */
 function domainWorkTail(agent: string): boolean {
-  const m = agent.match(new RegExp(String.raw`\b(?:run|merge|commit|ship|deploy)((?:\s+[\w'’À-ɏ-]+){6,${TAIL_MAX}})\s*(?:[?.,!]|and\b|then\b|$)`, 'i'))
+  // A comma glued to a word or doubled counts as one ", "; one after the verb is skipped unless "then"/"and" follows.
+  const t = agent.replace(/\s*,+\s*/g, ', ')
+  const m = t.match(new RegExp(String.raw`\b(?:run|merge|commit|ship|deploy)(?:,(?!\s+(?:and|then)\b))?((?:\s+[\w'’À-ɏ-]+,?){6,${TAIL_MAX}})\s*(?:[?.,!]|and\b|then\b|$)`, 'i'))
   return !!m && !SESSION_OBJECT_RE.test(m[1].trim())
 }
 
 /** Words that start work of the agent's own making, not a step of its session; shared by both verb branches below. */
 const BLOCKED_WORDS = String.raw`a|an|new|another|for|(?<!\b(?:all|any|some|each|both|one)\s+)of|that|which|template|file|script|tool|button|page|flow|dashboard|docs?|documentation|feature`
 /** -ing words that are adjectives or times, not new work ("the failing tests", "this morning"). */
-const ING_EXEMPT = 'failing|passing|existing|pending|staging|morning|evening|during|meeting|merging'
-const TAIL_MAX = 16
+const ING_EXEMPT = String.raw`failing|passing|existing|pending|staging|morning|evening|during|meeting|merging|\w*thing|spring|string|king|ring|wing`
 const OWN_TAIL_WORD = String.raw`\s+(?!(?:${BLOCKED_WORDS})\b|(?!(?:${ING_EXEMPT})\b)\w+ing\b)[\w'’À-ɏ-]+`
 const OWN_ACTION_RE = new RegExp(
   String.raw`\b(?:(?:should|shall|can|could|may)\s+i|(?:want|like)\s+me\s+to|(?:okay|ok)\s+if\s+i)(?:\s*(?:\.{2,}|…)\s*|\s+)(?:(?:just|now|also|go ahead and|\w+ly)\s+)*(?:(?:push|do (?:the )?git step|open (?:the |a )?(?:pr|pull request)\b|pull request|commit|merge|rebase|run|deploy|ship)(?:${OWN_TAIL_WORD}){0,${TAIL_MAX}}\s*(?:[?.,!]|and\b|then\b|$)|(?:continue|proceed)(?:\s+with(?:${OWN_TAIL_WORD}){1,${TAIL_MAX}})?\s*(?:[?.,!]|$))`,

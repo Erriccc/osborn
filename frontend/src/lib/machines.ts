@@ -103,6 +103,17 @@ function getSandboxImage(version?: string): string {
 }
 
 /**
+ * Stateless (R2-backed) provisioning: no per-user volume. On when
+ * FLY_SANDBOX_STATELESS=1. The entrypoint hydrates ~/.claude from the state
+ * store on boot and checkpoints back, so the machine needs no persistent disk.
+ * The machine holds no storage credential — it fetches per-user presigned URLs
+ * from /api/state/presign with its own OSBORN_SYNC_TOKEN (see r2-presign.ts).
+ */
+function isStatelessSandbox(): boolean {
+  return process.env.FLY_SANDBOX_STATELESS === '1'
+}
+
+/**
  * Split an image reference into registry host and repository, tolerating the
  * shapes FLY_SANDBOX_IMAGE has had: `host/repo:tag`, `host/repo` (no tag),
  * `host/repo@sha256:…`, `host:5000/repo:tag`, and stray whitespace. Pure.
@@ -550,9 +561,13 @@ export async function createSandboxRaw(
     // Step 2: Allocate shared IP (required for fly.dev URL routing)
     await allocateIp(appName)
 
-    // Step 3: Create volume for persistent workspace + credentials
+    // Step 3: Create volume for persistent workspace + credentials.
+    // Stateless (R2-backed) sandboxes carry no volume — the entrypoint hydrates
+    // ~/.claude from R2 and checkpoints back, so the disk is ephemeral.
     let volumeId: string | undefined
-    try {
+    if (isStatelessSandbox()) {
+      console.log(`[machines] Stateless sandbox — skipping volume (workspace lives in R2)`)
+    } else try {
       const vol = await api<{ id: string }>('POST', `/v1/apps/${appName}/volumes`, {
         name: 'workspace',
         region: process.env.FLY_REGION || 'iad',
@@ -579,7 +594,12 @@ export async function createSandboxRaw(
 
     // Step 4: Create machine
     const envVars = getPlatformEnvVars(userId, options?.syncToken)
-    const sandboxImage = await resolveNewestSandboxImage()
+    // Stateless: use the configured image verbatim. resolveNewestSandboxImage
+    // swaps the tag for the newest *semver* tag, and a `stateless-*` tag never
+    // parses as a version — so it would silently select the volume image, and
+    // a volume-less machine would boot with HOME on the ephemeral overlay and
+    // no R2 sync: every session lost on stop.
+    const sandboxImage = isStatelessSandbox() ? getSandboxImage() : await resolveNewestSandboxImage()
     console.log(`[machines] createSandbox image: ${sandboxImage}`)
     const machineConfig: Record<string, unknown> = {
       image: sandboxImage,
@@ -936,7 +956,9 @@ export async function repointAndStartSandbox(
     // A spare keeps the image it was created with, so a pool filled before a
     // release hands new users the OLD agent. Re-point it at the current image
     // on claim — this POST already replaces the config and restarts the machine.
-    const image = await resolveNewestSandboxImage()
+    // Stateless: configured image verbatim (same reason as createSandboxRaw —
+    // the newest-semver swap would hand the spare the volume-based image).
+    const image = isStatelessSandbox() ? getSandboxImage() : await resolveNewestSandboxImage()
     await api('POST', `/v1/apps/${appName}/machines/${machine.id}`, {
       config: { ...existingConfig, image, env: cleanedEnv },
     })
@@ -1277,6 +1299,17 @@ async function updateOsbornImpl(
   const machine = await getFirstMachine(appName)
   if (!machine) {
     return finish({ success: false, version: null, log: `No machine found for app ${appName}` }, targetVersion)
+  }
+  // A volume-less (stateless) machine runs the image's osborn, not a volume
+  // copy: its update is an image rebuild + FLY_SANDBOX_IMAGE bump by an
+  // operator. Both conditions: the fleet is in stateless mode AND this machine
+  // has no mounts (read as growVolume reads them) — so a volume-backed user is
+  // never refused, whatever the flag or a sparse machine listing says.
+  if (isStatelessSandbox() && !(machine.config?.mounts as unknown[] | undefined)?.length) {
+    return finish(
+      { success: false, version: null, log: 'Stateless sandbox: update by rebuilding the image and bumping FLY_SANDBOX_IMAGE' },
+      targetVersion,
+    )
   }
 
   // Step 2: IMAGE-SWAP UPDATE PATH (primary, only path as of 0.9.47).
