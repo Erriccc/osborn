@@ -89,7 +89,7 @@ const dropAbbrevPeriods = (t: string) =>
  * retry to the upload route?") is not matched and still reads back.
  */
 export function asksOwnAction(agent: string): boolean {
-  return dropAbbrevPeriods(agent).split(/(?<=[?!]|(?<!\.)\.)\s+/).some((x) => !domainWorkTail(x) && (OWN_ACTION_RE.test(x) || SESSION_STEP_RE.test(x)))
+  return dropAbbrevPeriods(agent).replace(/\b(\w+)\s+vs\s+(\w+)\b|\b(\w)\/(\w)\b/gi, (_m, a, b, c, d) => (a ? `${a}_vs_${b}` : `${c}_${d}`)).split(/(?<=[?!]|(?<!\.)\.)\s+/).some((x) => !domainWorkTail(x) && (OWN_ACTION_RE.test(x) || SESSION_STEP_RE.test(x)))
 }
 
 const TAIL_MAX = 16
@@ -125,7 +125,7 @@ const BLOCKED_WORDS = String.raw`a|an|new|another|for|(?<!\b(?:all|any|some|each
 const ING_EXEMPT = String.raw`failing|passing|existing|pending|staging|morning|evening|during|meeting|merging|\w*thing|spring|string|king|ring|wing`
 const OWN_TAIL_WORD = String.raw`\s+(?!(?:${BLOCKED_WORDS})\b|(?!(?:${ING_EXEMPT})\b)\w+ing\b)[\w'’À-ɏ-]+`
 const OWN_ACTION_RE = new RegExp(
-  String.raw`\b(?:(?:should|shall|can|could|may)\s+i|(?:want|like)\s+me\s+to|(?:okay|ok)\s+if\s+i)(?:\s*(?:\.{2,}|…)\s*|\s+)(?:(?:just|now|also|go ahead and|\w+ly)\s+)*(?:(?:push|do (?:the )?git step|open (?:the |a )?(?:pr|pull request)\b|pull request|commit|merge|rebase|run|deploy|ship)(?:${OWN_TAIL_WORD}){0,${TAIL_MAX}}\s*(?:[?.,!]|and\b|then\b|$)|(?:continue|proceed)(?:\s+with(?:${OWN_TAIL_WORD}){1,${TAIL_MAX}})?\s*(?:[?.,!]|$))`,
+  String.raw`\b(?:(?:should|shall|can|could|may)\s+i|(?:want|like)\s+me\s+to|(?:okay|ok)\s+if\s+i)(?:\s*(?:\.{2,}|…)\s*|\s+)(?:(?:just|now|also|go ahead and|\w+ly)\s+)*(?:(?:push|do (?:the )?git step|open (?:the |a )?(?:pr|pull request)\b|pull request|commit|merge|rebase|run|deploy|ship)(?:${OWN_TAIL_WORD}){0,${TAIL_MAX}}\s*(?:[?.,!;:—–]|and\b|then\b|$)|(?:continue|proceed)(?:\s+with(?:${OWN_TAIL_WORD}){1,${TAIL_MAX}})?\s*(?:[?.,!]|$))`,
   'i')
 
 /** Validate a raw model reply into items; anything malformed, oversized or not quoted from the turns gives []. */
