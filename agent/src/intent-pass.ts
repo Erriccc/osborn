@@ -85,8 +85,22 @@ export function offersChoice(agent: string): boolean {
  * retry to the upload route?") is not matched and still reads back.
  */
 export function asksOwnAction(agent: string): boolean {
-  return /\b(?:(?:should|shall|can|could|may)\s+i|(?:want|like)\s+me\s+to|(?:okay|ok)\s+if\s+i)(?:\s*(?:\.{2,}|…)\s*|\s+)(?:(?:just|now|also|go ahead and|\w+ly)\s+)*(?:(?:push|do (?:the )?git step|open (?:the |a )?(?:pr|pull request)\b|pull request|commit|merge|rebase|run|deploy|ship)(?:\s+(?!(?:a|an|new|another|for|of|that|which|template|file|script|tool|button|page|flow|dashboard|docs?|documentation|feature)\b|(?!(?:failing|passing|existing|pending|staging|morning|evening|during|meeting)\b)\w+ing\b)[\w'’À-ɏ-]+){0,7}\s*(?:[?.,!]|and\b|then\b|$)|(?:continue|proceed)(?:\s+with(?:\s+(?!(?:a|an|new|another|for|of|that|which|template|file|script|tool|button|page|flow|dashboard|docs?|documentation|feature)\b|(?!(?:failing|passing|existing|pending|staging|morning|evening|during|meeting)\b)\w+ing\b)[\w'-]+){1,3})?\s*(?:[?.,!]|$))/i.test(agent)
+  return !domainWorkTail(agent) && OWN_ACTION_RE.test(agent)
 }
+
+const SESSION_OBJECT_RE = /^(?:(?:it|this|that|them|these|those|everything)\b|(?:(?:all|the|my|our|your|these|those)\s+)?(?:(?:failing|passing|existing|new|unit|e2e|integration|full|whole|remaining|pending)\s+)*(?:tests?|test suite|suite|specs?|build|lint|typecheck|migrations?|changes|fix(?:es)?|pr|branch(?:es)?|scripts?|checks?|ci|code|work|commits?|plan|diff|patch)\b)/i
+
+/**
+ * A long tail (6 or 7 words) after run/merge/commit/ship/deploy counts as the agent's own session step only when its
+ * object is one (it, the tests, the branch ...); otherwise the verb is meant in its everyday sense ("run user interviews
+ * with five customers next week") and the turn is a work proposal.
+ */
+function domainWorkTail(agent: string): boolean {
+  const m = agent.match(/\b(?:run|merge|commit|ship|deploy)((?:\s+[\w'’À-ɏ-]+){6,7})\s*(?:[?.,!]|and\b|then\b|$)/i)
+  return !!m && !SESSION_OBJECT_RE.test(m[1].trim())
+}
+
+const OWN_ACTION_RE = /\b(?:(?:should|shall|can|could|may)\s+i|(?:want|like)\s+me\s+to|(?:okay|ok)\s+if\s+i)(?:\s*(?:\.{2,}|…)\s*|\s+)(?:(?:just|now|also|go ahead and|\w+ly)\s+)*(?:(?:push|do (?:the )?git step|open (?:the |a )?(?:pr|pull request)\b|pull request|commit|merge|rebase|run|deploy|ship)(?:\s+(?!(?:a|an|new|another|for|of|that|which|template|file|script|tool|button|page|flow|dashboard|docs?|documentation|feature)\b|(?!(?:failing|passing|existing|pending|staging|morning|evening|during|meeting)\b)\w+ing\b)[\w'’À-ɏ-]+){0,7}\s*(?:[?.,!]|and\b|then\b|$)|(?:continue|proceed)(?:\s+with(?:\s+(?!(?:a|an|new|another|for|of|that|which|template|file|script|tool|button|page|flow|dashboard|docs?|documentation|feature)\b|(?!(?:failing|passing|existing|pending|staging|morning|evening|during|meeting)\b)\w+ing\b)[\w'-]+){1,3})?\s*(?:[?.,!]|$))/i
 
 /** Validate a raw model reply into items; anything malformed, oversized or not quoted from the turns gives []. */
 export function parseIntentReply(raw: unknown, user: string, agent: string | undefined, s: Partial<IntentSettings> = {}): IntentItem[] {
