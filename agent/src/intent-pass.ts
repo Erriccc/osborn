@@ -83,7 +83,7 @@ export function offersChoice(agent: string): boolean {
 const dropAbbrevPeriods = (t: string) =>
   t.replace(/\b(Dr|Mr|Mrs|Ms|Prof|St|Jr|Sr|vs)\.(?=\s)/gi, '$1').replace(/\b(e)\.(g)\.|\b(i)\.(e)\./gi, (_m, a, b, c, d) => (a ? a + b : c + d)).replace(/\b([A-Z])\.(?=\s+[A-Z])/g, '$1')
 
-/** A period followed by a lowercase letter or digit ("approx. five", "p.m. with", "Fig. 5") continues the sentence. */
+/** A period followed by a lowercase letter or digit ("approx. five", "p.m. with", "Fig. 5") continues the sentence; asksOwnAction also strips such periods (and those inside "U.S.") so they end no tail. */
 const SENTENCE_SPLIT_RE = /(?<=[?!])\s+|(?<=(?<!\.)\.)\s+(?![a-z0-9])/
 
 /**
@@ -92,7 +92,7 @@ const SENTENCE_SPLIT_RE = /(?<=[?!])\s+|(?<=(?<!\.)\.)\s+(?![a-z0-9])/
  * retry to the upload route?") is not matched and still reads back.
  */
 export function asksOwnAction(agent: string): boolean {
-  return dropAbbrevPeriods(agent).replace(/\b(\w+)\s+vs\s+(\w+)\b|\b(\w)\/(\w)\b/gi, (_m, a, b, c, d) => (a ? `${a}_vs_${b}` : `${c}_${d}`)).split(SENTENCE_SPLIT_RE).some((x) => !domainWorkTail(x) && (OWN_ACTION_RE.test(x) || SESSION_STEP_RE.test(x)))
+  return dropAbbrevPeriods(agent).replace(/(?<=\w)\.(?=\w)|(?<!\.)\.(?=\s+[a-z0-9])/g, '').replace(/\b(\w+)\s+vs\s+(\w+)\b|\b(\w)\/(\w)\b/gi, (_m, a, b, c, d) => (a ? `${a}_vs_${b}` : `${c}_${d}`)).split(SENTENCE_SPLIT_RE).some((x) => !domainWorkTail(x) && (OWN_ACTION_RE.test(x) || SESSION_STEP_RE.test(x)))
 }
 
 const TAIL_MAX = 16
