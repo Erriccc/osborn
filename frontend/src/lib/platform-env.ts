@@ -107,6 +107,17 @@ export const PLATFORM_FORWARD_KEYS: string[] = PLATFORM_ENV_SPEC
   .map((s) => s.key)
 
 /**
+ * The public frontend URL machines call back to (artifact upload, state-sync
+ * presign). OSBORN_PUBLIC_FRONTEND_URL is set in the deployment env; VERCEL_URL
+ * is auto-populated on Vercel. '' when neither is set — the agent then falls
+ * back to its own default.
+ */
+export function publicFrontendUrl(): string {
+  return process.env.OSBORN_PUBLIC_FRONTEND_URL
+    || (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : '')
+}
+
+/**
  * Frontend-host secrets that must NEVER live on a user machine. The agent and
  * the user's Claude subprocess run with full shell access on the machine, so
  * anything in its env is readable by the user. These keys are server-side only

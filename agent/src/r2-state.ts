@@ -16,27 +16,35 @@
 // and nothing else. Forwarding the bucket key to machines would have let any
 // user's agent read or overwrite any other user's state.
 //
-// The archive format is intentionally identical to GET /sessions/export
-// (`tar -czf - -C ~/.claude projects skills …`) so the two stay interchangeable.
+// The archive is the GET /sessions/export layout (`tar -czf - -C ~/.claude
+// projects skills`) plus session-manifest.json, so an export tarball seeds a
+// workspace unchanged; the export deliberately stays manifest-free because the
+// import path merges per session.
 
 import { spawn } from 'node:child_process'
 import { existsSync, mkdtempSync, createWriteStream, createReadStream, rmSync, statSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
 
 type SyncConfig = { frontendUrl: string; syncToken: string }
 
 /**
- * On only when the machine can reach the frontend as its owner: the frontend
- * URL plus this user's sync token. Both already reach every cloud machine.
+ * On whenever the machine has its owner's sync token. The frontend URL defaults
+ * to the live site exactly as pushover.ts's osbornFrontendUrl() does (not
+ * imported: this module must stay free of agent deps so the standalone CLI
+ * compiles alone), so a machine provisioned without OSBORN_FRONTEND_URL still syncs.
  */
 export function stateSyncConfig(): SyncConfig | null {
-  const frontendUrl = (process.env.OSBORN_FRONTEND_URL || '').trim().replace(/\/+$/, '')
+  const frontendUrl = (process.env.OSBORN_FRONTEND_URL || 'https://www.voice-native.com').trim().replace(/\/+$/, '')
   const syncToken = (process.env.OSBORN_SYNC_TOKEN || '').trim()
-  if (!frontendUrl || !syncToken) return null
+  if (!syncToken) return null
   return { frontendUrl, syncToken }
 }
+
+/** Upper bound on one hydrate download, so a trickling store can never hold boot indefinitely. */
+const HYDRATE_TIMEOUT_MS = 15 * 60_000
 
 /** A presigned URL for one method on this user's workspace object. */
 async function presign(cfg: SyncConfig, method: 'GET' | 'PUT'): Promise<{ url: string; key: string }> {
@@ -52,15 +60,10 @@ async function presign(cfg: SyncConfig, method: 'GET' | 'PUT'): Promise<{ url: s
 
 /** Download the object to a local file (streamed). Returns false if absent (404). */
 async function getToFile(url: string, destPath: string): Promise<boolean> {
-  const res = await fetch(url, { method: 'GET' })
+  const res = await fetch(url, { method: 'GET', signal: AbortSignal.timeout(HYDRATE_TIMEOUT_MS) })
   if (res.status === 404) return false
   if (!res.ok || !res.body) throw new Error(`state GET → ${res.status}`)
-  await new Promise<void>((resolve, reject) => {
-    const out = createWriteStream(destPath)
-    Readable.fromWeb(res.body as any).pipe(out)
-    out.on('finish', () => resolve())
-    out.on('error', reject)
-  })
+  await pipeline(Readable.fromWeb(res.body as any), createWriteStream(destPath))
   return true
 }
 

@@ -45,7 +45,7 @@ function enc(s: string, keepSlash: boolean): string {
 const hmac = (key: Buffer | string, data: string) => createHmac('sha256', key).update(data, 'utf8').digest()
 const sha256hex = (data: string) => createHash('sha256').update(data, 'utf8').digest('hex')
 
-/** The per-user workspace object key. Keep in lockstep with the agent's workspaceStateKey(). */
+/** The per-user workspace object key. The agent never computes it — it only uses the URL minted here. */
 export function workspaceStateKey(userId: string): string {
   return `state/${userId}/workspace.tar.gz`
 }

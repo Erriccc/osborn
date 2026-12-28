@@ -53,30 +53,19 @@ export async function wakeUserAgent(
 
   // Ensure osborn is actually answering before we ask it to join (a just-woken
   // or frozen agent won't). Restart the service only if it's unhealthy.
+  // One probe is not a verdict: a single slow reply (GC pause, the startup
+  // library sweep, a proxy hiccup) used to cold-restart the machine, which on
+  // a stateless machine erases everything since the last checkpoint and costs
+  // a re-hydrate longer than the connect watchdog. Confirm with two more
+  // polls (~12s) before restarting; a truly frozen agent still gets restarted.
   const agentUrl = sb.previewUrl
-  if (restartIfUnhealthy && !(await isAgentHealthy(agentUrl))) {
+  if (restartIfUnhealthy && !(await checkOsbornHealth(agentUrl)) && !(await waitForHealth(agentUrl, 2))) {
     wake()
     console.log(`[connect-agent] osborn health check failed, restarting service...`)
     await restartService(sb.id)
     await waitForHealth(agentUrl, 15)
   }
   return { ok: true, agentUrl }
-}
-
-/**
- * One probe is not a verdict. checkOsbornHealth is a single 5s fetch, and one
- * slow reply (GC pause, the startup library sweep, a proxy hiccup) used to
- * cold-restart the machine. On a stateless machine that restart erases
- * everything since the last checkpoint and costs a full re-hydrate, so the
- * connect watchdog fires before the agent is back. Three probes over ~10s
- * before we call it unhealthy; a truly frozen agent still gets restarted.
- */
-async function isAgentHealthy(agentUrl: string): Promise<boolean> {
-  for (let i = 0; i < 3; i++) {
-    if (i) await new Promise((r) => setTimeout(r, 3000))
-    if (await checkOsbornHealth(agentUrl)) return true
-  }
-  return false
 }
 
 export async function connectUserAgent(

@@ -20,7 +20,7 @@
  *   FLY_SANDBOX_IMAGE=registry.fly.io/osborn-sandbox/agent:latest
  */
 
-import { forwardHostEnv, livekitRoom, stripDeniedMachineEnv } from './platform-env'
+import { forwardHostEnv, livekitRoom, publicFrontendUrl, stripDeniedMachineEnv } from './platform-env'
 import { volumeSyncProblem, type VolumeSyncStatus } from './volume-sync'
 import { planVolumeGrow } from './volume-grow'
 
@@ -486,11 +486,9 @@ function getPlatformEnvVars(userId: string, syncToken?: string): Record<string, 
   if (syncToken) {
     envVars.OSBORN_SYNC_TOKEN = syncToken
   }
-  // Frontend base URL — same derivation as sprites.ts. The stateless workspace
-  // sync depends on it: the agent asks `${OSBORN_FRONTEND_URL}/api/state/presign`
-  // for its per-user URL, so a machine without it boots with state sync off.
-  const frontendUrl = process.env.OSBORN_PUBLIC_FRONTEND_URL
-    || (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : '')
+  // Same as sprites.ts: the stateless workspace sync asks
+  // `${OSBORN_FRONTEND_URL}/api/state/presign` for its per-user URL.
+  const frontendUrl = publicFrontendUrl()
   if (frontendUrl) {
     envVars.OSBORN_FRONTEND_URL = frontendUrl
   }
@@ -1349,7 +1347,9 @@ async function updateOsbornImpl(
   // happens to be sitting there from a previous build, and the user's
   // "Update to vX.Y.Z" click would silently re-install the old version.
   // Pinning to the resolved target version makes upgrades deterministic.
-  const newImage = getSandboxImage(targetVersion)
+  // Stateless: the configured image verbatim — retagging to `agent:<semver>`
+  // would swap the machine onto the volume image (no mount, no state sync).
+  const newImage = isStatelessSandbox() ? getSandboxImage() : getSandboxImage(targetVersion)
   // Strip HOME / OSBORN_CWD from the existing machine config env before the
   // PATCH. The Fly machine update replaces the full config, but we build it by
   // spreading the EXISTING config — which carries any stale env baked in at
