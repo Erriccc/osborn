@@ -81,7 +81,7 @@ export function offersChoice(agent: string): boolean {
 
 /** Drops the period of a title ("Dr."), "vs.", "e.g."/"i.e." or an initial ("J. Smith"), so it neither ends a sentence nor ends a tail. */
 const dropAbbrevPeriods = (t: string) =>
-  t.replace(/\b(Dr|Mr|Mrs|Ms|Prof|St|Jr|Sr|vs)\.(?=\s)/gi, '$1').replace(/\b(e)\.(g)\.|\b(i)\.(e)\./gi, (_m, a, b, c, d) => (a ? a + b : c + d)).replace(/\b([A-Z])\.(?=\s+[A-Z])/g, '$1')
+  t.replace(/\b(Dr|Mr|Mrs|Ms|Prof|St|Jr|Sr|vs)\.(?=\s)/gi, '$1').replace(/\b(e)\.(g)\.|\b(i)\.(e)\./gi, (_m, a, b, c, d) => (a ? a + b : c + d)).replace(/\b([A-Z])\.(?=\s+[A-Z])/g, '$1').replace(/\b(\w+)\.(?=\s+[a-z0-9])/g, '$1').replace(/\b([A-Za-z])\.(?=[A-Za-z]\b)/g, '$1')
 
 /** A period followed by a lowercase letter or digit ("approx. five", "p.m. with", "Fig. 5") continues the sentence. */
 const SENTENCE_SPLIT_RE = /(?<=[?!])\s+|(?<=(?<!\.)\.)\s+(?![a-z0-9])/
