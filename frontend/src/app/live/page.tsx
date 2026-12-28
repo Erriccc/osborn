@@ -213,6 +213,7 @@ export default function LivePage() {
       pcRef.current = null
       stopCamera()
       await fetch('/api/live', { method: 'DELETE' }).catch(() => undefined)
+      setNote(null)
       setError(e instanceof Error ? e.message : 'Could not start the broadcast.')
       setPhase('idle')
     }
@@ -226,6 +227,7 @@ export default function LivePage() {
     pcRef.current = null
     await fetch('/api/live', { method: 'DELETE' }).catch(() => undefined)
     stopCamera()
+    setNote(null)
     setPhase('idle')
   }, [stopCamera])
 
