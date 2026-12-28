@@ -108,7 +108,7 @@ const SESSION_STEP_RE = new RegExp(
  * with five customers next week") and the turn is a work proposal.
  */
 function domainWorkTail(agent: string): boolean {
-  const m = agent.match(new RegExp(String.raw`\b(?:run|merge|commit|ship|deploy)((?:\s+[\w'’À-ɏ-]+){6,${TAIL_MAX}})\s*(?:[?.,!]|and\b|then\b|$)`, 'i'))
+  const m = agent.match(new RegExp(String.raw`\b(?:run|merge|commit|ship|deploy)((?:\s+[\w'’À-ɏ-]+,?){6,${TAIL_MAX}})\s*(?:[?.,!]|and\b|then\b|$)`, 'i'))
   return !!m && !SESSION_OBJECT_RE.test(m[1].trim())
 }
 
