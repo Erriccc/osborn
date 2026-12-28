@@ -261,7 +261,7 @@ export default function LivePage() {
         </div>
 
         <form
-          onSubmit={(e) => { e.preventDefault(); void (live ? endLive() : goLive()) }}
+          onSubmit={(e) => { e.preventDefault(); if (busy) return; void (live ? endLive() : goLive()) }}
         >
         <div className="space-y-4 mb-5">
           {rows.map((row, i) => (
@@ -324,10 +324,18 @@ export default function LivePage() {
         {error ? <p role="alert" className="text-sm text-red-400 mb-3">{error}</p> : null}
         {note ? <p className="text-sm text-amber-400 mb-3">{note}</p> : null}
 
+        {/* Announces each phase. The button stays focusable while busy
+            (aria-disabled, not disabled): a native disabled drops focus to
+            <body>, so the keyboard user would lose their place and the End
+            broadcast button once live. The submit handler ignores presses. */}
+        <p role="status" className="sr-only">
+          {phase === 'starting' ? 'Starting the broadcast.' : phase === 'live' ? "You're live." : phase === 'ending' ? 'Ending the broadcast.' : ''}
+        </p>
         <button
           type="submit"
-          disabled={busy || signedIn === false}
-          className={`w-full min-h-12 rounded-xl text-sm font-medium transition-colors disabled:opacity-60 ${
+          disabled={signedIn === false}
+          aria-disabled={busy ? true : undefined}
+          className={`w-full min-h-12 rounded-xl text-sm font-medium transition-colors disabled:opacity-60 aria-disabled:opacity-60 aria-disabled:cursor-wait ${
             live ? 'bg-red-500/15 text-red-300 hover:bg-red-500/25' : 'bg-[var(--accent)] text-black hover:opacity-90'
           }`}
         >
