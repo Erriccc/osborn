@@ -122,7 +122,7 @@ const SESSION_STEP_RE = new RegExp(
  */
 function domainWorkTail(agent: string): boolean {
   // A comma glued to a word or doubled counts as one ", "; one after the verb is skipped unless "then"/"and" follows.
-  const t = agent.replace(/\s*,+\s*/g, ', ')
+  const t = agent.replace(/(?<=\w)\.(?=\w|\s+[a-z0-9])/g, '').replace(/\s*,+\s*/g, ', ')
   const m = t.match(new RegExp(String.raw`\b(?:run|merge|commit|push|ship|deploy)(?:,(?!\s+(?:and|then)\b))?((?:\s+[\w'’À-ɏ-]+,?){6,${TAIL_MAX}})\s*(?:[?.,!]|and\b|then\b|$)`, 'i'))
   return !!m && !SESSION_OBJECT_RE.test(m[1].trim())
 }
