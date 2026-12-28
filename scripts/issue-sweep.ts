@@ -163,9 +163,9 @@ const newestNotDone = (cs: any[] = []) => newest(cs, botNotDone)
 /** The owner's own carry-over of a merged PR's leftovers onto the issue, headed "Not done (carried from merged PR #N)": the newest one. */
 const CARRIED = /^\s*(?:[#*_]+\s*)?Not done \(carried from merged PR #\d+\)/m
 const newestCarried = (cs: any[] = [], owner = OWNER) => newest(cs, (c) => c.user?.login === owner && CARRIED.test(String(c.body ?? '')))
-/** Lists of Not done items as one, first wording kept: case, whitespace and backticks do not make an item new. */
+/** Lists of Not done items as one, first wording kept: case, whitespace, backticks, markdown emphasis marks and trailing punctuation do not make an item new. */
 export const mergeItems = (...lists: string[][]): string[] => {
-  const key = (s: string) => String(s).replace(/`/g, '').replace(/\s+/g, ' ').trim().toLowerCase().replace(/[.,;:!?)"”’…]+$/, '').trim()
+  const key = (s: string) => String(s).replace(/`/g, '').replace(/\s+/g, ' ').trim().toLowerCase().replace(/^[*_]+/, '').replace(/[.,;:!?)\]*_"”’…]+$/, '').trim()
   const seen = new Set<string>()
   return lists.flat().filter((s) => { const k = key(s); if (!k || seen.has(k) || ciPending(s)) return false; seen.add(k); return true })
 }
