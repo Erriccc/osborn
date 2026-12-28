@@ -19,7 +19,7 @@
  * Token persists in sprite filesystem across sleep/wake cycles.
  */
 
-import { forwardHostEnv, livekitRoom, publicFrontendUrl } from './platform-env'
+import { forwardHostEnv, livekitRoom } from './platform-env'
 
 // 'use server' — this module must only be imported from Server Components or API routes
 
@@ -234,8 +234,12 @@ function getPlatformEnvVars(userId: string, syncToken?: string): Record<string, 
   // pass URLs back via the data channel (instead of inlining large content
   // and corrupting the LiveKit publisher connection).
   //
-  // Unset → the agent just uses the legacy inline path with a size cap.
-  const frontendUrl = publicFrontendUrl()
+  // OSBORN_PUBLIC_FRONTEND_URL — settable in Railway/deployment env, e.g.
+  // "https://osborn.app" in production. VERCEL_URL is auto-populated on Vercel
+  // deployments. Both fall back to nothing, in which case the agent just uses
+  // the legacy inline path with a size cap.
+  const frontendUrl = process.env.OSBORN_PUBLIC_FRONTEND_URL
+    || (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : '')
   if (frontendUrl) {
     envVars.OSBORN_FRONTEND_URL = frontendUrl
   }

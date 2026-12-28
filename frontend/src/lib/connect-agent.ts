@@ -58,7 +58,8 @@ export async function wakeUserAgent(
   // a stateless machine erases everything since the last checkpoint and costs
   // a re-hydrate longer than the connect watchdog. Re-ask the SAME probe (it
   // is the verdict — it reads livekit.status, which a bare /health 200 hides)
-  // up to three times over ~10s; a ghost or frozen agent still gets restarted.
+  // up to three times: ~6s for a ghost that answers, ~21s worst case for a hung
+  // agent (3 × 5s probe timeout + 2 × 3s), well inside the 90s connect watchdog.
   const agentUrl = sb.previewUrl
   let healthy = !restartIfUnhealthy
   for (let i = 0; i < 3 && !healthy; i++) {

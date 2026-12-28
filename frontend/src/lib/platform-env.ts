@@ -92,8 +92,9 @@ export const PLATFORM_ENV_SPEC: EnvKeySpec[] = [
   { key: 'OSBORN_FRONTEND_URL', source: 'literal', scope: 'platform', required: false, secret: false, description: 'Frontend base URL the agent uploads artifacts to.' },
   // NOTE: the stateless-workspace store (Cloudflare R2) is deliberately NOT
   // forwarded. The bucket key is host-only (MACHINE_ENV_DENYLIST); machines get
-  // a per-user presigned URL from GET /api/state/presign, authed by their own
-  // OSBORN_SYNC_TOKEN, so one machine can reach only its owner's workspace.
+  // a per-user presigned URL from GET /api/state/presign (the agent defaults
+  // the frontend URL to the live site), authed by their own OSBORN_SYNC_TOKEN,
+  // so one machine can reach only its owner's workspace.
 ]
 
 /**
@@ -105,17 +106,6 @@ export const PLATFORM_ENV_SPEC: EnvKeySpec[] = [
 export const PLATFORM_FORWARD_KEYS: string[] = PLATFORM_ENV_SPEC
   .filter((s) => s.source === 'host-env')
   .map((s) => s.key)
-
-/**
- * The public frontend URL machines call back to (artifact upload, state-sync
- * presign). OSBORN_PUBLIC_FRONTEND_URL is set in the deployment env; VERCEL_URL
- * is auto-populated on Vercel. '' when neither is set — the agent then falls
- * back to its own default.
- */
-export function publicFrontendUrl(): string {
-  return process.env.OSBORN_PUBLIC_FRONTEND_URL
-    || (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : '')
-}
 
 /**
  * Frontend-host secrets that must NEVER live on a user machine. The agent and

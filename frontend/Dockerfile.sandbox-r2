@@ -11,12 +11,11 @@
 # repo clone's .env files. Repo clones are NOT carried (git clone is seconds; the
 # disk is 8 GB). AUTH is supplied by machine env (CLAUDE_CODE_OAUTH_TOKEN /
 # ANTHROPIC_API_KEY), exactly as the platform already forwards it — not from
-# disk. Default skills are still seeded from the image, merging over whatever
-# hydrate restored.
+# disk.
 #
 # The watcher runs as a background child of this script, which `exec`s osborn
 # as PID 1 — so a Fly stop (SIGTERM to PID 1) does NOT reach it and there is
-# no final flush. Durability comes from the 2-min interval; accepted trade-off.
+# no final flush. Durability comes from the 5-min interval; accepted trade-off.
 #
 # Build context = REPO ROOT (needs agent/src for the R2 CLI).
 #   fly deploy -a osborn-sandbox-chi --dockerfile frontend/Dockerfile.sandbox-r2 \
@@ -97,28 +96,9 @@ echo "$ONBOARDING_JSON" > "$HOME/.claude.json"
 echo "$ONBOARDING_JSON" > "$HOME/.claude/.config.json"
 echo "$ONBOARDING_JSON" > "$HOME/.claude/claude.json"
 
-# Seed default skills from the image, preserving user-added/ hydrated skills and
-# refreshing image defaults on a version bump (same invariants as the prod image).
-HOME_SKILLS_DIR="$HOME/.claude/skills"
-PKG_SKILLS_DIR="/usr/local/lib/node_modules/osborn/.claude/skills"
-SEED_VERSION_FILE="${HOME_SKILLS_DIR}/.seed-version"
-mkdir -p "$HOME_SKILLS_DIR"
-CURRENT_SEED_VERSION=$(cat "$SEED_VERSION_FILE" 2>/dev/null | tr -d '[:space:]' || echo "")
-IMAGE_SEED_VERSION=$(grep -m1 '"version"' /usr/local/lib/node_modules/osborn/package.json 2>/dev/null | sed 's/.*"version"[^"]*"\([^"]*\)".*/\1/')
-[ -z "$IMAGE_SEED_VERSION" ] && IMAGE_SEED_VERSION="${OSBORN_IMAGE_VERSION:-latest}"
-if [ -d "$PKG_SKILLS_DIR" ]; then
-  for d in "$PKG_SKILLS_DIR"/*/; do
-    [ -d "$d" ] || continue
-    NAME=$(basename "$d")
-    if [ ! -d "$HOME_SKILLS_DIR/$NAME" ]; then
-      cp -r "$d" "$HOME_SKILLS_DIR/$NAME"; echo "[sandbox-r2] seeded default skill: $NAME"
-    elif [ "$CURRENT_SEED_VERSION" != "$IMAGE_SEED_VERSION" ]; then
-      rm -rf "$HOME_SKILLS_DIR/$NAME"; cp -r "$d" "$HOME_SKILLS_DIR/$NAME"
-      echo "[sandbox-r2] refreshed default skill: $NAME ($CURRENT_SEED_VERSION -> $IMAGE_SEED_VERSION)"
-    fi
-  done
-  [ "$CURRENT_SEED_VERSION" != "$IMAGE_SEED_VERSION" ] && echo "$IMAGE_SEED_VERSION" > "$SEED_VERSION_FILE"
-fi
+# No skill seeding: the package ships no .claude/skills (#867 removed seeding
+# from the canonical image too); skills are the user's own, carried by hydrate.
+mkdir -p "$HOME/.claude/skills"
 
 if [ -d "$HOME/.claude/projects" ]; then
   echo "[sandbox-r2] session inventory:"
