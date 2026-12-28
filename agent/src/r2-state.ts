@@ -20,7 +20,7 @@
 // GET /sessions/export layout, which seeded the first machines) is still
 // accepted on hydrate.
 
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { existsSync, mkdtempSync, createWriteStream, createReadStream, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -68,22 +68,36 @@ async function getToFile(url: string, destPath: string): Promise<boolean> {
   return true
 }
 
+const tarStream = (members: string[]) => spawn('tar', ['-czf', '-', '-C', home(), ...members], { stdio: ['ignore', 'pipe', 'inherit'] })
+const tarDone = (p: ReturnType<typeof spawn>) =>
+  new Promise<void>((resolve, reject) => p.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`tar exit ${code}`)))))
+
 /**
- * Upload a local file (streamed). Never buffers the tarball: readFileSync caps
- * at 2 GiB and a multi-GB Buffer doubles the machine's memory pressure — a
- * 4.5 GB workspace tars past both. Single PUT, fine to R2's 5 GB limit.
+ * Upload the archive straight from tar's stdout — never a temp file. The
+ * machine has no volume and an 8 GB rootfs: image + a 4 GB workspace + a 2 GB
+ * tarball on disk left ~150 MB, and a growing workspace would have made every
+ * checkpoint ENOSPC. A single PUT needs Content-Length up front, so tar runs
+ * twice: a counting pass, then the upload. gzip output is deterministic for
+ * identical input, so the sizes match unless a file changed in between — then
+ * the PUT fails on the length mismatch and the next interval retries.
  */
-async function putFile(url: string, srcPath: string): Promise<void> {
-  const size = statSync(srcPath).size
+async function putTar(url: string, members: string[]): Promise<number> {
+  const count = tarStream(members)
+  let size = 0
+  for await (const chunk of count.stdout!) size += (chunk as Buffer).length
+  await tarDone(count)
+  const upload = tarStream(members)
   const init = {
     method: 'PUT',
     headers: { 'Content-Type': 'application/gzip', 'Content-Length': String(size) },
-    body: Readable.toWeb(createReadStream(srcPath)),
+    body: Readable.toWeb(upload.stdout!),
     // Node's fetch requires this for a streaming request body.
     duplex: 'half',
   }
   const res = await fetch(url, init as any)
+  await tarDone(upload)
   if (!res.ok) throw new Error(`state PUT → ${res.status} ${await res.text().catch(() => '')}`)
+  return size
 }
 
 const home = () => homedir()
@@ -183,24 +197,20 @@ export async function checkpointWorkspace(): Promise<boolean> {
   const members = archiveMembers()
   if (members.length === 0) return false
   checkpointInFlight = true
-  const tmp = mkdtempSync(join(tmpdir(), 'r2-checkpoint-'))
-  const tarPath = join(tmp, 'workspace.tar.gz')
   try {
     if (!(await dirtySinceLastCheckpoint(members))) return false
     const startedAt = new Date()
-    await run('tar', ['-czf', tarPath, '-C', home(), ...members])
     const { url, key } = await presign(cfg, 'PUT')
-    await putFile(url, tarPath)
+    const size = await putTar(url, members)
     // Stamp = when the tar STARTED, so writes that landed mid-archive count as dirty next time.
     writeFileSync(stampPath(), '')
     utimesSync(stampPath(), startedAt, startedAt)
-    console.log(`[r2-state] checkpointed workspace to ${key} (${(statSync(tarPath).size / 1e6).toFixed(1)} MB)`)
+    console.log(`[r2-state] checkpointed workspace to ${key} (${(size / 1e6).toFixed(1)} MB)`)
     return true
   } catch (e) {
     console.error('[r2-state] checkpoint failed:', (e as Error).message)
     return false
   } finally {
-    rmSync(tmp, { recursive: true, force: true })
     checkpointInFlight = false
   }
 }
