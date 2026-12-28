@@ -20,12 +20,14 @@
 // GET /sessions/export layout, which seeded the first machines) is still
 // accepted on hydrate.
 
-import { spawn } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import { existsSync, mkdtempSync, createWriteStream, createReadStream, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
+import { promisify } from 'node:util'
+import { createGunzip } from 'node:zlib'
 
 type SyncConfig = { frontendUrl: string; syncToken: string }
 
@@ -106,13 +108,23 @@ function archiveMembers(): string[] {
   return [...fixed, ...envFiles].filter((m) => existsSync(join(home(), m)))
 }
 
-function run(cmd: string, args: string[], tag: string): Promise<string> {
+const run = promisify(execFile)
+
+/**
+ * Which directory the archive is rooted at — $HOME (checkpoints) or ~/.claude
+ * (legacy /sessions/export seeds). Read from the first tar header's name field
+ * after gunzipping only the first chunk; listing the archive would decompress
+ * all of it, doubling boot time.
+ */
+function archiveRoot(tarPath: string): Promise<string> {
   return new Promise((resolve, reject) => {
-    const p = spawn(cmd, args)
-    let out = ''
-    p.stdout.on('data', (d: Buffer) => { out += d.toString() })
-    p.stderr.on('data', (d: Buffer) => console.error(`[r2-state][${tag}]`, d.toString().trim()))
-    p.on('close', (code) => (code === 0 ? resolve(out) : reject(new Error(`${cmd} exit ${code}`))))
+    const gz = createReadStream(tarPath).pipe(createGunzip())
+    gz.once('error', reject)
+    gz.once('data', (chunk: Buffer) => {
+      gz.destroy()
+      const first = chunk.subarray(0, 100).toString('utf8').replace(/\0[\s\S]*$/, '')
+      resolve(/^(projects|skills|session-manifest\.json)\b/.test(first) ? join(home(), '.claude') : home())
+    })
   })
 }
 
@@ -137,10 +149,8 @@ export async function hydrateWorkspace(): Promise<HydrateResult> {
       console.log(`[r2-state] no saved workspace at ${key} — starting fresh`)
       return 'fresh'
     }
-    // Legacy archives (the /sessions/export layout) are rooted at ~/.claude.
-    const first = (await run('tar', ['-tzf', tarPath], 'hydrate')).split('\n')[0] ?? ''
-    const root = /^(projects|skills|session-manifest\.json)\b/.test(first) ? join(home(), '.claude') : home()
-    await run('tar', ['-xzf', tarPath, '-C', root], 'hydrate')
+    const root = await archiveRoot(tarPath)
+    await run('tar', ['-xzf', tarPath, '-C', root])
     writeFileSync(stampPath(), '')
     console.log(`[r2-state] hydrated workspace from ${key} (${(statSync(tarPath).size / 1e6).toFixed(1)} MB → ${root})`)
     return 'hydrated'
@@ -155,8 +165,8 @@ export async function hydrateWorkspace(): Promise<HydrateResult> {
 /** Anything in the archive set newer than the last checkpoint? (One `find`, stops at the first hit.) */
 async function dirtySinceLastCheckpoint(members: string[]): Promise<boolean> {
   if (!existsSync(stampPath())) return true
-  const hit = await run('find', [...members.map((m) => join(home(), m)), '-newer', stampPath(), '-print', '-quit'], 'dirty')
-  return hit.trim().length > 0
+  const { stdout } = await run('find', [...members.map((m) => join(home(), m)), '-newer', stampPath(), '-print', '-quit'])
+  return stdout.trim().length > 0
 }
 
 let checkpointInFlight = false
@@ -178,7 +188,7 @@ export async function checkpointWorkspace(): Promise<boolean> {
   try {
     if (!(await dirtySinceLastCheckpoint(members))) return false
     const startedAt = new Date()
-    await run('tar', ['-czf', tarPath, '-C', home(), ...members], 'checkpoint')
+    await run('tar', ['-czf', tarPath, '-C', home(), ...members])
     const { url, key } = await presign(cfg, 'PUT')
     await putFile(url, tarPath)
     // Stamp = when the tar STARTED, so writes that landed mid-archive count as dirty next time.

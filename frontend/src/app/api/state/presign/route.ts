@@ -11,11 +11,11 @@ import { r2PresignConfig, presignR2, workspaceStateKey } from '@/lib/r2-presign'
 const EXPIRES_SEC = 900 // long enough for a multi-GB PUT; short enough to be useless if it leaks
 
 export async function GET(request: Request) {
-  const cfg = r2PresignConfig()
-  if (!cfg) return NextResponse.json({ error: 'State store not configured' }, { status: 503 })
-
   const token = bearerToken(request)
   if (token.length < 16) return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
+
+  const cfg = r2PresignConfig()
+  if (!cfg) return NextResponse.json({ error: 'State store not configured' }, { status: 503 })
 
   const method = new URL(request.url).searchParams.get('method')
   if (method !== 'GET' && method !== 'PUT') {

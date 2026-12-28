@@ -58,7 +58,8 @@ export async function wakeUserAgent(
   const agentUrl = sb.previewUrl
   let healthy = !restartIfUnhealthy
   for (let i = 0; i < 3 && !healthy; i++) {
-    if (i) await new Promise((r) => setTimeout(r, 3000))
+    // Signal waking (phone hold line) at the first miss, not after the retries.
+    if (i) { wake(); await new Promise((r) => setTimeout(r, 3000)) }
     healthy = await checkOsbornHealth(agentUrl)
   }
   if (!healthy) {
