@@ -294,7 +294,7 @@ export default function LivePage() {
                 </ol>
               </details>
               <p className="text-xs text-[var(--text-secondary)] mb-2">{PLATFORMS[i].note}</p>
-              <label htmlFor={`live-${row.id}-server`} className="block text-xs text-[var(--text-secondary)]">Server URL</label>
+              <label htmlFor={`live-${row.id}-server`} className="block text-xs text-[var(--text-secondary)]">{row.label} server URL</label>
               <input
                 id={`live-${row.id}-server`}
                 value={row.server}
@@ -303,7 +303,7 @@ export default function LivePage() {
                 inputMode="url" autoCapitalize="off" autoCorrect="off" spellCheck={false}
                 className="w-full min-h-11 rounded-lg bg-[var(--surface-2)] border border-[var(--border-subtle)] px-3 text-base sm:text-sm"
               />
-              <label htmlFor={`live-${row.id}-key`} className="block text-xs text-[var(--text-secondary)]">Stream key</label>
+              <label htmlFor={`live-${row.id}-key`} className="block text-xs text-[var(--text-secondary)]">{row.label} stream key</label>
               <input
                 id={`live-${row.id}-key`}
                 value={row.key}
