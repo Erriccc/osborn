@@ -88,7 +88,14 @@ export function asksOwnAction(agent: string): boolean {
   return agent.split(/(?<=[?!]|(?<!\.)\.)\s+/).some((x) => !domainWorkTail(x) && OWN_ACTION_RE.test(x))
 }
 
-const SESSION_OBJECT_RE = /^(?:(?:it|this|that|them|these|those|everything)\b|(?:(?:all|the|my|our|your|these|those)\s+(?:of\s+(?:the|my|our|your|these|those)\s+)?)?(?:(?:failing|passing|existing|new|unit|e2e|integration|full|whole|remaining|pending)\s+)*(?:tests?|test suite|suite|specs?|build|lint|typecheck|migrations?|changes|fix(?:es)?|pr|branch(?:es)?|scripts?|checks?|ci|code|work|commits?|plan|diff|patch|app|apps|website|site|service|server|release|frontend|backend|api|package|version)\b)/i
+const SESSION_OBJECT_RE = /^(?:(?:it|this|that|them|these|those|everything)\b|(?:(?:all|the|my|our|your|these|those)\s+(?:of\s+(?:the|my|our|your|these|those)\s+)?)?(?:(?:failing|passing|existing|new|unit|e2e|integration|full|whole|remaining|pending)\s+)*(?:tests?|test suite|suite|specs?|build|lint|typecheck|migrations?|changes|fix(?:es)?|pr|branch(?:es)?|scripts?|checks?|ci|code|work|commits?|plan|diff|patch|app|apps|website|frontend|backend|api)\b)/i
+/** Nouns that are a deployable thing or an everyday one ("the package" is a parcel, "the service" a church service); they count only with a tech context in the tail. */
+const AMBIGUOUS_OBJECT_RE = /^(?:(?:all|the|my|our|your|these|those)\s+(?:of\s+(?:the|my|our|your|these|those)\s+)?)?(?:(?:failing|passing|existing|new|unit|e2e|integration|full|whole|remaining|pending)\s+)*(?:site|service|server|release|package|version)\b/i
+const TECH_CONTEXT_RE = /\b(?:staging|production|prod|locally|localhost|app store|play store|testflight|npm|registry|cluster|cloud|docker|containers?|pipeline|ci|branch|repo|repository|endpoint|port|build|vercel|railway|fly\.io|aws|kubernetes|k8s|database|backend|frontend|api|environment|domain|dns|github|git)\b|\bto\s+(?:main|master)\b/i
+
+function sessionObject(tail: string): boolean {
+  return SESSION_OBJECT_RE.test(tail) || (AMBIGUOUS_OBJECT_RE.test(tail) && TECH_CONTEXT_RE.test(tail))
+}
 
 /**
  * A long tail (6 to 16 words) after run/merge/commit/ship/deploy counts as the agent's own session step only when its
@@ -97,7 +104,7 @@ const SESSION_OBJECT_RE = /^(?:(?:it|this|that|them|these|those|everything)\b|(?
  */
 function domainWorkTail(agent: string): boolean {
   const m = agent.match(new RegExp(String.raw`\b(?:run|merge|commit|ship|deploy)((?:\s+[\w'’À-ɏ-]+){6,${TAIL_MAX}})\s*(?:[?.,!]|and\b|then\b|$)`, 'i'))
-  return !!m && !SESSION_OBJECT_RE.test(m[1].trim())
+  return !!m && !sessionObject(m[1].trim())
 }
 
 /** Words that start work of the agent's own making, not a step of its session; shared by both verb branches below. */
