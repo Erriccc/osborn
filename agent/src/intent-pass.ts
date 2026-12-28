@@ -83,13 +83,16 @@ export function offersChoice(agent: string): boolean {
 const dropAbbrevPeriods = (t: string) =>
   t.replace(/\b(Dr|Mr|Mrs|Ms|Prof|St|Jr|Sr|vs)\.(?=\s)/gi, '$1').replace(/\b(e)\.(g)\.|\b(i)\.(e)\./gi, (_m, a, b, c, d) => (a ? a + b : c + d)).replace(/\b([A-Z])\.(?=\s+[A-Z])/g, '$1')
 
+/** A period followed by a lowercase letter or digit ("approx. five", "p.m. with", "Fig. 5") continues the sentence. */
+const SENTENCE_SPLIT_RE = /(?<=[?!])\s+|(?<=(?<!\.)\.)\s+(?![a-z0-9])/
+
 /**
  * True when the agent asks leave to take a step of its own session right now ("should I <git step>?", "want me to run
  * the tests?"): a yes lets it act at once, so nothing is left to file. A proposed piece of work ("want me to add a
  * retry to the upload route?") is not matched and still reads back.
  */
 export function asksOwnAction(agent: string): boolean {
-  return dropAbbrevPeriods(agent).split(/(?<=[?!]|(?<!\.)\.)\s+/).some((x) => !domainWorkTail(x) && !everydayRun(x) && (OWN_ACTION_RE.test(x) || SESSION_STEP_RE.test(x)))
+  return dropAbbrevPeriods(agent).replace(/\b(\w+)\s+vs\s+(\w+)\b|\b(\w)\/(\w)\b/gi, (_m, a, b, c, d) => (a ? `${a}_vs_${b}` : `${c}_${d}`)).split(SENTENCE_SPLIT_RE).some((x) => !domainWorkTail(x) && !everydayRun(x) && (OWN_ACTION_RE.test(x) || SESSION_STEP_RE.test(x)))
 }
 
 const TAIL_MAX = 16
@@ -123,7 +126,7 @@ const SESSION_STEP_RE = new RegExp(
 function domainWorkTail(agent: string): boolean {
   // A comma glued to a word or doubled counts as one ", "; one after the verb is skipped unless "then"/"and" follows.
   const t = agent.replace(/\s*,+\s*/g, ', ')
-  const m = t.match(new RegExp(String.raw`\b(?:run|merge|commit|ship|deploy)(?:,(?!\s+(?:and|then)\b))?((?:\s+[\w'’À-ɏ-]+,?){6,${TAIL_MAX}})\s*(?:[?.,!]|and\b|then\b|$)`, 'i'))
+  const m = t.match(new RegExp(String.raw`\b(?:run|merge|commit|push|ship|deploy)(?:,(?!\s+(?:and|then)\b))?((?:\s+[\w'’À-ɏ-]+,?){6,${TAIL_MAX}})\s*(?:[?.,!]|and\b|then\b|$)`, 'i'))
   return !!m && !SESSION_OBJECT_RE.test(m[1].trim())
 }
 
@@ -135,7 +138,7 @@ const OWN_TAIL_WORD = String.raw`\s+(?!(?:${BLOCKED_WORDS})\b|(?!(?:${ING_EXEMPT
 /** The agent's own session verbs as a gerund, the first word after "proceed with" ("proceed with running the tests"). */
 const OWN_VERB_ING = 'running|deploying|shipping|committing|pushing|merging|rebasing'
 const OWN_ACTION_RE = new RegExp(
-  String.raw`\b(?:(?:should|shall|can|could|may)\s+i|(?:want|like)\s+me\s+to|(?:okay|ok)\s+if\s+i)(?:\s*(?:\.{2,}|…)\s*|\s+)(?:(?:just|now|also|go ahead and|\w+ly)\s+)*(?:(?:push|do (?:the )?git step|open (?:the |a )?(?:pr|pull request)\b|pull request|commit|merge|rebase|run|deploy|ship)(?:${OWN_TAIL_WORD}){0,${TAIL_MAX}}\s*(?:[?.,!]|and\b|then\b|$)|(?:continue|proceed)(?:\s+with(?:\s+(?:${OWN_VERB_ING})(?:${OWN_TAIL_WORD}){0,${TAIL_MAX}}|(?:${OWN_TAIL_WORD}){1,${TAIL_MAX}}))?\s*(?:[?.,!]|$))`,
+  String.raw`\b(?:(?:should|shall|can|could|may)\s+i|(?:want|like)\s+me\s+to|(?:okay|ok)\s+if\s+i)(?:\s*(?:\.{2,}|…)\s*|\s+)(?:(?:just|now|also|go ahead and|\w+ly)\s+)*(?:(?:push|do (?:the )?git step|open (?:the |a )?(?:pr|pull request)\b|pull request|commit|merge|rebase|run|deploy|ship)(?:${OWN_TAIL_WORD}){0,${TAIL_MAX}}\s*(?:[?.,!;:—–]|and\b|then\b|$)|(?:continue|proceed)(?:\s+with(?:\s+(?:${OWN_VERB_ING})(?:${OWN_TAIL_WORD}){0,${TAIL_MAX}}|(?:${OWN_TAIL_WORD}){1,${TAIL_MAX}}))?\s*(?:[?.,!]|$))`,
   'i')
 
 /** Validate a raw model reply into items; anything malformed, oversized or not quoted from the turns gives []. */
