@@ -1,10 +1,7 @@
-// GET /api/state/presign?method=GET|PUT
-//
-// The only way a machine reaches the stateless-workspace store. Machine-authed
-// like /api/phone/code and /api/follow-through: `Authorization: Bearer
-// <OSBORN_SYNC_TOKEN>` names exactly one instances row, so one user, and the
-// response is a short-lived presigned URL for ONLY that user's workspace
-// object. The R2 bucket key never leaves this host (MACHINE_ENV_DENYLIST).
+// GET /api/state/presign?method=GET|PUT — the only way a machine reaches the
+// stateless-workspace store. Machine-authed like /api/phone/code: the sync
+// token names exactly one instances row, so one user, and the response is a
+// short-lived presigned URL for ONLY that user's workspace object.
 
 import { NextResponse } from 'next/server'
 import { bearerToken, syncTokenUserId } from '@/lib/sync-token-auth'

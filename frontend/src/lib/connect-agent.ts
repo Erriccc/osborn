@@ -53,13 +53,8 @@ export async function wakeUserAgent(
 
   // Ensure osborn is actually answering before we ask it to join (a just-woken
   // or frozen agent won't). Restart the service only if it's unhealthy.
-  // One probe is not a verdict: a single slow reply (GC pause, the startup
-  // library sweep, a proxy hiccup) used to cold-restart the machine, which on
-  // a stateless machine erases everything since the last checkpoint and costs
-  // a re-hydrate longer than the connect watchdog. Re-ask the SAME probe (it
-  // is the verdict — it reads livekit.status, which a bare /health 200 hides)
-  // up to three times: ~6s for a ghost that answers, ~21s worst case for a hung
-  // agent (3 × 5s probe timeout + 2 × 3s), well inside the 90s connect watchdog.
+  // Up to three probes before a restart: one slow reply must not cold-restart a
+  // stateless machine (erases everything since the last checkpoint). ~21s worst case.
   const agentUrl = sb.previewUrl
   let healthy = !restartIfUnhealthy
   for (let i = 0; i < 3 && !healthy; i++) {

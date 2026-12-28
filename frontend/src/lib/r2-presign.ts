@@ -1,16 +1,8 @@
-// SigV4 presigned URLs for Cloudflare R2 (S3-compatible), minted by the
-// frontend so that machines never hold the bucket credential.
-//
-// WHY: R2_ACCESS_KEY_ID/SECRET are bucket-wide. Forwarding them to every
-// machine (the first stateless-sandbox design) would have let any user's
-// agent read or overwrite any other user's `state/<userId>/workspace.tar.gz`.
-// Instead the frontend — which already holds the key host-side, under
-// MACHINE_ENV_DENYLIST — signs a short-lived URL scoped to exactly one
-// object, and the agent does a plain GET/PUT with no credentials at all.
-//
-// Presigned (query-string) SigV4: the signature covers only the `host`
-// header and an UNSIGNED-PAYLOAD body, which is what makes it usable by a
-// client that holds nothing but the URL.
+// SigV4 presigned URLs for Cloudflare R2 (S3-compatible), minted here so that
+// machines never hold the bucket credential (see MACHINE_ENV_DENYLIST).
+// Presigned (query-string) SigV4: the signature covers only the `host` header
+// and an UNSIGNED-PAYLOAD body, which is what makes it usable by a client that
+// holds nothing but the URL.
 
 import { createHash, createHmac } from 'node:crypto'
 

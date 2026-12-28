@@ -7,14 +7,10 @@
 // disposable (scale-to-zero, no volume) and the data durable independent of
 // compute — the same fix solves both the cost leak and the trapped-data problem.
 //
-// TRANSPORT — the agent holds NO storage credential. It asks the frontend for a
+// TRANSPORT — the agent holds NO storage credential: it asks the frontend for a
 // short-lived presigned URL scoped to this user's one object
-// (GET /api/state/presign, authed by OSBORN_SYNC_TOKEN — the same per-user
-// channel that session export/import already uses), then does a plain GET or
-// PUT. The bucket key lives only on the frontend host, under
-// MACHINE_ENV_DENYLIST, so a machine can reach exactly its owner's workspace
-// and nothing else. Forwarding the bucket key to machines would have let any
-// user's agent read or overwrite any other user's state.
+// (GET /api/state/presign, authed by OSBORN_SYNC_TOKEN), then does a plain
+// GET or PUT.
 //
 // WHAT TRAVELS — a tar.gz rooted at $HOME: .claude/{projects,skills,
 // session-manifest.json} plus the small things a restart otherwise loses and

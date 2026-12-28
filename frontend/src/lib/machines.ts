@@ -1302,9 +1302,10 @@ async function updateOsbornImpl(
   }
   // A volume-less (stateless) machine runs the image's osborn, not a volume
   // copy: its update is an image rebuild + FLY_SANDBOX_IMAGE bump by an
-  // operator. Decided per machine from its mounts (as growVolume does), not
-  // from the fleet-wide flag, so volume-backed users keep updating as before.
-  if (!(machine.config?.mounts as unknown[] | undefined)?.length) {
+  // operator. Both conditions: the fleet is in stateless mode AND this machine
+  // has no mounts (read as growVolume reads them) — so a volume-backed user is
+  // never refused, whatever the flag or a sparse machine listing says.
+  if (isStatelessSandbox() && !(machine.config?.mounts as unknown[] | undefined)?.length) {
     return finish(
       { success: false, version: null, log: 'Stateless sandbox: update by rebuilding the image and bumping FLY_SANDBOX_IMAGE' },
       targetVersion,

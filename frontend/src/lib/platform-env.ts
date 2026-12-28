@@ -90,11 +90,7 @@ export const PLATFORM_ENV_SPEC: EnvKeySpec[] = [
   { key: 'OSBORN_OWNER_USER_ID', source: 'per-user', scope: 'platform', required: false, secret: false, description: 'Supabase user id of the machine owner. The agent only grants control to a participant whose signed token metadata userId matches; unset = single-tenant newest-joiner mode.' },
   { key: 'OSBORN_SYNC_TOKEN', source: 'per-user', scope: 'platform', required: false, secret: true, description: 'Per-user token authorizing the agent to call the frontend session export/import endpoints.' },
   { key: 'OSBORN_FRONTEND_URL', source: 'literal', scope: 'platform', required: false, secret: false, description: 'Frontend base URL the agent uploads artifacts to.' },
-  // NOTE: the stateless-workspace store (Cloudflare R2) is deliberately NOT
-  // forwarded. The bucket key is host-only (MACHINE_ENV_DENYLIST); machines get
-  // a per-user presigned URL from GET /api/state/presign (the agent defaults
-  // the frontend URL to the live site), authed by their own OSBORN_SYNC_TOKEN,
-  // so one machine can reach only its owner's workspace.
+  // R2_* (stateless-workspace store) is deliberately absent: see MACHINE_ENV_DENYLIST.
 ]
 
 /**
