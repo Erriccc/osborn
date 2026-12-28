@@ -486,6 +486,14 @@ function getPlatformEnvVars(userId: string, syncToken?: string): Record<string, 
   if (syncToken) {
     envVars.OSBORN_SYNC_TOKEN = syncToken
   }
+  // Frontend base URL — same derivation as sprites.ts. The stateless workspace
+  // sync depends on it: the agent asks `${OSBORN_FRONTEND_URL}/api/state/presign`
+  // for its per-user URL, so a machine without it boots with state sync off.
+  const frontendUrl = process.env.OSBORN_PUBLIC_FRONTEND_URL
+    || (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : '')
+  if (frontendUrl) {
+    envVars.OSBORN_FRONTEND_URL = frontendUrl
+  }
   return envVars
 }
 
