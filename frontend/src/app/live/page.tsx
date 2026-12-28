@@ -237,11 +237,15 @@ export default function LivePage() {
       <div className="mx-auto w-full max-w-md py-6">
         <header className="flex items-center justify-between mb-5">
           <Link href="/dashboard" className="text-sm text-[var(--text-secondary)] hover:text-[var(--text-primary)]">← Back</Link>
-          {live ? (
-            <span className="flex items-center gap-2 text-sm text-red-400">
-              <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" aria-hidden />Live
-            </span>
-          ) : null}
+          <span role="status" aria-live="polite" className="flex items-center gap-2 text-sm text-red-400">
+            {live ? (
+              <>
+                <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" aria-hidden />Live
+              </>
+            ) : (
+              <span className="sr-only">{phase === 'starting' ? 'Starting broadcast' : phase === 'ending' ? 'Ending broadcast' : ''}</span>
+            )}
+          </span>
         </header>
 
         <h1 className="text-xl mb-1">Go live</h1>
@@ -261,7 +265,7 @@ export default function LivePage() {
         </div>
 
         <form
-          onSubmit={(e) => { e.preventDefault(); void (live ? endLive() : goLive()) }}
+          onSubmit={(e) => { e.preventDefault(); if (busy) return; void (live ? endLive() : goLive()) }}
         >
         <div className="space-y-4 mb-5">
           {rows.map((row, i) => (
@@ -294,7 +298,7 @@ export default function LivePage() {
                 </ol>
               </details>
               <p className="text-xs text-[var(--text-secondary)] mb-2">{PLATFORMS[i].note}</p>
-              <label htmlFor={`live-${row.id}-server`} className="block text-xs text-[var(--text-secondary)]">Server URL</label>
+              <label htmlFor={`live-${row.id}-server`} className="block text-xs text-[var(--text-secondary)]">{row.label} server URL</label>
               <input
                 id={`live-${row.id}-server`}
                 value={row.server}
@@ -303,7 +307,7 @@ export default function LivePage() {
                 inputMode="url" autoCapitalize="off" autoCorrect="off" spellCheck={false}
                 className="w-full min-h-11 rounded-lg bg-[var(--surface-2)] border border-[var(--border-subtle)] px-3 text-base sm:text-sm"
               />
-              <label htmlFor={`live-${row.id}-key`} className="block text-xs text-[var(--text-secondary)]">Stream key</label>
+              <label htmlFor={`live-${row.id}-key`} className="block text-xs text-[var(--text-secondary)]">{row.label} stream key</label>
               <input
                 id={`live-${row.id}-key`}
                 value={row.key}
@@ -322,12 +326,18 @@ export default function LivePage() {
           </p>
         ) : null}
         {error ? <p role="alert" className="text-sm text-red-400 mb-3">{error}</p> : null}
-        {note ? <p className="text-sm text-amber-400 mb-3">{note}</p> : null}
+        <p role="status" className={note ? 'text-sm text-amber-400 mb-3' : 'sr-only'}>{note}</p>
 
+        {/* Phases are announced by the header status region only. The button
+            stays focusable while busy (aria-disabled, not disabled): a native
+            disabled drops focus to <body>, so the keyboard user would lose
+            their place and the End broadcast button once live. The submit
+            handler ignores presses. */}
         <button
           type="submit"
-          disabled={busy || signedIn === false}
-          className={`w-full min-h-12 rounded-xl text-sm font-medium transition-colors disabled:opacity-60 ${
+          disabled={signedIn === false}
+          aria-disabled={busy ? true : undefined}
+          className={`w-full min-h-12 rounded-xl text-sm font-medium transition-colors disabled:opacity-60 aria-disabled:opacity-60 aria-disabled:cursor-wait ${
             live ? 'bg-red-500/15 text-red-300 hover:bg-red-500/25' : 'bg-[var(--accent)] text-black hover:opacity-90'
           }`}
         >

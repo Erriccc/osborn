@@ -1,0 +1,130 @@
+# Osborn Sandbox — STATELESS (R2-backed workspace), Fly Machines, no volume.
+#
+# Diverges from Dockerfile.sandbox in exactly one way: the workspace state
+# lives in Cloudflare R2 instead of a per-user Fly volume. The machine's disk is
+# ephemeral — hydrate pulls the user's workspace from R2 before the agent starts,
+# a checkpoint loop pushes it back every 5 min when something changed. No
+# volume → scale-to-zero costs nothing and a billing lapse can never strand sessions.
+#
+# WHAT R2 CARRIES (see agent/src/r2-state.ts archiveMembers): .claude/{projects,
+# skills,session-manifest.json}, the GitHub CLI login + git credentials, and each
+# repo clone's .env files. Repo clones are NOT carried (git clone is seconds; the
+# disk is 8 GB). AUTH is supplied by machine env (CLAUDE_CODE_OAUTH_TOKEN /
+# ANTHROPIC_API_KEY), exactly as the platform already forwards it — not from
+# disk.
+#
+# The watcher runs as a background child of this script, which `exec`s osborn
+# as PID 1 — so a Fly stop (SIGTERM to PID 1) does NOT reach it and there is
+# no final flush. Durability comes from the 5-min interval; accepted trade-off.
+#
+# MIGRATING A USER OFF A VOLUME: a first stateless boot with no R2 object starts
+# fresh and the first checkpoint publishes that empty workspace — so seed R2
+# first (upload the machine's GET /sessions/export tarball as the user's
+# state/<userId>/workspace.tar.gz; hydrate accepts that layout). Operator step.
+#
+# Build context = REPO ROOT (needs agent/src for the R2 CLI). Operator-built —
+# image-build-check.ts builds from frontend/ and cannot build this file.
+#   fly deploy -a osborn-sandbox-chi --dockerfile agent/Dockerfile.sandbox-r2 \
+#     --build-arg OSBORN_VERSION=0.9.334 --build-only --push
+
+# ── stage 1: compile the standalone R2 sync CLI from agent/src ────────────────
+FROM node:24-slim AS r2build
+WORKDIR /b
+COPY agent/src/r2-state.ts agent/src/r2-state-cli.ts ./src/
+# @types/node must be present or the Node globals (Buffer/process/fetch/Timeout)
+# don't resolve in this clean stage. skipLibCheck keeps the lib typecheck off.
+RUN npm init -y >/dev/null 2>&1 && \
+    npm install --no-save typescript@5.6.3 @types/node@22 >/dev/null 2>&1 && \
+    npx tsc src/r2-state.ts src/r2-state-cli.ts \
+      --module ESNext --target ES2022 --moduleResolution bundler \
+      --lib ES2022 --types node --skipLibCheck --outDir /r2dist
+
+# ── stage 2: the sandbox runtime ─────────────────────────────────────────────
+FROM node:24-slim
+
+RUN apt-get update -qq && \
+    apt-get install --no-install-recommends -y \
+    ca-certificates curl git make g++ python-is-python3 util-linux && \
+    rm -rf /var/lib/apt/lists/*
+
+ARG OSBORN_VERSION=latest
+RUN npm install -g "osborn@${OSBORN_VERSION}" @anthropic-ai/claude-code
+
+COPY --from=r2build /r2dist/ /opt/r2/
+
+RUN mkdir -p /workspace
+RUN touch /etc/osborn-manifest-aware /etc/osborn-option-d-aware
+
+ENV OSBORN_API_PORT=8741
+ENV NODE_ENV=production
+ENV OSBORN_IMAGE_VERSION=${OSBORN_VERSION}
+# HOME=/workspace → ~/.claude == /workspace/.claude (same layout as the volume
+# image, so hydrate lands sessions exactly where the agent reads them).
+ENV HOME=/workspace
+ENV OSBORN_CWD=/workspace
+# Ephemeral disk: user `npm install -g` still works for the session, it just
+# doesn't persist (a follow-up can sync .npm-global to R2 too). osborn runs from
+# the image's /usr/local/bin, so PATH order doesn't matter for the agent itself.
+ENV NPM_CONFIG_PREFIX=/workspace/.npm-global
+ENV NPM_CONFIG_CACHE=/tmp/npm-cache
+ENV PATH=/workspace/.npm-global/bin:$PATH
+
+WORKDIR /workspace
+EXPOSE 8741
+
+COPY <<'ENTRYPOINT' /entrypoint.sh
+#!/bin/bash
+# Never die on a sync hiccup — a flaky R2 must not brick the machine.
+set +e
+
+mkdir -p /workspace "$HOME/.claude" "$HOME/.osborn" /workspace/.npm-global
+LOGFILE=/workspace/osborn.log
+if [ -f "$LOGFILE" ] && [ "$(stat -c%s "$LOGFILE" 2>/dev/null || echo 0)" -gt 104857600 ]; then
+  tail -c 52428800 "$LOGFILE" > "$LOGFILE.tmp" && mv "$LOGFILE.tmp" "$LOGFILE"
+fi
+echo "[sandbox-r2] === boot at $(date -Iseconds) ===" >> "$LOGFILE"
+exec > >(tee -a "$LOGFILE") 2>&1
+
+# The machine holds no storage credential: state sync goes through the
+# frontend (GET /api/state/presign, authed by this machine's OSBORN_SYNC_TOKEN).
+echo "[sandbox-r2] HOME=$HOME owner=${OSBORN_OWNER_USER_ID:-unset} frontend=${OSBORN_FRONTEND_URL:-unset} sync-token=$([ -n "$OSBORN_SYNC_TOKEN" ] && echo set || echo unset)"
+
+# 1) Hydrate ~/.claude/{projects,skills} from the state store BEFORE anything
+# reads them. A non-zero exit means saved state EXISTS but could not be read:
+# the agent still starts (local disk), but checkpoints stay OFF this boot —
+# the first one would push an empty ~/.claude over the user's real workspace.
+STATE_SYNC_OK=1
+node /opt/r2/r2-state-cli.js hydrate || { STATE_SYNC_OK=0; echo "[sandbox-r2] hydrate FAILED — checkpoints disabled this boot"; }
+
+# Onboarding-suppression config (deterministic, every boot)
+ONBOARDING_JSON='{"numStartups":10,"installMethod":"npm","autoUpdates":false,"hasCompletedOnboarding":true,"hasTrustDialogAccepted":true,"hasTrustDialogHooksAccepted":true,"hasCompletedProjectOnboarding":true,"hasAcknowledgedCostThreshold":true,"effortCalloutV2Dismissed":true,"theme":"dark","projects":{"/workspace":{"hasTrustDialogAccepted":true,"hasTrustDialogHooksAccepted":true,"hasCompletedProjectOnboarding":true}}}'
+echo "$ONBOARDING_JSON" > "$HOME/.claude.json"
+echo "$ONBOARDING_JSON" > "$HOME/.claude/.config.json"
+echo "$ONBOARDING_JSON" > "$HOME/.claude/claude.json"
+
+# No skill seeding: the package ships no .claude/skills (#867 removed seeding
+# from the canonical image too); skills are the user's own, carried by hydrate.
+mkdir -p "$HOME/.claude/skills"
+
+if [ -d "$HOME/.claude/projects" ]; then
+  echo "[sandbox-r2] session inventory:"
+  for slug_dir in "$HOME/.claude/projects"/*/; do
+    [ -d "$slug_dir" ] || continue
+    count=$(find "$slug_dir" -maxdepth 1 -name '*.jsonl' 2>/dev/null | wc -l | tr -d ' ')
+    echo "[sandbox-r2]   $(basename "$slug_dir"): ${count} jsonl files"
+  done
+fi
+
+# 2) Start the checkpoint loop (every 5 min, only when something changed) —
+# only if hydrate did not fail.
+if [ "$STATE_SYNC_OK" = "1" ]; then
+  node /opt/r2/r2-state-cli.js watch 300000 &
+fi
+
+echo "[sandbox-r2] exec'ing osborn (stateless, HOME=$HOME)"
+# 3) Run the agent from the image. No volume npm-sync — the image copy is it.
+exec osborn
+ENTRYPOINT
+
+RUN chmod +x /entrypoint.sh
+CMD ["/entrypoint.sh"]
