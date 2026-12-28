@@ -17,11 +17,15 @@
 
 # ── stage 1: compile the standalone R2 sync CLI from agent/src ────────────────
 FROM node:24-slim AS r2build
-RUN npm install -g typescript@5.6.3
 WORKDIR /b
 COPY agent/src/r2-state.ts agent/src/r2-state-cli.ts ./src/
-RUN tsc src/r2-state.ts src/r2-state-cli.ts \
-    --module ESNext --target ES2022 --moduleResolution bundler --outDir /r2dist
+# @types/node must be present or the Node globals (Buffer/process/fetch/Timeout)
+# don't resolve in this clean stage. skipLibCheck keeps the lib typecheck off.
+RUN npm init -y >/dev/null 2>&1 && \
+    npm install --no-save typescript@5.6.3 @types/node@22 >/dev/null 2>&1 && \
+    npx tsc src/r2-state.ts src/r2-state-cli.ts \
+      --module ESNext --target ES2022 --moduleResolution bundler \
+      --lib ES2022 --types node --skipLibCheck --outDir /r2dist
 
 # ── stage 2: the sandbox runtime ─────────────────────────────────────────────
 FROM node:24-slim
