@@ -335,7 +335,7 @@ export default function LivePage() {
             handler ignores presses. */}
         <button
           type="submit"
-          disabled={signedIn === false}
+          disabled={signedIn !== true}
           aria-disabled={busy ? true : undefined}
           className={`w-full min-h-12 rounded-xl text-sm font-medium transition-colors disabled:opacity-60 aria-disabled:opacity-60 aria-disabled:cursor-wait ${
             live ? 'bg-red-500/15 text-red-300 hover:bg-red-500/25' : 'bg-[var(--accent)] text-black hover:opacity-90'
