@@ -81,11 +81,14 @@ const tarDone = (p: ReturnType<typeof spawn>) =>
  * identical input, so the sizes match unless a file changed in between — then
  * the PUT fails on the length mismatch and the next interval retries.
  */
-async function putTar(url: string, members: string[]): Promise<number> {
+async function putTar(presignPut: () => Promise<string>, members: string[]): Promise<number> {
   const count = tarStream(members)
   let size = 0
   for await (const chunk of count.stdout!) size += (chunk as Buffer).length
   await tarDone(count)
+  // Presign only now: the counting pass is a full gzip of the workspace and
+  // must not eat into the URL's TTL.
+  const url = await presignPut()
   const upload = tarStream(members)
   const init = {
     method: 'PUT',
@@ -95,8 +98,13 @@ async function putTar(url: string, members: string[]): Promise<number> {
     duplex: 'half',
   }
   const res = await fetch(url, init as any)
+  if (!res.ok) {
+    // A peer that rejects without draining the body leaves tar blocked on a
+    // full pipe forever; kill it so the next interval is not skipped as in-flight.
+    upload.kill()
+    throw new Error(`state PUT → ${res.status} ${await res.text().catch(() => '')}`)
+  }
   await tarDone(upload)
-  if (!res.ok) throw new Error(`state PUT → ${res.status} ${await res.text().catch(() => '')}`)
   return size
 }
 
@@ -200,8 +208,8 @@ export async function checkpointWorkspace(): Promise<boolean> {
   try {
     if (!(await dirtySinceLastCheckpoint(members))) return false
     const startedAt = new Date()
-    const { url, key } = await presign(cfg, 'PUT')
-    const size = await putTar(url, members)
+    let key = ''
+    const size = await putTar(async () => { const p = await presign(cfg, 'PUT'); key = p.key; return p.url }, members)
     // Stamp = when the tar STARTED, so writes that landed mid-archive count as dirty next time.
     writeFileSync(stampPath(), '')
     utimesSync(stampPath(), startedAt, startedAt)
