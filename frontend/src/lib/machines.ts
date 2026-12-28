@@ -110,8 +110,7 @@ function getSandboxImage(version?: string): string {
  * machine via forwardHostEnv (R2_* in PLATFORM_ENV_SPEC) + OSBORN_OWNER_USER_ID.
  */
 function isStatelessSandbox(): boolean {
-  if (process.env.FLY_SANDBOX_STATELESS === '1') return true
-  return /[:/]stateless[-:]/.test(process.env.FLY_SANDBOX_IMAGE || '')
+  return process.env.FLY_SANDBOX_STATELESS === '1'
 }
 
 /**
