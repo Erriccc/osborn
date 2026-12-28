@@ -103,6 +103,18 @@ function getSandboxImage(version?: string): string {
 }
 
 /**
+ * Stateless (R2-backed) provisioning: no per-user volume. On when
+ * FLY_SANDBOX_STATELESS=1, or inferred when the configured image is a
+ * `…:stateless-*` tag. The entrypoint hydrates ~/.claude from R2 on boot and
+ * checkpoints back, so the machine needs no persistent disk. R2 creds reach the
+ * machine via forwardHostEnv (R2_* in PLATFORM_ENV_SPEC) + OSBORN_OWNER_USER_ID.
+ */
+function isStatelessSandbox(): boolean {
+  if (process.env.FLY_SANDBOX_STATELESS === '1') return true
+  return /[:/]stateless[-:]/.test(process.env.FLY_SANDBOX_IMAGE || '')
+}
+
+/**
  * Split an image reference into registry host and repository, tolerating the
  * shapes FLY_SANDBOX_IMAGE has had: `host/repo:tag`, `host/repo` (no tag),
  * `host/repo@sha256:…`, `host:5000/repo:tag`, and stray whitespace. Pure.
@@ -550,9 +562,13 @@ export async function createSandboxRaw(
     // Step 2: Allocate shared IP (required for fly.dev URL routing)
     await allocateIp(appName)
 
-    // Step 3: Create volume for persistent workspace + credentials
+    // Step 3: Create volume for persistent workspace + credentials.
+    // Stateless (R2-backed) sandboxes carry no volume — the entrypoint hydrates
+    // ~/.claude from R2 and checkpoints back, so the disk is ephemeral.
     let volumeId: string | undefined
-    try {
+    if (isStatelessSandbox()) {
+      console.log(`[machines] Stateless sandbox — skipping volume (workspace lives in R2)`)
+    } else try {
       const vol = await api<{ id: string }>('POST', `/v1/apps/${appName}/volumes`, {
         name: 'workspace',
         region: process.env.FLY_REGION || 'iad',

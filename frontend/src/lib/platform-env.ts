@@ -90,6 +90,14 @@ export const PLATFORM_ENV_SPEC: EnvKeySpec[] = [
   { key: 'OSBORN_OWNER_USER_ID', source: 'per-user', scope: 'platform', required: false, secret: false, description: 'Supabase user id of the machine owner. The agent only grants control to a participant whose signed token metadata userId matches; unset = single-tenant newest-joiner mode.' },
   { key: 'OSBORN_SYNC_TOKEN', source: 'per-user', scope: 'platform', required: false, secret: true, description: 'Per-user token authorizing the agent to call the frontend session export/import endpoints.' },
   { key: 'OSBORN_FRONTEND_URL', source: 'literal', scope: 'platform', required: false, secret: false, description: 'Frontend base URL the agent uploads artifacts to.' },
+
+  // Stateless workspace (R2). Forwarded to every machine so the entrypoint can
+  // hydrate ~/.claude/{projects,skills} from Cloudflare R2 on boot and checkpoint
+  // back — replacing the per-user Fly volume. Keyed by OSBORN_OWNER_USER_ID.
+  { key: 'R2_ENDPOINT', source: 'host-env', scope: 'platform', required: false, secret: false, description: 'Cloudflare R2 S3 endpoint (https://<account>.r2.cloudflarestorage.com) for the stateless workspace store.' },
+  { key: 'R2_BUCKET', source: 'host-env', scope: 'platform', required: false, secret: false, description: 'R2 bucket holding per-user workspace tarballs (state/<userId>/workspace.tar.gz).' },
+  { key: 'R2_ACCESS_KEY_ID', source: 'host-env', scope: 'platform', required: false, secret: true, description: 'R2 S3 access key id for workspace hydrate/checkpoint.' },
+  { key: 'R2_SECRET_ACCESS_KEY', source: 'host-env', scope: 'platform', required: false, secret: true, description: 'R2 S3 secret access key for workspace hydrate/checkpoint.' },
 ]
 
 /**
