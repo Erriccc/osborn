@@ -237,11 +237,15 @@ export default function LivePage() {
       <div className="mx-auto w-full max-w-md py-6">
         <header className="flex items-center justify-between mb-5">
           <Link href="/dashboard" className="text-sm text-[var(--text-secondary)] hover:text-[var(--text-primary)]">← Back</Link>
-          {live ? (
-            <span className="flex items-center gap-2 text-sm text-red-400">
-              <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" aria-hidden />Live
-            </span>
-          ) : null}
+          <span role="status" aria-live="polite" className="flex items-center gap-2 text-sm text-red-400">
+            {live ? (
+              <>
+                <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" aria-hidden />Live
+              </>
+            ) : (
+              <span className="sr-only">{phase === 'starting' ? 'Starting broadcast' : phase === 'ending' ? 'Ending broadcast' : ''}</span>
+            )}
+          </span>
         </header>
 
         <h1 className="text-xl mb-1">Go live</h1>
@@ -322,7 +326,7 @@ export default function LivePage() {
           </p>
         ) : null}
         {error ? <p role="alert" className="text-sm text-red-400 mb-3">{error}</p> : null}
-        {note ? <p className="text-sm text-amber-400 mb-3">{note}</p> : null}
+        {note ? <p role="status" className="text-sm text-amber-400 mb-3">{note}</p> : null}
 
         <button
           type="submit"
