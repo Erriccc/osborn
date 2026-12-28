@@ -91,16 +91,24 @@ export function asksOwnAction(agent: string): boolean {
 const SESSION_OBJECT_RE = /^(?:(?:it|this|that|them|these|those|everything)\b|(?:(?:all|the|my|our|your|these|those)\s+(?:of\s+(?:the|my|our|your|these|those)\s+)?)?(?:(?:failing|passing|existing|new|unit|e2e|integration|full|whole|remaining|pending)\s+)*(?:tests?|test suite|suite|specs?|build|lint|typecheck|migrations?|changes|fix(?:es)?|pr|branch(?:es)?|scripts?|checks?|ci|code|work|commits?|plan|diff|patch|app|apps|website|site|service|server|release|frontend|backend|api|package|version)\b)/i
 
 /**
- * A long tail (6 or 7 words) after run/merge/commit/ship/deploy counts as the agent's own session step only when its
+ * A long tail (6 to 16 words) after run/merge/commit/ship/deploy counts as the agent's own session step only when its
  * object is one (it, the tests, the branch ...); otherwise the verb is meant in its everyday sense ("run user interviews
  * with five customers next week") and the turn is a work proposal.
  */
 function domainWorkTail(agent: string): boolean {
-  const m = agent.match(/\b(?:run|merge|commit|ship|deploy)((?:\s+[\w'’À-ɏ-]+){6,16})\s*(?:[?.,!]|and\b|then\b|$)/i)
+  const m = agent.match(new RegExp(String.raw`\b(?:run|merge|commit|ship|deploy)((?:\s+[\w'’À-ɏ-]+){6,${TAIL_MAX}})\s*(?:[?.,!]|and\b|then\b|$)`, 'i'))
   return !!m && !SESSION_OBJECT_RE.test(m[1].trim())
 }
 
-const OWN_ACTION_RE = /\b(?:(?:should|shall|can|could|may)\s+i|(?:want|like)\s+me\s+to|(?:okay|ok)\s+if\s+i)(?:\s*(?:\.{2,}|…)\s*|\s+)(?:(?:just|now|also|go ahead and|\w+ly)\s+)*(?:(?:push|do (?:the )?git step|open (?:the |a )?(?:pr|pull request)\b|pull request|commit|merge|rebase|run|deploy|ship)(?:\s+(?!(?:a|an|new|another|for|(?<!\b(?:all|any|some|each|both|one)\s+)of|that|which|template|file|script|tool|button|page|flow|dashboard|docs?|documentation|feature)\b|(?!(?:failing|passing|existing|pending|staging|morning|evening|during|meeting|merging)\b)\w+ing\b)[\w'’À-ɏ-]+){0,16}\s*(?:[?.,!]|and\b|then\b|$)|(?:continue|proceed)(?:\s+with(?:\s+(?!(?:a|an|new|another|for|of|that|which|template|file|script|tool|button|page|flow|dashboard|docs?|documentation|feature)\b|(?!(?:failing|passing|existing|pending|staging|morning|evening|during|meeting)\b)\w+ing\b)[\w'-]+){1,3})?\s*(?:[?.,!]|$))/i
+/** Words that start work of the agent's own making, not a step of its session; shared by both verb branches below. */
+const BLOCKED_WORDS = String.raw`a|an|new|another|for|(?<!\b(?:all|any|some|each|both|one)\s+)of|that|which|template|file|script|tool|button|page|flow|dashboard|docs?|documentation|feature`
+/** -ing words that are adjectives or times, not new work ("the failing tests", "this morning"). */
+const ING_EXEMPT = 'failing|passing|existing|pending|staging|morning|evening|during|meeting|merging'
+const TAIL_MAX = 16
+const OWN_TAIL_WORD = String.raw`\s+(?!(?:${BLOCKED_WORDS})\b|(?!(?:${ING_EXEMPT})\b)\w+ing\b)[\w'’À-ɏ-]+`
+const OWN_ACTION_RE = new RegExp(
+  String.raw`\b(?:(?:should|shall|can|could|may)\s+i|(?:want|like)\s+me\s+to|(?:okay|ok)\s+if\s+i)(?:\s*(?:\.{2,}|…)\s*|\s+)(?:(?:just|now|also|go ahead and|\w+ly)\s+)*(?:(?:push|do (?:the )?git step|open (?:the |a )?(?:pr|pull request)\b|pull request|commit|merge|rebase|run|deploy|ship)(?:${OWN_TAIL_WORD}){0,${TAIL_MAX}}\s*(?:[?.,!]|and\b|then\b|$)|(?:continue|proceed)(?:\s+with(?:${OWN_TAIL_WORD}){1,${TAIL_MAX}})?\s*(?:[?.,!]|$))`,
+  'i')
 
 /** Validate a raw model reply into items; anything malformed, oversized or not quoted from the turns gives []. */
 export function parseIntentReply(raw: unknown, user: string, agent: string | undefined, s: Partial<IntentSettings> = {}): IntentItem[] {
