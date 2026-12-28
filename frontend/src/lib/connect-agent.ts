@@ -53,8 +53,16 @@ export async function wakeUserAgent(
 
   // Ensure osborn is actually answering before we ask it to join (a just-woken
   // or frozen agent won't). Restart the service only if it's unhealthy.
+  // Up to three probes before a restart: one slow reply must not cold-restart a
+  // stateless machine (erases everything since the last checkpoint). ~21s worst case.
   const agentUrl = sb.previewUrl
-  if (restartIfUnhealthy && !(await checkOsbornHealth(agentUrl))) {
+  let healthy = !restartIfUnhealthy
+  for (let i = 0; i < 3 && !healthy; i++) {
+    // Signal waking (phone hold line) at the first miss, not after the retries.
+    if (i) { wake(); await new Promise((r) => setTimeout(r, 3000)) }
+    healthy = await checkOsbornHealth(agentUrl)
+  }
+  if (!healthy) {
     wake()
     console.log(`[connect-agent] osborn health check failed, restarting service...`)
     await restartService(sb.id)

@@ -90,6 +90,7 @@ export const PLATFORM_ENV_SPEC: EnvKeySpec[] = [
   { key: 'OSBORN_OWNER_USER_ID', source: 'per-user', scope: 'platform', required: false, secret: false, description: 'Supabase user id of the machine owner. The agent only grants control to a participant whose signed token metadata userId matches; unset = single-tenant newest-joiner mode.' },
   { key: 'OSBORN_SYNC_TOKEN', source: 'per-user', scope: 'platform', required: false, secret: true, description: 'Per-user token authorizing the agent to call the frontend session export/import endpoints.' },
   { key: 'OSBORN_FRONTEND_URL', source: 'literal', scope: 'platform', required: false, secret: false, description: 'Frontend base URL the agent uploads artifacts to.' },
+  // R2_* (stateless-workspace store) is deliberately absent: see MACHINE_ENV_DENYLIST.
 ]
 
 /**
@@ -121,6 +122,12 @@ export const MACHINE_ENV_DENYLIST: readonly string[] = [
   'SUPABASE_JWT_SECRET',
   'SUPABASE_PERSONAL_ACCESS_TOKEN',
   'FLY_API_TOKEN',
+  // Bucket-wide R2 credential for the stateless-workspace store. Machines must
+  // never hold it — it would let any user's agent read or overwrite every other
+  // user's state/<userId>/workspace.tar.gz. They get per-user presigned URLs
+  // from /api/state/presign instead.
+  'R2_ACCESS_KEY_ID',
+  'R2_SECRET_ACCESS_KEY',
   'SPRITES_API_TOKEN',
   'DAYTONA_API_KEY',
   'OSBORN_RAILWAY_API_KEY',
