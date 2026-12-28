@@ -326,7 +326,7 @@ export default function LivePage() {
 
         <button
           type="submit"
-          disabled={busy || signedIn === false}
+          disabled={busy || signedIn !== true}
           className={`w-full min-h-12 rounded-xl text-sm font-medium transition-colors disabled:opacity-60 ${
             live ? 'bg-red-500/15 text-red-300 hover:bg-red-500/25' : 'bg-[var(--accent)] text-black hover:opacity-90'
           }`}
