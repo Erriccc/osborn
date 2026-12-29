@@ -460,6 +460,7 @@ for (const item of ['wire the API', 'tests', 'agent-review did not run', 'checks
   assert.deepEqual(mergeItems(['fix a*b test'], ['fix ab test']), ['fix a*b test', 'fix ab test'], 'a literal asterisk between letters is content')
   assert.equal(mergeItems(['use snake_case name'], ['use snake_case name_']).length, 1, 'inner underscores are kept, a trailing one folds')
   for (const v of ['> wire the API', '- wire the API', '~~wire the API~~', '> - ~~wire the API~~']) assert.deepEqual(mergeItems([v], ['wire the API']), [v], `blockquote, dash bullet and strikethrough fold: ${v}`)
+  for (const v of ['-', '#', '##', '> -', '>', '~~', '*']) assert.deepEqual(mergeItems([v], []), [], `marker-only item is dropped: ${v}`)
   assert.deepEqual(mergeItems(['a ~~ b'], ['a b']), ['a ~~ b'], 'a spaced standalone ~~ leaves no double space in the key')
   assert.deepEqual(mergeItems(['fix ~~old~~ thing'], ['fix old thing']), ['fix ~~old~~ thing'], 'attached strikethrough still folds')
   assert.equal(mergeItems(['> wire the API'], ['wire the other API']).length, 2, 'distinct items stay distinct')
