@@ -10,7 +10,7 @@
 import { NextResponse } from 'next/server'
 import { bearerToken, syncTokenUserId } from '@/lib/sync-token-auth'
 import { serviceClient } from '@/lib/sandbox-claims'
-import { r2PresignConfig, presignR2, workspaceStateKey, R2_METHODS, type R2Method } from '@/lib/r2-presign'
+import { r2PresignConfig, presignR2, presignSubQuery, workspaceStateKey, R2_METHODS, type R2Method } from '@/lib/r2-presign'
 
 const EXPIRES_SEC = 900 // outlives any one GET or part PUT; short enough to be useless if it leaks
 
@@ -26,17 +26,8 @@ export async function GET(request: Request) {
   if (!R2_METHODS.includes(method)) return NextResponse.json({ error: `method must be one of ${R2_METHODS.join(', ')}` }, { status: 400 })
   const uploadId = params.get('uploadId') || ''
   const partNumber = params.get('partNumber') || ''
-  if (
-    uploadId.length > 1024 || (partNumber && !/^[1-9]\d{0,4}$/.test(partNumber)) ||
-    (method === 'DELETE' && !uploadId) || (method === 'PUT' && uploadId && !partNumber)
-  ) {
-    return NextResponse.json({ error: 'bad uploadId or partNumber' }, { status: 400 })
-  }
-  const subQuery: [string, string][] =
-    method === 'POST' ? (uploadId ? [['uploadId', uploadId]] : [['uploads', '']])
-    : method === 'DELETE' ? [['uploadId', uploadId]]
-    : method === 'PUT' && uploadId ? [['partNumber', partNumber], ['uploadId', uploadId]]
-    : []
+  const subQuery = presignSubQuery(method, uploadId, partNumber)
+  if (!subQuery) return NextResponse.json({ error: 'bad uploadId or partNumber' }, { status: 400 })
 
   const admin = serviceClient()
   if (!admin) return NextResponse.json({ error: 'Server misconfigured' }, { status: 503 })

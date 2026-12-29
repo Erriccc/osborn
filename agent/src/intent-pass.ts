@@ -97,13 +97,15 @@ export function asksOwnAction(agent: string): boolean {
 
 const TAIL_MAX = 16
 /** "run the dishwasher tonight": a short tail naming a household or errand object is the everyday sense of run, however short. */
-const EVERYDAY_RUN_RE = /\brun\s+(?:(?:the|a|my|our|your|some|another)\s+)?(?:dishwasher|dishwashing|washing machine|washer|dryer|laundry|vacuum|errands?|bath|shower|oven|microwave|marathon|lawn ?mower|sprinkler|heater|faucet|air conditioner|dehumidifier|humidifier|kettle|blender|toaster|slow cooker)\b/i
-const everydayRun = (x: string) => EVERYDAY_RUN_RE.test(x)
+const EVERYDAY_RUN_RE = /\brun\s+(?:(?:the|a|an|my|our|your|their|his|her|this|that|these|those|some|another)\s+)?(?:(?:full|empty|big|small|new|old|dirty|clean|whole|half|entire|second|extra|quick|short|long|heavy|light|eco|regular|normal)\s+){0,2}(?:dish ?washers?|dish ?washing|washing machines?|washers?|dryers?|laundry|errands?|baths?|showers?|ovens?|microwaves?|marathons?|lawn ?mowers?|sprinklers?|heaters?|air conditioners?|dehumidifiers?|humidifiers?|kettles?|toasters?|slow cookers?)\b/i
+/** Also a code noun (Postgres vacuum, Blender render, testnet faucet server): everyday only when the clause ends or a time word follows, never another noun. */
+const EVERYDAY_RUN_BARE_RE = /\brun\s+(?:(?:the|a|my|our|your|some|another)\s+)?(?:vacuum|blender|faucet)\b(?=\s*(?:$|[?.,!;:])|\s+(?:before|after|now|today|tonight|tomorrow|again|later|soon|first|next|while|once|until|every|this|at\s+\d)\b)/i
+const everydayRun = (x: string) => EVERYDAY_RUN_RE.test(x) || EVERYDAY_RUN_BARE_RE.test(x)
 /**
  * What may follow a session object noun: a preposition, connective or time/manner word, never a second noun. "the release
  * party" or "the branch office" is then an everyday compound, not a session object (no deny-list of compounds to grow).
  */
-const SESSION_OBJECT_NEXT = 'to|for|in|on|into|onto|from|with|without|at|by|via|before|after|during|against|across|within|and|or|then|so|if|when|while|once|until|because|as|that|which|again|now|today|tonight|tomorrow|too|also|first|next|last|later|soon|twice|please|right|anyway|here|there|up|out|live|only|just|still|already|yet|too|one|two|three|four|five|six|seven|eight|nine|ten|times|through|between|per|under|over|all|this|these|those|my|our|your|the|it|them'
+const SESSION_OBJECT_NEXT = 'to|for|in|on|into|onto|from|with|without|at|by|via|before|after|during|against|across|within|and|or|then|so|if|when|while|once|until|because|as|that|which|again|now|today|tonight|tomorrow|too|also|first|next|last|later|soon|twice|please|right|anyway|here|there|up|out|live|only|just|still|already|yet|too|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|a dozen|dozen|times|through|between|per|under|over|all|this|these|those|my|our|your|the|it|them'
 const SESSION_OBJECT_RE = new RegExp(String.raw`^(?:(?:it|this|that|them|these|those|everything)\b|(?:(?:all(?:\s+of)?|the|my|our|your|these|those)\s+){0,2}(?:(?:failing|passing|existing|new|unit|e2e|integration|full|whole|remaining|pending)\s+)*(?:tests?|test suite|suite|specs?|build|lint|typecheck|migrations?|changes|fix(?:es)?|pr|branch(?:es)?|scripts?|checks?|ci|code|work|commits?|plan|diff|patch|app|apps|website|site|service|server|release|frontend|backend|api|package|version)\b(?=\s*(?:$|[?.,!;:])|(?:\s+(?:\w+ly|\d+))*\s+(?:${SESSION_OBJECT_NEXT})\b|(?:\s+(?:\w+ly|\d+))+\s*(?:$|[?.,!;:])))`, 'i')
 
 /**

@@ -72,11 +72,21 @@ async function getToFile(url: string, destPath: string): Promise<boolean> {
   return true
 }
 
-const tarStream = (members: string[]) => spawn('tar', ['-czf', '-', '-C', home(), ...members], { stdio: ['ignore', 'pipe', 'inherit'] })
-// The archive is taken from a live workspace: a file changing mid-read is tar
-// exit 1 (archive still complete) and the normal case on a busy session; only 2+ is fatal.
-const tarDone = (p: ReturnType<typeof spawn>) =>
-  new Promise<void>((resolve, reject) => p.on('close', (code) => (code === 0 || code === 1 ? resolve() : reject(new Error(`tar exit ${code}`)))))
+// `done` settles from the moment of spawn: a spawn failure (tar missing, ENOENT)
+// emits 'error' with no 'close', and an unlistened 'error' event crashes the process.
+export type TarProc = ReturnType<typeof spawn> & { done: Promise<void> }
+export const tarStream = (members: string[]): TarProc => {
+  const p = spawn('tar', ['-czf', '-', '-C', home(), ...members], { stdio: ['ignore', 'pipe', 'inherit'] }) as TarProc
+  // The archive is taken from a live workspace: a file changing mid-read is tar
+  // exit 1 (archive still complete) and the normal case on a busy session; only 2+ is fatal.
+  p.done = new Promise<void>((resolve, reject) => {
+    p.once('error', reject)
+    p.once('close', (code) => (code === 0 || code === 1 ? resolve() : reject(new Error(`tar exit ${code}`))))
+  })
+  p.done.catch(() => {}) // a failure before tarDone awaits it is not an unhandled rejection
+  return p
+}
+export const tarDone = (p: TarProc) => p.done
 
 const PART_BYTES = 64 * 1024 * 1024
 const PART_TIMEOUT_MS = 10 * 60_000

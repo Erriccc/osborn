@@ -41,6 +41,23 @@ export const R2_METHODS = ['GET', 'PUT', 'POST', 'DELETE'] as const
 export type R2Method = (typeof R2_METHODS)[number]
 
 /**
+ * The multipart subresource query for one verb, or null when the combination is
+ * not a documented one. A param the verb does not use is refused, never dropped:
+ * a PUT asking for a part without an uploadId must not become a whole-object PUT.
+ */
+export function presignSubQuery(method: R2Method, uploadId: string, partNumber: string): [string, string][] | null {
+  if (uploadId.length > 1024 || (partNumber && !/^[1-9]\d{0,4}$/.test(partNumber))) return null
+  if (method === 'PUT') {
+    if (!uploadId && !partNumber) return []
+    return uploadId && partNumber ? [['partNumber', partNumber], ['uploadId', uploadId]] : null
+  }
+  if (partNumber) return null
+  if (method === 'POST') return uploadId ? [['uploadId', uploadId]] : [['uploads', '']]
+  if (method === 'DELETE') return uploadId ? [['uploadId', uploadId]] : null
+  return uploadId ? null : []
+}
+
+/**
  * A presigned URL for one method on one object, valid for `expiresSec`.
  * GET for hydrate, PUT for a whole-object checkpoint; the S3 multipart verbs
  * (POST ?uploads, PUT ?partNumber&uploadId, POST ?uploadId, DELETE ?uploadId)
