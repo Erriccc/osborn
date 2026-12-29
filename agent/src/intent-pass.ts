@@ -99,7 +99,7 @@ const TAIL_MAX = 16
 /** "run the dishwasher tonight": a short tail naming a household or errand object is the everyday sense of run, however short. */
 const EVERYDAY_RUN_RE = /\brun\s+(?:(?:the|a|an|my|our|your|their|his|her|this|that|these|those|some|another)\s+)?(?:(?:full|empty|big|small|new|old|dirty|clean|whole|half|entire|second|extra|quick|short|long|heavy|light|eco|regular|normal)\s+){0,2}(?:dish ?washers?|dish ?washing|washing machines?|washers?|dryers?|laundry|errands?|baths?|showers?|ovens?|microwaves?|marathons?|lawn ?mowers?|sprinklers?|heaters?|air conditioners?|dehumidifiers?|humidifiers?|kettles?|toasters?|slow cookers?)\b/i
 /** Also a code noun (Postgres vacuum, Blender render, testnet faucet server): everyday only when the clause ends or a time word follows, never another noun. */
-const EVERYDAY_RUN_BARE_RE = /\brun\s+(?:(?:the|a|my|our|your|some|another)\s+)?(?:vacuum|blender|faucet)\b(?=\s*(?:$|[?.,!;:])|\s+(?:before|after|now|today|tonight|tomorrow|again|later|soon|first|next|while|once|until|every|this|at\s+\d)\b)/i
+const EVERYDAY_RUN_BARE_RE = /\brun\s+(?:(?:the|a|an|my|our|your|their|his|her|this|that|these|those|some|another)\s+)?(?:(?:full|empty|big|small|new|old|dirty|clean|whole|half|entire|second|extra|quick|short|long|heavy|light|eco|regular|normal)\s+){0,2}(?:vacuums?|blenders?|faucets?)\b(?=\s*(?:$|[?.,!;:])|\s+(?:before|after|now|today|tonight|tomorrow|again|later|soon|first|next|while|once|until|every|this|at\s+\d)\b)/i
 const everydayRun = (x: string) => EVERYDAY_RUN_RE.test(x) || EVERYDAY_RUN_BARE_RE.test(x)
 /**
  * What may follow a session object noun: a preposition, connective or time/manner word, never a second noun. "the release
