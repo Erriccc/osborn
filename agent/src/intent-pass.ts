@@ -92,12 +92,12 @@ const SENTENCE_SPLIT_RE = /(?<=[?!])\s+|(?<=(?<!\.)\.)\s+(?![a-z0-9])/
  * retry to the upload route?") is not matched and still reads back.
  */
 export function asksOwnAction(agent: string): boolean {
-  return dropAbbrevPeriods(agent).replace(/\b(\w+)\s+vs\s+(\w+)\b|\b(\w)\/(\w)\b/gi, (_m, a, b, c, d) => (a ? `${a}_vs_${b}` : `${c}_${d}`)).split(SENTENCE_SPLIT_RE).some((x) => !domainWorkTail(x) && !everydayRun(x) && (OWN_ACTION_RE.test(x) || SESSION_STEP_RE.test(x)))
+  return dropAbbrevPeriods(agent).replace(/\b(\w+)(?:\s+|-)(?:vs|versus)(?:\s+|-)(\w+)\b|\b\w(?:\/\w)+\b/gi, (m, a, b) => (a ? `${a}_vs_${b}` : m.replace(/\//g, '_'))).split(SENTENCE_SPLIT_RE).some((x) => !domainWorkTail(x) && !everydayRun(x) && (OWN_ACTION_RE.test(x) || SESSION_STEP_RE.test(x)))
 }
 
 const TAIL_MAX = 16
 /** "run the dishwasher tonight": a short tail naming a household or errand object is the everyday sense of run, however short. */
-const EVERYDAY_RUN_RE = /\brun\s+(?:(?:the|a|my|our|your|some|another)\s+)?(?:dishwasher|dishwashing|washing machine|washer|dryer|laundry|errands?|bath|shower|oven|microwave|marathon|race|lawn ?mower|sprinkler|heater|generator|tap|fans?|ac|air conditioner|dehumidifier|humidifier|kettle|toaster|slow cooker|kitchen)\b/i
+const EVERYDAY_RUN_RE = /\brun\s+(?:(?:the|a|my|our|your|some|another)\s+)?(?:dishwasher|dishwashing|washing machine|washer|dryer|laundry|errands?|bath|shower|oven|microwave|marathon|lawn ?mower|sprinkler|heater|air conditioner|dehumidifier|humidifier|kettle|toaster|slow cooker)\b/i
 /** Also a code noun (Postgres vacuum, Blender render, testnet faucet server): everyday only when the clause ends or a time word follows, never another noun. */
 const EVERYDAY_RUN_BARE_RE = /\brun\s+(?:(?:the|a|my|our|your|some|another)\s+)?(?:vacuum|blender|faucet)\b(?=\s*(?:$|[?.,!;:])|\s+(?:before|after|now|today|tonight|tomorrow|again|later|soon|first|next|while|once|until|every|this|at\s+\d)\b)/i
 const everydayRun = (x: string) => EVERYDAY_RUN_RE.test(x) || EVERYDAY_RUN_BARE_RE.test(x)
@@ -105,8 +105,8 @@ const everydayRun = (x: string) => EVERYDAY_RUN_RE.test(x) || EVERYDAY_RUN_BARE_
  * What may follow a session object noun: a preposition, connective or time/manner word, never a second noun. "the release
  * party" or "the branch office" is then an everyday compound, not a session object (no deny-list of compounds to grow).
  */
-const SESSION_OBJECT_NEXT = 'to|for|in|on|into|onto|from|with|without|at|by|via|before|after|during|against|across|within|and|or|then|so|if|when|while|once|until|because|as|that|which|again|now|today|tonight|tomorrow|too|also|first|next|last|later|soon|twice|please|right|anyway|here|there|up|out|live|only|just|still|already|yet|too|one|two|three|four|five|six|seven|eight|nine|ten|\\d+|through|between|per|under|over|all|this|these|those|my|our|your|the|it|them'
-const SESSION_OBJECT_RE = new RegExp(String.raw`^(?:(?:it|this|that|them|these|those|everything)\b|(?:(?:all(?:\s+of)?|the|my|our|your|these|those)\s+){0,2}(?:(?:failing|passing|existing|new|unit|e2e|integration|full|whole|remaining|pending)\s+)*(?:tests?|test suite|suite|specs?|build|lint|typecheck|migrations?|changes|fix(?:es)?|pr|branch(?:es)?|scripts?|checks?|ci|code|work|commits?|plan|diff|patch|app|apps|website|site|service|server|release|frontend|backend|api|package|version)\b(?=\s*(?:$|[?.,!;:])|\s+(?:${SESSION_OBJECT_NEXT})\b|\s+\w+ly\b))`, 'i')
+const SESSION_OBJECT_NEXT = 'to|for|in|on|into|onto|from|with|without|at|by|via|before|after|during|against|across|within|and|or|then|so|if|when|while|once|until|because|as|that|which|again|now|today|tonight|tomorrow|too|also|first|next|last|later|soon|twice|please|right|anyway|here|there|up|out|live|only|just|still|already|yet|too|one|two|three|four|five|six|seven|eight|nine|ten|times|through|between|per|under|over|all|this|these|those|my|our|your|the|it|them'
+const SESSION_OBJECT_RE = new RegExp(String.raw`^(?:(?:it|this|that|them|these|those|everything)\b|(?:(?:all(?:\s+of)?|the|my|our|your|these|those)\s+){0,2}(?:(?:failing|passing|existing|new|unit|e2e|integration|full|whole|remaining|pending)\s+)*(?:tests?|test suite|suite|specs?|build|lint|typecheck|migrations?|changes|fix(?:es)?|pr|branch(?:es)?|scripts?|checks?|ci|code|work|commits?|plan|diff|patch|app|apps|website|site|service|server|release|frontend|backend|api|package|version)\b(?=\s*(?:$|[?.,!;:])|(?:\s+(?:\w+ly|\d+))*\s+(?:${SESSION_OBJECT_NEXT})\b|(?:\s+(?:\w+ly|\d+))+\s*(?:$|[?.,!;:])))`, 'i')
 
 /**
  * A step whose object is a session object ("run the tests for the login module again", "commit the changes to the
@@ -127,7 +127,8 @@ const SESSION_STEP_RE = new RegExp(
  */
 function domainWorkTail(agent: string): boolean {
   // A comma glued to a word or doubled counts as one ", "; one after the verb is skipped unless "then"/"and" follows.
-  const t = agent.replace(/\s*,+\s*/g, ', ')
+  // A ; : — or – after the verb is read the same way, so the words after it are still vetted.
+  const t = agent.replace(/\s*(?:;|:(?=\s)|[—–])\s*/g, ', ').replace(/\s*,+\s*/g, ', ')
   const m = t.match(new RegExp(String.raw`\b(?:run|merge|commit|push|ship|deploy|${OWN_VERB_ING})(?:,(?!\s+(?:and|then)\b))?((?:\s+[\w'’À-ɏ-]+(?:\.(?:[\w'’À-ɏ-]+|(?=\s+[a-z0-9])))*,?){6,${TAIL_MAX}})\s*(?:[?.,!]|and\b|then\b|$)`, 'i'))
   return !!m && !SESSION_OBJECT_RE.test(m[1].trim())
 }
@@ -140,7 +141,7 @@ const OWN_TAIL_WORD = String.raw`\s+(?!(?:${BLOCKED_WORDS})\b|(?!(?:${ING_EXEMPT
 /** The agent's own session verbs as a gerund, the first word after "proceed with" ("proceed with running the tests"). */
 const OWN_VERB_ING = 'running|deploying|shipping|committing|pushing|merging|rebasing'
 const OWN_ACTION_RE = new RegExp(
-  String.raw`\b(?:(?:should|shall|can|could|may)\s+i|(?:want|like)\s+me\s+to|(?:okay|ok)\s+if\s+i)(?:\s*(?:\.{2,}|…)\s*|\s+)(?:(?:just|now|also|go ahead and|\w+ly)\s+)*(?:(?:push|do (?:the )?git step|open (?:the |a )?(?:pr|pull request)\b|pull request|commit|merge|rebase|run|deploy|ship)(?:${OWN_TAIL_WORD}){0,${TAIL_MAX}}\s*(?:[?.,!;:—–]|and\b|then\b|$)|(?:continue|proceed)(?:\s+with(?:\s+(?:${OWN_VERB_ING})(?:${OWN_TAIL_WORD}){0,${TAIL_MAX}}|(?:${OWN_TAIL_WORD}){1,${TAIL_MAX}}))?\s*(?:[?.,!]|$))`,
+  String.raw`\b(?:(?:should|shall|can|could|may)\s+i|(?:want|like)\s+me\s+to|(?:okay|ok)\s+if\s+i)(?:\s*(?:\.{2,}|…)\s*|\s+)(?:(?:just|now|also|go ahead and|\w+ly)\s+)*(?:(?:push|do (?:the )?git step|open (?:the |a )?(?:pr|pull request)\b|pull request|commit|merge|rebase|run|deploy|ship)(?:${OWN_TAIL_WORD}){0,${TAIL_MAX}}\s*(?:[?.,!;:—–]|and\b|then\b|$)|(?:continue|proceed)(?:\s+with(?:\s+(?:${OWN_VERB_ING})(?:${OWN_TAIL_WORD}){0,${TAIL_MAX}}|(?:${OWN_TAIL_WORD}){1,${TAIL_MAX}}))?\s*(?:[?.,!;:—–]|$))`,
   'i')
 
 /** Validate a raw model reply into items; anything malformed, oversized or not quoted from the turns gives []. */
