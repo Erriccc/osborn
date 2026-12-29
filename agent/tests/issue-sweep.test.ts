@@ -446,6 +446,8 @@ for (const item of ['wire the API', 'tests', 'agent-review did not run', 'checks
   assert.deepEqual(mergeItems(['wire the API'], ['wire the API?.'], ['wire the API!?']), ['wire the API'], 'mixed trailing marks fold')
   assert.deepEqual(mergeItems(['confirm with owner?'], ['confirm with owner']), ['confirm with owner?'], 'a question-form leftover folds onto its plain form')
   assert.deepEqual(mergeItems(["don't wire it"], ['don’t wire it']), ["don't wire it"], 'straight and curly apostrophes fold')
+  for (const v of ['[Fix the thing]', 'Fix **the** thing', '[**Fix the thing**]', '*[Fix the thing]*', '## Fix the thing', '[Fix the thing](https://example.com)']) assert.deepEqual(mergeItems([v], ['Fix the thing']), [v], `${v} folds onto its plain form`)
+  assert.equal(mergeItems(['Fix the thing'], ['Fix the other thing']).length, 2, 'distinct items stay separate')
   assert.deepEqual(mergeItems(['wire the API'], ['wire the API’']), ['wire the API'], 'a trailing curly apostrophe folds')
   assert.deepEqual(mergeItems(['“wire the API”'], ['wire the API']), ['“wire the API”'], 'a leading curly double quote folds')
   assert.deepEqual(mergeItems(['wire the API'], ['‘wire the API’']), ['wire the API'], 'a leading curly single quote folds')
