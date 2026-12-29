@@ -166,8 +166,18 @@ const newestCarried = (cs: any[] = [], owner = OWNER) => newest(cs, (c) => c.use
 /** Lists of Not done items as one, first wording kept: case, whitespace, backticks, markdown emphasis marks and trailing punctuation do not make an item new. */
 export const mergeItems = (...lists: string[][]): string[] => {
   const key = (s: string) => String(s).replace(/`/g, '').replace(/[‘’]/g, "'").replace(/\s+/g, ' ').trim().toLowerCase().replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/~~|(?<![\w*])\*+(?=[^\s*])|(?<=[^\s*])\*+(?![\w*])/g, '').replace(/^(?:#+\s+|-\s+|[>\[_\s“"'])+/, '').replace(/[.,;:!?)\]*_'"”…]+$/, '').trim()
-  const seen = new Set<string>()
-  return lists.flat().filter((s) => { const k = key(s); if (!k || seen.has(k) || ciPending(s)) return false; seen.add(k); return true })
+  // A link folds onto its bare-text twin, but two items whose link text matches and whose URLs differ stay apart.
+  const url = (s: string) => [...String(s).matchAll(/\]\(([^)]*)\)/g)].map((m) => m[1].trim()).join(' ')
+  const seen = new Map<string, Set<string>>()
+  return lists.flat().filter((s) => {
+    const k = key(s)
+    if (!k || ciPending(s)) return false
+    const u = url(s), urls = seen.get(k)
+    if (urls && (!u || !urls.size || urls.has(u))) return false
+    if (!urls) seen.set(k, new Set(u ? [u] : []))
+    else urls.add(u)
+    return true
+  })
 }
 /** What a merged PR left undone: unticked Not done items in its body and in its newest hand-off comment (botNotDone). */
 export const prLeftovers = (p: { number: number; body?: string }, comments: Record<number, any[]> = {}): string[] => {
