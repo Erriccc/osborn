@@ -10,7 +10,7 @@
 // TRANSPORT — the agent holds NO storage credential: it asks the frontend for a
 // short-lived presigned URL scoped to this user's one object
 // (GET /api/state/presign, authed by OSBORN_SYNC_TOKEN), then does a plain
-// GET or PUT.
+// GET (hydrate) or an S3 multipart upload (checkpoint).
 //
 // WHAT TRAVELS — a tar.gz rooted at $HOME: .claude/{projects,skills,
 // session-manifest.json} plus the small things a restart otherwise loses and
@@ -47,13 +47,17 @@ export function stateSyncConfig(): SyncConfig | null {
 /** Upper bound on one hydrate download, so a trickling store can never hold boot indefinitely. */
 const HYDRATE_TIMEOUT_MS = 15 * 60_000
 
-/** A presigned URL for one method on this user's workspace object. */
-async function presign(cfg: SyncConfig, method: 'GET' | 'PUT'): Promise<{ url: string; key: string }> {
-  const res = await fetch(`${cfg.frontendUrl}/api/state/presign?method=${method}`, {
-    headers: { Authorization: `Bearer ${cfg.syncToken}` },
-    signal: AbortSignal.timeout(15_000),
-  })
-  if (!res.ok) throw new Error(`presign ${method} → ${res.status}`)
+/** One request with a hard deadline (no fetch in the checkpoint path may hang the loop) that must come back 2xx. */
+const fetchOk = async (url: string, init: RequestInit, what: string, timeoutMs = 15_000): Promise<Response> => {
+  const res = await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) })
+  if (!res.ok) throw new Error(`${what} → ${res.status} ${(await res.text().catch(() => '')).slice(0, 200)}`)
+  return res
+}
+
+/** A presigned URL for one method on this user's workspace object (plus the multipart subresource, if any). */
+async function presign(cfg: SyncConfig, method: 'GET' | 'PUT' | 'POST' | 'DELETE', sub: Record<string, string> = {}): Promise<{ url: string; key: string }> {
+  const q = new URLSearchParams({ method, ...sub })
+  const res = await fetchOk(`${cfg.frontendUrl}/api/state/presign?${q}`, { headers: { Authorization: `Bearer ${cfg.syncToken}` } }, `presign ${method}`)
   const d = (await res.json()) as { url?: string; key?: string }
   if (!d.url || !d.key) throw new Error('presign: malformed response')
   return { url: d.url, key: d.key }
@@ -68,45 +72,82 @@ async function getToFile(url: string, destPath: string): Promise<boolean> {
   return true
 }
 
-const tarStream = (members: string[]) => spawn('tar', ['-czf', '-', '-C', home(), ...members], { stdio: ['ignore', 'pipe', 'inherit'] })
-const tarDone = (p: ReturnType<typeof spawn>) =>
-  new Promise<void>((resolve, reject) => p.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`tar exit ${code}`)))))
+// `done` settles from the moment of spawn: a spawn failure (tar missing, ENOENT)
+// emits 'error' with no 'close', and an unlistened 'error' event crashes the process.
+export type TarProc = ReturnType<typeof spawn> & { done: Promise<void> }
+export const tarStream = (members: string[]): TarProc => {
+  const p = spawn('tar', ['-czf', '-', '-C', home(), ...members], { stdio: ['ignore', 'pipe', 'inherit'] }) as TarProc
+  // The archive is taken from a live workspace: a file changing mid-read is tar
+  // exit 1 (archive still complete) and the normal case on a busy session; only 2+ is fatal.
+  p.done = new Promise<void>((resolve, reject) => {
+    p.once('error', reject)
+    p.once('close', (code) => (code === 0 || code === 1 ? resolve() : reject(new Error(`tar exit ${code}`))))
+  })
+  p.done.catch(() => {}) // a failure before tarDone awaits it is not an unhandled rejection
+  return p
+}
+export const tarDone = (p: TarProc) => p.done
+
+const PART_BYTES = 64 * 1024 * 1024
+const PART_TIMEOUT_MS = 10 * 60_000
 
 /**
- * Upload the archive straight from tar's stdout — never a temp file. The
- * machine has no volume and an 8 GB rootfs: image + a 4 GB workspace + a 2 GB
- * tarball on disk left ~150 MB, and a growing workspace would have made every
- * checkpoint ENOSPC. A single PUT needs Content-Length up front, so tar runs
- * twice: a counting pass, then the upload. gzip output is deterministic for
- * identical input, so the sizes match unless a file changed in between — then
- * the PUT fails on the length mismatch and the next interval retries.
+ * Upload the archive straight from tar's stdout as an S3 multipart upload —
+ * never a temp file. The machine has no volume and an 8 GB rootfs: image + a
+ * 4 GB workspace + a 2 GB tarball on disk left ~150 MB, and a growing workspace
+ * would have made every checkpoint ENOSPC. Every part but the last is exactly
+ * PART_BYTES (R2 rejects a complete whose parts differ in size), so each PUT
+ * has an exact Content-Length however the live workspace changes while tar
+ * reads it (a single PUT needs the whole length up front, and a session that
+ * is writing makes any pre-count wrong — the two-pass version never completed
+ * once on a busy machine). Reading tar one part at a time is the backpressure:
+ * tar blocks while a part uploads.
  */
 async function putTar(cfg: SyncConfig, members: string[]): Promise<{ size: number; key: string }> {
-  const count = tarStream(members)
+  const { url: createUrl, key } = await presign(cfg, 'POST')
+  const created = await (await fetchOk(createUrl, { method: 'POST', headers: { 'Content-Type': 'application/gzip' } }, 'multipart create')).text()
+  const uploadId = /<UploadId>([^<]+)<\/UploadId>/.exec(created)?.[1]
+  if (!uploadId) throw new Error('multipart create: no UploadId')
+  const tar = tarStream(members)
+  const etags: string[] = []
   let size = 0
-  for await (const chunk of count.stdout!) size += (chunk as Buffer).length
-  await tarDone(count)
-  // Presign only now: the counting pass is a full gzip of the workspace and
-  // must not eat into the URL's TTL.
-  const { url, key } = await presign(cfg, 'PUT')
-  const upload = tarStream(members)
-  const init = {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/gzip', 'Content-Length': String(size) },
-    body: Readable.toWeb(upload.stdout!),
-    // Node's fetch requires this for a streaming request body.
-    duplex: 'half',
+  // Chunks (≤64 KiB each from the pipe) are collected and joined once per part;
+  // growing one Buffer per chunk would copy ~34 GB per 64 MiB part.
+  let pending: Buffer[] = []
+  let pendingBytes = 0
+  const putPart = async (body: Buffer) => {
+    const partNumber = String(etags.length + 1)
+    const { url } = await presign(cfg, 'PUT', { uploadId, partNumber })
+    const res = await fetchOk(url, { method: 'PUT', headers: { 'Content-Length': String(body.length) }, body }, `part ${partNumber}`, PART_TIMEOUT_MS)
+    etags.push(res.headers.get('etag') || '')
+    size += body.length
   }
   try {
-    const res = await fetch(url, init as any)
-    if (!res.ok) throw new Error(`state PUT → ${res.status} ${await res.text().catch(() => '')}`)
+    for await (const chunk of tar.stdout!) {
+      pending.push(chunk as Buffer)
+      pendingBytes += (chunk as Buffer).length
+      while (pendingBytes >= PART_BYTES) {
+        const all = Buffer.concat(pending, pendingBytes)
+        await putPart(all.subarray(0, PART_BYTES))
+        pending = [all.subarray(PART_BYTES)]
+        pendingBytes = all.length - PART_BYTES
+      }
+    }
+    await tarDone(tar)
+    if (pendingBytes || etags.length === 0) await putPart(Buffer.concat(pending, pendingBytes))
+    const { url: completeUrl } = await presign(cfg, 'POST', { uploadId })
+    const xml = `<CompleteMultipartUpload>${etags.map((e, i) => `<Part><PartNumber>${i + 1}</PartNumber><ETag>${e}</ETag></Part>`).join('')}</CompleteMultipartUpload>`
+    // Assembling a multi-GB object server-side can outlast the default deadline.
+    const done = await (await fetchOk(completeUrl, { method: 'POST', headers: { 'Content-Type': 'application/xml' }, body: xml }, 'multipart complete', PART_TIMEOUT_MS)).text()
+    // S3 may answer a failed complete with 200 and an <Error> body.
+    if (!done.includes('<CompleteMultipartUploadResult')) throw new Error(`multipart complete: ${done.slice(0, 200)}`)
   } catch (e) {
-    // A rejected or reset PUT leaves tar blocked on a full pipe forever (undici
-    // does not destroy the body source); kill it or blocked tars accumulate.
-    upload.kill()
+    // Stop tar (a dead reader leaves it blocked on a full pipe forever) and drop
+    // the uploaded parts so they do not sit in the bucket as billed garbage.
+    tar.kill()
+    await presign(cfg, 'DELETE', { uploadId }).then(({ url }) => fetchOk(url, { method: 'DELETE' }, 'multipart abort')).catch(() => {})
     throw e
   }
-  await tarDone(upload)
   return { size, key }
 }
 
