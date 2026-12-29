@@ -448,6 +448,8 @@ for (const item of ['wire the API', 'tests', 'agent-review did not run', 'checks
   assert.deepEqual(mergeItems(["don't wire it"], ['don’t wire it']), ["don't wire it"], 'straight and curly apostrophes fold')
   for (const v of ['[Fix the thing]', 'Fix **the** thing', '[**Fix the thing**]', '*[Fix the thing]*', '## Fix the thing', '[Fix the thing](https://example.com)']) assert.deepEqual(mergeItems([v], ['Fix the thing']), [v], `${v} folds onto its plain form`)
   assert.equal(mergeItems(['Fix the thing'], ['Fix the other thing']).length, 2, 'distinct items stay separate')
+  assert.deepEqual(mergeItems(['[release notes](https://a.example/1)'], ['[release notes](https://b.example/2)']), ['[release notes](https://a.example/1)', '[release notes](https://b.example/2)'], 'same link text with different URLs stays two items')
+  assert.deepEqual(mergeItems(['[release notes](https://a.example/1)'], ['[release notes](https://a.example/1)'], ['release notes']), ['[release notes](https://a.example/1)'], 'same URL and a bare twin still fold')
   assert.deepEqual(mergeItems(['wire the API'], ['wire the API’']), ['wire the API'], 'a trailing curly apostrophe folds')
   assert.deepEqual(mergeItems(['“wire the API”'], ['wire the API']), ['“wire the API”'], 'a leading curly double quote folds')
   assert.deepEqual(mergeItems(['wire the API'], ['‘wire the API’']), ['wire the API'], 'a leading curly single quote folds')
@@ -457,6 +459,8 @@ for (const item of ['wire the API', 'tests', 'agent-review did not run', 'checks
   assert.deepEqual(mergeItems(['fix 2*3 calc'], ['fix 23 calc']), ['fix 2*3 calc', 'fix 23 calc'], 'a literal asterisk between digits is content')
   assert.deepEqual(mergeItems(['fix a*b test'], ['fix ab test']), ['fix a*b test', 'fix ab test'], 'a literal asterisk between letters is content')
   assert.equal(mergeItems(['use snake_case name'], ['use snake_case name_']).length, 1, 'inner underscores are kept, a trailing one folds')
+  for (const v of ['> wire the API', '- wire the API', '~~wire the API~~', '> - ~~wire the API~~']) assert.deepEqual(mergeItems([v], ['wire the API']), [v], `blockquote, dash bullet and strikethrough fold: ${v}`)
+  assert.equal(mergeItems(['> wire the API'], ['wire the other API']).length, 2, 'distinct items stay distinct')
   assert.deepEqual(mergeItems(['wire the API, checks pending on abc1234']), ['wire the API, checks pending on abc1234'], 'a real leftover that mentions pending checks is kept')
   // PR body: unticked items under its Not done heading; a template comment is not one.
   const body = 'Refs #23\n\n## Not done\n- [ ] wire the API\n- [x] shipped\n- [ ] Add `tests`\n<!-- - [ ] template -->\n\n## Tested\n- [ ] t'
