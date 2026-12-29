@@ -448,6 +448,8 @@ for (const item of ['wire the API', 'tests', 'agent-review did not run', 'checks
   assert.deepEqual(mergeItems(["don't wire it"], ['don’t wire it']), ["don't wire it"], 'straight and curly apostrophes fold')
   for (const v of ['[Fix the thing]', 'Fix **the** thing', '[**Fix the thing**]', '*[Fix the thing]*', '## Fix the thing', '[Fix the thing](https://example.com)']) assert.deepEqual(mergeItems([v], ['Fix the thing']), [v], `${v} folds onto its plain form`)
   assert.equal(mergeItems(['Fix the thing'], ['Fix the other thing']).length, 2, 'distinct items stay separate')
+  assert.deepEqual(mergeItems(['[release notes](https://a.example/1)'], ['[release notes](https://b.example/2)']), ['[release notes](https://a.example/1)', '[release notes](https://b.example/2)'], 'same link text with different URLs stays two items')
+  assert.deepEqual(mergeItems(['[release notes](https://a.example/1)'], ['[release notes](https://a.example/1)'], ['release notes']), ['[release notes](https://a.example/1)'], 'same URL and a bare twin still fold')
   assert.deepEqual(mergeItems(['wire the API'], ['wire the API’']), ['wire the API'], 'a trailing curly apostrophe folds')
   assert.deepEqual(mergeItems(['“wire the API”'], ['wire the API']), ['“wire the API”'], 'a leading curly double quote folds')
   assert.deepEqual(mergeItems(['wire the API'], ['‘wire the API’']), ['wire the API'], 'a leading curly single quote folds')
