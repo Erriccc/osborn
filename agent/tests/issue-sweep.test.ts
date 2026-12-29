@@ -456,7 +456,11 @@ for (const item of ['wire the API', 'tests', 'agent-review did not run', 'checks
   assert.deepEqual(mergeItems(['**“wire the API”**'], ['wire the API']), ['**“wire the API”**'], 'a curly quote inside emphasis folds')
   assert.deepEqual(mergeItems(['wire the API'], ['wire the API)'], ['wire the API"'], ['wire the API”'], ['wire the API…']), ['wire the API'], 'trailing closers and a single-char ellipsis fold')
   for (const v of ['wire the API*', 'wire the API**', 'wire the API]', 'wire the API_', '*wire the API*', '**wire the API**', '_wire the API_']) assert.deepEqual(mergeItems(['wire the API'], [v]), ['wire the API'], `markdown mark folds: ${v}`)
+  assert.deepEqual(mergeItems(['fix 2*3 calc'], ['fix 23 calc']), ['fix 2*3 calc', 'fix 23 calc'], 'a literal asterisk between digits is content')
+  assert.deepEqual(mergeItems(['fix a*b test'], ['fix ab test']), ['fix a*b test', 'fix ab test'], 'a literal asterisk between letters is content')
   assert.equal(mergeItems(['use snake_case name'], ['use snake_case name_']).length, 1, 'inner underscores are kept, a trailing one folds')
+  for (const v of ['> wire the API', '- wire the API', '~~wire the API~~', '> - ~~wire the API~~']) assert.deepEqual(mergeItems([v], ['wire the API']), [v], `blockquote, dash bullet and strikethrough fold: ${v}`)
+  assert.equal(mergeItems(['> wire the API'], ['wire the other API']).length, 2, 'distinct items stay distinct')
   assert.deepEqual(mergeItems(['wire the API, checks pending on abc1234']), ['wire the API, checks pending on abc1234'], 'a real leftover that mentions pending checks is kept')
   // PR body: unticked items under its Not done heading; a template comment is not one.
   const body = 'Refs #23\n\n## Not done\n- [ ] wire the API\n- [x] shipped\n- [ ] Add `tests`\n<!-- - [ ] template -->\n\n## Tested\n- [ ] t'
