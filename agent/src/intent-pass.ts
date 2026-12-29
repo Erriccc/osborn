@@ -92,10 +92,13 @@ const SENTENCE_SPLIT_RE = /(?<=[?!])\s+|(?<=(?<!\.)\.)\s+(?![a-z0-9])/
  * retry to the upload route?") is not matched and still reads back.
  */
 export function asksOwnAction(agent: string): boolean {
-  return dropAbbrevPeriods(agent).replace(/\b(\w+)\s+vs\s+(\w+)\b|\b(\w)\/(\w)\b/gi, (_m, a, b, c, d) => (a ? `${a}_vs_${b}` : `${c}_${d}`)).split(SENTENCE_SPLIT_RE).some((x) => !domainWorkTail(x) && (OWN_ACTION_RE.test(x) || SESSION_STEP_RE.test(x)))
+  return dropAbbrevPeriods(agent).replace(/\b(\w+)\s+vs\s+(\w+)\b|\b(\w)\/(\w)\b/gi, (_m, a, b, c, d) => (a ? `${a}_vs_${b}` : `${c}_${d}`)).split(SENTENCE_SPLIT_RE).some((x) => !domainWorkTail(x) && !everydayRun(x) && (OWN_ACTION_RE.test(x) || SESSION_STEP_RE.test(x)))
 }
 
 const TAIL_MAX = 16
+/** "run the dishwasher tonight": a short tail naming a household or errand object is the everyday sense of run, however short. */
+const EVERYDAY_RUN_RE = /\brun\s+(?:(?:the|a|my|our|your|some|another)\s+)?(?:dishwasher|dishwashing|washing machine|washer|dryer|laundry|vacuum|errands?|bath|shower|oven|microwave|marathon|race|lawn ?mower|sprinkler|heater|generator|faucet|tap|fans?|ac|air conditioner|dehumidifier|humidifier|kettle|blender|toaster|slow cooker|kitchen)\b/i
+const everydayRun = (x: string) => EVERYDAY_RUN_RE.test(x)
 /**
  * What may follow a session object noun: a preposition, connective or time/manner word, never a second noun. "the release
  * party" or "the branch office" is then an everyday compound, not a session object (no deny-list of compounds to grow).
@@ -123,7 +126,7 @@ const SESSION_STEP_RE = new RegExp(
 function domainWorkTail(agent: string): boolean {
   // A comma glued to a word or doubled counts as one ", "; one after the verb is skipped unless "then"/"and" follows.
   const t = agent.replace(/\s*,+\s*/g, ', ')
-  const m = t.match(new RegExp(String.raw`\b(?:run|merge|commit|push|ship|deploy|${OWN_VERB_ING})(?:,(?!\s+(?:and|then)\b))?((?:\s+[\w'’À-ɏ-]+,?){6,${TAIL_MAX}})\s*(?:[?.,!]|and\b|then\b|$)`, 'i'))
+  const m = t.match(new RegExp(String.raw`\b(?:run|merge|commit|push|ship|deploy|${OWN_VERB_ING})(?:,(?!\s+(?:and|then)\b))?((?:\s+[\w'’À-ɏ-]+(?:\.(?:[\w'’À-ɏ-]+|(?=\s+[a-z0-9])))*,?){6,${TAIL_MAX}})\s*(?:[?.,!]|and\b|then\b|$)`, 'i'))
   return !!m && !SESSION_OBJECT_RE.test(m[1].trim())
 }
 
