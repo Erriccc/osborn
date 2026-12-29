@@ -32,7 +32,7 @@ async function main() {
   for (const q of ['Should I deploy the app to staging in the cloud?', 'Should I run the app locally to check it?', 'Should I deploy the website to the staging server tonight?', 'Should I ship the release to the app store today?', 'Should I deploy the service to the production cluster now?', 'Should I run the server locally on port three thousand?']) assert.ok(asksOwnAction(q), q)
   assert.ok(asksOwnAction('Should I run the failing tests in the browser?'))
   // #1270: vacuum, blender and faucet are code nouns too unless the clause ends or a time word follows
-  for (const q of ['Should I run the vacuum on the production database?', 'Should I run the blender render overnight?', 'Should I run the faucet server for the testnet?']) assert.ok(asksOwnAction(q), q)
+  for (const q of ['Should I run the vacuum on the database?', 'Should I run the blender render overnight?', 'Should I run the faucet server now?']) assert.ok(asksOwnAction(q), q)
   for (const q of ['Want me to run the blender now?', 'Should I run the faucet?']) assert.ok(!asksOwnAction(q), q)
   // #1228: a second noun after the object makes an everyday compound, a work proposal
   for (const q of ['Should I ship the release party invites to the whole office staff this Friday evening?', 'Should I merge the branch party into the main office celebration next Friday evening?', 'Want me to ship the package holiday brochures to the travel agents across the region tomorrow?', 'Should I ship the release balloons to the whole office staff this Friday evening?', 'Should I merge the branch forms into the main office celebration next Friday evening?']) assert.ok(!asksOwnAction(q), q)
