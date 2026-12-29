@@ -37,11 +37,16 @@ export function workspaceStateKey(userId: string): string {
   return `state/${userId}/workspace.tar.gz`
 }
 
+export const R2_METHODS = ['GET', 'PUT', 'POST', 'DELETE'] as const
+export type R2Method = (typeof R2_METHODS)[number]
+
 /**
  * A presigned URL for one method on one object, valid for `expiresSec`.
- * GET for hydrate, PUT for checkpoint. Nothing else is signable from here.
+ * GET for hydrate, PUT for a whole-object checkpoint; the S3 multipart verbs
+ * (POST ?uploads, PUT ?partNumber&uploadId, POST ?uploadId, DELETE ?uploadId)
+ * take their subresource query via `subQuery`. Nothing else is signable from here.
  */
-export function presignR2(cfg: R2PresignConfig, method: 'GET' | 'PUT', key: string, expiresSec: number): string {
+export function presignR2(cfg: R2PresignConfig, method: R2Method, key: string, expiresSec: number, subQuery: [string, string][] = []): string {
   const region = cfg.region || 'auto'
   const host = new URL(cfg.endpoint).host
   const now = new Date()
@@ -49,14 +54,16 @@ export function presignR2(cfg: R2PresignConfig, method: 'GET' | 'PUT', key: stri
   const dateStamp = amzDate.slice(0, 8)
   const scope = `${dateStamp}/${region}/s3/aws4_request`
   const canonicalUri = enc(`/${cfg.bucket}/${key}`, true)
-  // Already in byte order, as the canonical query requires.
+  // The canonical query is in byte order of the encoded names.
   const query: [string, string][] = [
     ['X-Amz-Algorithm', 'AWS4-HMAC-SHA256'],
     ['X-Amz-Credential', `${cfg.accessKeyId}/${scope}`],
     ['X-Amz-Date', amzDate],
     ['X-Amz-Expires', String(expiresSec)],
     ['X-Amz-SignedHeaders', 'host'],
+    ...subQuery,
   ]
+  query.sort(([a], [b]) => (enc(a, false) < enc(b, false) ? -1 : 1))
   const canonicalQuery = query.map(([k, v]) => `${enc(k, false)}=${enc(v, false)}`).join('&')
   const canonicalRequest = [method, canonicalUri, canonicalQuery, `host:${host}\n`, 'host', 'UNSIGNED-PAYLOAD'].join('\n')
   const stringToSign = ['AWS4-HMAC-SHA256', amzDate, scope, sha256hex(canonicalRequest)].join('\n')
