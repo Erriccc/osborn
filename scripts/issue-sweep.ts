@@ -165,7 +165,7 @@ const CARRIED = /^\s*(?:[#*_]+\s*)?Not done \(carried from merged PR #\d+\)/m
 const newestCarried = (cs: any[] = [], owner = OWNER) => newest(cs, (c) => c.user?.login === owner && CARRIED.test(String(c.body ?? '')))
 /** Lists of Not done items as one, first wording kept: case, whitespace, backticks, markdown emphasis marks and trailing punctuation do not make an item new. */
 export const mergeItems = (...lists: string[][]): string[] => {
-  const key = (s: string) => String(s).replace(/`/g, '').replace(/[‘’]/g, "'").replace(/\s+/g, ' ').trim().toLowerCase().replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/~~|(?<![\w*])\*+(?=[^\s*])|(?<=[^\s*])\*+(?![\w*])/g, '').replace(/^(?:#+\s+|-\s+|[>\[_\s“"'])+/, '').replace(/[.,;:!?)\]*_'"”…]+$/, '').trim()
+  const key = (s: string) => String(s).replace(/`/g, '').replace(/[‘’]/g, "'").replace(/\s+/g, ' ').trim().toLowerCase().replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/~~|(?<![\w*])\*+(?=[^\s*])|(?<=[^\s*])\*+(?![\w*])/g, '').replace(/\s+/g, ' ').replace(/^(?:#+\s+|-\s+|[>\[_\s“"'])+/, '').replace(/[.,;:!?)\]*_'"”…]+$/, '').trim()
   // A link folds onto its bare-text twin, but two items whose link text matches and whose URLs differ stay apart.
   const url = (s: string) => [...String(s).matchAll(/\]\(([^)]*)\)/g)].map((m) => m[1].trim()).join(' ')
   const seen = new Map<string, Set<string>>()
