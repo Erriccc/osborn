@@ -97,7 +97,7 @@ export function asksOwnAction(agent: string): boolean {
 
 const TAIL_MAX = 16
 /** "run the dishwasher tonight": a short tail naming a household or errand object is the everyday sense of run, however short. */
-const EVERYDAY_RUN_RE = /\brun\s+(?:(?:the|a|my|our|your|some|another)\s+)?(?:dishwasher|dishwashing|washing machine|washer|dryer|laundry|vacuum|errands?|bath|shower|oven|microwave|marathon|race|lawn ?mower|sprinkler|heater|generator|faucet|tap|fans?|ac|air conditioner|dehumidifier|humidifier|kettle|blender|toaster|slow cooker|kitchen)\b/i
+const EVERYDAY_RUN_RE = /\brun\s+(?:(?:the|a|an|my|our|your|their|his|her|this|that|these|those|some|another)\s+)?(?:(?:full|empty|big|small|new|old|dirty|clean|whole|half|entire|second|extra|quick|short|long|heavy|light|eco|regular|normal)\s+){0,2}(?:dish ?washers?|dish ?washing|washing machines?|washers?|dryers?|laundry|vacuums?|errands?|baths?|showers?|ovens?|microwaves?|marathons?|races?|lawn ?mowers?|sprinklers?|heaters?|generators?|faucets?|taps?|fans?|ac|air conditioners?|dehumidifiers?|humidifiers?|kettles?|blenders?|toasters?|slow cookers?|kitchens?)\b/i
 const everydayRun = (x: string) => EVERYDAY_RUN_RE.test(x)
 /**
  * What may follow a session object noun: a preposition, connective or time/manner word, never a second noun. "the release
