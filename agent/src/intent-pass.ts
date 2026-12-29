@@ -97,8 +97,10 @@ export function asksOwnAction(agent: string): boolean {
 
 const TAIL_MAX = 16
 /** "run the dishwasher tonight": a short tail naming a household or errand object is the everyday sense of run, however short. */
-const EVERYDAY_RUN_RE = /\brun\s+(?:(?:the|a|my|our|your|some|another)\s+)?(?:dishwasher|dishwashing|washing machine|washer|dryer|laundry|vacuum|errands?|bath|shower|oven|microwave|marathon|race|lawn ?mower|sprinkler|heater|generator|faucet|tap|fans?|ac|air conditioner|dehumidifier|humidifier|kettle|blender|toaster|slow cooker|kitchen)\b/i
-const everydayRun = (x: string) => EVERYDAY_RUN_RE.test(x)
+const EVERYDAY_RUN_RE = /\brun\s+(?:(?:the|a|my|our|your|some|another)\s+)?(?:dishwasher|dishwashing|washing machine|washer|dryer|laundry|errands?|bath|shower|oven|microwave|marathon|race|lawn ?mower|sprinkler|heater|generator|tap|fans?|ac|air conditioner|dehumidifier|humidifier|kettle|toaster|slow cooker|kitchen)\b/i
+/** Also a code noun (Postgres vacuum, Blender render, testnet faucet server): everyday only when the clause ends or a time word follows, never another noun. */
+const EVERYDAY_RUN_BARE_RE = /\brun\s+(?:(?:the|a|my|our|your|some|another)\s+)?(?:vacuum|blender|faucet)\b(?=\s*(?:$|[?.,!;:])|\s+(?:before|after|now|today|tonight|tomorrow|again|later|soon|first|next|while|once|until|every|this|at\s+\d)\b)/i
+const everydayRun = (x: string) => EVERYDAY_RUN_RE.test(x) || EVERYDAY_RUN_BARE_RE.test(x)
 /**
  * What may follow a session object noun: a preposition, connective or time/manner word, never a second noun. "the release
  * party" or "the branch office" is then an everyday compound, not a session object (no deny-list of compounds to grow).
