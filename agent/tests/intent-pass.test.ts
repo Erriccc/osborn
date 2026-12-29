@@ -76,6 +76,9 @@ for (const q of ['Want me to run user interviews at approx. five sites with cust
   // Prompt carries the data as JSON strings.
   assert.ok(buildIntentPrompt('hi "there"', prop, [{ role: 'user', text: 'earlier' }]).includes('"hi \\"there\\""'))
   assert.ok(isBareYes('yeah do it') && !isBareYes('yeah and also rewrite the whole billing page tomorrow'))
+  // #1250: an -ly adverb or a digit after the object noun must not revive an everyday compound.
+  for (const q of ['Should I ship the release eagerly awaited party invites to the whole office staff Friday?', 'Should I ship the release 2026 party invites to the whole office staff this Friday evening?', 'Want me to run the test carefully designed customer survey for the new menu this week?']) assert.ok(!asksOwnAction(q), q)
+  for (const q of ['Should I run the tests carefully and report back?', 'Should I run the tests 3 times?', 'Want me to run the tests again carefully for the login module?']) assert.ok(asksOwnAction(q), q)
   console.log('intent-pass: ok')
 }
 main().catch((e) => { console.error(e); process.exit(1) })
