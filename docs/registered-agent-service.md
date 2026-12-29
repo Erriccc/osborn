@@ -1,4 +1,4 @@
-# Registered agent service as agent-usable building blocks (#1281)
+# Registered agent service as agent-usable building blocks (#1281, #1284)
 
 Status: research notes and a design sketch. No code. Provider facts below come from the issue's own links and were not re-verified in this pass unless marked checked.
 
@@ -45,6 +45,40 @@ The provider interface keeps the partner swappable (Stable, Northwest and the ot
 ## Where it lives
 
 Recommendation: a separate repository for the provider interface, the state table and the MCP server (it is useful with no Osborn), and an Osborn skill that calls it. Osborn's core does not gain a legal-service dependency, and the liability terms stay outside the voice agent's repo. This is the owner's call (see the issue's last open question).
+
+## Partner pricing (checked 2026-12-29 unless marked)
+
+| partner | price | notes |
+|---|---|---|
+| FileForms (checked, fileforms.com/self-service-compliance-api) | $149 per annual report or registered agent, per state per year, plus state fees; wholesale from $99 per filing with a $5,000 prepaid balance | free staging keys and docs at docs.fileforms.com; webhooks; margin paid every 60 days; registered agent wholesale rate not published |
+| Registered Agents Inc. wholesale (checked) | quote only, no public price | mentions a public API; no nonprofit terms |
+| CorpNet, Stable, Palm, Northwest | from issue #1284, not re-verified | Stable about $25/mo per state; CorpNet resellers up to 30% off; Northwest $125 retail, MCP for its own account only |
+| Retail floor | $49/yr (Illinois Registered Office, IncSmart, Passportology) | the auto-enrolled annual-report add-on is where the margin is |
+
+Not obtained: a wholesale quote for registered agent service alone from any partner, and the Illinois Secretary of State fee page (403 to the fetcher). Both need the owner or a person with a browser.
+
+## Software versus physical
+
+- Physical, must be a partner: the street address, a person present in business hours, accepting papers, mail intake and scanning.
+- Software, ours: provider interface and MCP tools, the per-state table, the deadline calendar and reminders, alert routing, the nonprofit eligibility check.
+
+## Cost model (sketch, Illinois NFP, one entity)
+
+- Agent cost to us: FileForms pay-as-you-go is $149 a year. The wholesale agent rate is not published, so assume $49 to $149 a year.
+- A free nonprofit tier therefore costs roughly $49 to $149 per entity a year before software cost: 100 nonprofits is about $4,900 to $14,900 a year.
+- A paid tier at $49 retail has no margin to cross-subsidize. Funding has to come from sponsors or grants, or from add-ons (filings) sold at cost plus.
+- An eligibility check (501(c)(3) or state NFP status) is needed so the free tier is not drained.
+
+## State limits
+
+Illinois is the only state read, and only from the issue's statute citation. Fees for other states are unverified (`emmettm1/registered-agent-prices` is a candidate source). Each state needs its own who-may-be-agent row before the tier is offered there.
+
+## Go / no-go
+
+- Go on a software-only prototype: provider interface, one adapter (FileForms staging, free keys, synthetic data), the Illinois row, a deadline calendar. It spends nothing and handles no real papers, so it carries no liability.
+- No-go for now on offering the service itself (real address, real papers, free tier) until a wholesale agent quote exists, liability and insurance terms are settled with a lawyer (a missed lawsuit notice can cost a client a default judgment), and the free tier has funding.
+
+Question for owner: approve the software-only prototype (separate repo, FileForms staging adapter)? And who requests the wholesale quotes (Registered Agents Inc., FileForms agent rate, CorpNet, a local $49 agent)?
 
 ## Decisions made
 
