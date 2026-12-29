@@ -81,7 +81,7 @@ export function offersChoice(agent: string): boolean {
 
 /** Drops the period of a title ("Dr."), "vs.", "e.g."/"i.e." or an initial ("J. Smith"), so it neither ends a sentence nor ends a tail. */
 const dropAbbrevPeriods = (t: string) =>
-  t.replace(/\b(Dr|Mr|Mrs|Ms|Prof|St|Jr|Sr|vs)\.(?=\s)/gi, '$1').replace(/\b(e)\.(g)\.|\b(i)\.(e)\./gi, (_m, a, b, c, d) => (a ? a + b : c + d)).replace(/\b([A-Z])\.(?=\s+[A-Z])/g, '$1')
+  t.replace(/\b(Dr|Mr|Mrs|Ms|Prof|St|Jr|Sr|vs)\.(?=\s)/gi, '$1').replace(/\b(e)\.(g)\.|\b(i)\.(e)\./gi, (_m, a, b, c, d) => (a ? a + b : c + d)).replace(/\b([A-Z])\.(?=\s+[A-Z])/g, '$1').replace(/\b([A-Za-z])\.(?=[A-Za-z]\b)/g, '$1').replace(/(?<!\.)\.(?=\s+[a-z0-9])/g, '')
 
 /** A period followed by a lowercase letter or digit ("approx. five", "p.m. with", "Fig. 5") continues the sentence. */
 const SENTENCE_SPLIT_RE = /(?<=[?!])\s+|(?<=(?<!\.)\.)\s+(?![a-z0-9])/
@@ -92,10 +92,13 @@ const SENTENCE_SPLIT_RE = /(?<=[?!])\s+|(?<=(?<!\.)\.)\s+(?![a-z0-9])/
  * retry to the upload route?") is not matched and still reads back.
  */
 export function asksOwnAction(agent: string): boolean {
-  return dropAbbrevPeriods(agent).replace(/\b(\w+)\s+vs\s+(\w+)\b|\b(\w)\/(\w)\b/gi, (_m, a, b, c, d) => (a ? `${a}_vs_${b}` : `${c}_${d}`)).split(SENTENCE_SPLIT_RE).some((x) => !domainWorkTail(x) && (OWN_ACTION_RE.test(x) || SESSION_STEP_RE.test(x)))
+  return dropAbbrevPeriods(agent).replace(/\b(\w+)\s+vs\s+(\w+)\b|\b(\w)\/(\w)\b/gi, (_m, a, b, c, d) => (a ? `${a}_vs_${b}` : `${c}_${d}`)).split(SENTENCE_SPLIT_RE).some((x) => !domainWorkTail(x) && !everydayRun(x) && (OWN_ACTION_RE.test(x) || SESSION_STEP_RE.test(x)))
 }
 
 const TAIL_MAX = 16
+/** "run the dishwasher tonight": a short tail naming a household or errand object is the everyday sense of run, however short. */
+const EVERYDAY_RUN_RE = /\brun\s+(?:(?:the|a|my|our|your|some|another)\s+)?(?:dishwasher|dishwashing|washing machine|washer|dryer|laundry|vacuum|errands?|bath|shower|oven|microwave|marathon|race|lawn ?mower|sprinkler|heater|generator|faucet|tap|fans?|ac|air conditioner|dehumidifier|humidifier|kettle|blender|toaster|slow cooker|kitchen)\b/i
+const everydayRun = (x: string) => EVERYDAY_RUN_RE.test(x)
 /**
  * What may follow a session object noun: a preposition, connective or time/manner word, never a second noun. "the release
  * party" or "the branch office" is then an everyday compound, not a session object (no deny-list of compounds to grow).
